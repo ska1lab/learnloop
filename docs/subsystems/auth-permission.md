@@ -1,6 +1,6 @@
 # 认证与双重权限
 
-> 状态：**Phase 3 RBAC 与双 Token 认证已实现**（课程成员第二层数据权限待 Phase 4 `learnloop-module-course` 落地）
+> 状态：**Phase 4b 双重权限已完整落地**（RBAC + 课程成员关系校验 + 越权审计日志均已实现）
 
 ## 职责与边界
 
@@ -56,6 +56,8 @@
 - `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/dept/SchoolClassController.java`
 - `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/role/RoleController.java`
 - `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/handler/SecurityExceptionHandler.java`
+- `backend/learnloop-module-course/src/main/java/cn/learnloop/module/course/service/member/CourseMembershipService.java`（第二层课程成员/授课教师/本人所有权/资料可见性校验 + 越权审计日志）
+- `sql/03_course_schema.sql`
 
 ## 验证命令
 
@@ -67,6 +69,9 @@ docker compose up -d --wait
 .\backend\mvnw.cmd -f backend/pom.xml test package
 ```
 
-## 待补充（Phase 4 落地后）
+## 已验证越权场景
 
-- 课程成员关系校验与跨课程越权集成测试。
+- 非课程成员访问课程资源 → HTTP `403` + `COURSE_ACCESS_DENIED` 审计日志（`CourseMembershipServiceTest`）。
+- 学生访问教师写操作或 `teacher_only` 资料 → HTTP `403` + `COURSE_TEACHER_DENIED` 审计日志。
+- 学生访问他人笔记/错题/计划确认 → HTTP `403` + `COURSE_OWNER_DENIED` 审计日志。
+- 教师访问非本人授课课程 → HTTP `403` + `COURSE_TEACHER_DENIED` 审计日志。

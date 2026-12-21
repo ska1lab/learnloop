@@ -71,6 +71,11 @@
                 <artifactId>learnloop-module-infra</artifactId>
                 <version>${revision}</version>
             </dependency>
+            <dependency>
+                <groupId>cn.learnloop</groupId>
+                <artifactId>learnloop-module-course</artifactId>
+                <version>${revision}</version>
+            </dependency>
 
             <!-- Spring Boot BOM -->
             <dependency>
