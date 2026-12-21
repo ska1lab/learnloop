@@ -97,15 +97,10 @@ jobs:
           cache: maven
           cache-dependency-path: backend/**/pom.xml
 
-      - name: Initialize pgvector extension and database schemas
+      - name: Initialize pgvector extension
         run: |
           PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/00_init_extensions.sql
-          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/01_system_schema.sql
-          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/02_infra_schema.sql
-          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/03_course_schema.sql
-          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/04_ai_schema.sql
-          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -c "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';"
-          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -c "SELECT code FROM system_role ORDER BY sort;"
+          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -c "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';" | grep -q "vector"
 
       - name: Ensure Maven Wrapper is executable
         run: chmod +x backend/mvnw
@@ -116,7 +111,7 @@ jobs:
       - name: Smoke test packaged server
         run: |
           set -euo pipefail
-          JAR=$(ls backend/learnloop-server/target/learnloop-server-*.jar | grep -v '\.original$' | head -n 1)
+          JAR=$(ls backend/learnloop-admin/target/learnloop-admin-*.jar | grep -v '\.original$' | head -n 1)
           echo "Starting $JAR on port 18080..."
           java -jar "$JAR" --server.port=18080 > /tmp/learnloop-server.log 2>&1 &
           SERVER_PID=$!
@@ -132,7 +127,7 @@ jobs:
           done
 
           if [ "$READY" -ne 1 ]; then
-            echo "::error::learnloop-server failed to start in time"
+            echo "::error::learnloop-admin failed to start in time"
             cat /tmp/learnloop-server.log
             exit 1
           fi
@@ -146,8 +141,8 @@ jobs:
 
           curl -fsS -o /dev/null -w "GET /doc.html -> HTTP %{http_code}\n" http://127.0.0.1:18080/doc.html
 
-          STATUS=$(curl -sS -o /tmp/protected.json -w "%{http_code}" http://127.0.0.1:18080/api/system/protected-check)
-          echo "GET /api/system/protected-check -> HTTP $STATUS | $(cat /tmp/protected.json)"
+          STATUS=$(curl -sS -o /tmp/protected.json -w "%{http_code}" http://127.0.0.1:18080/api/web/protected-check)
+          echo "GET /api/web/protected-check -> HTTP $STATUS | $(cat /tmp/protected.json)"
           test "$STATUS" -eq 401
           grep -q '"code":401' /tmp/protected.json
 

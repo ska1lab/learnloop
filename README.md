@@ -4,24 +4,26 @@
 
 围绕“**任务发布 — 学习执行 — 评价反馈 — 计划调整**”教学闭环，提供三端协作能力：
 
-- **学生端（`mobile/`）**：UniApp，承载课程查看、任务执行、作业提交、课程资料答疑（附原文引用）、笔记错题整理、学习计划与调整确认、进度统计。
-- **教师与管理员端（`web/`）**：Vue，教师管理课程/资料/任务/批改/反馈确认/课程 Agent/班级学情；管理员管理用户、院系、班级、角色权限、模型配置与运行日志。
-- **统一后端（`backend/`）**：Spring Boot + Spring AI，承载业务服务、课程级 RAG 知识库与师生 Agent 工作流。
+- **学生端（`mobile/`）**：UniApp，对应后端 `/api/mobile/**`（待开发）。
+- **教师与管理员端（`web/`）**：Vue，对应后端 `/api/web/**`（待开发）。
+- **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
+
+> **当前阶段**：`backend/` 仅完成工程化底座搭建（无业务表 DDL、无业务接口实现）。精简前的历史基线已归档至 Tag `archive/baseline-before-simplify`（指向 `db7ce91`）。
 
 ## 技术栈（当前已定：后端）
 
 | 组件 | 选型 |
 | --- | --- |
 | JDK | 21 LTS |
-| 框架 | Spring Boot `4.1.2`（与 `yudao-boot-mini` `master-jdk25` 对齐） |
+| 框架 | Spring Boot `4.1.2` |
 | ORM | MyBatis-Plus `3.5.18.1` |
-| 数据库 / 向量库 | PostgreSQL + `pgvector`（业务数据与向量索引一体存储） |
+| 数据库 / 向量库 | PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 仅启用扩展） |
 | 缓存 / Token 存储 | Redis + Redisson `4.8.0` |
-| 认证鉴权 | Spring Security + Redis/PG 双 Token（Access/Refresh Token） |
+| 认证鉴权 | Spring Security（无状态 Bearer Token 骨架，默认 fail-closed） |
 | API 文档 | Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` |
 | AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector`（不使用 `cn.iocoder.spring-ai`） |
 
-> `web/` 和 `mobile/` 技术细节待后端脚手架完成后补充。
+> `web/` 和 `mobile/` 技术细节待后端业务开发前确定。
 
 ## 目录结构
 
@@ -31,6 +33,8 @@ learnloop/
 ├── AGENTS.md                 # AI 协作代理入口与红线索引
 ├── CLAUDE.md                 # 指向 AGENTS.md 与 LESSONS.md
 ├── LESSONS.md                # 开发踩坑与经验沉淀（动态错题本）
+├── sql/
+│   └── 00_init_extensions.sql  # 仅启用 pgvector 扩展与审计字段约定
 ├── docs/
 │   ├── code-standards.md     # 编码规范、提交规范与验收清单
 │   └── subsystems/           # 子系统设计契约（单一事实来源）
@@ -40,8 +44,12 @@ learnloop/
 │       ├── rag-pipeline.md
 │       ├── agent-workflow.md
 │       └── api-contract.md
-├── paper/                    # 开题报告与文献综述（本地资料）
-└── backend/                  # Maven 多模块后端（Phase 1 已落地）
+└── backend/                  # 经典 RuoYi 四模块工程化底座
+    ├── pom.xml               # 父 POM：统一依赖版本与构建插件
+    ├── learnloop-common/     # CommonResult / ServiceException / ErrorCode / Page* / BaseEntity
+    ├── learnloop-framework/  # Web / Swagger / MyBatis-Plus / Redis / Security / 全局异常 / @ss
+    ├── learnloop-system/     # system / infra / course / ai 空分层骨架（.gitkeep）
+    └── learnloop-admin/      # LearnLoopApplication / HealthController / web & mobile 控制器占位
 ```
 
 ## 文档导航
@@ -62,7 +70,7 @@ docker compose up -d --wait
 
 # 3. 通过环境变量启动服务（默认端口 8080，无硬编码密码）
 $env:DB_PASSWORD="learnloop_dev_only"
-java -jar backend\learnloop-server\target\learnloop-server-1.0.0-SNAPSHOT.jar
+java -jar backend\learnloop-admin\target\learnloop-admin-1.0.0-SNAPSHOT.jar
 ```
 
 启动后可访问：
@@ -75,8 +83,8 @@ java -jar backend\learnloop-server\target\learnloop-server-1.0.0-SNAPSHOT.jar
 
 - [x] 开题报告与文献综述整理
 - [x] 根目录文档与 `docs/` 骨架搭建
-- [x] `backend/` Phase 1：最小可启动骨架（`pom.xml`、`dependencies`、`common`、`starter-web`、`server`）
-- [x] `backend/` Phase 2：PostgreSQL/pgvector、MyBatis-Plus、Redis、Spring Security 底座
-- [x] `backend/` Phase 3：`system` 认证与权限模块
-- [x] `backend/` Phase 4：`infra`、`course`、`ai` 业务模块
-- [ ] `web/` 与 `mobile/` 端联调
+- [x] `backend/` 经典 RuoYi 四模块工程化底座（`common` / `framework` / `system` 空骨架 / `admin` 启动入口与健康检查）
+- [x] `sql/00_init_extensions.sql` 启用 `pgvector` 扩展
+- [ ] 业务表结构设计与 DDL 落地
+- [ ] 业务接口实现（`/api/web/**`、`/api/mobile/**`）
+- [ ] `web/` 与 `mobile/` 前端工程搭建与联调

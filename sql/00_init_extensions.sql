@@ -7,7 +7,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 -- Conventions:
 -- 1. All business tables use PostgreSQL native types (BIGINT/BIGSERIAL, TIMESTAMP, BOOLEAN, JSONB, VECTOR).
--- 2. Base audit columns aligned with BaseDO (Java LocalDateTime maps to PostgreSQL TIMESTAMP, not TIMESTAMPTZ):
+-- 2. Base audit columns aligned with BaseEntity (Java LocalDateTime maps to PostgreSQL TIMESTAMP, not TIMESTAMPTZ):
 --      creator     VARCHAR(64)  DEFAULT ''
 --      create_time TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 --      updater     VARCHAR(64)  DEFAULT ''
