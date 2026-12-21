@@ -1,6 +1,6 @@
 # 认证与双重权限
 
-> 状态：**设计基线**（后端代码待搭建）
+> 状态：**Phase 2 安全底座已实现**（登录与双 Token 持久化待 Phase 3 `learnloop-module-system` 落地）
 
 ## 职责与边界
 
@@ -31,7 +31,31 @@
 - 异常访问（跨课程越权、高频失败登录、无权工具调用）必须写入审计日志。
 - 学生只能读写本人笔记、错题、作业提交与学习计划；教师只能管理所授课程。
 
-## 待补充（代码落地后）
+## 已落地关键类路径
 
-- 关键类路径与表 DDL 链接。
-- 越权与 Token 失效测试命令。
+- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/config/LearnLoopSecurityAutoConfiguration.java`
+- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/config/LearnLoopSecurityProperties.java`
+- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/LoginUser.java`
+- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/SecurityFrameworkUtils.java`
+- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/filter/TokenAuthenticationFilter.java`
+- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/service/TokenAuthenticator.java`
+- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/service/SecurityFrameworkService.java`
+- `backend/learnloop-framework/learnloop-starter-mybatis/src/main/java/cn/learnloop/framework/mybatis/core/dataobject/BaseDO.java`
+- `backend/learnloop-framework/learnloop-starter-mybatis/src/main/java/cn/learnloop/framework/mybatis/core/handler/DefaultDBFieldHandler.java`
+- `backend/learnloop-framework/learnloop-starter-redis/src/main/java/cn/learnloop/framework/redis/config/LearnLoopRedisAutoConfiguration.java`
+- `sql/00_init_extensions.sql`
+
+## 验证命令
+
+```powershell
+# 启动本地 PostgreSQL（含 pgvector）与 Redis
+docker compose up -d --wait
+
+# 运行单元测试与打包（含 401/白名单测试、审计自动填充测试、@ss fail-closed 测试）
+.\backend\mvnw.cmd -f backend/pom.xml test package
+```
+
+## 待补充（Phase 3 落地后）
+
+- 双 Token 表 DDL 与 `TokenAuthenticator` Redis/PG 实现类路径。
+- 跨课程越权与 Token 失效集成测试。

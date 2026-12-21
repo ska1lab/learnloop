@@ -22,6 +22,18 @@
             <artifactId>learnloop-starter-web</artifactId>
         </dependency>
         <dependency>
+            <groupId>cn.learnloop</groupId>
+            <artifactId>learnloop-starter-mybatis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cn.learnloop</groupId>
+            <artifactId>learnloop-starter-redis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cn.learnloop</groupId>
+            <artifactId>learnloop-starter-security</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
