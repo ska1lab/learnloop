@@ -1,0 +1,57 @@
+:root,
+page {
+  --ll-bg: #f7f8f6;
+  --ll-surface: #ffffff;
+  --ll-surface-soft: #ebf0ee;
+  --ll-accent: #e4eeeb;
+  --ll-primary: #1f5e5b;
+  --ll-primary-soft: #4da89f;
+  --ll-primary-ink: #f7fbf9;
+  --ll-ink: #17211f;
+  --ll-muted: #5a6663;
+  --ll-border: #dce3e0;
+  --ll-input: #cfd8d4;
+  --ll-danger: #b43e32;
+  --ll-danger-soft: #fdf2f0;
+
+  /* WotUI v2 主题变量对齐 web/ 冷青石主色 */
+  --wot-color-theme: #1f5e5b;
+  --wot-button-primary-bg-color: #1f5e5b;
+  --wot-button-primary-color: #f7fbf9;
+
+  background-color: var(--ll-bg);
+  color: var(--ll-ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ll-page {
+  min-height: 100vh;
+  background-color: var(--ll-bg);
+  color: var(--ll-ink);
+  box-sizing: border-box;
+}
+
+.ll-card {
+  background-color: var(--ll-surface);
+  border: 1px solid var(--ll-border);
+  border-radius: 16px;
+}
+
+.ll-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background-color: var(--ll-accent);
+  color: var(--ll-primary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.ll-badge-muted {
+  background-color: var(--ll-surface-soft);
+  color: var(--ll-muted);
+}
