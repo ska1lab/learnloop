@@ -5,7 +5,7 @@
 围绕“**任务发布 — 学习执行 — 评价反馈 — 计划调整**”教学闭环，提供三端协作能力：
 
 - **学生端（`mobile/`）**：UniApp，对应后端 `/api/mobile/**`（待开发）。
-- **教师与管理员端（`web/`）**：Vue，对应后端 `/api/web/**`（待开发）。
+- **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
 > **当前阶段**：`backend/` 仅完成工程化底座搭建（无业务表 DDL、无业务接口实现）。
@@ -23,7 +23,7 @@
 | API 文档 | Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` |
 | AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector` |
 
-> `web/` 和 `mobile/` 技术细节待后端业务开发前确定。
+> `mobile/` 技术细节待后端业务开发前确定。
 
 ## 目录结构
 
@@ -44,12 +44,13 @@ learnloop/
 │       ├── rag-pipeline.md
 │       ├── agent-workflow.md
 │       └── api-contract.md
-└── backend/                  # 经典 RuoYi 四模块工程化底座
-    ├── pom.xml               # 父 POM：统一依赖版本与构建插件
-    ├── learnloop-common/     # CommonResult / ServiceException / ErrorCode / Page* / BaseEntity
-    ├── learnloop-framework/  # Web / Swagger / MyBatis-Plus / Redis / Security / 全局异常 / @ss
-    ├── learnloop-system/     # system / infra / course / ai 空分层骨架（.gitkeep）
-    └── learnloop-admin/      # LearnLoopApplication / HealthController / web & mobile 控制器占位
+├── backend/                  # 经典 RuoYi 四模块工程化底座
+│   ├── pom.xml               # 父 POM：统一依赖版本与构建插件
+│   ├── learnloop-common/     # CommonResult / ServiceException / ErrorCode / Page* / BaseEntity
+│   ├── learnloop-framework/  # Web / Swagger / MyBatis-Plus / Redis / Security / 全局异常 / @ss
+│   ├── learnloop-system/     # system / infra / course / ai 空分层骨架（.gitkeep）
+│   └── learnloop-admin/      # LearnLoopApplication / HealthController / web & mobile 控制器占位
+└── web/                      # 教师与管理员端脚手架（Vue 3 + Vite + TypeScript + shadcn-vue）
 ```
 
 ## 文档导航
@@ -79,15 +80,28 @@ java -jar backend\learnloop-admin\target\learnloop-admin-1.0.0-SNAPSHOT.jar
 - Swagger UI：`http://localhost:8080/swagger-ui.html`
 - Knife4j UI：`http://localhost:8080/doc.html`
 
+## 快速启动（前端 `web/`）
+
+```powershell
+cd web
+pnpm install
+pnpm dev          # 默认 http://localhost:5173，代理 /api -> http://127.0.0.1:8080
+pnpm type-check   # TypeScript 类型检查
+pnpm build        # 生产构建
+```
+
+> 后端登录接口（`POST /api/web/auth/login`）尚待开发；开发态默认启用 `VITE_ENABLE_DEV_AUTH=true` 本地占位登录（见 `web/.env.example`），可预览登录、布局、明暗主题切换与 `/api/health` 连通性检测。
+
 ## 当前状态
 
 - [x] 开题报告与文献综述整理
 - [x] 根目录文档与 `docs/` 骨架搭建
 - [x] `backend/` 经典 RuoYi 四模块工程化底座（`common` / `framework` / `system` 空骨架 / `admin` 启动入口与健康检查）
 - [x] `sql/00_init_extensions.sql` 启用 `pgvector` 扩展
+- [x] `web/` 教师与管理员端基础脚手架（登录页、布局、请求封装、明暗主题）
 - [ ] 业务表结构设计与 DDL 落地
 - [ ] 业务接口实现（`/api/web/**`、`/api/mobile/**`）
-- [ ] `web/` 与 `mobile/` 前端工程搭建与联调
+- [ ] `mobile/` 学生端工程搭建与三端业务联调
 
 ## 协作工作流
 
