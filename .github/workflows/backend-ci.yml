@@ -102,6 +102,7 @@ jobs:
           PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/00_init_extensions.sql
           PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/01_system_schema.sql
           PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/02_infra_schema.sql
+          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/03_course_schema.sql
           PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -c "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';"
           PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -c "SELECT code FROM system_role ORDER BY sort;"
 
