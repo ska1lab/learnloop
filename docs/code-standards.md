@@ -15,9 +15,9 @@
 ## 后端与命名规范
 
 - **包名与坐标**：统一 `cn.learnloop`，配置文件前缀 `learnloop.*`，代码中禁止出现 `yudao` / `iocoder` 标识。
-- **分层结构**：`controller -> service -> dal/mapper -> dal/dataobject`，DTO/VO 使用 MapStruct 转换，不直接把 DO 暴露给接口。
+- **分层结构**：`controller (web / mobile) -> I*Service / *ServiceImpl -> *Mapper (+ XML) -> domain/entity`，入参使用 `BO`、出参使用 `VO`，对象转换可使用 MapStruct，不直接把 `Entity` 暴露给接口。
 - **统一响应与异常**：接口统一返回 `CommonResult<T>`；业务错误抛 `ServiceException(ErrorCode)`；参数校验使用 Jakarta Validation。
-- **数据库**：PostgreSQL 语义优先，逻辑删除与审计字段通过 `BaseDO` 和 MyBatis-Plus `MetaObjectHandler` 统一处理；SQL 脚本放入 `sql/` 并标注变更用途。
+- **数据库**：PostgreSQL 语义优先，逻辑删除与审计字段通过 `BaseEntity` 和 MyBatis-Plus `MetaObjectHandler` 统一处理；SQL 脚本放入 `sql/` 并标注变更用途。
 - **安全与隐私**：禁止硬编码 API Key、数据库密码或 JWT/Token 密钥；学习记录、作业、错题和评价按最小必要原则返回，敏感字段不进普通日志。
 - **AI / RAG**：
   - 每次向量检索必须显式携带 `course_id` 与权限过滤条件。

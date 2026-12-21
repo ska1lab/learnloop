@@ -1,6 +1,6 @@
 # 课程业务与知识点学习闭环
 
-> 状态：**Phase 4b 已实现**（`learnloop-module-course` 闭环核心表与接口已落地，Agent 草案生成待 Issue #6 接入）
+> 状态：**设计基线**（业务表与接口待开发）
 
 ## 职责与边界
 
@@ -32,12 +32,13 @@
 - 教师或学生未确认的 Agent 草案不得直接覆盖正式任务、评价或学习计划。
 - 计划调整日志需保存触发依据、变更前后内容与操作时间，支撑可解释性与论文测试。
 
-## 已落地源码与 SQL
+## 预留位置
 
-- 数据库表脚本：[sql/03_course_schema.sql](../../sql/03_course_schema.sql)（12 张课程闭环表 + `course:*` 角色权限种子数据）
-- 成员边界校验：`backend/learnloop-module-course/src/main/java/cn/learnloop/module/course/service/member/CourseMembershipService.java`
-- 教学闭环服务：`backend/learnloop-module-course/src/main/java/cn/learnloop/module/course/service/loop/CourseLoopService.java`
-- REST 控制器：
-  - `backend/learnloop-module-course/src/main/java/cn/learnloop/module/course/controller/CourseController.java`
-  - `backend/learnloop-module-course/src/main/java/cn/learnloop/module/course/controller/CourseLoopController.java`
-- 单元测试：`CourseMembershipServiceTest`（越权/审计/可见性）、`CourseLoopServiceTest`（发布→提交→评价→计划调整闭环）
+- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/course/`（`domain/{entity,bo,vo}`、`service/impl`、`mapper`）
+- XML SQL：`backend/learnloop-system/src/main/resources/mapper/course/`
+- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`
+
+## 待补充（业务开发落地后）
+
+- 数据库表结构与 `sql/` 脚本链接。
+- 闭环主流程与越权拦截测试说明。

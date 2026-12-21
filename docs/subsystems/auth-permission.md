@@ -1,17 +1,17 @@
 # 认证与双重权限
 
-> 状态：**Phase 4b 双重权限已完整落地**（RBAC + 课程成员关系校验 + 越权审计日志均已实现）
+> 状态：**设计基线**（仅底座 Security 骨架已落地，业务认证、RBAC 表与课程成员校验待实现）
 
 ## 职责与边界
 
 - 负责三类角色（`student` / `teacher` / `admin`）的登录认证、会话管理、角色权限校验和课程成员数据边界校验。
-- 对齐 `yudao` 的双 Token 模式，但**不包含**多租户（`tenantId`）和企业级数据权限插件。
+- 借鉴双 Token 模式，但**不包含**多租户（`tenantId`）和企业级数据权限插件。
 
 ## 单一事实来源
 
-- Token 持久化：PostgreSQL（`system_oauth2_access_token` / `system_oauth2_refresh_token` 精简表）+ Redis 缓存。
-- 权限校验入口：`learnloop-starter-security` 中的 `TokenAuthenticationFilter` 与 `@ss` 权限服务。
-- 课程归属关系：`learnloop-module-course` 的课程成员表。
+- Token 持久化（待实现）：PostgreSQL + Redis 缓存。
+- 权限校验入口：`learnloop-framework` 中的 `TokenAuthenticationFilter` 与 `@ss` 权限服务。
+- 课程归属关系（待实现）：`learnloop-system` 下 `course` 子包的课程成员表。
 
 ## 主运行路径
 
@@ -31,47 +31,29 @@
 - 异常访问（跨课程越权、高频失败登录、无权工具调用）必须写入审计日志。
 - 学生只能读写本人笔记、错题、作业提交与学习计划；教师只能管理所授课程。
 
-## 已落地关键类路径
+## 当前已落地底座路径
 
-- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/config/LearnLoopSecurityAutoConfiguration.java`
-- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/config/LearnLoopSecurityProperties.java`
-- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/LoginUser.java`
-- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/SecurityFrameworkUtils.java`
-- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/filter/TokenAuthenticationFilter.java`
-- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/service/TokenAuthenticator.java`
-- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/service/SecurityFrameworkService.java`
-- `backend/learnloop-framework/learnloop-starter-mybatis/src/main/java/cn/learnloop/framework/mybatis/core/dataobject/BaseDO.java`
-- `backend/learnloop-framework/learnloop-starter-mybatis/src/main/java/cn/learnloop/framework/mybatis/core/handler/DefaultDBFieldHandler.java`
-- `backend/learnloop-framework/learnloop-starter-redis/src/main/java/cn/learnloop/framework/redis/config/LearnLoopRedisAutoConfiguration.java`
+- `backend/learnloop-common/src/main/java/cn/learnloop/common/domain/BaseEntity.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/config/SecurityConfig.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/config/MybatisPlusConfig.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/config/RedisConfig.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/DefaultDBFieldHandler.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/SecurityExceptionHandler.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/LoginUser.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/SecurityFrameworkUtils.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/TokenAuthenticationFilter.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/TokenAuthenticator.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/SecurityFrameworkService.java`
 - `sql/00_init_extensions.sql`
-- `sql/01_system_schema.sql`（9 张 `system_*` 表与 `admin`/`teacher`/`student` 基础角色及权限种子数据）
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/config/LearnLoopSystemAutoConfiguration.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/service/auth/AuthServiceImpl.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/service/auth/RedisPgTokenAuthenticator.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/service/permission/PermissionServiceImpl.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/dal/redis/OAuth2TokenRedisDAO.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/auth/AuthController.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/user/UserController.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/dept/DeptController.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/dept/SchoolClassController.java`
-- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/role/RoleController.java`
-- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/handler/SecurityExceptionHandler.java`
-- `backend/learnloop-module-course/src/main/java/cn/learnloop/module/course/service/member/CourseMembershipService.java`（第二层课程成员/授课教师/本人所有权/资料可见性校验 + 越权审计日志）
-- `sql/03_course_schema.sql`
 
 ## 验证命令
 
 ```powershell
-# 启动本地 PostgreSQL（含 pgvector）与 Redis
-docker compose up -d --wait
-
-# 运行单元测试与打包（含 401/白名单测试、审计自动填充测试、@ss fail-closed 测试）
+# 运行底座单元测试与打包
 .\backend\mvnw.cmd -f backend/pom.xml test package
 ```
 
-## 已验证越权场景
+## 待补充（业务开发落地后）
 
-- 非课程成员访问课程资源 → HTTP `403` + `COURSE_ACCESS_DENIED` 审计日志（`CourseMembershipServiceTest`）。
-- 学生访问教师写操作或 `teacher_only` 资料 → HTTP `403` + `COURSE_TEACHER_DENIED` 审计日志。
-- 学生访问他人笔记/错题/计划确认 → HTTP `403` + `COURSE_OWNER_DENIED` 审计日志。
-- 教师访问非本人授课课程 → HTTP `403` + `COURSE_TEACHER_DENIED` 审计日志。
+- `system` 认证与 RBAC 表 DDL、Service 与 `/api/web/auth/**`、`/api/mobile/auth/**` 接口路径。
+- `course` 成员校验服务与越权集成测试场景。

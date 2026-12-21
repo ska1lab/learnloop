@@ -1,6 +1,6 @@
 # 师生 Agent 与人工确认工作流
 
-> 状态：**Phase 4c 已实现**（`TeacherAgent` / `StudentAgent` 边界、草案人工确认流转与运行留痕已落地）
+> 状态：**设计基线**（业务表与接口待开发）
 
 ## 职责与边界
 
@@ -28,9 +28,12 @@ Agent 生成草案 (DRAFT)
 - 所有工具调用、输入摘要、引用来源、草案状态与人工确认动作均写入运行日志表。
 - 保留人工接管路径：大模型不可用或超时时，常规 LMS 业务仍可手动完成。
 
-## 已落地源码与 SQL
+## 预留位置
 
-- 数据库表脚本：[sql/04_ai_schema.sql](../../sql/04_ai_schema.sql)（`ai_agent_draft`、`ai_agent_run_log`）
-- 工作流服务：`backend/learnloop-module-ai/src/main/java/cn/learnloop/module/ai/service/agent/AgentWorkflowService.java`
-- 接口：`/api/ai/courses/{courseId}/agents/**`
-- 测试：`AgentWorkflowTest`（学生调 `TeacherAgent` 拦截并记 `DENIED`、`MODIFIED`/`REJECTED` 状态流转与重复确认拦截）
+- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/`（`domain/{entity,bo,vo}`、`service/impl`、`mapper`）
+- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`）
+
+## 待补充（业务开发落地后）
+
+- Tool 接口定义、日志表结构与模型配置联动说明。
+- 越权拦截率与确认环节覆盖率测试方案。
