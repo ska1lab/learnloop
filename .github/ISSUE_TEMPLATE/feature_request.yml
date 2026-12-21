@@ -1,0 +1,31 @@
+name: Feature request
+description: 提出新功能、子系统改动或毕设开发任务
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: subsystem
+    attributes:
+      label: 所属子系统
+      options:
+        - auth-permission
+        - course-loop
+        - rag-pipeline
+        - agent-workflow
+        - api-contract
+        - infra / scaffold
+        - web / mobile
+    validations:
+      required: true
+  - type: textarea
+    id: want
+    attributes:
+      label: 目标与需求描述
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收条件
+      placeholder: |
+        - [ ] 接口 / 权限 / 状态流转符合 docs/subsystems/ 对应契约
+        - [ ] ...

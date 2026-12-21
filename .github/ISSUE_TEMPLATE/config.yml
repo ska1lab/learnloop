@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Subsystem design docs
+    url: https://github.com/ska1lab/learnloop/blob/main/docs/subsystems/README.md
+    about: 提需求或改设计前先核对对应子系统契约文档。
+  - name: Code standards
+    url: https://github.com/ska1lab/learnloop/blob/main/docs/code-standards.md
+    about: 编码红线、提交规范与验收清单。

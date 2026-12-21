@@ -1,0 +1,52 @@
+name: Bug report
+description: 报告 LearnLoop 中的缺陷、越权、RAG 引用错误或异常行为
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响模块
+      options:
+        - backend / system (认证、用户、权限)
+        - backend / infra (文件、日志、模型配置)
+        - backend / course (课程、知识点、任务、作业、计划)
+        - backend / ai (RAG 检索/引用/拒答、师生 Agent)
+        - web (教师 / 管理员端)
+        - mobile (学生端)
+        - docs / config
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 提交号 / 分支
+      placeholder: main @ 14de22e
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      placeholder: JDK 21 / PostgreSQL + pgvector / Redis / OS
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 实际结果与预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误日志 / 响应报文
+      description: 粘贴关键报错。提交前请移除 API Key、Token 和密码。
+      render: text
