@@ -8,7 +8,7 @@
 - **教师与管理员端（`web/`）**：Vue，对应后端 `/api/web/**`（待开发）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
-> **当前阶段**：`backend/` 仅完成工程化底座搭建（无业务表 DDL、无业务接口实现）。精简前的历史基线已归档至 Tag `archive/baseline-before-simplify`（指向 `db7ce91`）。
+> **当前阶段**：`backend/` 仅完成工程化底座搭建（无业务表 DDL、无业务接口实现）。
 
 ## 技术栈（当前已定：后端）
 
@@ -21,7 +21,7 @@
 | 缓存 / Token 存储 | Redis + Redisson `4.8.0` |
 | 认证鉴权 | Spring Security（无状态 Bearer Token 骨架，默认 fail-closed） |
 | API 文档 | Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` |
-| AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector`（不使用 `cn.iocoder.spring-ai`） |
+| AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector` |
 
 > `web/` 和 `mobile/` 技术细节待后端业务开发前确定。
 
@@ -62,8 +62,8 @@ learnloop/
 ## 快速启动（后端）
 
 ```powershell
-# 1. 启动 PostgreSQL (pgvector，默认宿主机端口 5434) 与 Redis (6379)
-docker compose up -d --wait
+# 1. 准备 PostgreSQL (含 pgvector，默认端口 5434) 与 Redis (6379)，执行 sql/00_init_extensions.sql
+#    可通过环境变量 DB_URL / DB_USERNAME / DB_PASSWORD / REDIS_HOST / REDIS_PORT 覆盖
 
 # 2. 编译、测试与打包
 .\backend\mvnw.cmd -f backend/pom.xml test package

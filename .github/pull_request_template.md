@@ -32,5 +32,5 @@ Closes #
 - [ ] 未引入无关改动，也未擅自修改未要求的端（如 `web/`、`mobile/`）
 - [ ] 若改动接口、权限、状态流转或表结构，已同步更新 `docs/subsystems/` 对应文档
 - [ ] 权限校验满足 RBAC + 课程成员关系（fail-closed）；RAG 检索含 `course_id` 与权限过滤
-- [ ] 无硬编码密钥 / Token / 密码，无 `yudao` 或 `iocoder` 残留
+- [ ] 无硬编码密钥 / Token / 密码
 - [ ] 若踩了新坑并总结出可复用规则，已记录到 `LESSONS.md`

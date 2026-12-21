@@ -14,7 +14,7 @@
 
 ## 后端与命名规范
 
-- **包名与坐标**：统一 `cn.learnloop`，配置文件前缀 `learnloop.*`，代码中禁止出现 `yudao` / `iocoder` 标识。
+- **包名与坐标**：统一 `cn.learnloop`，配置文件前缀 `learnloop.*`，按毕设实际需求引入依赖。
 - **分层结构**：`controller (web / mobile) -> I*Service / *ServiceImpl -> *Mapper (+ XML) -> domain/entity`，入参使用 `BO`、出参使用 `VO`，对象转换可使用 MapStruct，不直接把 `Entity` 暴露给接口。
 - **统一响应与异常**：接口统一返回 `CommonResult<T>`；业务错误抛 `ServiceException(ErrorCode)`；参数校验使用 Jakarta Validation。
 - **数据库**：PostgreSQL 语义优先，逻辑删除与审计字段通过 `BaseEntity` 和 MyBatis-Plus `MetaObjectHandler` 统一处理；SQL 脚本放入 `sql/` 并标注变更用途。
@@ -58,4 +58,4 @@ git config core.hooksPath .githooks
 1. **构建与编译**：后端执行 `mvn -DskipTests compile`（JDK 21 下通过）。
 2. **测试验证**：核心逻辑与权限/越权场景提供单元测试或集成测试；修复 bug 时说明测试在旧代码上为何失败。
 3. **契约同步**：若接口、状态流转、权限边界或表结构变化，已同步更新 `docs/subsystems/` 中对应文档。
-4. **安全自查**：无硬编码密钥、无跨课程越权路径、无 `yudao`/`iocoder` 残留。
+4. **安全自查**：无硬编码密钥、无跨课程越权路径。
