@@ -38,7 +38,12 @@ learnloop:
     key-prefix: "learnloop:"
     default-ttl: PT1H
   security:
-    permit-all-urls: []
+    permit-all-urls:
+      - "/api/system/auth/login"
+      - "/api/system/auth/refresh-token"
+  auth:
+    access-token-ttl: PT2H
+    refresh-token-ttl: P14D
   swagger:
     enabled: true
     title: LearnLoop API

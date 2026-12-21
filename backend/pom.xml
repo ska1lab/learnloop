@@ -15,6 +15,7 @@
     <modules>
         <module>learnloop-dependencies</module>
         <module>learnloop-framework</module>
+        <module>learnloop-module-system</module>
         <module>learnloop-server</module>
     </modules>
 

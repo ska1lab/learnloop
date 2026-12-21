@@ -3,6 +3,7 @@ package cn.learnloop.framework.security.config;
 import cn.learnloop.framework.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.framework.common.pojo.CommonResult;
 import cn.learnloop.framework.security.core.filter.TokenAuthenticationFilter;
+import cn.learnloop.framework.security.core.handler.SecurityExceptionHandler;
 import cn.learnloop.framework.security.core.service.SecurityFrameworkService;
 import cn.learnloop.framework.security.core.service.TokenAuthenticator;
 import jakarta.servlet.http.HttpServletResponse;
@@ -61,6 +62,12 @@ public class LearnLoopSecurityAutoConfiguration {
     @ConditionalOnMissingBean(name = "ss")
     public SecurityFrameworkService securityFrameworkService() {
         return new SecurityFrameworkService();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public SecurityExceptionHandler securityExceptionHandler() {
+        return new SecurityExceptionHandler();
     }
 
     @Bean

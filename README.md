@@ -77,6 +77,6 @@ java -jar backend\learnloop-server\target\learnloop-server-1.0.0-SNAPSHOT.jar
 - [x] 根目录文档与 `docs/` 骨架搭建
 - [x] `backend/` Phase 1：最小可启动骨架（`pom.xml`、`dependencies`、`common`、`starter-web`、`server`）
 - [x] `backend/` Phase 2：PostgreSQL/pgvector、MyBatis-Plus、Redis、Spring Security 底座
-- [ ] `backend/` Phase 3：`system` 认证与权限模块
+- [x] `backend/` Phase 3：`system` 认证与权限模块
 - [ ] `backend/` Phase 4：`infra`、`course`、`ai` 业务模块
 - [ ] `web/` 与 `mobile/` 端联调
