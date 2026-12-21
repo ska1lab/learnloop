@@ -45,6 +45,8 @@
 - `/api/course/courses`（创建、查询详情、成员管理）：已实现（课程成员校验）
 - `/api/course/{courseId}/**`（知识点、资料、任务/发布、提交、评价/确认、笔记、错题、学习计划/调整确认）：已实现
 - `/api/course/**`：课程、成员、知识点、资料、任务、作业、评价、笔记、错题、学习计划
+- `/api/ai/courses/{courseId}/rag`（`POST /index`、`POST /ask`）：已实现
+- `/api/ai/courses/{courseId}/agents`（`POST /teacher/drafts`、`POST /student/ask`、`POST /student/plan-adjustments`、`GET /drafts`、`POST /drafts/{draftId}/confirm`）：已实现
 - `/api/ai/**`：课程 RAG 问答、索引状态、师生 Agent 对话、草案确认与记录
 
 ## 错误码分段规划

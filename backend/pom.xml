@@ -18,6 +18,7 @@
         <module>learnloop-module-system</module>
         <module>learnloop-module-infra</module>
         <module>learnloop-module-course</module>
+        <module>learnloop-module-ai</module>
         <module>learnloop-server</module>
     </modules>
 
