@@ -1,0 +1,2 @@
+cn.learnloop.framework.web.config.LearnLoopWebAutoConfiguration
+cn.learnloop.framework.web.config.LearnLoopSwaggerAutoConfiguration

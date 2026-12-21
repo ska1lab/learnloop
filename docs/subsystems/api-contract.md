@@ -1,6 +1,6 @@
 # 统一 API 契约与错误码
 
-> 状态：**设计基线**（后续三端联调共同依据）
+> 状态：**Phase 1 基础契约已实现**（业务错误码与鉴权部分待 Phase 2/3 落地）
 
 ## 统一响应结构
 
@@ -15,10 +15,24 @@
 ```
 
 - `code == 0` 表示成功；非 `0` 表示业务或系统错误，`msg` 返回可读提示。
+- `CommonResult<T>` 序列化同时包含便捷布尔字段 `success`（与 `code == 0` 等价）。
 - 分页响应统一为 `PageResult<T>`：`{ "list": [], "total": 0 }`。
-- 分页查询参数统一继承 `PageParam`：`pageNo`（默认 1）、`pageSize`（默认 10，上限约束）。
+- 分页查询参数统一继承 `PageParam`：`pageNo`（默认 1）、`pageSize`（默认 10，上限 `100`）。
+
+## 已落地源码位置
+
+- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/pojo/CommonResult.java`
+- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/pojo/PageParam.java`
+- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/pojo/PageResult.java`
+- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/exception/ErrorCode.java`
+- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/exception/ServiceException.java`
+- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/exception/enums/GlobalErrorCodeConstants.java`
+- `backend/learnloop-framework/learnloop-starter-web/src/main/java/cn/learnloop/framework/web/core/handler/GlobalExceptionHandler.java`
+- `backend/learnloop-server/src/main/java/cn/learnloop/server/controller/HealthController.java`
 
 ## 路由前缀规划
+
+- `/api/health`：服务健康检查（已实现，返回 `CommonResult`）
 
 - `/api/system/**`：认证、用户、角色、菜单、院系、班级
 - `/api/infra/**`：文件上传/下载、操作日志、异常审计、模型配置
@@ -39,7 +53,10 @@
 
 - 除白名单接口（登录、刷新 Token、健康检查、OpenAPI 文档）外，请求头携带：
   `Authorization: Bearer <accessToken>`
-- 接口文档由 Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` 自动生成。
+- 接口文档由 Springdoc OpenAPI `3.2.0` + Knife4j UI `4.5.0`（`knife4j-openapi3-ui`）自动生成：
+  - `/v3/api-docs`
+  - `/swagger-ui.html`
+  - `/doc.html`
 
 ## 关键约束
 

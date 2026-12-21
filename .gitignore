@@ -1,2 +1,16 @@
 # Local thesis documents (not tracked in git)
 paper/
+
+# Maven / Java build outputs
+target/
+*.class
+*.jar
+*.war
+.flattened-pom.xml
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
