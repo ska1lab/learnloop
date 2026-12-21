@@ -1,0 +1,41 @@
+#!/bin/sh
+# Enforce magpie-style commit messages:
+#   <scope>: <concise summary>
+# Disallow Conventional Commits type prefixes (feat/fix/chore/refactor/style/perf)
+# and trailing periods.
+
+MSG_FILE="$1"
+FIRST_LINE="$(head -n 1 "$MSG_FILE" | tr -d '\r')"
+
+# Allow git-generated merge/revert/fixup commits and empty lines (git aborts those)
+case "$FIRST_LINE" in
+  ""|"Merge "*|"Revert "*|"fixup! "*|"squash! "*)
+    exit 0
+    ;;
+esac
+
+# Must start with lowercase scope(s): summary
+if ! printf '%s\n' "$FIRST_LINE" | grep -Eq '^[a-z0-9][a-z0-9, ()_-]*: .+'; then
+  echo "commit-msg: invalid format: '$FIRST_LINE'" >&2
+  echo "Expected: <scope>: <concise summary> (lowercase scope, colon + space)" >&2
+  echo "Example:  backend: bootstrap minimal runnable skeleton (#1)" >&2
+  exit 1
+fi
+
+# Disallow Conventional Commits type prefixes as scope
+SCOPE="${FIRST_LINE%%:*}"
+if printf '%s\n' "$SCOPE" | grep -Eq '^(feat|fix|chore|refactor|style|perf)(\([^)]*\))?$'; then
+  echo "commit-msg: disallowed Conventional Commits prefix '$SCOPE'" >&2
+  echo "Use a module/subsystem scope instead (e.g. backend, auth, system, infra, course, rag, agent, docs, github)." >&2
+  exit 1
+fi
+
+# Disallow trailing period
+case "$FIRST_LINE" in
+  *.)
+    echo "commit-msg: remove trailing period from subject: '$FIRST_LINE'" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

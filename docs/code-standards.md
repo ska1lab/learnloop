@@ -27,15 +27,29 @@
 
 ## Git 提交规范
 
-参考 `magpie` 风格：
+采用 `magpie` 风格，**不使用** Conventional Commits 类型前缀：
 
-- 格式：`<scope>: <concise summary>`
-- 示例：
+- **格式**：`<scope>: <concise summary>`，支持：
+  - 多范围：`<scope1>, <scope2>: <summary>`
+  - 子范围：`<scope>(<subscope>): <summary>`
+  - 关联 Issue/PR：`<scope>: <summary> (#123)`
+- **Scope**：小写模块/子系统名，如 `backend`、`system`、`auth`、`infra`、`course`、`rag`、`agent`、`docs`、`github`、`repo`。
+- **禁止前缀**：`feat:`、`fix:`、`chore:`、`refactor:`、`style:`、`perf:`。
+- **标题**：英文简洁说明“改成了什么 / 修了什么行为”，末尾**不加句号**。
+- **正文（Body）**：较大改动（如 >200~400 行）空一行后说明变更原因、实际运行的验证命令及未运行项。
+- **示例**：
   - `docs: initialize agent guides and subsystem references`
-  - `backend: add maven parent and bom for spring boot 4.1.2`
-  - `auth: cache access token in redis with ttl`
-  - `rag: filter pgvector search by course membership`
-- 标题保持简短、小写 scope、无结尾句号；较大改动在 commit body 写清验证方式和未验证项。
+  - `backend: bootstrap minimal runnable skeleton (#1)`
+  - `auth, system: reject expired refresh token before lookup (#3)`
+  - `ai(rag): filter pgvector search by course membership (#6)`
+
+### 本地启用校验 hook
+
+克隆仓库后执行一次即可启用 `.githooks/commit-msg` 自动校验：
+
+```sh
+git config core.hooksPath .githooks
+```
 
 ## 验收清单（Acceptance criteria）
 

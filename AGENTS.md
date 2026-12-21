@@ -42,4 +42,8 @@
 
 ## Git 提交规范
 
-参考 `magpie` 风格：`<scope>: <concise summary>`，小写 scope，无句号结尾，只描述实际变更（例：`docs: initialize agent guides and subsystem references`、`auth: reject expired refresh token before lookup`）。
+采用 `magpie` 风格（详细规则与 hook 启用见 [docs/code-standards.md](docs/code-standards.md)）：
+
+- 格式：`<scope>: <concise summary>`（支持 `scope1, scope2:`、`scope(subscope):` 及末尾 `(#issue)`）。
+- 直接使用模块/子系统小写名作 scope（如 `backend`、`system`、`auth`、`infra`、`course`、`rag`、`agent`、`docs`、`github`）；**禁止**使用 `feat:` / `fix:` / `chore:` / `refactor:` 等类型前缀。
+- 标题结尾不加句号；较大改动须在正文写明已运行的验证命令和未运行项。
