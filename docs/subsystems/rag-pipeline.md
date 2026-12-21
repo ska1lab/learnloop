@@ -1,6 +1,6 @@
 # 课程级 RAG 问答与引用追溯
 
-> 状态：**设计基线**（后端代码待搭建）
+> 状态：**Phase 4c 已实现**（`pgvector` 切片/隔离检索/引用/拒答/留痕已落地，Embedding/LLM 支持 SPI 接入官方 `org.springframework.ai`）
 
 ## 职责与边界
 
@@ -29,7 +29,13 @@
 - 解析失败或向量化失败不得标记为 `READY`。
 - 问答回答中展示的引用必须能回溯到真实切片 ID。
 
-## 待补充（代码落地后）
+## 已落地源码与 SQL
 
-- Embedding 模型、切片策略、相似度阈值选型与评测基线。
-- 越权检索与无依据拒答测试命令。
+- 数据库表脚本：[sql/04_ai_schema.sql](../../sql/04_ai_schema.sql)（`ai_material_chunk` 含 `VECTOR(64)`、`ai_rag_qa_log`）
+- 索引与问答服务：
+  - `backend/learnloop-module-ai/src/main/java/cn/learnloop/module/ai/service/rag/RagIndexService.java`
+  - `backend/learnloop-module-ai/src/main/java/cn/learnloop/module/ai/service/rag/RagQaService.java`
+  - `backend/learnloop-module-ai/src/main/java/cn/learnloop/module/ai/dal/mapper/AiMaterialChunkMapper.java`
+- SPI 扩展点：`EmbeddingProvider`（默认 `DeterministicHashEmbeddingProvider`）、`LlmClient`（默认 `ExtractiveFallbackLlmClient`）
+- 接口：`/api/ai/courses/{courseId}/rag/index`、`POST /api/ai/courses/{courseId}/rag/ask`
+- 测试：`RagPipelineTest`（越权拒绝、无依据拒答不调 LLM、`teacher_only`/跨课程后复核过滤、失败不标 `READY`）
