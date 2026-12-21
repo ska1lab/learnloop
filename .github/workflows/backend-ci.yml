@@ -1,0 +1,123 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guardrails:
+    name: Backend guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Forbid yudao / iocoder identifiers in backend
+        run: |
+          if grep -rnIiE 'yudao|iocoder' backend/ \
+            --exclude-dir=target \
+            --exclude-dir=.mvn; then
+            echo "::error::Found forbidden yudao/iocoder reference in backend/"
+            exit 1
+          fi
+          echo "OK: no yudao/iocoder references in backend/"
+
+      - name: Forbid non-PostgreSQL JDBC drivers in backend POMs
+        run: |
+          if grep -rnIiE 'mysql-connector|ojdbc|mariadb-java-client' backend/ \
+            --include='pom.xml'; then
+            echo "::error::Only PostgreSQL (+ pgvector) is allowed in LearnLoop backend"
+            exit 1
+          fi
+          echo "OK: no disallowed database drivers in backend POMs"
+
+  build-and-test:
+    name: Build, test & smoke check (JDK 21)
+    needs: guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+
+      - name: Ensure Maven Wrapper is executable
+        run: chmod +x backend/mvnw
+
+      - name: Compile, test, and package backend
+        run: ./backend/mvnw -f backend/pom.xml -B test package
+
+      - name: Smoke test packaged server
+        run: |
+          set -euo pipefail
+          JAR=$(ls backend/learnloop-server/target/learnloop-server-*.jar | grep -v '\.original$' | head -n 1)
+          echo "Starting $JAR on port 18080..."
+          java -jar "$JAR" --server.port=18080 > /tmp/learnloop-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          READY=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/api/health > /tmp/health.json 2>/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::learnloop-server failed to start in time"
+            cat /tmp/learnloop-server.log
+            exit 1
+          fi
+
+          echo "GET /api/health -> $(cat /tmp/health.json)"
+          grep -q '"code":0' /tmp/health.json
+          grep -q '"status":"UP"' /tmp/health.json
+
+          curl -fsS http://127.0.0.1:18080/v3/api-docs | grep -q '"openapi"'
+          echo "GET /v3/api-docs -> OK"
+
+          curl -fsS -o /dev/null -w "GET /doc.html -> HTTP %{http_code}\n" http://127.0.0.1:18080/doc.html
+
+          NOT_FOUND=$(curl -sS http://127.0.0.1:18080/api/nonexistent)
+          echo "GET /api/nonexistent -> $NOT_FOUND"
+          echo "$NOT_FOUND" | grep -q '"code":404'
+
+      - name: Upload server log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-server-log
+          path: /tmp/learnloop-server.log
+          if-no-files-found: ignore
+
+      - name: Upload Surefire test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-surefire-reports
+          path: backend/**/target/surefire-reports/**
+          if-no-files-found: ignore
