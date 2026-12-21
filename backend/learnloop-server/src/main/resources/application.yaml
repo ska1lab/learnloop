@@ -4,6 +4,26 @@ spring:
   jackson:
     time-zone: Asia/Shanghai
     date-format: yyyy-MM-dd HH:mm:ss
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://127.0.0.1:5432/learnloop}
+    username: ${DB_USERNAME:learnloop}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:0}
+      # 如需密码认证，通过环境变量 SPRING_DATA_REDIS_PASSWORD 传入（避免空串触发 Redisson AUTH）
+
+mybatis-plus:
+  global-config:
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: true
+      logic-not-delete-value: false
+  configuration:
+    map-underscore-to-camel-case: true
 
 server:
   port: ${SERVER_PORT:8080}
@@ -14,6 +34,11 @@ learnloop:
       enabled: true
       allowed-origin-patterns:
         - "*"
+  redis:
+    key-prefix: "learnloop:"
+    default-ttl: PT1H
+  security:
+    permit-all-urls: []
   swagger:
     enabled: true
     title: LearnLoop API

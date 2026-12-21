@@ -1,6 +1,10 @@
 # Local thesis documents (not tracked in git)
 paper/
 
+# Local environment secrets
+.env
+.env.local
+
 # Maven / Java build outputs
 target/
 *.class

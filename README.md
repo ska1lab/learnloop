@@ -54,13 +54,14 @@ learnloop/
 ## 快速启动（后端）
 
 ```powershell
-# 编译
-.\backend\mvnw.cmd -f backend/pom.xml -DskipTests compile
+# 1. 启动 PostgreSQL (pgvector) 与 Redis
+docker compose up -d --wait
 
-# 运行单元测试与打包
+# 2. 编译、测试与打包
 .\backend\mvnw.cmd -f backend/pom.xml test package
 
-# 启动服务（默认端口 8080，可通过 SERVER_PORT 覆盖）
+# 3. 通过环境变量启动服务（默认端口 8080，无硬编码密码）
+$env:DB_PASSWORD="learnloop_dev_only"
 java -jar backend\learnloop-server\target\learnloop-server-1.0.0-SNAPSHOT.jar
 ```
 
@@ -75,7 +76,7 @@ java -jar backend\learnloop-server\target\learnloop-server-1.0.0-SNAPSHOT.jar
 - [x] 开题报告与文献综述整理
 - [x] 根目录文档与 `docs/` 骨架搭建
 - [x] `backend/` Phase 1：最小可启动骨架（`pom.xml`、`dependencies`、`common`、`starter-web`、`server`）
-- [ ] `backend/` Phase 2：PostgreSQL/pgvector、MyBatis-Plus、Redis、Spring Security 底座
+- [x] `backend/` Phase 2：PostgreSQL/pgvector、MyBatis-Plus、Redis、Spring Security 底座
 - [ ] `backend/` Phase 3：`system` 认证与权限模块
 - [ ] `backend/` Phase 4：`infra`、`course`、`ai` 业务模块
 - [ ] `web/` 与 `mobile/` 端联调

@@ -46,6 +46,21 @@
                 <artifactId>learnloop-starter-web</artifactId>
                 <version>${revision}</version>
             </dependency>
+            <dependency>
+                <groupId>cn.learnloop</groupId>
+                <artifactId>learnloop-starter-mybatis</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>cn.learnloop</groupId>
+                <artifactId>learnloop-starter-redis</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>cn.learnloop</groupId>
+                <artifactId>learnloop-starter-security</artifactId>
+                <version>${revision}</version>
+            </dependency>
 
             <!-- Spring Boot BOM -->
             <dependency>
@@ -60,6 +75,11 @@
             <dependency>
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+                <version>${mybatis-plus.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.baomidou</groupId>
+                <artifactId>mybatis-plus-jsqlparser</artifactId>
                 <version>${mybatis-plus.version}</version>
             </dependency>
 

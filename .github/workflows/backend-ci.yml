@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "sql/**"
       - ".github/workflows/backend-ci.yml"
   pull_request:
     branches: [main]
     paths:
       - "backend/**"
+      - "sql/**"
       - ".github/workflows/backend-ci.yml"
   workflow_dispatch:
 
@@ -51,6 +53,38 @@ jobs:
     name: Build, test & smoke check (JDK 21)
     needs: guardrails
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: learnloop
+          POSTGRES_USER: learnloop
+          POSTGRES_PASSWORD: learnloop_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U learnloop -d learnloop"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DB_URL: jdbc:postgresql://127.0.0.1:5432/learnloop
+      DB_USERNAME: learnloop
+      DB_PASSWORD: learnloop_ci_password
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -62,6 +96,11 @@ jobs:
           java-version: "21"
           cache: maven
           cache-dependency-path: backend/**/pom.xml
+
+      - name: Initialize pgvector extension
+        run: |
+          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -v ON_ERROR_STOP=1 -f sql/00_init_extensions.sql
+          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop -c "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';"
 
       - name: Ensure Maven Wrapper is executable
         run: chmod +x backend/mvnw
@@ -102,9 +141,10 @@ jobs:
 
           curl -fsS -o /dev/null -w "GET /doc.html -> HTTP %{http_code}\n" http://127.0.0.1:18080/doc.html
 
-          NOT_FOUND=$(curl -sS http://127.0.0.1:18080/api/nonexistent)
-          echo "GET /api/nonexistent -> $NOT_FOUND"
-          echo "$NOT_FOUND" | grep -q '"code":404'
+          STATUS=$(curl -sS -o /tmp/protected.json -w "%{http_code}" http://127.0.0.1:18080/api/system/protected-check)
+          echo "GET /api/system/protected-check -> HTTP $STATUS | $(cat /tmp/protected.json)"
+          test "$STATUS" -eq 401
+          grep -q '"code":401' /tmp/protected.json
 
       - name: Upload server log on failure
         if: failure()

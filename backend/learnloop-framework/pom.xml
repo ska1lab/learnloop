@@ -19,5 +19,8 @@
     <modules>
         <module>learnloop-common</module>
         <module>learnloop-starter-web</module>
+        <module>learnloop-starter-mybatis</module>
+        <module>learnloop-starter-redis</module>
+        <module>learnloop-starter-security</module>
     </modules>
 </project>
