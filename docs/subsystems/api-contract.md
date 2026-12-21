@@ -38,6 +38,9 @@
 - `/api/system/auth/logout`、`GET /api/system/auth/me`、`POST /api/system/auth/kickout/{userId}`：已实现
 - `/api/system/users`、`/api/system/depts`、`/api/system/classes`、`/api/system/roles`：已实现（`@PreAuthorize("@ss.hasPermission('system:...')")`）
 - `/api/system/**`：认证、用户、角色、菜单、院系、班级
+- `/api/infra/files`（`POST /upload`、`GET /{id}`、`GET /{id}/download`、`DELETE /{id}`）：已实现
+- `/api/infra/audit-logs`（`GET` 分页）：已实现（仅 `infra:audit:query`）
+- `/api/infra/ai-models`（`GET` / `POST` / `DELETE /{id}`）：已实现（仅管理员，API Key 脱敏返回）
 - `/api/infra/**`：文件上传/下载、操作日志、异常审计、模型配置
 - `/api/course/**`：课程、成员、知识点、资料、任务、作业、评价、笔记、错题、学习计划
 - `/api/ai/**`：课程 RAG 问答、索引状态、师生 Agent 对话、草案确认与记录
