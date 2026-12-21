@@ -1,0 +1,12 @@
+packages:
+  - .
+
+overrides:
+  unconfig: 7.3.2
+
+allowBuilds:
+  '@uni-helper/unocss-preset-uni': true
+  core-js: true
+  core-js-pure: true
+  esbuild: true
+  vue-demi: true

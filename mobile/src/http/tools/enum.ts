@@ -1,0 +1,57 @@
+import type { CommonResult, HttpError } from '@/http/types'
+
+export enum ResultEnum {
+  Success = 0,
+  BadRequest = 400,
+  Unauthorized = 401,
+  Forbidden = 403,
+  NotFound = 404,
+  InternalServerError = 500,
+}
+
+export enum HttpErrorType {
+  Business = 'business',
+  Auth = 'auth',
+  Http = 'http',
+  Network = 'network',
+}
+
+/**
+ * 严格遵循 docs/subsystems/api-contract.md：仅 code === 0 视为成功
+ */
+export function isSuccessResultCode(code: unknown): code is number {
+  return code === ResultEnum.Success
+}
+
+export function getResponseMessage(responseData: Partial<CommonResult<any>> | undefined, fallback = '请求失败，请稍后重试'): string {
+  return responseData?.msg || fallback
+}
+
+export function createHttpError<T>(params: HttpError<T>): HttpError<T> {
+  return params
+}
+
+export function showHttpStatusMessage(status: number | string): string {
+  switch (status) {
+    case 400:
+      return '请求参数错误（400）'
+    case 401:
+      return '账号未登录或登录已过期（401）'
+    case 403:
+      return '无权限访问该资源（403）'
+    case 404:
+      return '请求接口不存在（404）'
+    case 408:
+      return '请求超时，请检查后端服务状态（408）'
+    case 500:
+      return '服务内部异常（500）'
+    case 502:
+      return '网关错误（502）'
+    case 503:
+      return '服务暂不可用（503）'
+    case 504:
+      return '网关超时（504）'
+    default:
+      return `请求失败（HTTP ${status}）`
+  }
+}

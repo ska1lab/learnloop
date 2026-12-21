@@ -4,7 +4,7 @@
 
 围绕“**任务发布 — 学习执行 — 评价反馈 — 计划调整**”教学闭环，提供三端协作能力：
 
-- **学生端（`mobile/`）**：UniApp，对应后端 `/api/mobile/**`（待开发）。
+- **学生端（`mobile/`）**：`uni-app` + Vue 3 + TypeScript + Vite + UnoCSS + Pinia + WotUI（基于 `skiyee/unibest` 工程化脚手架已搭建，对应后端 `/api/mobile/**`）。
 - **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
@@ -23,7 +23,7 @@
 | API 文档 | Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` |
 | AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector` |
 
-> `mobile/` 技术细节待后端业务开发前确定。
+> `mobile/` 已基于 `skiyee/unibest` 完成最小工程化脚手架搭建（不含业务数据与演示页）。
 
 ## 目录结构
 
@@ -50,7 +50,8 @@ learnloop/
 │   ├── learnloop-framework/  # Web / Swagger / MyBatis-Plus / Redis / Security / 全局异常 / @ss
 │   ├── learnloop-system/     # system / infra / course / ai 空分层骨架（.gitkeep）
 │   └── learnloop-admin/      # LearnLoopApplication / HealthController / web & mobile 控制器占位
-└── web/                      # 教师与管理员端脚手架（Vue 3 + Vite + TypeScript + shadcn-vue）
+├── web/                      # 教师与管理员端脚手架（Vue 3 + Vite + TypeScript + shadcn-vue）
+└── mobile/                   # 学生端脚手架（unibest / uni-app + Vue 3 + UnoCSS + WotUI）
 ```
 
 ## 文档导航
@@ -92,6 +93,18 @@ pnpm build        # 生产构建
 
 > 后端登录接口（`POST /api/web/auth/login`）尚待开发；开发态默认启用 `VITE_ENABLE_DEV_AUTH=true` 本地占位登录（见 `web/.env.example`），可预览登录、布局、明暗主题切换与 `/api/health` 连通性检测。
 
+## 快速启动（学生端 `mobile/`）
+
+```powershell
+cd mobile
+pnpm install
+pnpm dev:h5       # 默认 http://localhost:9000，代理 /api -> http://127.0.0.1:8080
+pnpm type-check   # TypeScript 类型检查
+pnpm build:h5     # H5 生产构建
+```
+
+> 后端学生登录接口（`POST /api/mobile/auth/login`）尚待开发；开发态默认启用 `VITE_ENABLE_DEV_AUTH=true` 本地占位登录（见 `mobile/env/.env.example`），可预览登录、底部 4 Tab 布局与 `/api/health` 连通性检测。
+
 ## 当前状态
 
 - [x] 开题报告与文献综述整理
@@ -99,9 +112,9 @@ pnpm build        # 生产构建
 - [x] `backend/` 经典 RuoYi 四模块工程化底座（`common` / `framework` / `system` 空骨架 / `admin` 启动入口与健康检查）
 - [x] `sql/00_init_extensions.sql` 启用 `pgvector` 扩展
 - [x] `web/` 教师与管理员端基础脚手架（登录页、布局、请求封装、明暗主题）
+- [x] `mobile/` 学生端最小工程化脚手架（基于 `skiyee/unibest`，登录页、4 Tab 布局、请求封装与 `/api/health` 检测）
 - [ ] 业务表结构设计与 DDL 落地
-- [ ] 业务接口实现（`/api/web/**`、`/api/mobile/**`）
-- [ ] `mobile/` 学生端工程搭建与三端业务联调
+- [ ] 业务接口实现（`/api/web/**`、`/api/mobile/**`）与三端业务联调
 
 ## 协作工作流
 
