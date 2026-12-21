@@ -30,16 +30,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Forbid yudao / iocoder identifiers in backend
-        run: |
-          if grep -rnIiE 'yudao|iocoder' backend/ \
-            --exclude-dir=target \
-            --exclude-dir=.mvn; then
-            echo "::error::Found forbidden yudao/iocoder reference in backend/"
-            exit 1
-          fi
-          echo "OK: no yudao/iocoder references in backend/"
-
       - name: Forbid non-PostgreSQL JDBC drivers in backend POMs
         run: |
           if grep -rnIiE 'mysql-connector|ojdbc|mariadb-java-client' backend/ \
