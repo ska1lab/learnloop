@@ -34,6 +34,13 @@
 | `learnloop-system` | 业务分层空骨架，按 `system` / `infra` / `course` / `ai` 预留 `domain/{entity,bo,vo}`、`service/impl`、`mapper` 及 `resources/mapper/<domain>/`（当前仅 `.gitkeep` 占位） |
 | `learnloop-admin` | 启动入口（`cn.learnloop.web.LearnLoopApplication`）、`application.yaml`、`HealthController`（`/api/health`），以及预留 `controller/web/`（`/api/web/**`）与 `controller/mobile/`（`/api/mobile/**`） |
 
+## 常用命令与仓库约定
+
+- 构建与测试：`.\backend\mvnw.cmd -f backend/pom.xml test package`（Linux/macOS 使用 `./backend/mvnw`）。
+- 环境变量：`DB_URL`（默认 `jdbc:postgresql://127.0.0.1:5434/learnloop`）、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`。
+- CI 入口：[.github/workflows/backend-ci.yml](.github/workflows/backend-ci.yml)（护栏检查、PG/`pgvector` + Redis 初始化、单测打包与 JAR 冒烟测试）。
+- 本地 `paper/` 目录存放开题报告与文献综述，已被 `.gitignore` 忽略，不要提交。
+
 ## Git 提交规范
 
 采用 `magpie` 风格（详细规则与 hook 启用见 [docs/code-standards.md](docs/code-standards.md)）：

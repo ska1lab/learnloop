@@ -55,7 +55,7 @@ git config core.hooksPath .githooks
 
 每次完成功能或修复后，明确说明以下哪些已执行及结果，未执行的必须如实标注“未运行”：
 
-1. **构建与编译**：后端执行 `mvn -DskipTests compile`（JDK 21 下通过）。
+1. **构建与编译**：后端执行 `.\backend\mvnw.cmd -f backend/pom.xml test package`（JDK 21 下通过；Linux/macOS 使用 `./backend/mvnw`）。
 2. **测试验证**：核心逻辑与权限/越权场景提供单元测试或集成测试；修复 bug 时说明测试在旧代码上为何失败。
 3. **契约同步**：若接口、状态流转、权限边界或表结构变化，已同步更新 `docs/subsystems/` 中对应文档。
 4. **安全自查**：无硬编码密钥、无跨课程越权路径。

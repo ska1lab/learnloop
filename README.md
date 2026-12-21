@@ -88,3 +88,8 @@ java -jar backend\learnloop-admin\target\learnloop-admin-1.0.0-SNAPSHOT.jar
 - [ ] 业务表结构设计与 DDL 落地
 - [ ] 业务接口实现（`/api/web/**`、`/api/mobile/**`）
 - [ ] `web/` 与 `mobile/` 前端工程搭建与联调
+
+## 协作工作流
+
+- 克隆仓库后启用提交信息校验 hook：`git config core.hooksPath .githooks`
+- 开发流程遵循 **Issue → 功能分支 → PR**（模板位于 `.github/`），提交信息规范见 [docs/code-standards.md](docs/code-standards.md)。
