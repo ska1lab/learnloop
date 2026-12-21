@@ -1,10 +1,10 @@
 # 统一 API 契约与错误码
 
-> 状态：**Phase 1 基础契约已实现**（业务错误码与鉴权部分待 Phase 2/3 落地）
+> 状态：**工程化底座已落地**（仅实现 `GET /api/health` 与统一响应/异常/安全骨架，**尚未进入业务表结构与业务接口开发**）
 
 ## 统一响应结构
 
-所有 REST 接口统一返回 `CommonResult<T>`（参考 `yudao` 风格，包名 `cn.learnloop`）：
+所有 REST 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）：
 
 ```json
 {
@@ -19,35 +19,27 @@
 - 分页响应统一为 `PageResult<T>`：`{ "list": [], "total": 0 }`。
 - 分页查询参数统一继承 `PageParam`：`pageNo`（默认 1）、`pageSize`（默认 10，上限 `100`）。
 
-## 已落地源码位置
+## 已落地源码位置（RuoYi 四模块底座）
 
-- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/pojo/CommonResult.java`
-- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/pojo/PageParam.java`
-- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/pojo/PageResult.java`
-- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/exception/ErrorCode.java`
-- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/exception/ServiceException.java`
-- `backend/learnloop-framework/learnloop-common/src/main/java/cn/learnloop/framework/common/exception/enums/GlobalErrorCodeConstants.java`
-- `backend/learnloop-framework/learnloop-starter-web/src/main/java/cn/learnloop/framework/web/core/handler/GlobalExceptionHandler.java`
-- `backend/learnloop-server/src/main/java/cn/learnloop/server/controller/HealthController.java`
+- `backend/learnloop-common/src/main/java/cn/learnloop/common/pojo/CommonResult.java`
+- `backend/learnloop-common/src/main/java/cn/learnloop/common/pojo/PageParam.java`
+- `backend/learnloop-common/src/main/java/cn/learnloop/common/pojo/PageResult.java`
+- `backend/learnloop-common/src/main/java/cn/learnloop/common/domain/BaseEntity.java`
+- `backend/learnloop-common/src/main/java/cn/learnloop/common/exception/ErrorCode.java`
+- `backend/learnloop-common/src/main/java/cn/learnloop/common/exception/ServiceException.java`
+- `backend/learnloop-common/src/main/java/cn/learnloop/common/exception/enums/GlobalErrorCodeConstants.java`
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/config/`（`WebConfig`、`SwaggerConfig`、`MybatisPlusConfig`、`RedisConfig`、`SecurityConfig`）
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/`（`GlobalExceptionHandler`、`SecurityExceptionHandler`、`CurrentUserIdSupplier`、`DefaultDBFieldHandler`）
+- `backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/`（`LoginUser`、`TokenAuthenticator`、`TokenAuthenticationFilter`、`SecurityFrameworkUtils`、`SecurityFrameworkService`）
+- `backend/learnloop-admin/src/main/java/cn/learnloop/web/LearnLoopApplication.java`
+- `backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/common/HealthController.java`
 
 ## 路由前缀规划
 
-- `/api/health`：服务健康检查（已实现，返回 `CommonResult`）
-
-- `/api/system/auth/login`、`POST /api/system/auth/refresh-token`：白名单免登录
-- `/api/system/auth/logout`、`GET /api/system/auth/me`、`POST /api/system/auth/kickout/{userId}`：已实现
-- `/api/system/users`、`/api/system/depts`、`/api/system/classes`、`/api/system/roles`：已实现（`@PreAuthorize("@ss.hasPermission('system:...')")`）
-- `/api/system/**`：认证、用户、角色、菜单、院系、班级
-- `/api/infra/files`（`POST /upload`、`GET /{id}`、`GET /{id}/download`、`DELETE /{id}`）：已实现
-- `/api/infra/audit-logs`（`GET` 分页）：已实现（仅 `infra:audit:query`）
-- `/api/infra/ai-models`（`GET` / `POST` / `DELETE /{id}`）：已实现（仅管理员，API Key 脱敏返回）
-- `/api/infra/**`：文件上传/下载、操作日志、异常审计、模型配置
-- `/api/course/courses`（创建、查询详情、成员管理）：已实现（课程成员校验）
-- `/api/course/{courseId}/**`（知识点、资料、任务/发布、提交、评价/确认、笔记、错题、学习计划/调整确认）：已实现
-- `/api/course/**`：课程、成员、知识点、资料、任务、作业、评价、笔记、错题、学习计划
-- `/api/ai/courses/{courseId}/rag`（`POST /index`、`POST /ask`）：已实现
-- `/api/ai/courses/{courseId}/agents`（`POST /teacher/drafts`、`POST /student/ask`、`POST /student/plan-adjustments`、`GET /drafts`、`POST /drafts/{draftId}/confirm`）：已实现
-- `/api/ai/**`：课程 RAG 问答、索引状态、师生 Agent 对话、草案确认与记录
+- `/api/health`：服务健康检查（**已实现**，返回 `CommonResult`）
+- `/api/web/**`：教师 / 管理员 Web 端接口（预留目录 `cn.learnloop.web.controller.web`，**待开发**）
+- `/api/mobile/**`：学生 Mobile 端接口（预留目录 `cn.learnloop.web.controller.mobile`，**待开发**）
+- 公共白名单：`/api/health`、`/v3/api-docs/**`、`/swagger-ui.html`、`/swagger-ui/**`、`/doc.html`、`/webjars/**`
 
 ## 错误码分段规划
 
@@ -61,8 +53,9 @@
 
 ## 鉴权与文档
 
-- 除白名单接口（登录、刷新 Token、健康检查、OpenAPI 文档）外，请求头携带：
+- 除白名单接口外，请求头携带：
   `Authorization: Bearer <accessToken>`
+- 未认证访问受保护路径统一返回 HTTP `401` 与 `{ "code": 401, "data": null, "msg": "账号未登录", "success": false }`。
 - 接口文档由 Springdoc OpenAPI `3.2.0` + Knife4j UI `4.5.0`（`knife4j-openapi3-ui`）自动生成：
   - `/v3/api-docs`
   - `/swagger-ui.html`

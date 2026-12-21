@@ -4,11 +4,11 @@
 
 | 子系统 | 文档 | 状态 |
 | --- | --- | --- |
-| 认证与双重权限（RBAC + 课程成员） | [auth-permission.md](auth-permission.md) | 设计基线 |
-| 课程业务与知识点学习闭环 | [course-loop.md](course-loop.md) | 设计基线 |
-| 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线 |
-| 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线 |
-| 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 设计基线 |
+| 认证与双重权限（RBAC + 课程成员） | [auth-permission.md](auth-permission.md) | 设计基线（待实现） |
+| 课程业务与知识点学习闭环 | [course-loop.md](course-loop.md) | 设计基线（待实现） |
+| 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现） |
+| 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |
+| 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 工程化底座已落地（业务接口待实现） |
 
 ## 维护规则
 
