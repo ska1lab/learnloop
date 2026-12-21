@@ -54,7 +54,7 @@ learnloop/
 ## 快速启动（后端）
 
 ```powershell
-# 1. 启动 PostgreSQL (pgvector) 与 Redis
+# 1. 启动 PostgreSQL (pgvector，默认宿主机端口 5434) 与 Redis (6379)
 docker compose up -d --wait
 
 # 2. 编译、测试与打包

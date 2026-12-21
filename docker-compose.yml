@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-learnloop}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-learnloop_dev_only}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5434}:5432"
     volumes:
       - learnloop-pgdata:/var/lib/postgresql/data
       - ./sql/00_init_extensions.sql:/docker-entrypoint-initdb.d/00_init_extensions.sql:ro
