@@ -41,7 +41,7 @@ learnloop/
 │       ├── agent-workflow.md
 │       └── api-contract.md
 ├── paper/                    # 开题报告与文献综述（本地资料）
-└── backend/                  # 待搭建：Maven 多模块后端
+└── backend/                  # Maven 多模块后端（Phase 1 已落地）
 ```
 
 ## 文档导航
@@ -51,11 +51,30 @@ learnloop/
 - AI 协作入口：[AGENTS.md](AGENTS.md)
 - 踩坑记录：[LESSONS.md](LESSONS.md)
 
+## 快速启动（后端）
+
+```powershell
+# 编译
+.\backend\mvnw.cmd -f backend/pom.xml -DskipTests compile
+
+# 运行单元测试与打包
+.\backend\mvnw.cmd -f backend/pom.xml test package
+
+# 启动服务（默认端口 8080，可通过 SERVER_PORT 覆盖）
+java -jar backend\learnloop-server\target\learnloop-server-1.0.0-SNAPSHOT.jar
+```
+
+启动后可访问：
+- 健康检查：`http://localhost:8080/api/health`
+- OpenAPI JSON：`http://localhost:8080/v3/api-docs`
+- Swagger UI：`http://localhost:8080/swagger-ui.html`
+- Knife4j UI：`http://localhost:8080/doc.html`
+
 ## 当前状态
 
 - [x] 开题报告与文献综述整理
 - [x] 根目录文档与 `docs/` 骨架搭建
-- [ ] `backend/` Phase 1：最小可启动骨架（`pom.xml`、`dependencies`、`common`、`starter-web`、`server`）
+- [x] `backend/` Phase 1：最小可启动骨架（`pom.xml`、`dependencies`、`common`、`starter-web`、`server`）
 - [ ] `backend/` Phase 2：PostgreSQL/pgvector、MyBatis-Plus、Redis、Spring Security 底座
 - [ ] `backend/` Phase 3：`system` 认证与权限模块
 - [ ] `backend/` Phase 4：`infra`、`course`、`ai` 业务模块

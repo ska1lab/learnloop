@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: learnloop-server
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+
+server:
+  port: ${SERVER_PORT:8080}
+
+learnloop:
+  web:
+    cors:
+      enabled: true
+      allowed-origin-patterns:
+        - "*"
+  swagger:
+    enabled: true
+    title: LearnLoop API
+    description: 基于检索增强生成与智能体的课程智能教学辅助平台接口文档
+    version: 1.0.0
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    enabled: true
