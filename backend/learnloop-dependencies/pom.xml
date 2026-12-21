@@ -61,6 +61,11 @@
                 <artifactId>learnloop-starter-security</artifactId>
                 <version>${revision}</version>
             </dependency>
+            <dependency>
+                <groupId>cn.learnloop</groupId>
+                <artifactId>learnloop-module-system</artifactId>
+                <version>${revision}</version>
+            </dependency>
 
             <!-- Spring Boot BOM -->
             <dependency>

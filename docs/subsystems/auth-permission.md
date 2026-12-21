@@ -1,6 +1,6 @@
 # 认证与双重权限
 
-> 状态：**Phase 2 安全底座已实现**（登录与双 Token 持久化待 Phase 3 `learnloop-module-system` 落地）
+> 状态：**Phase 3 RBAC 与双 Token 认证已实现**（课程成员第二层数据权限待 Phase 4 `learnloop-module-course` 落地）
 
 ## 职责与边界
 
@@ -44,6 +44,18 @@
 - `backend/learnloop-framework/learnloop-starter-mybatis/src/main/java/cn/learnloop/framework/mybatis/core/handler/DefaultDBFieldHandler.java`
 - `backend/learnloop-framework/learnloop-starter-redis/src/main/java/cn/learnloop/framework/redis/config/LearnLoopRedisAutoConfiguration.java`
 - `sql/00_init_extensions.sql`
+- `sql/01_system_schema.sql`（9 张 `system_*` 表与 `admin`/`teacher`/`student` 基础角色及权限种子数据）
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/config/LearnLoopSystemAutoConfiguration.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/service/auth/AuthServiceImpl.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/service/auth/RedisPgTokenAuthenticator.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/service/permission/PermissionServiceImpl.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/dal/redis/OAuth2TokenRedisDAO.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/auth/AuthController.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/user/UserController.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/dept/DeptController.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/dept/SchoolClassController.java`
+- `backend/learnloop-module-system/src/main/java/cn/learnloop/module/system/controller/admin/role/RoleController.java`
+- `backend/learnloop-framework/learnloop-starter-security/src/main/java/cn/learnloop/framework/security/core/handler/SecurityExceptionHandler.java`
 
 ## 验证命令
 
@@ -55,7 +67,6 @@ docker compose up -d --wait
 .\backend\mvnw.cmd -f backend/pom.xml test package
 ```
 
-## 待补充（Phase 3 落地后）
+## 待补充（Phase 4 落地后）
 
-- 双 Token 表 DDL 与 `TokenAuthenticator` Redis/PG 实现类路径。
-- 跨课程越权与 Token 失效集成测试。
+- 课程成员关系校验与跨课程越权集成测试。

@@ -21,6 +21,8 @@
 - **MyBatis-Plus 3.5.9+ 需显式引入 `mybatis-plus-jsqlparser`**：`PaginationInnerInterceptor` 已从主包拆分到 `com.baomidou:mybatis-plus-jsqlparser`，只引 `mybatis-plus-spring-boot4-starter` 会编译报错。（Seen: 1）
 - **安全自动装配类需显式加 `@EnableWebSecurity`**：否则在 `@WebMvcTest` 等切片测试中不会自动注入 `HttpSecurity` Bean。（Seen: 1）
 - **Redisson `4.8.0` 不要在 YAML 中写 `password: ${REDIS_PASSWORD:}` 或 `#{null}`**：空串和字面量 `#{null}` 都会触发 `AUTH` 命令，无密码 Redis 直接启动失败；默认 YAML 应省略 `password`，有密码时通过 `SPRING_DATA_REDIS_PASSWORD` 环境变量传入。（Seen: 1）
+- **PostgreSQL `pgjdbc` 拒绝将 `TIMESTAMPTZ` 映射为 `java.time.LocalDateTime`**：所有与 `BaseDO` / `LocalDateTime` 对应的 SQL 时间列应使用 `TIMESTAMP`（不带时区），否则查询时抛出 `PSQLException: Cannot convert the column of type TIMESTAMPTZ to requested type java.time.LocalDateTime`。（Seen: 1）
+- **业务模块覆盖 starter 兜底 Bean 时需声明 `@AutoConfiguration(before = ...)`**：Spring Boot 4 默认禁用 Bean 定义覆盖，例如 `LearnLoopSystemAutoConfiguration` 需声明 `before = {LearnLoopSecurityAutoConfiguration.class, LearnLoopMybatisAutoConfiguration.class}`。（Seen: 1）
 
 ## 已迁入 `docs/code-standards.md`
 
