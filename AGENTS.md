@@ -1,8 +1,8 @@
 # Notes for coding agents
 
-`learnloop` 是面向《基于检索增强生成与智能体的课程智能教学辅助平台的设计与实现》的毕业设计项目。当前阶段只推进 `backend/` 与文档；未明确要求前不要创建或修改 `web/`、`mobile/`。
+`learnloop` 是面向《基于检索增强生成与智能体的课程智能教学辅助平台的设计与实现》的毕业设计项目。
 
-> **当前状态**：`backend/` 仅完成经典 RuoYi 四模块**工程化底座**（`learnloop-common`、`learnloop-framework`、`learnloop-system`、`learnloop-admin`），**尚未进入业务表结构与业务接口开发**。
+> **当前状态**：三端（`backend/`、`web/`、`mobile/`）均已完成**工程化底座**搭建，**尚未进入业务表结构与业务接口开发**。改动时只修改任务目标涉及的端，不要顺手改无关目录。
 
 ## 必读索引
 
@@ -25,6 +25,14 @@
    - **师生 Agent 与人工确认**：区分 `TeacherAgent` 和 `StudentAgent`，工具调用受权限约束；教师生成的任务/反馈/学情摘要须教师确认，学生计划调整须学生确认或修改。
    - **双重权限模型**：RBAC 角色权限（`@PreAuthorize("@ss.hasPermission('...')")`）+ 课程成员关系校验缺一不可。
 
+## 三端总览
+
+| 目录 | 定位与技术栈 | 关键入口 / 请求封装 |
+| --- | --- | --- |
+| `backend/` | 统一后端：经典 RuoYi 四模块（JDK `21` + Spring Boot `4.1.2` + MyBatis-Plus `3.5.18.1` + PG/`pgvector` + Redis + Security） | `learnloop-admin`（`/api/health`、预留 `/api/web/**` 与 `/api/mobile/**`） |
+| `web/` | 教师与管理员端：Vue 3 + Vite + TS + Pinia + Vue Router + Tailwind CSS v4 + `shadcn-vue` | `src/utils/request.ts`（`CommonResult<T>` / Bearer / `401`）、`src/stores/auth.ts`（待接 `POST /api/web/auth/login`，开发态 `VITE_ENABLE_DEV_AUTH` 占位） |
+| `mobile/` | 学生端：`unibest`（`uni-app` + Vue 3 + TS + Vite 5 + UnoCSS + Pinia + WotUI v2） | `src/http/http.ts`（`CommonResult<T>` / Bearer / `401`）、`src/store/auth.ts`（待接 `POST /api/mobile/auth/login`，开发态 `VITE_ENABLE_DEV_AUTH` 占位） |
+
 ## 当前后端模块划分（经典 RuoYi 四模块，`backend/`）
 
 | 模块 | 职责 |
@@ -36,8 +44,10 @@
 
 ## 常用命令与仓库约定
 
-- 构建与测试：`.\backend\mvnw.cmd -f backend/pom.xml test package`（Linux/macOS 使用 `./backend/mvnw`）。
-- 环境变量：`DB_URL`（默认 `jdbc:postgresql://127.0.0.1:5434/learnloop`）、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`。
+- 后端构建与测试：`.\backend\mvnw.cmd -f backend/pom.xml test package`（Linux/macOS 使用 `./backend/mvnw`）。
+- Web 端（`web/`）：`pnpm install`、`pnpm dev`（`5173`，代理 `/api -> 127.0.0.1:8080`）、`pnpm type-check`、`pnpm build`。
+- 移动端（`mobile/`）：`pnpm install`、`pnpm dev:h5`（`9000`，代理 `/api -> 127.0.0.1:8080`）、`pnpm type-check`、`pnpm build:h5`。
+- 后端环境变量：`DB_URL`（默认 `jdbc:postgresql://127.0.0.1:5434/learnloop`）、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`。
 - CI 入口：[.github/workflows/backend-ci.yml](.github/workflows/backend-ci.yml)（护栏检查、PG/`pgvector` + Redis 初始化、单测打包与 JAR 冒烟测试）。
 - 本地 `paper/` 目录存放开题报告与文献综述，已被 `.gitignore` 忽略，不要提交。
 
@@ -46,5 +56,5 @@
 采用 `magpie` 风格（详细规则与 hook 启用见 [docs/code-standards.md](docs/code-standards.md)）：
 
 - 格式：`<scope>: <concise summary>`（支持 `scope1, scope2:`、`scope(subscope):` 及末尾 `(#issue)`）。
-- 直接使用模块/子系统小写名作 scope（如 `backend`、`system`、`auth`、`infra`、`course`、`rag`、`agent`、`docs`、`github`）；**禁止**使用 `feat:` / `fix:` / `chore:` / `refactor:` 等类型前缀。
+- 直接使用模块/子系统小写名作 scope（如 `backend`、`web`、`mobile`、`system`、`auth`、`infra`、`course`、`rag`、`agent`、`docs`、`github`）；**禁止**使用 `feat:` / `fix:` / `chore:` / `refactor:` 等类型前缀。
 - 标题结尾不加句号；较大改动须在正文写明已运行的验证命令和未运行项。

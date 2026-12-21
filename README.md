@@ -8,22 +8,19 @@
 - **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
-> **当前阶段**：`backend/` 仅完成工程化底座搭建（无业务表 DDL、无业务接口实现）。
+> **当前阶段**：三端（`backend/`、`web/`、`mobile/`）均已完成工程化底座搭建（尚无业务表 DDL、无业务接口实现）。
 
-## 技术栈（当前已定：后端）
+## 技术栈
 
-| 组件 | 选型 |
+| 端 / 组件 | 选型 |
 | --- | --- |
-| JDK | 21 LTS |
-| 框架 | Spring Boot `4.1.2` |
-| ORM | MyBatis-Plus `3.5.18.1` |
-| 数据库 / 向量库 | PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 仅启用扩展） |
-| 缓存 / Token 存储 | Redis + Redisson `4.8.0` |
-| 认证鉴权 | Spring Security（无状态 Bearer Token 骨架，默认 fail-closed） |
+| JDK / 后端框架 | JDK `21 LTS` + Spring Boot `4.1.2`（经典 RuoYi 四模块） |
+| ORM / 数据库 / 向量库 | MyBatis-Plus `3.5.18.1` + PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 仅启用扩展） |
+| 缓存 / 认证 | Redis + Redisson `4.8.0` + Spring Security（无状态 Bearer Token 骨架，默认 fail-closed） |
 | API 文档 | Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` |
 | AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector` |
-
-> `mobile/` 已基于 `skiyee/unibest` 完成最小工程化脚手架搭建（不含业务数据与演示页）。
+| Web 端（`web/`） | Vue 3 + Vite + TypeScript + Pinia + Vue Router + Tailwind CSS v4 + `shadcn-vue` |
+| 学生端（`mobile/`） | `unibest`（`uni-app` + Vue 3 + TypeScript + Vite 5 + UnoCSS + Pinia + WotUI v2） |
 
 ## 目录结构
 
