@@ -37,6 +37,19 @@ export function loginMobileApi(payload: MobileLoginRequest): Promise<MobileLogin
     },
     withCredentials: true,
     skipAuthRedirect: true,
+    skipAuthRefresh: true,
+    hideErrorToast: true,
+    header: COOKIE_HEADERS,
+  })
+}
+
+export function refreshMobileApi(): Promise<MobileLoginResponse> {
+  return http<MobileLoginResponse>({
+    url: '/api/mobile/auth/refresh',
+    method: 'POST',
+    withCredentials: true,
+    skipAuthRedirect: true,
+    skipAuthRefresh: true,
     hideErrorToast: true,
     header: COOKIE_HEADERS,
   })
@@ -48,6 +61,7 @@ export async function logoutMobileApi(accessToken?: string): Promise<void> {
     method: 'POST',
     withCredentials: true,
     skipAuthRedirect: true,
+    skipAuthRefresh: true,
     hideErrorToast: true,
     header: {
       ...COOKIE_HEADERS,

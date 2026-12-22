@@ -9,6 +9,12 @@ export type CustomRequestOptions = UniApp.RequestOptions & {
   skipAuthRedirect?: boolean
   /** H5 跨域/Cookie 会话请求携带凭据 */
   withCredentials?: boolean
+  /** 跳过 100001 自动续期（用于登录/刷新/退出等认证接口自身） */
+  skipAuthRefresh?: boolean
+  /** 写请求明确具备幂等保障时才允许续期后自动重试一次 */
+  idempotentRetry?: boolean
+  /** 内部重试标记，保证最多重试一次 */
+  _retried?: boolean
 }
 
 export interface HttpError<T = any> {

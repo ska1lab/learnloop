@@ -6,7 +6,9 @@ import {
   fetchMobileMeApi,
   loginMobileApi,
   logoutMobileApi,
+  refreshMobileApi,
 } from '@/api/auth'
+import { createMobileAuthSyncChannel, withMobileRefreshLock } from '@/utils/sessionSync'
 
 export type StudentRole = 'student'
 export type AuthSessionKind = 'dev-preview' | 'standard'
@@ -85,10 +87,26 @@ export const useAuthStore = defineStore('auth', () => {
   const pendingPasswordChangeToken = ref<string>('')
   const pendingPasswordChangeExpiresIn = ref<number>(0)
   let lastInvalidatedVersion = -1
+  let refreshPromise: Promise<string | null> | null = null
+  let sessionRestoreAttempted = false
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
   const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
   const requiresPasswordChange = computed(() => Boolean(pendingPasswordChangeToken.value))
+
+  const syncChannel = createMobileAuthSyncChannel((msg) => {
+    if (msg.type === 'SESSION_REFRESHED' && sessionKind.value === 'standard') {
+      if (msg.accessToken && accessToken.value !== msg.accessToken) {
+        accessToken.value = msg.accessToken
+        sessionVersion.value += 1
+      }
+    }
+    else if (msg.type === 'SESSION_LOGGED_OUT') {
+      if (!msg.accessToken || accessToken.value === msg.accessToken) {
+        clearSession(false)
+      }
+    }
+  })
 
   function setSession(token: string, info: StudentUser, kind: AuthSessionKind = 'standard') {
     accessToken.value = token
@@ -210,6 +228,64 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function refreshSession(): Promise<string | null> {
+    if (isDevPreviewSession.value) {
+      return null
+    }
+    if (!refreshPromise) {
+      const startToken = accessToken.value
+      const startVersion = sessionVersion.value
+      refreshPromise = withMobileRefreshLock(async () => {
+        try {
+          const res = await refreshMobileApi()
+          if (!res.accessToken) {
+            return null
+          }
+          if (sessionVersion.value !== startVersion && accessToken.value !== startToken) {
+            return accessToken.value || null
+          }
+          const me = await fetchMobileMeApi(res.accessToken)
+          if (me.userType !== 'student') {
+            return null
+          }
+          setSession(res.accessToken, {
+            id: me.id,
+            username: me.username,
+            realName: me.realName,
+            displayName: me.realName,
+            role: 'student',
+            userType: 'student',
+            avatarUrl: me.avatarUrl,
+            roles: me.roles,
+            permissions: me.permissions,
+          }, 'standard')
+          syncChannel.post({
+            type: 'SESSION_REFRESHED',
+            accessToken: res.accessToken,
+            expiresIn: res.expiresIn,
+            sessionExpiresAt: res.sessionExpiresAt,
+          })
+          return res.accessToken
+        }
+        catch {
+          return null
+        }
+      }).finally(() => {
+        refreshPromise = null
+      })
+    }
+    return refreshPromise
+  }
+
+  async function restoreSession(): Promise<boolean> {
+    if (sessionRestoreAttempted || isAuthenticated.value || isDevAuthEnabled.value) {
+      return isAuthenticated.value
+    }
+    sessionRestoreAttempted = true
+    const token = await refreshSession()
+    return Boolean(token && isAuthenticated.value)
+  }
+
   async function logout(): Promise<void> {
     const activeToken = accessToken.value
     const wasPreview = sessionKind.value === 'dev-preview'
@@ -223,6 +299,9 @@ export const useAuthStore = defineStore('auth', () => {
     }
     if (accessToken.value === activeToken) {
       clearSession(wasPreview)
+      if (!wasPreview) {
+        syncChannel.post({ type: 'SESSION_LOGGED_OUT', accessToken: activeToken })
+      }
     }
   }
 
@@ -241,6 +320,8 @@ export const useAuthStore = defineStore('auth', () => {
     invalidateSession,
     login,
     logout,
+    refreshSession,
+    restoreSession,
     completeRequiredPasswordChange,
     cancelRequiredPasswordChange,
   }

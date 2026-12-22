@@ -12,6 +12,39 @@ import {
 
 const AUTH_UNAUTHORIZED_CODES = new Set([401, 100001, 100002, 100003, 100004, 100005])
 
+type MobileRefreshHandler = () => Promise<string | null>
+let mobileRefreshHandler: MobileRefreshHandler | null = null
+let inFlightMobileRefresh: Promise<string | null> | null = null
+
+export function setMobileRefreshHandler(handler: MobileRefreshHandler | null) {
+  mobileRefreshHandler = handler
+  inFlightMobileRefresh = null
+}
+
+function isSafeToRetry(options: CustomRequestOptions): boolean {
+  const method = (options.method || 'GET').toUpperCase()
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true
+  }
+  if (options.idempotentRetry === true) {
+    return true
+  }
+  const header = options.header as Record<string, string> | undefined
+  return Boolean(header?.['Idempotency-Key'] || header?.['idempotency-key'])
+}
+
+async function runSingleFlightRefresh(): Promise<string | null> {
+  if (!mobileRefreshHandler) {
+    return null
+  }
+  if (!inFlightMobileRefresh) {
+    inFlightMobileRefresh = mobileRefreshHandler().finally(() => {
+      inFlightMobileRefresh = null
+    })
+  }
+  return inFlightMobileRefresh
+}
+
 function handleUnauthorized(options: CustomRequestOptions) {
   const authStore = useAuthStore()
   const requestHeader = options.header as Record<string, string> | undefined
@@ -27,6 +60,24 @@ function handleUnauthorized(options: CustomRequestOptions) {
   }
 }
 
+function isValidCommonResultEnvelope<T>(raw: unknown): raw is CommonResult<T> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return false
+  }
+  const obj = raw as Record<string, unknown>
+  // 区分合法 data: null 与缺少 data 字段的异常响应
+  if (!Object.prototype.hasOwnProperty.call(obj, 'data')) {
+    return false
+  }
+  return (
+    typeof obj.code === 'number'
+    && Number.isInteger(obj.code)
+    && typeof obj.msg === 'string'
+    && typeof obj.success === 'boolean'
+    && obj.success === (obj.code === 0)
+  )
+}
+
 function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>> {
   return new Promise<CommonResult<T>>((resolve, reject) => {
     uni.request({
@@ -35,15 +86,47 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
       // #ifndef MP-WEIXIN
       responseType: 'json',
       // #endif
-      success(res) {
+      async success(res) {
         const responseData = res.data as Partial<CommonResult<T>> | undefined
         const code = responseData?.code
 
-        // HTTP 401 或认证类业务码（401 / 100001-100005）统一按会话归属清理登录态
+        // HTTP 401 或认证类业务码（401 / 100001-100005）
         if (
           res.statusCode === ResultEnum.Unauthorized
           || (typeof code === 'number' && AUTH_UNAUTHORIZED_CODES.has(code))
         ) {
+          const isAccessTokenExpired = code === 100001
+          if (
+            isAccessTokenExpired
+            && mobileRefreshHandler
+            && !options.skipAuthRefresh
+            && !options._retried
+          ) {
+            const newToken = await runSingleFlightRefresh()
+            if (newToken && isSafeToRetry(options)) {
+              const retryOptions: CustomRequestOptions = {
+                ...options,
+                _retried: true,
+                header: {
+                  ...(options.header as Record<string, any> | undefined),
+                  Authorization: `Bearer ${newToken}`,
+                },
+              }
+              return sendRequest<T>(retryOptions).then(resolve, reject)
+            }
+            if (!newToken) {
+              handleUnauthorized(options)
+            }
+            return reject(createHttpError({
+              type: HttpErrorType.Auth,
+              code: code ?? ResultEnum.Unauthorized,
+              statusCode: res.statusCode,
+              message: newToken ? '登录已续期，请手动重新提交操作' : getResponseMessage(responseData, '登录已过期'),
+              data: responseData?.data,
+              raw: res,
+            }))
+          }
+
           handleUnauthorized(options)
           const httpError = createHttpError({
             type: HttpErrorType.Auth,
@@ -91,7 +174,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
         }
 
         if (res.statusCode >= 200 && res.statusCode < 300) {
-          if (!responseData || typeof code !== 'number') {
+          if (!isValidCommonResultEnvelope<T>(responseData)) {
             const httpError = createHttpError({
               type: HttpErrorType.Business,
               statusCode: res.statusCode,
@@ -104,10 +187,10 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
             return reject(httpError)
           }
 
-          if (!isSuccessResultCode(code)) {
+          if (!isSuccessResultCode(responseData.code)) {
             const httpError = createHttpError({
               type: HttpErrorType.Business,
-              code,
+              code: responseData.code,
               statusCode: res.statusCode,
               message: getResponseMessage(responseData),
               data: responseData.data,
@@ -120,10 +203,10 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
           }
 
           return resolve({
-            code: responseData.code as number,
-            data: responseData.data as T,
-            msg: responseData.msg ?? '',
-            success: responseData.success ?? true,
+            code: responseData.code,
+            data: responseData.data,
+            msg: responseData.msg,
+            success: responseData.success,
           })
         }
 
@@ -156,7 +239,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
 }
 
 /**
- * 发起请求并解包返回 CommonResult.data（仅 code === 0 成功）
+ * 发起请求并解包返回 CommonResult.data（仅 code === 0 且 data 非空时成功）
  */
 export async function http<T>(options: CustomRequestOptions): Promise<T> {
   const result = await sendRequest<T>(options)
@@ -171,7 +254,7 @@ export async function http<T>(options: CustomRequestOptions): Promise<T> {
 }
 
 /**
- * 发起请求并保留完整 CommonResult<T>（适用于健康检查等需要查看 code/msg/success 的场景）
+ * 发起请求并保留完整 CommonResult<T>（允许合法 data: null 成功响应）
  */
 export function httpRaw<T>(options: CustomRequestOptions): Promise<CommonResult<T>> {
   return sendRequest<T>(options)

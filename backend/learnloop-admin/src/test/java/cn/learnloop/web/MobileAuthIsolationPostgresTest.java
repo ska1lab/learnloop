@@ -133,6 +133,20 @@ class MobileAuthIsolationPostgresTest {
         assertTrue(stuMe.body().contains("\"realName\":\"王同学\""), stuMe.body());
         assertTrue(stuMe.body().contains("\"userType\":\"student\""), stuMe.body());
 
+        // Mobile refresh rotates ll_mobile_refresh WITHOUT extending 14-day absolute expiry or disturbing Web
+        String stuExp1 = extractJsonString(stuLogin.body(), "sessionExpiresAt");
+        String stuCookiePair = stuCookie.split(";", 2)[0];
+        HttpResponse<String> stuRef = client.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + "/api/mobile/auth/refresh"))
+                .header("Origin", MOBILE_ORIGIN)
+                .header("X-LearnLoop-Request", "1")
+                .header("Cookie", stuCookiePair)
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, stuRef.statusCode());
+        assertEquals(stuExp1, extractJsonString(stuRef.body(), "sessionExpiresAt"));
+        stuToken = extractJsonString(stuRef.body(), "accessToken");
+
         HttpResponse<String> teaMe = get(client, "/api/web/auth/me", teaToken);
         assertEquals(200, teaMe.statusCode());
         assertTrue(teaMe.body().contains("\"userType\":\"teacher\""), teaMe.body());
