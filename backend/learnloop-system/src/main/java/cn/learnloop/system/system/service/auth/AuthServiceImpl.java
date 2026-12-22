@@ -24,9 +24,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -61,9 +63,9 @@ public class AuthServiceImpl implements IAuthService {
     private final AuthProperties properties;
     private final PasswordChangeTokenStore passwordChangeTokenStore;
     private final PasswordPolicyValidator passwordPolicyValidator;
+    private final PlatformTransactionManager transactionManager;
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public LoginOutcome login(ClientType clientType, LoginBO bo, HttpRequestMeta meta) {
         String normalizedUsername = UsernameNormalizer.normalizeForLookup(bo.getUsername());
         String clientIp = AuditLogService.sanitizeIp(meta.clientIp());
@@ -72,13 +74,18 @@ public class AuthServiceImpl implements IAuthService {
             rateLimiter.assertLoginAllowed(normalizedUsername, clientIp);
         } catch (ServiceException ex) {
             if (GlobalErrorCodeConstants.TOO_MANY_REQUESTS.code().equals(ex.getCode())) {
-                auditLogService.recordIndependent(
-                        AuditEventType.LOGIN_RATE_LIMITED,
-                        null, null, null,
-                        clientType.getCode(), clientIp,
-                        false, "RATE_LIMITED",
-                        Map.of("username", normalizedUsername, "clientType", clientType.getCode())
-                );
+                try {
+                    auditLogService.recordIndependent(
+                            AuditEventType.LOGIN_RATE_LIMITED,
+                            null, null, null,
+                            clientType.getCode(), clientIp,
+                            false, "RATE_LIMITED",
+                            Map.of("username", normalizedUsername, "clientType", clientType.getCode())
+                    );
+                } catch (Exception auditEx) {
+                    log.warn("[audit][login rate-limited audit failed clientType={} err={}]",
+                            clientType.getCode(), auditEx.getClass().getSimpleName());
+                }
             }
             throw ex;
         }
@@ -115,6 +122,14 @@ public class AuthServiceImpl implements IAuthService {
             return new LoginOutcome(vo, null, 0L);
         }
 
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        return txTemplate.execute(status -> createAuthenticatedSession(user, clientType, meta, clientIp));
+    }
+
+    private LoginOutcome createAuthenticatedSession(SysUser user,
+                                                    ClientType clientType,
+                                                    HttpRequestMeta meta,
+                                                    String clientIp) {
         Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
 
@@ -225,8 +240,8 @@ public class AuthServiceImpl implements IAuthService {
             throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
         }
 
-        // 加锁后重读刷新令牌状态，防止并发重复刷新在持锁前看到旧 rotatedAt == null 而被 429 掩盖重用检测
-        SysSessionToken lockedTokenRow = sessionTokenMapper.selectByRefreshTokenHash(refreshHash);
+        // 加锁后重读并锁定刷新令牌行（绕过 MyBatis 一级缓存），防止并发重复刷新看到旧 rotatedAt == null 而被 429 掩盖重用检测
+        SysSessionToken lockedTokenRow = sessionTokenMapper.selectByRefreshTokenHashForUpdate(refreshHash);
         if (lockedTokenRow == null) {
             throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
         }
@@ -515,13 +530,18 @@ public class AuthServiceImpl implements IAuthService {
                            ClientType clientType,
                            String clientIp,
                            String reasonCode) {
-        auditLogService.recordIndependent(
-                AuditEventType.LOGIN_FAILURE,
-                null, targetUserId, null,
-                clientType.getCode(), clientIp,
-                false, reasonCode,
-                Map.of("username", normalizedUsername, "reason", reasonCode, "clientType", clientType.getCode())
-        );
+        try {
+            auditLogService.recordIndependent(
+                    AuditEventType.LOGIN_FAILURE,
+                    null, targetUserId, null,
+                    clientType.getCode(), clientIp,
+                    false, reasonCode,
+                    Map.of("username", normalizedUsername, "reason", reasonCode, "clientType", clientType.getCode())
+            );
+        } catch (Exception ex) {
+            log.warn("[audit][login failure audit failed reason={} clientType={} err={}]",
+                    reasonCode, clientType.getCode(), ex.getClass().getSimpleName());
+        }
         rateLimiter.recordLoginFailure(normalizedUsername, clientIp);
         throw new ServiceException(AuthErrorCodeConstants.INVALID_CREDENTIALS);
     }

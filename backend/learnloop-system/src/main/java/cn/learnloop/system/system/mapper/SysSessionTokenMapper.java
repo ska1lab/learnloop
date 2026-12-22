@@ -38,6 +38,15 @@ public interface SysSessionTokenMapper {
             "FROM sys_session_token WHERE refresh_token_hash = #{hash} LIMIT 1")
     SysSessionToken selectByRefreshTokenHash(@Param("hash") byte[] hash);
 
+    /**
+     * 加行锁并刷新本地一级缓存读取刷新令牌状态；调用方须先锁定 {@code sys_session} 行以保证锁顺序一致。
+     */
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    @Select("SELECT id, session_id, generation, access_token_hash, refresh_token_hash, " +
+            "issued_at, access_expires_at, refresh_expires_at, rotated_at " +
+            "FROM sys_session_token WHERE refresh_token_hash = #{hash} FOR UPDATE")
+    SysSessionToken selectByRefreshTokenHashForUpdate(@Param("hash") byte[] hash);
+
     @Select("SELECT id, session_id, generation, access_token_hash, refresh_token_hash, " +
             "issued_at, access_expires_at, refresh_expires_at, rotated_at " +
             "FROM sys_session_token WHERE session_id = #{sessionId} AND rotated_at IS NULL LIMIT 1")

@@ -1,15 +1,15 @@
 package cn.learnloop.web;
 
+import cn.learnloop.system.system.service.auth.AuthProperties;
 import cn.learnloop.system.system.service.auth.AuthRateLimiter;
 import cn.learnloop.system.system.service.auth.OpaqueTokenService;
 import cn.learnloop.system.system.service.auth.SessionCacheService;
+import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.redisson.Redisson;
 import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
-import org.redisson.config.Config;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -33,9 +33,12 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -73,6 +76,9 @@ class TokenRotationPostgresTest {
 
     @Autowired
     private AuthRateLimiter authRateLimiter;
+
+    @Autowired
+    private AuthProperties authProperties;
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
@@ -262,6 +268,169 @@ class TokenRotationPostgresTest {
         assertEquals(401, expiredRef.statusCode());
     }
 
+    @Test
+    void concurrentRefreshAtRateLimitBoundaryDetectsReuseInsteadOf429() throws Exception {
+        clearScopedRedis();
+
+        String username = "t06_r01_race";
+        seedTeacher(username);
+        HttpClient client = HttpClient.newHttpClient();
+
+        // 1. Sequential legal refresh hitting rate limit returns 429 cleanly WITHOUT revoking session
+        HttpResponse<String> seqLogin = postJson(client, "/api/web/auth/login",
+                "{\"username\":\"" + username + "\",\"password\":\"" + PASS + "\"}", null);
+        assertEquals(200, seqLogin.statusCode());
+        String seqAt1 = extractJsonString(seqLogin.body(), "accessToken");
+        String seqCookie1 = seqLogin.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+        long seqSessionId = sessionCacheService.get(opaqueTokenService.sha256Hex(seqAt1)).orElseThrow().getSessionId();
+        int maxPerMin = authProperties.getSessionRefreshMaxPerMinute();
+
+        RedissonClient rawRedis = createRawRedis();
+        try {
+            rawRedis.getAtomicLong(authRateLimiter.refreshCountKey(seqSessionId)).set(maxPerMin);
+            rawRedis.getAtomicLong(authRateLimiter.refreshCountKey(seqSessionId)).expire(Duration.ofMinutes(1));
+        } finally {
+            rawRedis.shutdown();
+        }
+
+        HttpResponse<String> seqRateLimited = postJson(client, "/api/web/auth/refresh", "", seqCookie1);
+        assertEquals(429, seqRateLimited.statusCode());
+        assertEquals(200, get(client, "/api/web/auth/me", seqAt1).statusCode(),
+                "Rate-limited legal refresh must NOT revoke the session");
+
+        // 2. Deterministic concurrent refresh race at rate-limit boundary (max - 1):
+        // Hold sys_session row lock so BOTH threads pass pre-lock selectByRefreshTokenHash (caching rotated_at == null
+        // in their respective MyBatis L1 caches) and block at selectByIdForUpdate BEFORE releasing the lock.
+        HttpResponse<String> raceLogin = postJson(client, "/api/web/auth/login",
+                "{\"username\":\"" + username + "\",\"password\":\"" + PASS + "\"}", null);
+        assertEquals(200, raceLogin.statusCode());
+        String raceAt1 = extractJsonString(raceLogin.body(), "accessToken");
+        String raceCookie1 = raceLogin.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+        long raceSessionId = sessionCacheService.get(opaqueTokenService.sha256Hex(raceAt1)).orElseThrow().getSessionId();
+
+        rawRedis = createRawRedis();
+        try {
+            rawRedis.getAtomicLong(authRateLimiter.refreshCountKey(raceSessionId)).set(maxPerMin - 1L);
+            rawRedis.getAtomicLong(authRateLimiter.refreshCountKey(raceSessionId)).expire(Duration.ofMinutes(1));
+        } finally {
+            rawRedis.shutdown();
+        }
+
+        int reuseBefore = countAuditEvents(raceSessionId, "TOKEN_REUSE_DETECTED");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try (Connection holder = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
+            holder.setAutoCommit(false);
+            long holderPid;
+            try (PreparedStatement ps = holder.prepareStatement("SELECT pg_backend_pid()")) {
+                ResultSet rs = ps.executeQuery();
+                rs.next();
+                holderPid = rs.getLong(1);
+            }
+            try (PreparedStatement lockPs = holder.prepareStatement(
+                    "SELECT id FROM sys_session WHERE id = ? FOR UPDATE")) {
+                lockPs.setLong(1, raceSessionId);
+                try (ResultSet rs = lockPs.executeQuery()) {
+                    assertTrue(rs.next(), "Expected session row to exist for locking");
+                }
+            }
+
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            Callable<HttpResponse<String>> refreshCall = () -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return postJson(client, "/api/web/auth/refresh", "", raceCookie1);
+            };
+            Future<HttpResponse<String>> f1 = pool.submit(refreshCall);
+            Future<HttpResponse<String>> f2 = pool.submit(refreshCall);
+
+            // Wait deterministically until BOTH HTTP requests have passed pre-lock lookup and blocked on holder's lock
+            try {
+                awaitBlockedBackends(holderPid, 2, Duration.ofSeconds(10));
+            } finally {
+                holder.rollback();
+            }
+
+            HttpResponse<String> r1 = f1.get(15, TimeUnit.SECONDS);
+            HttpResponse<String> r2 = f2.get(15, TimeUnit.SECONDS);
+
+            List<HttpResponse<String>> responses = List.of(r1, r2);
+            HttpResponse<String> okResp = responses.stream()
+                    .filter(r -> r.statusCode() == 200)
+                    .findFirst()
+                    .orElse(null);
+            HttpResponse<String> reuseResp = responses.stream()
+                    .filter(r -> r.statusCode() == 401)
+                    .findFirst()
+                    .orElse(null);
+
+            assertNotNull(okResp, "Expected exactly one 200 rotation response, got: "
+                    + r1.statusCode() + " / " + r2.statusCode() + " bodies=" + r1.body() + " | " + r2.body());
+            assertNotNull(reuseResp, "Expected second request to return 401 (NOT 429), got: "
+                    + r1.statusCode() + " / " + r2.statusCode() + " bodies=" + r1.body() + " | " + r2.body());
+            assertTrue(reuseResp.body().contains("\"code\":100004"), reuseResp.body());
+
+            String raceAt2 = extractJsonString(okResp.body(), "accessToken");
+            assertNotNull(raceAt2);
+            assertNotEquals(raceAt1, raceAt2);
+
+            // Verify both gen-1 and gen-2 access tokens are rejected after reuse revocation
+            HttpResponse<String> checkAt1 = get(client, "/api/web/auth/me", raceAt1);
+            assertEquals(401, checkAt1.statusCode(), checkAt1.body());
+            HttpResponse<String> checkAt2 = get(client, "/api/web/auth/me", raceAt2);
+            assertEquals(401, checkAt2.statusCode(), checkAt2.body());
+            assertTrue(checkAt2.body().contains("\"code\":100003"), checkAt2.body());
+
+            // Verify session revoked and TOKEN_REUSE_DETECTED audit persisted
+            try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                 PreparedStatement ps = conn.prepareStatement(
+                         "SELECT revoked_at, revoke_reason FROM sys_session WHERE id = ?")) {
+                ps.setLong(1, raceSessionId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertNotNull(rs.getTimestamp("revoked_at"), "Session must be revoked on concurrent reuse");
+                    assertEquals("TOKEN_REUSE_DETECTED", rs.getString("revoke_reason"));
+                }
+            }
+            assertEquals(reuseBefore + 1, countAuditEvents(raceSessionId, "TOKEN_REUSE_DETECTED"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void awaitBlockedBackends(long blockerPid, int expectedCount, Duration timeout) throws Exception {
+        long deadlineNanos = System.nanoTime() + timeout.toNanos();
+        // Second waiter may queue on the tuple lock behind the first waiter rather than directly on blockerPid.
+        String sql = "SELECT COUNT(*) FROM pg_stat_activity "
+                + "WHERE datname = current_database() AND pid <> pg_backend_pid() AND pid <> ? "
+                + "AND wait_event_type = 'Lock' AND query LIKE '%FROM sys_session%FOR UPDATE%'";
+        try (Connection observer = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = observer.prepareStatement(sql)) {
+            ps.setLong(1, blockerPid);
+            while (System.nanoTime() < deadlineNanos) {
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next() && rs.getInt(1) >= expectedCount) {
+                        return;
+                    }
+                }
+                LockSupport.parkNanos(10_000_000L);
+            }
+        }
+        throw new AssertionError("Timed out waiting for " + expectedCount
+                + " backends to block on sys_session lock held by pid=" + blockerPid);
+    }
+
+    private int countAuditEvents(long sessionId, String eventType) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM sys_audit_log WHERE session_id = ? AND event_type = ?")) {
+            ps.setLong(1, sessionId);
+            ps.setString(2, eventType);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
     private void seedTeacher(String username) throws Exception {
         String hash = passwordEncoder.encode(PASS);
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
@@ -302,18 +471,11 @@ class TokenRotationPostgresTest {
     }
 
     private static RedissonClient createRawRedis() {
-        Config config = new Config();
-        config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
-        return Redisson.create(config);
+        return TestRedisClientFactory.create();
     }
 
     private static void clearScopedRedis() {
-        RedissonClient client = createRawRedis();
-        try {
-            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
-        } finally {
-            client.shutdown();
-        }
+        TestRedisClientFactory.clearPrefix(REDIS_PREFIX);
     }
 
     private static String extractJsonString(String json, String key) {
