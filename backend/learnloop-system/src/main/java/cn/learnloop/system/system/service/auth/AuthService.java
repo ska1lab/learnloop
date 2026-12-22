@@ -113,6 +113,17 @@ public class AuthService {
 
         Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+
+        // 对用户行加锁，保证并发登录时有效会话数量严格不超过上限
+        userMapper.lockUserById(user.getId());
+        List<String> roles = roleMapper.selectRoleCodesByUserId(user.getId());
+        List<String> permissions = permissionMapper.selectPermissionCodesByUserId(user.getId());
+        boolean isAdminPrivilege = "admin".equals(user.getUserType()) || roles.contains("admin");
+        int maxSessions = isAdminPrivilege
+                ? properties.getAdminMaxConcurrentSessions()
+                : properties.getRegularMaxConcurrentSessions();
+        evictExcessSessionsIfNeeded(user.getId(), maxSessions, nowUtc, clientIp);
+
         Duration accessTtl = properties.getAccessTokenTtl();
         Duration refreshTtl = clientType == ClientType.WEB
                 ? properties.getWebRefreshTokenTtl()
@@ -154,9 +165,6 @@ public class AuthService {
         updateLogin.setId(user.getId());
         updateLogin.setLastLoginAt(nowUtc);
         userMapper.updateById(updateLogin);
-
-        List<String> roles = roleMapper.selectRoleCodesByUserId(user.getId());
-        List<String> permissions = permissionMapper.selectPermissionCodesByUserId(user.getId());
 
         auditLogService.recordInCurrentTx(
                 AuditEventType.LOGIN_SUCCESS,
@@ -443,6 +451,23 @@ public class AuthService {
             });
         } else if (activeHashHex != null) {
             afterCommit(() -> sessionCacheService.evict(activeHashHex));
+        }
+    }
+
+    private void evictExcessSessionsIfNeeded(Long userId, int maxSessions, LocalDateTime nowUtc, String clientIp) {
+        if (maxSessions <= 0) {
+            return;
+        }
+        List<SysSession> activeSessions = sessionMapper.selectActiveByUserIdOldestFirst(userId, nowUtc);
+        int toEvict = activeSessions.size() - maxSessions + 1;
+        for (int i = 0; i < toEvict && i < activeSessions.size(); i++) {
+            revokeSessionInCurrentTx(
+                    activeSessions.get(i),
+                    userId,
+                    "SESSION_LIMIT_EVICTED",
+                    AuditEventType.SESSION_REVOKED,
+                    clientIp
+            );
         }
     }
 

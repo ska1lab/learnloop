@@ -21,6 +21,9 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     @Select("SELECT COUNT(*) FROM sys_user WHERE user_type = 'admin' AND deleted = FALSE")
     long countIndependentAdmins();
 
+    @Select("SELECT id FROM sys_user WHERE id = #{id} FOR UPDATE")
+    Long lockUserById(@Param("id") Long id);
+
     @org.apache.ibatis.annotations.Update("""
             UPDATE sys_user
             SET password_hash = #{passwordHash},

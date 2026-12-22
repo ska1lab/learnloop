@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 登录会话 Mapper（处理 PostgreSQL INET 与 UTC 时间戳）。
@@ -49,4 +50,15 @@ public interface SysSessionMapper {
 
     @Update("UPDATE sys_session SET last_active_at = #{activeAt} WHERE id = #{id} AND revoked_at IS NULL")
     int touchLastActive(@Param("id") Long id, @Param("activeAt") LocalDateTime activeAt);
+
+    @Select("""
+            SELECT id, user_id, client_type, device_info, host(login_ip) AS login_ip, user_agent,
+                   login_at, last_active_at, expires_at, revoked_at, revoke_reason
+            FROM sys_session
+            WHERE user_id = #{userId}
+              AND revoked_at IS NULL
+              AND expires_at > #{now}
+            ORDER BY login_at ASC, id ASC
+            """)
+    List<SysSession> selectActiveByUserIdOldestFirst(@Param("userId") Long userId, @Param("now") LocalDateTime now);
 }
