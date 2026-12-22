@@ -26,17 +26,10 @@ function isActive(path: string) {
 <template>
   <nav class="flex flex-col gap-4 py-3" aria-label="主导航">
     <div v-for="group in NAV_GROUPS" :key="group.label" class="flex flex-col gap-1 px-2.5">
-      <p
-        v-if="!props.collapsed"
-        class="px-2.5 pb-1 text-xs font-medium text-muted-foreground"
-      >
+      <p v-if="!props.collapsed" class="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
         {{ group.label }}
       </p>
-      <div
-        v-else
-        class="mx-auto my-1 h-px w-6 bg-sidebar-border"
-        aria-hidden="true"
-      />
+      <div v-else class="mx-auto my-1 h-px w-6 bg-sidebar-border" aria-hidden="true" />
       <RouterLink
         v-for="item in group.items"
         :key="item.to"

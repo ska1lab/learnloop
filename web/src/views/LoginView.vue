@@ -32,6 +32,15 @@ const loopStages = [
   { step: '计划调整', note: '依据学情动态修正后续学习节奏' },
 ]
 
+function selectRole(nextRole: UserRole) {
+  role.value = nextRole
+  if (nextRole === 'teacher' && username.value === 'admin_demo') {
+    username.value = 'teacher_demo'
+  } else if (nextRole === 'admin' && username.value === 'teacher_demo') {
+    username.value = 'admin_demo'
+  }
+}
+
 function validate(): boolean {
   usernameError.value = ''
   passwordError.value = ''
@@ -81,7 +90,8 @@ async function handleSubmit() {
       <div
         class="pointer-events-none absolute inset-0 opacity-[0.07]"
         style="
-          background-image: linear-gradient(to right, #ffffff 1px, transparent 1px),
+          background-image:
+            linear-gradient(to right, #ffffff 1px, transparent 1px),
             linear-gradient(to bottom, #ffffff 1px, transparent 1px);
           background-size: 56px 56px;
         "
@@ -90,7 +100,9 @@ async function handleSubmit() {
 
       <div class="relative z-10 flex items-center justify-between">
         <BrandLogo inverted />
-        <span class="rounded-full border border-white/15 bg-white/8 px-3 py-1 text-xs text-white/80">
+        <span
+          class="rounded-full border border-white/15 bg-white/8 px-3 py-1 text-xs text-white/80"
+        >
           教师与管理员端
         </span>
       </div>
@@ -118,7 +130,9 @@ async function handleSubmit() {
         </div>
       </div>
 
-      <div class="relative z-10 flex items-center justify-between border-t border-white/12 pt-5 text-xs text-white/60">
+      <div
+        class="relative z-10 flex items-center justify-between border-t border-white/12 pt-5 text-xs text-white/60"
+      >
         <span>RAG 课程级隔离 · 师生 Agent 人工确认</span>
         <span class="font-mono">POST /api/web/auth/login (TODO)</span>
       </div>
@@ -143,16 +157,16 @@ async function handleSubmit() {
       <div class="mx-auto flex w-full max-w-[380px] flex-col gap-6 py-10">
         <div class="flex flex-col gap-1.5">
           <h2 class="text-2xl font-semibold tracking-tight text-foreground">登录工作台</h2>
-          <p class="text-sm text-muted-foreground">
-            使用教师或管理员账号进入课程智能教学辅助平台
-          </p>
+          <p class="text-sm text-muted-foreground">使用教师或管理员账号进入课程智能教学辅助平台</p>
         </div>
 
         <Alert v-if="authStore.isDevAuthEnabled" variant="accent">
           <Info />
           <AlertTitle>本地开发预览模式</AlertTitle>
           <AlertDescription>
-            后端登录接口尚待开发，当前表单使用本地占位鉴权（<code class="font-mono text-xs">VITE_ENABLE_DEV_AUTH</code>），输入任意非空账号即可预览后台布局。
+            后端登录接口尚待开发，当前表单使用本地占位鉴权（<code class="font-mono text-xs"
+              >VITE_ENABLE_DEV_AUTH</code
+            >），输入任意非空账号即可预览后台布局。
           </AlertDescription>
         </Alert>
 
@@ -178,10 +192,7 @@ async function handleSubmit() {
                     ? 'bg-background text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground',
                 ]"
-                @click="
-                  role = 'teacher';
-                  if (username === 'admin_demo') username = 'teacher_demo'
-                "
+                @click="selectRole('teacher')"
               >
                 授课教师
               </button>
@@ -193,10 +204,7 @@ async function handleSubmit() {
                     ? 'bg-background text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground',
                 ]"
-                @click="
-                  role = 'admin';
-                  if (username === 'teacher_demo') username = 'admin_demo'
-                "
+                @click="selectRole('admin')"
               >
                 平台管理员
               </button>
@@ -248,7 +256,9 @@ async function handleSubmit() {
         </form>
       </div>
 
-      <footer class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+      <footer
+        class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
+      >
         <span>LearnLoop Web 工程化底座</span>
         <span class="font-mono">Vue 3 / Vite / shadcn-vue</span>
       </footer>

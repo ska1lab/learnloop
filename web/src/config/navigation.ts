@@ -28,9 +28,7 @@ export interface NavGroup {
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: '工作台',
-    items: [
-      { label: '工作台', to: '/dashboard', icon: LayoutDashboard },
-    ],
+    items: [{ label: '工作台', to: '/dashboard', icon: LayoutDashboard }],
   },
   {
     label: '课程管理',

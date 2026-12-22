@@ -67,8 +67,8 @@ learnloop/
 | --- | --- | --- |
 | JDK | `21`（强制目标版本，`maven.compiler` `source`/`target`/`release` 均为 `21`） | `backend/pom.xml` |
 | Maven | 使用仓库内置 Maven Wrapper（`backend/mvnw.cmd` / `backend/mvnw`，自动下载 Maven `3.10.2`），无需全局预装 | `backend/.mvn/wrapper/maven-wrapper.properties` |
-| Node.js | `>=20`（学生端声明的最低版本要求；建议 Web 端也使用 `>=20`） | `mobile/package.json`（`engines.node`） |
-| pnpm | `>=9`（学生端 `preinstall` 强制使用 pnpm） | `mobile/package.json`（`engines.pnpm`） |
+| Node.js | 后端独立运行不需要 Node；Web 端 `>=22.22.2`（CI 使用 `24`），学生端 `>=20` | `web/package.json`、`mobile/package.json`、`.github/workflows/web-ci.yml` |
+| pnpm | `>=9`（Web 端锁定 `packageManager: pnpm@12.14.0`；学生端 `preinstall` 强制使用 pnpm） | `web/package.json`、`mobile/package.json` |
 | PostgreSQL + `pgvector` | 仓库 `docker-compose.yml` 与 CI 使用 `pgvector/pgvector:pg17`；需启用 `vector` 扩展 | `docker-compose.yml`、`sql/00_init_extensions.sql` |
 | Redis | 仓库 `docker-compose.yml` 与 CI 使用 `redis:7-alpine` | `docker-compose.yml`、`.github/workflows/backend-ci.yml` |
 | Docker Compose | 可选，用于一键启动本地 PostgreSQL + `pgvector` 与 Redis | `docker-compose.yml` |
@@ -175,11 +175,15 @@ pnpm install
 # 2. 启动开发服务（独立终端；默认 http://localhost:5173，代理 /api -> http://127.0.0.1:8080）
 pnpm dev
 
-# 3. 类型检查（注意：详见下方说明与 docs/code-standards.md）
-pnpm exec vue-tsc -b
+# 3. 代码规范、格式检查、类型检查与单元测试
+pnpm lint
+pnpm format:check
+pnpm type-check
+pnpm test:unit
 
-# 4. 生产构建（内部先执行 vue-tsc -b 再执行 vite build）
+# 4. 生产构建（build 先执行 vue-tsc -b 再执行 vite build；build-only 仅执行打包）
 pnpm build
+pnpm build-only
 ```
 
 > **占位登录限制与风险**：后端 `POST /api/web/auth/login` 尚未实现。当前 `web/src/stores/auth.ts` 通过 `import.meta.env.VITE_ENABLE_DEV_AUTH !== 'false'` 控制占位登录——**未显式设置为 `'false'` 时（包括未配置或生产构建），本地占位登录默认启用**。该占位登录仅用于本地页面预览（登录、布局、主题切换与 `/api/health` 连通性检测），不代表后端真实认证或业务权限已生效。
@@ -215,6 +219,19 @@ pnpm type-check
 - [x] `mobile/` 学生端最小工程化脚手架（基于 `skiyee/unibest`，登录页、4 Tab 布局、请求封装与 `/api/health` 检测）
 - [ ] 业务表结构设计与 DDL 落地
 - [ ] 业务接口实现（`/api/web/**`、`/api/mobile/**`）与三端业务联调
+
+### Web 工程化改进计划
+
+以下任务承接 [Web 脚手架 #16](https://github.com/ska1lab/learnloop/issues/16)。优先处理 P0，P1 在业务页面大规模开发前完成，P2 随业务接入。当前可用命令见[验收清单](docs/code-standards.md#验收清单acceptance-criteria)。
+
+| 任务 | 优先处理 | 后续工作 |
+| --- | --- | --- |
+| [#20 类型检查与持续集成](https://github.com/ska1lab/learnloop/issues/20) | P0 让类型检查覆盖应用和 Vite 配置 | P1 统一 pnpm 版本、代码检查、提交钩子、Vitest 和 Web CI |
+| [#21 预览登录与会话](https://github.com/ska1lab/learnloop/issues/21) | P0 限制预览环境并阻止恢复旧预览会话 | P1 统一会话存取和并发 401 处理 |
+| [#22 API 契约与异常处理](https://github.com/ska1lab/learnloop/issues/22) | P0 校验响应结构、空值和健康检查数据 | P1 区分取消、超时、网络和业务错误 |
+| [#23 路由与导航](https://github.com/ska1lab/learnloop/issues/23) | P1 统一路由元数据类型和导航入口 | P2 补齐 404 与权限、页面加载失败提示 |
+
+真实登录、权限和 Token 刷新待[认证契约](docs/subsystems/auth-permission.md)确定后对接。新增业务接口时按领域组织 API 与类型，出现重复逻辑再提取组合式函数。核心流程稳定后补端到端测试，构建产物明显增大时再评估分包。
 
 ## 协作工作流
 

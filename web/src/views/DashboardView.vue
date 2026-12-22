@@ -49,7 +49,8 @@ const stackCards = [
     path: 'backend/',
     status: '底座就绪',
     variant: 'accent' as const,
-    detail: 'Spring Boot 4.1.2、JDK 21、MyBatis-Plus、PostgreSQL + pgvector 与无状态 Bearer Token 鉴权骨架。',
+    detail:
+      'Spring Boot 4.1.2、JDK 21、MyBatis-Plus、PostgreSQL + pgvector 与无状态 Bearer Token 鉴权骨架。',
     icon: Server,
   },
   {
@@ -124,7 +125,9 @@ onMounted(() => {
 <template>
   <div class="flex flex-col gap-6">
     <!-- Greeting Header -->
-    <section class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end">
+    <section
+      class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end"
+    >
       <div class="flex flex-col gap-1.5">
         <div class="flex flex-wrap items-center gap-2">
           <h1 class="text-2xl font-semibold tracking-tight text-foreground">
@@ -158,7 +161,9 @@ onMounted(() => {
             <Badge v-else variant="secondary">检测中</Badge>
           </div>
           <CardDescription>
-            通过 Vite 代理请求 <code class="font-mono text-xs text-foreground">GET /api/health</code>（目标端口 <code class="font-mono text-xs">127.0.0.1:8080</code>）
+            通过 Vite 代理请求
+            <code class="font-mono text-xs text-foreground">GET /api/health</code>（目标端口
+            <code class="font-mono text-xs">127.0.0.1:8080</code>）
           </CardDescription>
         </div>
         <Button
@@ -174,7 +179,9 @@ onMounted(() => {
 
       <CardContent class="flex flex-col gap-3">
         <div class="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm">
-          <p class="font-medium text-foreground">{{ healthSummary || '正在发起健康检查请求...' }}</p>
+          <p class="font-medium text-foreground">
+            {{ healthSummary || '正在发起健康检查请求...' }}
+          </p>
           <p v-if="healthState === 'error'" class="mt-1 text-xs text-muted-foreground">
             如需联调，请先在仓库根目录启动后端服务（参考 README 快速启动说明），然后点击“重新检测”。
           </p>
@@ -182,7 +189,7 @@ onMounted(() => {
         <pre
           v-if="healthPayload"
           class="overflow-x-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-xs leading-relaxed text-foreground"
-        >{{ healthPayload }}</pre>
+          >{{ healthPayload }}</pre>
       </CardContent>
 
       <CardFooter class="justify-between border-t border-border pt-4 text-xs text-muted-foreground">
@@ -223,7 +230,9 @@ onMounted(() => {
           :to="mod.to"
           class="group flex items-start gap-3.5 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-primary">
+          <div
+            class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-primary"
+          >
             <component :is="mod.icon" class="size-4" />
           </div>
           <div class="flex min-w-0 flex-col gap-1">
