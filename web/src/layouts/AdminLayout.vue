@@ -62,8 +62,10 @@ async function handleLogout() {
   logoutError.value = ''
   loggingOut.value = true
   try {
-    await authStore.logout()
-    router.replace({ name: ROUTE_NAMES.login })
+    const loggedOut = await authStore.logout()
+    if (loggedOut) {
+      router.replace({ name: ROUTE_NAMES.login })
+    }
   } catch (error) {
     logoutError.value =
       error instanceof Error && error.message ? error.message : '退出登录失败，请检查网络连接后重试'

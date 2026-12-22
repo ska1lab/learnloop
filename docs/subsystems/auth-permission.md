@@ -122,7 +122,8 @@ Web 使用统一工作台，登录时无需选择角色。前端定义静态路�
 ### Web 端会话与开发预览隔离（已实现）
 
 - [session.ts](../../web/src/utils/session.ts)：会话存储单一事实来源（Key、读写、校验、按 Token 归属清理）、`dev-preview` 与 `standard` 会话类型区分、`isDevAuthEnabled()` 开关判定（委托 `resolveDevAuthEnabled` 并在生产态静态关闭）及 `sanitizeRedirectPath()` 站内重定向校验。
-- [auth.ts](../../web/src/stores/auth.ts)：Pinia Setup Store，真实会话访问令牌与身份信息**仅存内存**（不落 `localStorage`），通过统一跨标签页锁协调登录、刷新与退出并附带单调 `syncOrder`；仅在 `import.meta.env.DEV === true && VITE_ENABLE_DEV_AUTH === 'true'` 时允许本地占位预览登录（待 M1.3 #53 移除），禁用时清理历史 `dev-local-*` 会话。
+- [auth.ts](../../web/src/stores/auth.ts)：Pinia Setup Store，真实会话访问令牌与身份信息**仅存内存**（不落 `localStorage`），通过统一跨标签页锁协调登录、刷新与退出并附带单调 `syncOrder`；以 `loginEpoch` 区分“同一次登录内的正常轮换”与“新登录/账号切换/同账号重登”：等待刷新期间的主动退出使用轮换后的最新令牌继续执行，若期间发生新登录则保护新会话并返回 `false`（UI 不误跳登录页）；仅在 `import.meta.env.DEV === true && VITE_ENABLE_DEV_AUTH === 'true'` 时允许本地占位预览登录（待 M1.3 #53 移除），禁用时清理历史 `dev-local-*` 会话。
+- [sessionSync.ts](../../web/src/utils/sessionSync.ts)（Mobile 对应 [sessionSync.ts](../../mobile/src/utils/sessionSync.ts)）：支持 Web Locks API 时提供跨标签页互斥锁；不支持时降级为**独立页内 Promise 串行队列**（保证当前页面内登录、刷新、退出严格串行，异常不阻塞后续队列且不重放任务，但不保证多个独立标签页之间具有强互斥能力）。
 - [request.ts](../../web/src/utils/request.ts)：通过 `setAccessTokenProvider` 读取当前内存 Token 携带 Bearer；遇到 `401 / 100001` 时触发单飞自动续期并在确认身份未切换后最多重试一次；`403`、`429`、`503` 及网络异常保留当前会话。
 - [main.ts](../../web/src/main.ts)：接线 Token 提供器、身份提供器、启动期会话恢复与失效处理（旧请求延迟 `401` 不清理新会话；登录页不重复跳转）。
 - [LoginView.vue](../../web/src/views/LoginView.vue)：真实登录与强制改密表单；禁用预览时不展示演示账号、预填密码与预览角色选择器；受限凭据过期（`100005`）回到常规登录表单。

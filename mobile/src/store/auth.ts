@@ -122,6 +122,8 @@ export const useAuthStore = defineStore('auth', () => {
   let activeLoginOps = 0
   let lastInvalidatedVersion = -1
   let refreshPromise: Promise<MobileRefreshResult> | null = null
+  let logoutPromise: Promise<boolean> | null = null
+  let logoutPromiseEpoch = -1
   let restorePromise: Promise<AuthStatus> | null = null
   let restoreAttempted = false
 
@@ -230,6 +232,20 @@ export const useAuthStore = defineStore('auth', () => {
   onScopeDispose(() => {
     syncChannel.close()
   })
+
+  function applyRefreshedSession(
+    token: string,
+    info: StudentUser,
+    expiresAt: string | null = null,
+  ) {
+    accessToken.value = token
+    user.value = info
+    sessionKind.value = 'standard'
+    sessionExpiresAt.value = expiresAt
+    sessionVersion.value += 1
+    authStatus.value = 'authenticated'
+    restoreError.value = null
+  }
 
   function setSession(
     token: string,
@@ -468,7 +484,7 @@ export const useAuthStore = defineStore('auth', () => {
           roles: [...me.roles],
           permissions: [...me.permissions],
         }
-        setSession(res.accessToken, student, 'standard', res.sessionExpiresAt ?? null)
+        applyRefreshedSession(res.accessToken, student, res.sessionExpiresAt ?? null)
         emitSyncMessage({
           type: 'SESSION_REFRESHED',
           accessToken: res.accessToken,
@@ -547,44 +563,64 @@ export const useAuthStore = defineStore('auth', () => {
     return restoreSession()
   }
 
-  async function logout(): Promise<void> {
-    const activeToken = accessToken.value
+  async function logout(): Promise<boolean> {
+    const startToken = accessToken.value
     const startVersion = sessionVersion.value
+    const startLoginEpoch = loginEpoch.value
     const wasPreview = sessionKind.value === 'dev-preview'
     if (wasPreview) {
-      if (accessToken.value === activeToken && sessionVersion.value === startVersion) {
+      if (accessToken.value === startToken && sessionVersion.value === startVersion) {
         clearSession(true)
+        return true
       }
-      return
+      return false
     }
-    if (!activeToken) {
-      return
+    if (!startToken) {
+      return true
     }
-    await withMobileSessionLock(async () => {
-      if (
-        accessToken.value !== activeToken
-        || sessionVersion.value !== startVersion
-        || sessionKind.value === 'dev-preview'
-      ) {
-        return
+    if (logoutPromise && logoutPromiseEpoch === startLoginEpoch) {
+      return logoutPromise
+    }
+
+    logoutPromiseEpoch = startLoginEpoch
+    logoutPromise = withMobileSessionLock(async (): Promise<boolean> => {
+      // 新登录 / 账号切换 / 同账号重新登录会推进 loginEpoch，旧退出绝不触碰新会话
+      if (loginEpoch.value !== startLoginEpoch) {
+        return false
+      }
+      const currentToken = accessToken.value
+      if (!currentToken) {
+        return true
+      }
+      if (sessionKind.value === 'dev-preview') {
+        return false
       }
       try {
-        await logoutMobileApi(activeToken)
+        await logoutMobileApi(currentToken)
       }
       catch (err) {
-        if (accessToken.value !== activeToken || sessionVersion.value !== startVersion) {
-          return
+        if (loginEpoch.value !== startLoginEpoch) {
+          return false
         }
         // 仅在服务端已判定认证失效时视作退出完成；网络/500/503 等错误保留本地会话并上抛
         if (!(isMobileApiError(err) && err.type === 'auth')) {
           throw err
         }
       }
-      if (accessToken.value === activeToken && sessionVersion.value === startVersion) {
-        clearSession(false)
-        emitSyncMessage({ type: 'SESSION_LOGGED_OUT', accessToken: activeToken })
+      if (loginEpoch.value !== startLoginEpoch) {
+        return false
+      }
+      const tokenToClear = accessToken.value || currentToken
+      clearSession(false)
+      emitSyncMessage({ type: 'SESSION_LOGGED_OUT', accessToken: tokenToClear })
+      return true
+    }).finally(() => {
+      if (logoutPromiseEpoch === startLoginEpoch) {
+        logoutPromise = null
+        logoutPromiseEpoch = -1
       }
     })
+    return logoutPromise
   }
 
   function setPendingRestoreTarget(url: string | null) {

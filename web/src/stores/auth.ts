@@ -67,6 +67,8 @@ export const useAuthStore = defineStore('auth', () => {
   let activeLoginOps = 0
   let lastInvalidatedVersion = -1
   let refreshPromise: Promise<RefreshResult> | null = null
+  let logoutPromise: Promise<boolean> | null = null
+  let logoutPromiseEpoch = -1
   let sessionRestoreAttempted = false
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
@@ -139,8 +141,10 @@ export const useAuthStore = defineStore('auth', () => {
       }
       if (msg.type === 'SESSION_LOGGED_IN') {
         loginEpoch.value += 1
+        setSession(msg.accessToken, nextUser, 'standard', msg.sessionExpiresAt)
+        return
       }
-      setSession(msg.accessToken, nextUser, 'standard', msg.sessionExpiresAt)
+      applyRefreshedSession(msg.accessToken, nextUser, msg.sessionExpiresAt)
     } else if (msg.type === 'SESSION_LOGGED_OUT') {
       if (
         typeof msg.accessToken === 'string' &&
@@ -156,6 +160,14 @@ export const useAuthStore = defineStore('auth', () => {
   onScopeDispose(() => {
     syncChannel.close()
   })
+
+  function applyRefreshedSession(token: string, info: UserInfo, expiresAt?: string) {
+    accessToken.value = token
+    user.value = info
+    sessionKind.value = 'standard'
+    sessionExpiresAt.value = expiresAt
+    sessionVersion.value += 1
+  }
 
   function setSession(token: string, info: UserInfo, kind: AuthSessionKind, expiresAt?: string) {
     accessToken.value = token
@@ -359,7 +371,7 @@ export const useAuthStore = defineStore('auth', () => {
         ) {
           return resolveChangedSession()
         }
-        setSession(result.accessToken, resolvedUser, 'standard', result.sessionExpiresAt)
+        applyRefreshedSession(result.accessToken, resolvedUser, result.sessionExpiresAt)
         emitSyncMessage({
           type: 'SESSION_REFRESHED',
           accessToken: result.accessToken,
@@ -396,48 +408,68 @@ export const useAuthStore = defineStore('auth', () => {
     return isAuthenticated.value
   }
 
-  async function logout(): Promise<void> {
-    const activeToken = accessToken.value
+  async function logout(): Promise<boolean> {
+    const startToken = accessToken.value
     const startVersion = sessionVersion.value
+    const startLoginEpoch = loginEpoch.value
     const wasPreview = sessionKind.value === 'dev-preview'
     if (wasPreview) {
-      if (accessToken.value === activeToken && sessionVersion.value === startVersion) {
-        clearSession(activeToken, true)
+      if (accessToken.value === startToken && sessionVersion.value === startVersion) {
+        clearSession(startToken, true)
+        return true
       }
-      return
+      return false
     }
-    if (!activeToken) {
-      return
+    if (!startToken) {
+      return true
     }
-    await withSessionLock(async () => {
-      if (
-        accessToken.value !== activeToken ||
-        sessionVersion.value !== startVersion ||
-        sessionKind.value === 'dev-preview'
-      ) {
-        return
+    if (logoutPromise && logoutPromiseEpoch === startLoginEpoch) {
+      return logoutPromise
+    }
+
+    logoutPromiseEpoch = startLoginEpoch
+    logoutPromise = withSessionLock(async (): Promise<boolean> => {
+      // 新登录 / 账号切换 / 同账号重新登录会推进 loginEpoch，旧退出绝不触碰新会话
+      if (loginEpoch.value !== startLoginEpoch) {
+        return false
+      }
+      const currentToken = accessToken.value
+      if (!currentToken) {
+        return true
+      }
+      if (sessionKind.value === 'dev-preview') {
+        return false
       }
       try {
-        await logoutWebApi(activeToken)
+        await logoutWebApi(currentToken)
       } catch (error) {
-        if (accessToken.value !== activeToken || sessionVersion.value !== startVersion) {
-          return
+        if (loginEpoch.value !== startLoginEpoch) {
+          return false
         }
         // 后端确认会话已失效/撤销时幂等清理本地态；临时故障保留会话并向上抛错
         if (!isApiError(error) || error.kind !== 'unauthorized') {
           throw error
         }
       }
-      if (accessToken.value === activeToken && sessionVersion.value === startVersion) {
-        const activeUserId = user.value?.id
-        clearSession(activeToken, false)
-        emitSyncMessage({
-          type: 'SESSION_LOGGED_OUT',
-          accessToken: activeToken,
-          userId: activeUserId,
-        })
+      if (loginEpoch.value !== startLoginEpoch) {
+        return false
+      }
+      const tokenToClear = accessToken.value || currentToken
+      const activeUserId = user.value?.id
+      clearSession(tokenToClear, false)
+      emitSyncMessage({
+        type: 'SESSION_LOGGED_OUT',
+        accessToken: tokenToClear,
+        userId: activeUserId,
+      })
+      return true
+    }).finally(() => {
+      if (logoutPromiseEpoch === startLoginEpoch) {
+        logoutPromise = null
+        logoutPromiseEpoch = -1
       }
     })
+    return logoutPromise
   }
 
   function invalidateSession(requestAccessToken?: string): boolean {

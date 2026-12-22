@@ -39,10 +39,12 @@ function handleLogout() {
         return
       }
       try {
-        await authStore.logout()
-        uni.reLaunch({
-          url: '/pages/login/index',
-        })
+        const loggedOut = await authStore.logout()
+        if (loggedOut) {
+          uni.reLaunch({
+            url: '/pages/login/index',
+          })
+        }
       }
       catch {
         uni.showToast({

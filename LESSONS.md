@@ -27,6 +27,7 @@
 - **访问令牌缓存命中时也须按 `access_token_hash` 核对 PostgreSQL 的 `rotated_at IS NULL` 与会话/凭据版本**：仅检查 `sys_session.revoked_at` 会导致轮换后的旧代令牌因缓存未删或并发回写而短暂复活。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/DatabaseTokenAuthenticator.java`，Seen: 1）
 - **同一事务内持锁后重读行记录须使用独立 `@Options(flushCache = TRUE)` 查询**：复用相同 Mapper 方法与参数会命中 MyBatis `SESSION` 一级缓存，返回加锁前的旧状态（如并发刷新时误读 `rotated_at == null`）。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/mapper/SysSessionTokenMapper.java`、`TokenRotationPostgresTest.java`，Seen: 1）
 - **不要在持有外层 `@Transactional` 数据库连接的方法内调用 `REQUIRES_NEW` 独立审计事务**：小容量连接池（如 Hikari `maximum-pool-size=2`）下并发登录失败会因嵌套抢占双连接而死锁超时，且审计异常不得阻断失败限流计次；应缩小事务边界至成功建会话路径。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuthServiceImpl.java`、`LoginTransactionPoolPostgresTest.java`，Seen: 1）
+- **串行会话锁下的 `logout()` 须绑定 `loginEpoch` 而非锁前 `accessToken`/`sessionVersion` 快照**：否则同会话正常轮换（Token A → Token B）会让排队的主动退出误判为会话已变更而静默放弃；且 Web Locks 不可用时降级路径须维持页内 Promise 串行队列。（证据：`web/src/stores/auth.ts`、`mobile/src/store/auth.ts`、`web/src/utils/sessionSync.ts`、`mobile/src/utils/sessionSync.ts`，Seen: 1）
 
 ## 已迁入 `docs/code-standards.md`
 
