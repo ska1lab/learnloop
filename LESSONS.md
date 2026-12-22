@@ -20,6 +20,11 @@
 - **Windows 下 `core.autocrlf=true` 会导致 Prettier `endOfLine: "lf"` 全量误报**：Git 仓库存储 LF 但 Windows 工作区检出为 CRLF；应配合 `.editorconfig`（`end_of_line = lf`）并将 `web/.prettierrc.json` 设为 `"endOfLine": "auto"`，使本地与 Linux CI 均能稳定通过 `format:check`。（证据：`web/.prettierrc.json`、`.editorconfig`，Seen: 1）
 - **Vue Router 测试中重复导航会静默跳过 `beforeEach` 守卫**：若 `beforeEach` 已停留在 `/login`，测试里再次 `router.push('/login')` 会返回 `NavigationFailureType.duplicated` 且不触发守卫，仅断言当前路由可能误通过；应使用不同完整路径（如 `/login?from=public-test`）并显式断言 `router.push()` 返回的 `NavigationFailure`。（证据：`web/src/router/__tests__/guard.spec.ts`，Seen: 1）
 - **移动端首次检出后直接执行 `pnpm type-check` 缺少生成文件**：`src/types/*.d.ts`（自动导入、页面、布局、组件与 Vite 宏类型）以及 `src/pages.json`、`src/manifest.json` 均被 `.gitignore` 忽略且未入库；首次验收须先执行 `pnpm build:h5`（触发基础文件与构建期类型生成），再执行 `pnpm type-check`。注意 `vite-plugin-define-types-dts` 默认仅在 `serve` 模式执行，因此 `pnpm build:h5` 不会生成全部类型声明文件。（证据：`mobile/.gitignore`、`mobile/package.json`、`mobile/vite.config.ts`、`mobile/scripts/create-base-files.js`，Seen: 1）
+- **Spring Boot 多模块项目需在 `MybatisPlusConfig` 显式加 `@MapperScan("cn.learnloop.system.**.mapper")`**：启动类位于 `cn.learnloop.web`，MyBatis-Plus 默认只扫描启动类包路径，打包运行 JAR 时会因找不到 `learnloop-system` 下的 Mapper 而启动失败。（证据：`backend/learnloop-framework/src/main/java/cn/learnloop/framework/config/MybatisPlusConfig.java`，Seen: 1）
+- **JUnit 5 跳过 Spring Boot 集成测试须用 `@EnabledIfEnvironmentVariable`，不要在 `@DynamicPropertySource` 中调用 `Assumptions.assumeTrue`**：后者在 Spring 上下文初始化阶段抛出异常会导致测试错误而非跳过。（证据：`backend/learnloop-admin/src/test/java/cn/learnloop/web/*PostgresTest.java`，Seen: 1）
+- **Redisson `4.8.0` Lua 脚本返回整数须使用 `RScript.ReturnType.LONG`**：`RScript.ReturnType.INTEGER` 在该版本不存在。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuthRateLimiter.java`，Seen: 1）
+- **PostgreSQL `TIMESTAMP` 为微秒精度，与 Windows JDK 21 `Instant.now()` 100ns 精度比较前须 `truncatedTo(ChronoUnit.MICROS)`**：避免 `sessionExpiresAt` 入库前后字符串小数位不一致。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuthServiceImpl.java`，Seen: 1）
+- **访问令牌缓存命中时也须按 `access_token_hash` 核对 PostgreSQL 的 `rotated_at IS NULL` 与会话/凭据版本**：仅检查 `sys_session.revoked_at` 会导致轮换后的旧代令牌因缓存未删或并发回写而短暂复活。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/DatabaseTokenAuthenticator.java`，Seen: 1）
 
 ## 已迁入 `docs/code-standards.md`
 
