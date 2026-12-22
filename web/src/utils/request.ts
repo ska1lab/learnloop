@@ -39,6 +39,7 @@ declare module 'axios' {
     idempotentRetry?: boolean
     _retried?: boolean
     _requestUserId?: string
+    _requestLoginEpoch?: number
   }
 }
 
@@ -49,11 +50,13 @@ export type RefreshResult =
 
 type AccessTokenProvider = () => string
 type SessionIdentityProvider = () => string | undefined
+type SessionEpochProvider = () => number | undefined
 type UnauthorizedHandler = (context: UnauthorizedContext) => void
 type RefreshHandler = () => Promise<RefreshResult>
 
 let accessTokenProvider: AccessTokenProvider | null = null
 let sessionIdentityProvider: SessionIdentityProvider | null = null
+let sessionEpochProvider: SessionEpochProvider | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
 let refreshHandler: RefreshHandler | null = null
 let inFlightRefresh: Promise<RefreshResult> | null = null
@@ -64,6 +67,10 @@ export function setAccessTokenProvider(provider: AccessTokenProvider | null) {
 
 export function setSessionIdentityProvider(provider: SessionIdentityProvider | null) {
   sessionIdentityProvider = provider
+}
+
+export function setSessionEpochProvider(provider: SessionEpochProvider | null) {
+  sessionEpochProvider = provider
 }
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
@@ -179,6 +186,9 @@ rawClient.interceptors.request.use((config) => {
   if (config._requestUserId === undefined && sessionIdentityProvider) {
     config._requestUserId = sessionIdentityProvider()
   }
+  if (config._requestLoginEpoch === undefined && sessionEpochProvider) {
+    config._requestLoginEpoch = sessionEpochProvider()
+  }
   // 调用方显式指定 Authorization 时（如绑定旧会话的 logout）保持不覆盖
   if (config.headers.Authorization) {
     return config
@@ -238,9 +248,14 @@ async function handleUnauthorizedResponse(
 
       if (refreshResult.status === 'ok') {
         const currentUserId = sessionIdentityProvider?.()
+        const currentLoginEpoch = sessionEpochProvider?.()
+        const currentAccessToken = accessTokenProvider?.()
         const switchedAccount = Boolean(
-          reqConfig._requestUserId &&
-          (!currentUserId || reqConfig._requestUserId !== currentUserId),
+          (reqConfig._requestUserId &&
+            (!currentUserId || reqConfig._requestUserId !== currentUserId)) ||
+          (reqConfig._requestLoginEpoch !== undefined &&
+            currentLoginEpoch !== reqConfig._requestLoginEpoch) ||
+          (accessTokenProvider && currentAccessToken !== refreshResult.accessToken),
         )
         if (switchedAccount) {
           throw new ApiError({

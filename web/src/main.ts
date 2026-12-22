@@ -7,6 +7,7 @@ import { useThemeStore } from './stores/theme'
 import {
   setAccessTokenProvider,
   setRefreshHandler,
+  setSessionEpochProvider,
   setSessionIdentityProvider,
   setUnauthorizedHandler,
 } from './utils/request'
@@ -24,6 +25,7 @@ themeStore.init()
 const authStore = useAuthStore()
 setAccessTokenProvider(() => authStore.accessToken)
 setSessionIdentityProvider(() => authStore.user?.id)
+setSessionEpochProvider(() => authStore.loginEpoch)
 setRefreshHandler(() => authStore.refreshSession())
 setUnauthorizedHandler(({ accessToken }) => {
   if (!authStore.invalidateSession(accessToken)) {
