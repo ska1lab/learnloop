@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 访问令牌 Redis 缓存（仅作加速，PostgreSQL 为唯一最终依据）。
@@ -28,8 +29,13 @@ public class SessionCacheService {
 
     private final RedissonClient redissonClient;
     private final ObjectMapper objectMapper;
+    private final Set<String> pendingEvictions = ConcurrentHashMap.newKeySet();
 
     public Optional<CachedAccessToken> get(String accessHashHex) {
+        if (pendingEvictions.contains(accessHashHex)) {
+            evict(accessHashHex);
+            return Optional.empty();
+        }
         try {
             RBucket<String> bucket = redissonClient.getBucket(ACCESS_KEY_PREFIX + accessHashHex);
             String json = bucket.get();
@@ -47,6 +53,9 @@ public class SessionCacheService {
         if (ttl == null || ttl.isNegative() || ttl.isZero()) {
             return;
         }
+        if (pendingEvictions.contains(accessHashHex)) {
+            return;
+        }
         try {
             RBucket<String> bucket = redissonClient.getBucket(ACCESS_KEY_PREFIX + accessHashHex);
             bucket.set(objectMapper.writeValueAsString(value), ttl);
@@ -61,8 +70,10 @@ public class SessionCacheService {
         }
         try {
             redissonClient.getBucket(ACCESS_KEY_PREFIX + accessHashHex).delete();
+            pendingEvictions.remove(accessHashHex);
         } catch (Exception ex) {
-            log.warn("[sessionCache][redis evict failed err={}]", ex.getClass().getSimpleName());
+            pendingEvictions.add(accessHashHex);
+            log.warn("[sessionCache][redis evict deferred err={}]", ex.getClass().getSimpleName());
         }
     }
 
@@ -78,6 +89,7 @@ public class SessionCacheService {
         private Set<String> permissions;
         private long accessExpiresAtEpochSec;
         private long sessionExpiresAtEpochSec;
+        private Long credentialVersion;
 
         public LoginUser toLoginUser() {
             LoginUser user = new LoginUser();

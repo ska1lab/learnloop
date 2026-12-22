@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 登录会话 Mapper（处理 PostgreSQL INET 与 UTC 时间戳）。
@@ -61,4 +62,13 @@ public interface SysSessionMapper {
             ORDER BY login_at ASC, id ASC
             """)
     List<SysSession> selectActiveByUserIdOldestFirst(@Param("userId") Long userId, @Param("now") LocalDateTime now);
+
+    @Select("""
+            SELECT s.revoked_at, s.expires_at, u.status, u.deleted, u.credential_version
+            FROM sys_session s
+            INNER JOIN sys_user u ON u.id = s.user_id
+            WHERE s.id = #{sessionId}
+            LIMIT 1
+            """)
+    Map<String, Object> selectAuthoritativeState(@Param("sessionId") Long sessionId);
 }

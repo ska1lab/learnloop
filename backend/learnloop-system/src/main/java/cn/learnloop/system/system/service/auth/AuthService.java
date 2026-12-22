@@ -183,7 +183,8 @@ public class AuthService {
                 Set.copyOf(roles),
                 Set.copyOf(permissions),
                 accessExpiresInstant.getEpochSecond(),
-                sessionExpiresInstant.getEpochSecond()
+                sessionExpiresInstant.getEpochSecond(),
+                user.getCredentialVersion()
         );
         Duration cacheTtl = Duration.between(now, accessExpiresInstant);
         afterCommit(() -> sessionCacheService.put(accessHashHex, cached, cacheTtl));
@@ -300,7 +301,8 @@ public class AuthService {
                 Set.copyOf(roles),
                 Set.copyOf(permissions),
                 accessExpiresInstant.getEpochSecond(),
-                sessionExpiresInstant.getEpochSecond()
+                sessionExpiresInstant.getEpochSecond(),
+                user.getCredentialVersion()
         );
         afterCommit(() -> {
             sessionCacheService.evict(oldAccessHashHex);
