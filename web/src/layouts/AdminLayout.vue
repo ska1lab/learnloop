@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { formatIdentityLabel } from '@/config/navigation'
 import { ROUTE_NAMES } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
@@ -41,12 +42,13 @@ const mobileMenuOpen = ref(false)
 const pageTitle = computed(() => route.meta.title || '工作台')
 const pageGroup = computed(() => route.meta.group)
 
-const roleLabel = computed(() => {
-  const base = authStore.user?.role === 'admin' ? '管理员' : '教师'
-  return authStore.isDevPreviewSession ? `${base} · 预览` : base
-})
+const displayName = computed(
+  () =>
+    authStore.user?.realName || authStore.user?.displayName || authStore.user?.username || '用户',
+)
+const roleLabel = computed(() => formatIdentityLabel(authStore.user, authStore.isDevPreviewSession))
 const avatarInitial = computed(() => {
-  const name = authStore.user?.username?.trim() || 'U'
+  const name = displayName.value.trim() || 'U'
   return name.slice(0, 1).toUpperCase()
 })
 
@@ -173,7 +175,7 @@ async function handleLogout() {
                   <AvatarFallback>{{ avatarInitial }}</AvatarFallback>
                 </Avatar>
                 <span class="hidden max-w-36 truncate text-sm font-medium sm:inline">
-                  {{ authStore.user?.username || '用户' }}
+                  {{ displayName }}
                 </span>
                 <Badge variant="accent" class="hidden sm:inline-flex">{{ roleLabel }}</Badge>
                 <ChevronDown class="size-3.5 text-muted-foreground" />

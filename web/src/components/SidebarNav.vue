@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { NAV_GROUPS } from '@/config/navigation'
+import { getVisibleNavGroups } from '@/config/navigation'
 import type { AppRouteName } from '@/config/pages'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth'
 
 const props = withDefaults(
   defineProps<{
@@ -18,6 +20,8 @@ const emit = defineEmits<{
 }>()
 
 const route = useRoute()
+const authStore = useAuthStore()
+const visibleGroups = computed(() => getVisibleNavGroups(authStore.user))
 
 function isActive(routeName: AppRouteName) {
   return route.name === routeName
@@ -26,7 +30,7 @@ function isActive(routeName: AppRouteName) {
 
 <template>
   <nav class="flex flex-col gap-4 py-3" aria-label="主导航">
-    <div v-for="group in NAV_GROUPS" :key="group.label" class="flex flex-col gap-1 px-2.5">
+    <div v-for="group in visibleGroups" :key="group.label" class="flex flex-col gap-1 px-2.5">
       <p v-if="!props.collapsed" class="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
         {{ group.label }}
       </p>
