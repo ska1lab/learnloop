@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
-import type { RouteMetaInfo } from '@/router'
+import { ROUTE_NAMES } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 
@@ -38,9 +38,8 @@ const themeStore = useThemeStore()
 const collapsed = ref(false)
 const mobileMenuOpen = ref(false)
 
-const meta = computed(() => (route.meta || {}) as RouteMetaInfo)
-const pageTitle = computed(() => meta.value.title || '工作台')
-const pageGroup = computed(() => meta.value.group)
+const pageTitle = computed(() => route.meta.title || '工作台')
+const pageGroup = computed(() => route.meta.group)
 
 const roleLabel = computed(() => {
   const base = authStore.user?.role === 'admin' ? '管理员' : '教师'
@@ -53,7 +52,7 @@ const avatarInitial = computed(() => {
 
 function handleLogout() {
   authStore.logout()
-  router.replace({ name: 'login' })
+  router.replace({ name: ROUTE_NAMES.login })
 }
 </script>
 
@@ -73,7 +72,7 @@ function handleLogout() {
         ]"
       >
         <RouterLink
-          to="/dashboard"
+          :to="{ name: ROUTE_NAMES.dashboard }"
           class="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
         >
           <BrandLogo :compact="collapsed" />
@@ -98,7 +97,7 @@ function handleLogout() {
         <div class="flex h-14 items-center border-b border-sidebar-border px-4">
           <SheetTitle class="sr-only">平台导航菜单</SheetTitle>
           <SheetDescription class="sr-only">选择要访问的教师与管理员端模块</SheetDescription>
-          <RouterLink to="/dashboard" @click="mobileMenuOpen = false">
+          <RouterLink :to="{ name: ROUTE_NAMES.dashboard }" @click="mobileMenuOpen = false">
             <BrandLogo />
           </RouterLink>
         </div>
