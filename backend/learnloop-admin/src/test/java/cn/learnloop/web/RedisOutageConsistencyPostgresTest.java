@@ -1,12 +1,11 @@
 package cn.learnloop.web;
 
-import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
-import cn.learnloop.framework.security.TokenAuthFailureException;
 import cn.learnloop.system.system.mapper.SysSessionMapper;
-import cn.learnloop.system.system.service.auth.DatabaseTokenAuthenticator;
+import cn.learnloop.system.system.mapper.SysSessionTokenMapper;
 import cn.learnloop.system.system.service.auth.OpaqueTokenService;
-import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
@@ -37,17 +36,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * M1.1 T09 缓存故障期间的认证回源、503 降级与撤销一致性集成测试（覆盖 D02、D03）。
- * <p>连续模拟：1) 故障前缓存已命中 -> 2) Redis 故障期间回源/503/撤销 -> 3) 恢复后旧缓存不可复活 -> 4) PG 不可确认时 fail-closed。</p>
+ * M1.1 T09 缓存故障期间的认证回源、503 降级与撤销一致性集成测试（覆盖 D02、D03、P0-04）。
+ * <p>通过真实 HTTP 请求覆盖：1) 故障前缓存命中 -> 2) Redis 故障回源/503/撤销 -> 3) 恢复后旧缓存不可复活
+ * -> 4) PG 不可用时全部三种组合（Redis hit/miss/down + PG down）均返回 HTTP 503。</p>
  */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class RedisOutageConsistencyPostgresTest {
 
-    private static final String TEMP_DB = "learnloop_m1_t09_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEST_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEMP_DB = "learnloop_m1_t09_" + TEST_ID;
+    private static final String REDIS_PREFIX = "learnloop:it:t09:" + TEST_ID + ":";
     private static final String WEB_ORIGIN = "http://localhost:5173";
     private static final String PASS = "OutageTestPassphrase-2026!";
 
@@ -66,9 +68,6 @@ class RedisOutageConsistencyPostgresTest {
 
     @Autowired
     private OpaqueTokenService opaqueTokenService;
-
-    @Autowired
-    private DatabaseTokenAuthenticator authenticator;
 
     @TestConfiguration
     static class FaultProxyConfig {
@@ -94,10 +93,24 @@ class RedisOutageConsistencyPostgresTest {
                                 SysSessionMapper.class.getClassLoader(),
                                 new Class<?>[]{SysSessionMapper.class},
                                 (proxy, method, args) -> {
-                                    if (SIMULATE_DB_AUTH_DOWN.get() && "selectAuthoritativeState".equals(method.getName())) {
-                                        throw new RuntimeException("Simulated PostgreSQL outage");
+                                    if (SIMULATE_DB_AUTH_DOWN.get()
+                                            && ("selectAuthoritativeStateByAccessTokenHash".equals(method.getName())
+                                            || "selectById".equals(method.getName()))) {
+                                        throw new org.springframework.dao.DataAccessResourceFailureException("Simulated PostgreSQL outage");
                                     }
                                     return method.invoke(realMapper, args);
+                                }
+                        );
+                    }
+                    if (bean instanceof SysSessionTokenMapper realTokenMapper) {
+                        return Proxy.newProxyInstance(
+                                SysSessionTokenMapper.class.getClassLoader(),
+                                new Class<?>[]{SysSessionTokenMapper.class},
+                                (proxy, method, args) -> {
+                                    if (SIMULATE_DB_AUTH_DOWN.get() && "selectByAccessTokenHash".equals(method.getName())) {
+                                        throw new org.springframework.dao.DataAccessResourceFailureException("Simulated PostgreSQL outage");
+                                    }
+                                    return method.invoke(realTokenMapper, args);
                                 }
                         );
                     }
@@ -110,8 +123,6 @@ class RedisOutageConsistencyPostgresTest {
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
         dbPassword = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank(),
-                "Skipping RedisOutageConsistencyPostgresTest because DB_PASSWORD is not set");
 
         String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         dbUser = envOrDefault("DB_USERNAME", "learnloop");
@@ -141,17 +152,29 @@ class RedisOutageConsistencyPostgresTest {
         registry.add("spring.datasource.password", () -> dbPassword);
         registry.add("learnloop.bootstrap.admin.username", () -> "");
         registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
+    }
+
+    @AfterAll
+    static void tearDownRedisPrefix() {
+        SIMULATE_REDIS_DOWN.set(false);
+        SIMULATE_DB_AUTH_DOWN.set(false);
+        RedissonClient client = createRawRedis();
+        try {
+            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
+        } finally {
+            client.shutdown();
+        }
     }
 
     @Test
     void handlesCacheHitOutageRevocationRecoveryAndDbFailClosed() throws Exception {
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank());
         SIMULATE_REDIS_DOWN.set(false);
         SIMULATE_DB_AUTH_DOWN.set(false);
 
         RedissonClient rawRedis = createRawRedis();
         try {
-            rawRedis.getKeys().deleteByPattern("learnloop:*");
+            rawRedis.getKeys().deleteByPattern(REDIS_PREFIX + "*");
             seedTeacher("t09_teacher", false);
             seedTeacher("t09_mustchg", true);
 
@@ -163,7 +186,7 @@ class RedisOutageConsistencyPostgresTest {
             assertEquals(200, login.statusCode());
             String accessToken = extractJsonString(login.body(), "accessToken");
             String refreshCookie = login.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
-            String cacheKey = "learnloop:auth:at:" + opaqueTokenService.sha256Hex(accessToken);
+            String cacheKey = REDIS_PREFIX + "auth:at:" + opaqueTokenService.sha256Hex(accessToken);
 
             assertEquals(200, get(client, "/api/web/auth/me", accessToken).statusCode());
             assertTrue(rawRedis.getBucket(cacheKey).isExists(), "Token must be cached in Redis before outage");
@@ -218,14 +241,43 @@ class RedisOutageConsistencyPostgresTest {
                     "{\"username\":\"t09_teacher\",\"password\":\"" + PASS + "\"}", null);
             assertEquals(200, loginRecovered.statusCode());
             String recoveredToken = extractJsonString(loginRecovered.body(), "accessToken");
+            String recoveredCookie = loginRecovered.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+            String recoveredCacheKey = REDIS_PREFIX + "auth:at:" + opaqueTokenService.sha256Hex(recoveredToken);
             assertEquals(200, get(client, "/api/web/auth/me", recoveredToken).statusCode());
+            assertTrue(rawRedis.getBucket(recoveredCacheKey).isExists());
 
-            // Phase 4: Even when Redis cache IS hit, if PG cannot confirm -> fail-closed 503!
+            // Phase 4 (P0-04): Real HTTP 503 for ALL 3 PostgreSQL-outage combinations
+            // 4a. Redis HIT + PG down -> HTTP 503
             SIMULATE_DB_AUTH_DOWN.set(true);
-            TokenAuthFailureException ex = assertThrows(TokenAuthFailureException.class,
-                    () -> authenticator.authenticate(recoveredToken));
-            assertEquals(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE.code(), ex.getErrorCode().code());
-            assertEquals(503, ex.getHttpStatus());
+            HttpResponse<String> hitPgDown = get(client, "/api/web/auth/me", recoveredToken);
+            assertEquals(503, hitPgDown.statusCode(), hitPgDown.body());
+            assertTrue(hitPgDown.body().contains("\"code\":503"), hitPgDown.body());
+            assertTrue(hitPgDown.body().contains("\"success\":false"), hitPgDown.body());
+
+            // Logout while PG down must return 503 and MUST NOT clear refresh cookie
+            HttpResponse<String> logoutPgDown = client.send(HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:" + port + "/api/web/auth/logout"))
+                    .header("Origin", WEB_ORIGIN)
+                    .header("X-LearnLoop-Request", "1")
+                    .header("Authorization", "Bearer " + recoveredToken)
+                    .header("Cookie", recoveredCookie)
+                    .POST(HttpRequest.BodyPublishers.noBody())
+                    .build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, logoutPgDown.statusCode(), logoutPgDown.body());
+            assertFalse(logoutPgDown.headers().firstValue("Set-Cookie").isPresent(), "Logout on DB outage must not clear cookie");
+
+            // 4b. Redis MISS + PG down -> HTTP 503
+            rawRedis.getBucket(recoveredCacheKey).delete();
+            assertFalse(rawRedis.getBucket(recoveredCacheKey).isExists());
+            HttpResponse<String> missPgDown = get(client, "/api/web/auth/me", recoveredToken);
+            assertEquals(503, missPgDown.statusCode(), missPgDown.body());
+            assertTrue(missPgDown.body().contains("\"code\":503"), missPgDown.body());
+
+            // 4c. Redis DOWN + PG down -> HTTP 503
+            SIMULATE_REDIS_DOWN.set(true);
+            HttpResponse<String> bothDown = get(client, "/api/web/auth/me", recoveredToken);
+            assertEquals(503, bothDown.statusCode(), bothDown.body());
+            assertTrue(bothDown.body().contains("\"code\":503"), bothDown.body());
         } finally {
             SIMULATE_REDIS_DOWN.set(false);
             SIMULATE_DB_AUTH_DOWN.set(false);

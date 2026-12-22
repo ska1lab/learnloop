@@ -1,8 +1,9 @@
 package cn.learnloop.web;
 
 import cn.learnloop.common.pojo.CommonResult;
-import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
@@ -36,10 +37,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * M1.1 T03 教师登录与多角色权限并集测试（对应 A01）。
  */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class TeacherMultiRolePostgresTest {
 
-    private static final String TEMP_DB = "learnloop_m1_t03_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEST_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEMP_DB = "learnloop_m1_t03_" + TEST_ID;
+    private static final String REDIS_PREFIX = "learnloop:it:t03:" + TEST_ID + ":";
     private static final String TRUSTED_ORIGIN = "http://localhost:5173";
     private static final String PASS = "TeacherPassphrase-2026!";
 
@@ -68,8 +72,6 @@ class TeacherMultiRolePostgresTest {
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
         dbPassword = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank(),
-                "Skipping TeacherMultiRolePostgresTest because DB_PASSWORD is not set");
 
         String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         dbUser = envOrDefault("DB_USERNAME", "learnloop");
@@ -99,12 +101,17 @@ class TeacherMultiRolePostgresTest {
         registry.add("spring.datasource.password", () -> dbPassword);
         registry.add("learnloop.bootstrap.admin.username", () -> "");
         registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
+    }
+
+    @AfterAll
+    static void tearDownRedisPrefix() {
+        clearScopedRedis();
     }
 
     @Test
     void distinguishesNormalTeacherAndDualRoleTeacherAndIgnoresForgedRoles() throws Exception {
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank());
-        clearRedisRateLimits();
+        clearScopedRedis();
 
         seedTeacher("T10001", "张老师", false);
         seedTeacher("T10002", "李老师", true);
@@ -147,6 +154,20 @@ class TeacherMultiRolePostgresTest {
         HttpResponse<String> probe2 = get(client, "/api/web/test-probe/admin-users", token2);
         assertEquals(200, probe2.statusCode());
         assertTrue(probe2.body().contains("\"allowed\""));
+
+        // P0-12: Method-level @PreAuthorize denial writes ACCESS_DENIED audit row with no token/password leak
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            ResultSet rs = stmt.executeQuery(
+                    "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'ACCESS_DENIED' AND reason_code = 'PERMISSION_DENIED'");
+            rs.next();
+            assertEquals(1, rs.getInt(1));
+
+            ResultSet leak = stmt.executeQuery(
+                    "SELECT COUNT(*) FROM sys_audit_log WHERE detail::text LIKE '%" + token1 + "%' OR detail::text LIKE '%" + PASS + "%'");
+            leak.next();
+            assertEquals(0, leak.getInt(1));
+        }
     }
 
     private void seedTeacher(String username, String realName, boolean withAdminRole) throws Exception {
@@ -196,12 +217,12 @@ class TeacherMultiRolePostgresTest {
                 .build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static void clearRedisRateLimits() {
+    private static void clearScopedRedis() {
         Config config = new Config();
         config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
         RedissonClient client = Redisson.create(config);
         try {
-            client.getKeys().deleteByPattern("learnloop:rl:login:*");
+            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
         } finally {
             client.shutdown();
         }

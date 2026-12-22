@@ -18,6 +18,18 @@ import java.util.Optional;
  */
 public class ClientTypeEnforcementFilter extends OncePerRequestFilter {
 
+    private final SecurityAuditPublisher auditPublisher;
+
+    public ClientTypeEnforcementFilter() {
+        this((request, loginUser, reason) -> {
+        });
+    }
+
+    public ClientTypeEnforcementFilter(SecurityAuditPublisher auditPublisher) {
+        this.auditPublisher = auditPublisher != null ? auditPublisher : (request, loginUser, reason) -> {
+        };
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
@@ -28,6 +40,7 @@ public class ClientTypeEnforcementFilter extends OncePerRequestFilter {
             String uri = request.getRequestURI();
             String expectedClientType = resolveExpectedClientType(uri);
             if (expectedClientType != null && !expectedClientType.equals(user.getClientType())) {
+                auditPublisher.publishAccessDenied(request, user, "CLIENT_TYPE_MISMATCH");
                 writeForbiddenJson(response);
                 return;
             }

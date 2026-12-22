@@ -1,5 +1,6 @@
 package cn.learnloop.system.system.service.auth;
 
+import cn.learnloop.framework.config.RedisConfig;
 import cn.learnloop.framework.security.LoginUser;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -25,11 +26,22 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequiredArgsConstructor
 public class SessionCacheService {
 
-    private static final String ACCESS_KEY_PREFIX = "learnloop:auth:at:";
+    private static final String DEFAULT_KEY_PREFIX = "learnloop:";
+    private static final String ACCESS_KEY_SUFFIX = "auth:at:";
 
     private final RedissonClient redissonClient;
     private final ObjectMapper objectMapper;
+    private final RedisConfig.RedisProperties redisProperties;
     private final Set<String> pendingEvictions = ConcurrentHashMap.newKeySet();
+
+    public String getKeyPrefix() {
+        String prefix = redisProperties.getKeyPrefix();
+        return (prefix == null || prefix.isBlank()) ? DEFAULT_KEY_PREFIX : prefix;
+    }
+
+    public String accessKey(String accessHashHex) {
+        return getKeyPrefix() + ACCESS_KEY_SUFFIX + accessHashHex;
+    }
 
     public Optional<CachedAccessToken> get(String accessHashHex) {
         if (pendingEvictions.contains(accessHashHex)) {
@@ -37,7 +49,7 @@ public class SessionCacheService {
             return Optional.empty();
         }
         try {
-            RBucket<String> bucket = redissonClient.getBucket(ACCESS_KEY_PREFIX + accessHashHex);
+            RBucket<String> bucket = redissonClient.getBucket(accessKey(accessHashHex));
             String json = bucket.get();
             if (json == null || json.isBlank()) {
                 return Optional.empty();
@@ -57,7 +69,7 @@ public class SessionCacheService {
             return;
         }
         try {
-            RBucket<String> bucket = redissonClient.getBucket(ACCESS_KEY_PREFIX + accessHashHex);
+            RBucket<String> bucket = redissonClient.getBucket(accessKey(accessHashHex));
             bucket.set(objectMapper.writeValueAsString(value), ttl);
         } catch (Exception ex) {
             log.warn("[sessionCache][redis write failed err={}]", ex.getClass().getSimpleName());
@@ -69,7 +81,7 @@ public class SessionCacheService {
             return;
         }
         try {
-            redissonClient.getBucket(ACCESS_KEY_PREFIX + accessHashHex).delete();
+            redissonClient.getBucket(accessKey(accessHashHex)).delete();
             pendingEvictions.remove(accessHashHex);
         } catch (Exception ex) {
             pendingEvictions.add(accessHashHex);

@@ -64,11 +64,14 @@ public interface SysSessionMapper {
     List<SysSession> selectActiveByUserIdOldestFirst(@Param("userId") Long userId, @Param("now") LocalDateTime now);
 
     @Select("""
-            SELECT s.revoked_at, s.expires_at, u.status, u.deleted, u.credential_version
-            FROM sys_session s
+            SELECT t.rotated_at, t.access_expires_at,
+                   s.revoked_at, s.expires_at,
+                   u.status, u.deleted, u.credential_version
+            FROM sys_session_token t
+            INNER JOIN sys_session s ON s.id = t.session_id
             INNER JOIN sys_user u ON u.id = s.user_id
-            WHERE s.id = #{sessionId}
+            WHERE t.access_token_hash = #{accessTokenHash}
             LIMIT 1
             """)
-    Map<String, Object> selectAuthoritativeState(@Param("sessionId") Long sessionId);
+    Map<String, Object> selectAuthoritativeStateByAccessTokenHash(@Param("accessTokenHash") byte[] accessTokenHash);
 }

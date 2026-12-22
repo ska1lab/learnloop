@@ -5,8 +5,11 @@ import cn.learnloop.system.system.mapper.SysAuditMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
@@ -40,6 +43,7 @@ public class AuditLogService {
 
     private final SysAuditMapper sysAuditMapper;
     private final ObjectMapper objectMapper;
+    private final PlatformTransactionManager transactionManager;
 
     /**
      * 与当前业务事务同提交（写入失败则回滚业务操作）。
@@ -145,48 +149,101 @@ public class AuditLogService {
 
     /**
      * 按 event_id 幂等补写待补偿审计事件。
+     * <p>每条记录在独立的 {@code REQUIRES_NEW} 事务内通过 {@code FOR UPDATE SKIP LOCKED} 认领处理，
+     * 确保多实例并发安全且单条失败不会回滚其他健康记录。</p>
      */
     public int flushOutboxBatch(int limit) {
-        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
-        List<Map<String, Object>> due = sysAuditMapper.selectDueOutbox(nowUtc, limit);
+        if (limit <= 0) {
+            return 0;
+        }
+        TransactionTemplate requiresNew = new TransactionTemplate(transactionManager);
+        requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         int flushed = 0;
-        for (Map<String, Object> row : due) {
-            Long id = ((Number) row.get("id")).longValue();
-            int retryCount = row.get("retry_count") instanceof Number n ? n.intValue() : 0;
-            String payloadJson = String.valueOf(row.get("payload_json"));
-            try {
-                Map<String, Object> payload = objectMapper.readValue(payloadJson, MAP_TYPE);
-                String eventId = String.valueOf(payload.get("eventId"));
-                String eventType = String.valueOf(payload.get("eventType"));
-                Long actorUserId = asLong(payload.get("actorUserId"));
-                Long targetUserId = asLong(payload.get("targetUserId"));
-                Long sessionId = asLong(payload.get("sessionId"));
-                String clientType = asString(payload.get("clientType"));
-                String ipAddress = sanitizeIp(asString(payload.get("ipAddress")));
-                String result = asString(payload.get("result"));
-                String reasonCode = asString(payload.get("reasonCode"));
-                @SuppressWarnings("unchecked")
-                Map<String, Object> detail = payload.get("detail") instanceof Map<?, ?> m
-                        ? (Map<String, Object>) m
-                        : Map.of();
-                LocalDateTime occurredAt = LocalDateTime.ofInstant(
-                        Instant.parse(String.valueOf(payload.get("occurredAt"))),
-                        ZoneOffset.UTC
-                );
-                sysAuditMapper.insertAuditLogIgnoreDuplicate(
-                        eventId, eventType, actorUserId, targetUserId, sessionId,
-                        clientType, ipAddress, result == null ? "SUCCESS" : result,
-                        reasonCode, serializeSanitizedDetail(detail), occurredAt
-                );
-                sysAuditMapper.deleteOutbox(id);
+
+        for (int i = 0; i < limit; i++) {
+            OutboxAttemptOutcome outcome = requiresNew.execute(status -> {
+                LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+                List<Map<String, Object>> due = sysAuditMapper.selectDueOutbox(nowUtc, 1);
+                if (due == null || due.isEmpty()) {
+                    return OutboxAttemptOutcome.none();
+                }
+                Map<String, Object> row = due.getFirst();
+                Long id = ((Number) row.get("id")).longValue();
+                int retryCount = row.get("retry_count") instanceof Number n ? n.intValue() : 0;
+                String payloadJson = String.valueOf(row.get("payload_json"));
+                try {
+                    replaySingleRow(id, payloadJson);
+                    return OutboxAttemptOutcome.flushed(id);
+                } catch (Exception ex) {
+                    status.setRollbackOnly();
+                    log.warn("[audit][outbox replay failed id={} err={}]", id, ex.getClass().getSimpleName());
+                    return OutboxAttemptOutcome.failed(id, retryCount);
+                }
+            });
+
+            if (outcome == null || outcome.status() == OutboxAttemptStatus.NONE) {
+                break;
+            }
+            if (outcome.status() == OutboxAttemptStatus.FLUSHED) {
                 flushed++;
-            } catch (Exception ex) {
-                long backoffSeconds = Math.min(300L, 5L * (1L << Math.min(retryCount, 6)));
-                sysAuditMapper.markOutboxRetry(id, LocalDateTime.now(ZoneOffset.UTC).plusSeconds(backoffSeconds));
-                log.warn("[audit][outbox replay failed id={} err={}]", id, ex.getClass().getSimpleName());
+            } else {
+                long backoffSeconds = Math.min(300L, 5L * (1L << Math.min(outcome.retryCount(), 6)));
+                LocalDateTime nextRetryAt = LocalDateTime.now(ZoneOffset.UTC).plusSeconds(backoffSeconds);
+                Long failedId = outcome.id();
+                try {
+                    requiresNew.executeWithoutResult(status -> sysAuditMapper.markOutboxRetry(failedId, nextRetryAt));
+                } catch (Exception ex) {
+                    log.warn("[audit][outbox retry mark failed id={} err={}]", failedId, ex.getClass().getSimpleName());
+                    break;
+                }
             }
         }
         return flushed;
+    }
+
+    private void replaySingleRow(Long id, String payloadJson) {
+        Map<String, Object> payload = objectMapper.readValue(payloadJson, MAP_TYPE);
+        String eventId = String.valueOf(payload.get("eventId"));
+        String eventType = String.valueOf(payload.get("eventType"));
+        Long actorUserId = asLong(payload.get("actorUserId"));
+        Long targetUserId = asLong(payload.get("targetUserId"));
+        Long sessionId = asLong(payload.get("sessionId"));
+        String clientType = asString(payload.get("clientType"));
+        String ipAddress = sanitizeIp(asString(payload.get("ipAddress")));
+        String result = asString(payload.get("result"));
+        String reasonCode = asString(payload.get("reasonCode"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> detail = payload.get("detail") instanceof Map<?, ?> m
+                ? (Map<String, Object>) m
+                : Map.of();
+        LocalDateTime occurredAt = LocalDateTime.ofInstant(
+                Instant.parse(String.valueOf(payload.get("occurredAt"))),
+                ZoneOffset.UTC
+        );
+        sysAuditMapper.insertAuditLogIgnoreDuplicate(
+                eventId, eventType, actorUserId, targetUserId, sessionId,
+                clientType, ipAddress, result == null ? "SUCCESS" : result,
+                reasonCode, serializeSanitizedDetail(detail), occurredAt
+        );
+        sysAuditMapper.deleteOutbox(id);
+    }
+
+    private enum OutboxAttemptStatus {
+        NONE, FLUSHED, FAILED
+    }
+
+    private record OutboxAttemptOutcome(OutboxAttemptStatus status, Long id, int retryCount) {
+        static OutboxAttemptOutcome none() {
+            return new OutboxAttemptOutcome(OutboxAttemptStatus.NONE, null, 0);
+        }
+
+        static OutboxAttemptOutcome flushed(Long id) {
+            return new OutboxAttemptOutcome(OutboxAttemptStatus.FLUSHED, id, 0);
+        }
+
+        static OutboxAttemptOutcome failed(Long id, int retryCount) {
+            return new OutboxAttemptOutcome(OutboxAttemptStatus.FAILED, id, retryCount);
+        }
     }
 
     public Map<String, Object> sanitizeDetail(Map<String, Object> raw) {

@@ -1,5 +1,6 @@
 package cn.learnloop.system.system.service.bootstrap;
 
+import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.system.system.domain.entity.SysRole;
 import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.domain.enums.RoleCode;
@@ -9,6 +10,7 @@ import cn.learnloop.system.system.mapper.SysRoleMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import cn.learnloop.system.system.mapper.SysUserRoleMapper;
 import cn.learnloop.system.system.service.UsernameNormalizer;
+import cn.learnloop.system.system.service.auth.PasswordPolicyValidator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -28,12 +30,13 @@ public class AdminBootstrapService {
     private final SysRoleMapper sysRoleMapper;
     private final SysUserRoleMapper sysUserRoleMapper;
     private final PasswordEncoder passwordEncoder;
+    private final PasswordPolicyValidator passwordPolicyValidator;
     private final AdminBootstrapProperties properties;
 
     @Transactional(rollbackFor = Exception.class)
     public boolean initializeIfAbsent() {
-        if (sysUserMapper.countIndependentAdmins() > 0) {
-            log.info("Independent admin account already exists; skipping bootstrap.");
+        if (sysUserMapper.countFormalIndependentAdmins() > 0) {
+            log.info("Formal independent admin account already exists; skipping bootstrap.");
             return false;
         }
 
@@ -43,12 +46,18 @@ public class AdminBootstrapService {
         boolean hasPassword = !password.isEmpty();
 
         if (!hasUsername && !hasPassword) {
-            log.warn("No independent admin exists and LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME/PASSWORD are not configured; skipping bootstrap.");
+            log.warn("No formal independent admin exists and LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME/PASSWORD are not configured; skipping bootstrap.");
             return false;
         }
         if (!hasUsername || !hasPassword) {
             throw new IllegalStateException(
                     "Both LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME and LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD must be provided for admin bootstrap.");
+        }
+
+        try {
+            passwordPolicyValidator.validate(password, username, null, passwordEncoder);
+        } catch (ServiceException ex) {
+            throw new IllegalStateException("Bootstrap admin password does not satisfy password policy: " + ex.getMessage(), ex);
         }
 
         SysUser existing = sysUserMapper.selectByNormalizedUsername(username);

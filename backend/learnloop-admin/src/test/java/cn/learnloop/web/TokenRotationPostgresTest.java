@@ -1,8 +1,13 @@
 package cn.learnloop.web;
 
-import org.junit.jupiter.api.Assumptions;
+import cn.learnloop.system.system.service.auth.AuthRateLimiter;
+import cn.learnloop.system.system.service.auth.OpaqueTokenService;
+import cn.learnloop.system.system.service.auth.SessionCacheService;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
+import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,7 +27,10 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -37,10 +45,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * M1.1 T06 令牌原子轮换、重用检测与会话绝对期限集成测试（覆盖 C01、C03、C04、C05）。
  */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class TokenRotationPostgresTest {
 
-    private static final String TEMP_DB = "learnloop_m1_t06_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEST_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEMP_DB = "learnloop_m1_t06_" + TEST_ID;
+    private static final String REDIS_PREFIX = "learnloop:it:t06:" + TEST_ID + ":";
     private static final String WEB_ORIGIN = "http://localhost:5173";
     private static final String PASS = "RotatePassphrase-2026!";
 
@@ -54,11 +65,18 @@ class TokenRotationPostgresTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    private OpaqueTokenService opaqueTokenService;
+
+    @Autowired
+    private SessionCacheService sessionCacheService;
+
+    @Autowired
+    private AuthRateLimiter authRateLimiter;
+
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
         dbPassword = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank(),
-                "Skipping TokenRotationPostgresTest because DB_PASSWORD is not set");
 
         String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         dbUser = envOrDefault("DB_USERNAME", "learnloop");
@@ -88,12 +106,17 @@ class TokenRotationPostgresTest {
         registry.add("spring.datasource.password", () -> dbPassword);
         registry.add("learnloop.bootstrap.admin.username", () -> "");
         registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
+    }
+
+    @AfterAll
+    static void tearDownRedisPrefix() {
+        clearScopedRedis();
     }
 
     @Test
     void rotatesAtomicallyPreservesExpiryDetectsReuseAndHandlesConcurrency() throws Exception {
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank());
-        clearRedis();
+        clearScopedRedis();
 
         seedTeacher("t06_teacher");
         HttpClient client = HttpClient.newHttpClient();
@@ -118,18 +141,86 @@ class TokenRotationPostgresTest {
         assertNotEquals(cookie1, cookie2);
         assertEquals(exp1, exp2, "Token rotation must NOT extend absolute session expiration");
 
-        assertEquals(401, get(client, "/api/web/auth/me", at1).statusCode());
+        HttpResponse<String> me1Hit = get(client, "/api/web/auth/me", at1);
+        assertEquals(401, me1Hit.statusCode());
+        assertTrue(me1Hit.body().contains("\"code\":100002"), me1Hit.body());
         assertEquals(200, get(client, "/api/web/auth/me", at2).statusCode());
 
-        // C04: Reusing consumed refresh token (cookie1) revokes ENTIRE session and logs TOKEN_REUSE_DETECTED
+        // P0-03: Stale gen-1 access token remaining in Redis (or written back concurrently) MUST be rejected with 401/100002
+        String at1HashHex = opaqueTokenService.sha256Hex(at1);
+        String at2HashHex = opaqueTokenService.sha256Hex(at2);
+        SessionCacheService.CachedAccessToken validAt2Cache = sessionCacheService.get(at2HashHex).orElseThrow();
+        sessionCacheService.put(at1HashHex, validAt2Cache, Duration.ofMinutes(10));
+        RedissonClient rawRedis = createRawRedis();
+        try {
+            RBucket<String> staleBucket = rawRedis.getBucket(sessionCacheService.accessKey(at1HashHex));
+            assertTrue(staleBucket.isExists());
+
+            // Cache HIT on stale rotated gen-1 token must match cache MISS (401 / 100002) and evict stale key
+            HttpResponse<String> staleHit = get(client, "/api/web/auth/me", at1);
+            assertEquals(401, staleHit.statusCode());
+            assertTrue(staleHit.body().contains("\"code\":100002"), staleHit.body());
+            assertTrue(!staleBucket.isExists(), "Stale rotated access token key must be evicted");
+
+            // Simulate concurrent stale cache write-back of gen-1 -> still cannot resurrect gen-1
+            ExecutorService racePool = Executors.newFixedThreadPool(2);
+            try {
+                SessionCacheService.CachedAccessToken forgedStale = new SessionCacheService.CachedAccessToken(
+                        validAt2Cache.getUserId(), validAt2Cache.getSessionId(), validAt2Cache.getClientType(),
+                        validAt2Cache.getUserType(), Set.of("teacher"), Set.of(),
+                        Instant.now().plusSeconds(600).getEpochSecond(),
+                        Instant.now().plusSeconds(3600).getEpochSecond(),
+                        validAt2Cache.getCredentialVersion()
+                );
+                Future<?> writer = racePool.submit(() -> {
+                    for (int i = 0; i < 10; i++) {
+                        sessionCacheService.put(at1HashHex, forgedStale, Duration.ofMinutes(10));
+                    }
+                });
+                Future<?> reader = racePool.submit(() -> {
+                    for (int i = 0; i < 10; i++) {
+                        HttpResponse<String> r = get(client, "/api/web/auth/me", at1);
+                        assertEquals(401, r.statusCode());
+                        assertTrue(r.body().contains("\"code\":100002"), r.body());
+                    }
+                    return null;
+                });
+                writer.get();
+                reader.get();
+            } finally {
+                racePool.shutdownNow();
+            }
+        } finally {
+            rawRedis.shutdown();
+        }
+
+        // P0-05: Exhaust refresh rate limit FIRST, then replay consumed gen-1 refresh token ->
+        // MUST STILL revoke session (401/100004, NOT 429) and write TOKEN_REUSE_DETECTED audit!
+        long sessionId = validAt2Cache.getSessionId();
+        RedissonClient rlRedis = createRawRedis();
+        try {
+            rlRedis.getAtomicLong(authRateLimiter.refreshCountKey(sessionId)).set(10L);
+            rlRedis.getAtomicLong(authRateLimiter.refreshCountKey(sessionId)).expire(Duration.ofMinutes(1));
+        } finally {
+            rlRedis.shutdown();
+        }
+
+        // Valid gen-2 refresh IS rate-limited (429)
+        HttpResponse<String> rateLimitedGen2 = postJson(client, "/api/web/auth/refresh", "", cookie2);
+        assertEquals(429, rateLimitedGen2.statusCode());
+
+        // C04 + P0-05: Reusing consumed refresh token (cookie1) STILL revokes ENTIRE session even when rate-limited!
         HttpResponse<String> reuse = postJson(client, "/api/web/auth/refresh", "", cookie1);
         assertEquals(401, reuse.statusCode());
         assertTrue(reuse.body().contains("\"code\":100004"), reuse.body());
 
-        // New gen-2 access token is immediately revoked too!
-        HttpResponse<String> meAfterReuse = get(client, "/api/web/auth/me", at2);
-        assertEquals(401, meAfterReuse.statusCode());
-        assertTrue(meAfterReuse.body().contains("\"code\":100003"), meAfterReuse.body());
+        // New gen-2 access token is immediately revoked too (cache HIT and MISS both return 401/100003)!
+        HttpResponse<String> meAfterReuseHit = get(client, "/api/web/auth/me", at2);
+        assertEquals(401, meAfterReuseHit.statusCode());
+        assertTrue(meAfterReuseHit.body().contains("\"code\":100003"), meAfterReuseHit.body());
+        HttpResponse<String> meAfterReuseMiss = get(client, "/api/web/auth/me", at2);
+        assertEquals(401, meAfterReuseMiss.statusCode());
+        assertTrue(meAfterReuseMiss.body().contains("\"code\":100003"), meAfterReuseMiss.body());
 
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
              Statement stmt = conn.createStatement()) {
@@ -210,12 +301,16 @@ class TokenRotationPostgresTest {
                 .GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static void clearRedis() {
+    private static RedissonClient createRawRedis() {
         Config config = new Config();
         config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
-        RedissonClient client = Redisson.create(config);
+        return Redisson.create(config);
+    }
+
+    private static void clearScopedRedis() {
+        RedissonClient client = createRawRedis();
         try {
-            client.getKeys().deleteByPattern("learnloop:*");
+            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
         } finally {
             client.shutdown();
         }

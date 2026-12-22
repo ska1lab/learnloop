@@ -2,8 +2,8 @@ package cn.learnloop.web;
 
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真实 PostgreSQL 迁移与约束集成测试。
  * <p>每次创建临时隔离数据库并在测试结束时清理，不污染共享开发库。</p>
  */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 class FlywayMigrationPostgresTest {
 
     private static final String DEFAULT_ADMIN_URL = "jdbc:postgresql://127.0.0.1:5434/postgres";
@@ -31,8 +32,6 @@ class FlywayMigrationPostgresTest {
         String dbUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         String user = envOrDefault("DB_USERNAME", "learnloop");
         String password = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(password != null && !password.isBlank(),
-                "Skipping real PostgreSQL migration test because DB_PASSWORD is not set");
 
         String adminUrl = replaceDatabase(dbUrl, "postgres");
         String tempDb = "learnloop_m1_t01_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
@@ -119,8 +118,6 @@ class FlywayMigrationPostgresTest {
         String dbUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         String user = envOrDefault("DB_USERNAME", "learnloop");
         String password = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(password != null && !password.isBlank(),
-                "Skipping incremental upgrade test because DB_PASSWORD is not set");
 
         String adminUrl = replaceDatabase(dbUrl, "postgres");
         String tempDb = "learnloop_m1_upg_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);

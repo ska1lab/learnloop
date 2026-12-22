@@ -1,8 +1,11 @@
 package cn.learnloop.web;
 
-import org.junit.jupiter.api.Assumptions;
+import cn.learnloop.system.system.service.auth.OpaqueTokenService;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
+import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +25,7 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -37,10 +41,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * M1.1 T05 强制改密与 Redis 受限凭据流程集成测试（覆盖 A07、A08）。
  */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ForcedPasswordChangePostgresTest {
 
-    private static final String TEMP_DB = "learnloop_m1_t05_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEST_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEMP_DB = "learnloop_m1_t05_" + TEST_ID;
+    private static final String REDIS_PREFIX = "learnloop:it:t05:" + TEST_ID + ":";
     private static final String WEB_ORIGIN = "http://localhost:5173";
     private static final String MOBILE_ORIGIN = "http://localhost:9000";
     private static final String TEMP_PASS = "TempInitPassword-2026!";
@@ -56,11 +63,12 @@ class ForcedPasswordChangePostgresTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    private OpaqueTokenService opaqueTokenService;
+
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
         dbPassword = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank(),
-                "Skipping ForcedPasswordChangePostgresTest because DB_PASSWORD is not set");
 
         String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         dbUser = envOrDefault("DB_USERNAME", "learnloop");
@@ -90,12 +98,17 @@ class ForcedPasswordChangePostgresTest {
         registry.add("spring.datasource.password", () -> dbPassword);
         registry.add("learnloop.bootstrap.admin.username", () -> "");
         registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
+    }
+
+    @AfterAll
+    static void tearDownRedisPrefix() {
+        clearScopedRedis();
     }
 
     @Test
     void enforcesRestrictedTokenCancelPolicyVersionAndConcurrentConsumption() throws Exception {
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank());
-        clearRedis();
+        clearScopedRedis();
 
         seedUser("t05_teacher", "teacher", "teacher");
         seedUser("002023005001", "student", "student");
@@ -144,6 +157,30 @@ class ForcedPasswordChangePostgresTest {
                 "{\"newPassword\":\"" + NEW_CHINESE_PASS + "\"}", changeToken2);
         assertEquals(401, staleVersion.statusCode());
         assertTrue(staleVersion.body().contains("\"code\":100005"));
+
+        // P1-02: Real expired restricted credential in Redis returns 401 / 100005
+        HttpResponse<String> loginExp = postJson(client, "/api/web/auth/login", WEB_ORIGIN,
+                "{\"username\":\"t05_teacher\",\"password\":\"" + TEMP_PASS + "\"}", null);
+        assertEquals(200, loginExp.statusCode());
+        String expiringToken = extractJsonString(loginExp.body(), "changePasswordToken");
+        assertNotNull(expiringToken);
+        RedissonClient rawRedis = createRawRedis();
+        try {
+            RBucket<String> bucket = rawRedis.getBucket(REDIS_PREFIX + "auth:pwchg:" + opaqueTokenService.sha256Hex(expiringToken));
+            assertTrue(bucket.isExists());
+            assertTrue(bucket.expire(Duration.ofMillis(100)));
+            Thread.sleep(250L);
+            assertFalse(bucket.isExists(), "Restricted credential key must have expired in Redis");
+        } finally {
+            rawRedis.shutdown();
+        }
+        HttpResponse<String> expiredChange = postJson(client, "/api/web/auth/change-required-password", WEB_ORIGIN,
+                "{\"newPassword\":\"" + NEW_CHINESE_PASS + "\"}", expiringToken);
+        assertEquals(401, expiredChange.statusCode());
+        assertTrue(expiredChange.body().contains("\"code\":100005"), expiredChange.body());
+        HttpResponse<String> expiredCancel = postJson(client, "/api/web/auth/cancel-password-change", WEB_ORIGIN, "", expiringToken);
+        assertEquals(401, expiredCancel.statusCode());
+        assertTrue(expiredCancel.body().contains("\"code\":100005"), expiredCancel.body());
 
         // Re-login again -> weak password fails (100012) WITHOUT consuming token
         HttpResponse<String> login3 = postJson(client, "/api/web/auth/login", WEB_ORIGIN,
@@ -245,13 +282,16 @@ class ForcedPasswordChangePostgresTest {
         return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static void clearRedis() {
+    private static RedissonClient createRawRedis() {
         Config config = new Config();
         config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
-        RedissonClient client = Redisson.create(config);
+        return Redisson.create(config);
+    }
+
+    private static void clearScopedRedis() {
+        RedissonClient client = createRawRedis();
         try {
-            client.getKeys().deleteByPattern("learnloop:rl:login:*");
-            client.getKeys().deleteByPattern("learnloop:auth:pwchg:*");
+            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
         } finally {
             client.shutdown();
         }

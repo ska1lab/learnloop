@@ -20,6 +20,8 @@ import cn.learnloop.system.system.mapper.SysSessionTokenMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import cn.learnloop.system.system.service.UsernameNormalizer;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,11 +37,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * M1 核心认证服务：登录、当前用户查询、当前会话退出。
+ * M1 核心认证服务实现：登录、令牌轮换、当前用户查询、当前会话退出与强制改密。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
-public class AuthService {
+public class AuthServiceImpl implements IAuthService {
 
     /** 不存在账号时执行一次虚拟 BCrypt 校验，减小枚举时间差 */
     private static final String DUMMY_BCRYPT_HASH =
@@ -59,6 +62,7 @@ public class AuthService {
     private final PasswordChangeTokenStore passwordChangeTokenStore;
     private final PasswordPolicyValidator passwordPolicyValidator;
 
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public LoginOutcome login(ClientType clientType, LoginBO bo, HttpRequestMeta meta) {
         String normalizedUsername = UsernameNormalizer.normalizeForLookup(bo.getUsername());
@@ -199,8 +203,10 @@ public class AuthService {
     }
 
     /**
-     * 原子轮换双令牌：不延长会话绝对到期时间；检测到已消费刷新令牌重用时立即撤销会话并记录审计（不回滚撤销）。
+     * 原子轮换双令牌：不延长会话绝对到期时间；
+     * 先于限流检测已消费刷新令牌重用，确保命中限流时仍立即撤销会话并记录审计（不回滚撤销）。
      */
+    @Override
     @Transactional(rollbackFor = Exception.class, noRollbackFor = ServiceException.class)
     public LoginOutcome refresh(ClientType clientType, String rawRefreshToken, HttpRequestMeta meta) {
         String clientIp = AuditLogService.sanitizeIp(meta.clientIp());
@@ -219,12 +225,14 @@ public class AuthService {
             throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
         }
 
-        rateLimiter.assertRefreshAllowed(session.getId());
+        // 加锁后重读刷新令牌状态，防止并发重复刷新在持锁前看到旧 rotatedAt == null 而被 429 掩盖重用检测
+        SysSessionToken lockedTokenRow = sessionTokenMapper.selectByRefreshTokenHash(refreshHash);
+        if (lockedTokenRow == null) {
+            throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
+        }
+        tokenRow = lockedTokenRow;
 
-        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
-        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-
-        // 重用已消费的刷新令牌：立即撤销所属会话并记录 TOKEN_REUSE_DETECTED（事务不回滚）
+        // 重用已消费的刷新令牌：必须先于限流检查，确保始终撤销所属会话并记录 TOKEN_REUSE_DETECTED（事务不回滚）
         if (tokenRow.getRotatedAt() != null) {
             revokeSessionInCurrentTx(
                     session,
@@ -235,6 +243,11 @@ public class AuthService {
             );
             throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
         }
+
+        rateLimiter.assertRefreshAllowed(session.getId());
+
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
 
         if (session.getRevokedAt() != null) {
             throw new ServiceException(AuthErrorCodeConstants.SESSION_REVOKED);
@@ -318,61 +331,78 @@ public class AuthService {
         return new LoginOutcome(vo, newRawRefreshToken, Math.max(0L, remainingSessionTtl.getSeconds()));
     }
 
+    @Override
     public AuthMeVO getCurrentUser(LoginUser loginUser) {
         if (loginUser == null || loginUser.getUserId() == null) {
             throw new ServiceException(GlobalErrorCodeConstants.UNAUTHORIZED);
         }
-        SysUser user = userMapper.selectById(loginUser.getUserId());
-        if (user == null || Boolean.TRUE.equals(user.getDeleted()) || !UserStatus.ENABLED.getCode().equals(user.getStatus())) {
-            throw new ServiceException(AuthErrorCodeConstants.SESSION_REVOKED);
+        try {
+            SysUser user = userMapper.selectById(loginUser.getUserId());
+            if (user == null || Boolean.TRUE.equals(user.getDeleted()) || !UserStatus.ENABLED.getCode().equals(user.getStatus())) {
+                throw new ServiceException(AuthErrorCodeConstants.SESSION_REVOKED);
+            }
+            List<String> roles = roleMapper.selectRoleCodesByUserId(user.getId());
+            List<String> permissions = permissionMapper.selectPermissionCodesByUserId(user.getId());
+            return AuthMeVO.builder()
+                    .id(String.valueOf(user.getId()))
+                    .username(user.getUsername())
+                    .realName(user.getRealName())
+                    .userType(user.getUserType())
+                    .avatarUrl(user.getAvatarUrl())
+                    .roles(roles)
+                    .permissions(permissions)
+                    .build();
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.warn("[auth][postgres unavailable during getCurrentUser err={}]", ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
-        List<String> roles = roleMapper.selectRoleCodesByUserId(user.getId());
-        List<String> permissions = permissionMapper.selectPermissionCodesByUserId(user.getId());
-        return AuthMeVO.builder()
-                .id(String.valueOf(user.getId()))
-                .username(user.getUsername())
-                .realName(user.getRealName())
-                .userType(user.getUserType())
-                .avatarUrl(user.getAvatarUrl())
-                .roles(roles)
-                .permissions(permissions)
-                .build();
     }
 
     /**
      * 退出当前会话：若携带 Bearer 访问令牌，仅绑定该访问令牌所属会话，绝不回落撤销后续新会话。
      * 返回 true 表示可安全清除当前终端刷新 Cookie（不误清后续新会话）。
      */
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean logout(ClientType clientType, String accessToken, String refreshCookieToken, HttpRequestMeta meta) {
-        SysSessionToken matchedToken = null;
-        if (accessToken != null && !accessToken.isBlank()) {
-            matchedToken = sessionTokenMapper.selectByAccessTokenHash(tokenService.sha256(accessToken));
-        } else if (refreshCookieToken != null && !refreshCookieToken.isBlank()) {
-            matchedToken = sessionTokenMapper.selectByRefreshTokenHash(tokenService.sha256(refreshCookieToken));
-        }
+        try {
+            SysSessionToken matchedToken = null;
+            if (accessToken != null && !accessToken.isBlank()) {
+                matchedToken = sessionTokenMapper.selectByAccessTokenHash(tokenService.sha256(accessToken));
+            } else if (refreshCookieToken != null && !refreshCookieToken.isBlank()) {
+                matchedToken = sessionTokenMapper.selectByRefreshTokenHash(tokenService.sha256(refreshCookieToken));
+            }
 
-        if (matchedToken == null) {
-            return accessToken == null || accessToken.isBlank();
-        }
+            if (matchedToken == null) {
+                return accessToken == null || accessToken.isBlank();
+            }
 
-        SysSession session = sessionMapper.selectById(matchedToken.getSessionId());
-        if (session == null || !clientType.getCode().equals(session.getClientType())) {
-            return false;
-        }
+            SysSession session = sessionMapper.selectById(matchedToken.getSessionId());
+            if (session == null || !clientType.getCode().equals(session.getClientType())) {
+                return false;
+            }
 
-        revokeSessionInCurrentTx(session, session.getUserId(), "LOGOUT", AuditEventType.LOGOUT, meta.clientIp());
+            revokeSessionInCurrentTx(session, session.getUserId(), "LOGOUT", AuditEventType.LOGOUT, meta.clientIp());
 
-        if (accessToken == null || accessToken.isBlank() || refreshCookieToken == null || refreshCookieToken.isBlank()) {
-            return true;
+            if (accessToken == null || accessToken.isBlank() || refreshCookieToken == null || refreshCookieToken.isBlank()) {
+                return true;
+            }
+            SysSessionToken cookieToken = sessionTokenMapper.selectByRefreshTokenHash(tokenService.sha256(refreshCookieToken));
+            return cookieToken != null && session.getId().equals(cookieToken.getSessionId());
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.warn("[auth][postgres unavailable during logout err={}]", ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
-        SysSessionToken cookieToken = sessionTokenMapper.selectByRefreshTokenHash(tokenService.sha256(refreshCookieToken));
-        return cookieToken != null && session.getId().equals(cookieToken.getSessionId());
     }
 
     /**
      * 使用受限凭据完成强制改密。成功后原子撤销旧凭据并递增 credential_version，用户需重新登录。
      */
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void changeRequiredPassword(ClientType clientType,
                                        String rawChangeToken,
@@ -418,6 +448,7 @@ public class AuthService {
     /**
      * 取消强制改密流程：撤销当前受限凭据，但账号仍保持 must_change_password=true。
      */
+    @Override
     public void cancelPasswordChange(ClientType clientType, String rawChangeToken) {
         passwordChangeTokenStore.consumeAtomic(rawChangeToken, clientType);
     }
@@ -449,7 +480,13 @@ public class AuthService {
                 if (activeHashHex != null) {
                     sessionCacheService.evict(activeHashHex);
                 }
-                auditLogService.flushOutboxBatch(20);
+                try {
+                    auditLogService.flushOutboxBatch(20);
+                } catch (Exception ex) {
+                    // 撤销与 outbox 记录已随主事务提交，补偿刷新失败留待定时任务重试，不得向调用方返回 500
+                    log.warn("[audit][afterCommit outbox flush failed sessionId={} err={}]",
+                            session.getId(), ex.getClass().getSimpleName());
+                }
             });
         } else if (activeHashHex != null) {
             afterCommit(() -> sessionCacheService.evict(activeHashHex));

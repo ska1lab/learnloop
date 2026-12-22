@@ -7,9 +7,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -85,6 +88,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     public CommonResult<Void> handleNoResourceFound(NoResourceFoundException ex) {
         return CommonResult.error(GlobalErrorCodeConstants.NOT_FOUND, "请求地址不存在");
+    }
+
+    @ExceptionHandler({CannotCreateTransactionException.class, TransactionException.class, DataAccessException.class})
+    public ResponseEntity<CommonResult<Void>> handleDatabaseUnavailable(Exception ex, HttpServletRequest request) {
+        log.error("[databaseUnavailable][uri={} err={}]", request.getRequestURI(), ex.getClass().getSimpleName());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(CommonResult.error(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "服务暂不可用，请稍后重试"));
     }
 
     @ExceptionHandler(Exception.class)

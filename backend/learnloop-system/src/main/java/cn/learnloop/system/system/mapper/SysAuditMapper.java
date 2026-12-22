@@ -60,6 +60,7 @@ public interface SysAuditMapper {
             WHERE next_retry_at <= #{now}
             ORDER BY id ASC
             LIMIT #{limit}
+            FOR UPDATE SKIP LOCKED
             """)
     List<Map<String, Object>> selectDueOutbox(@Param("now") LocalDateTime now, @Param("limit") int limit);
 

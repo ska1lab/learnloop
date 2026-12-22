@@ -3,6 +3,7 @@ package cn.learnloop.system.system.service.auth;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.AuthErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
+import cn.learnloop.framework.config.RedisConfig;
 import cn.learnloop.system.system.domain.enums.ClientType;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -25,12 +26,23 @@ import java.time.Duration;
 @RequiredArgsConstructor
 public class PasswordChangeTokenStore {
 
-    private static final String KEY_PREFIX = "learnloop:auth:pwchg:";
+    private static final String DEFAULT_KEY_PREFIX = "learnloop:";
+    private static final String KEY_SUFFIX = "auth:pwchg:";
 
     private final RedissonClient redissonClient;
     private final OpaqueTokenService tokenService;
     private final AuthProperties properties;
     private final ObjectMapper objectMapper;
+    private final RedisConfig.RedisProperties redisProperties;
+
+    public String getKeyPrefix() {
+        String prefix = redisProperties.getKeyPrefix();
+        return (prefix == null || prefix.isBlank()) ? DEFAULT_KEY_PREFIX : prefix;
+    }
+
+    public String tokenKeyByHash(String hashHex) {
+        return getKeyPrefix() + KEY_SUFFIX + hashHex;
+    }
 
     public IssuedToken issue(Long userId, ClientType clientType, Long credentialVersion) {
         String rawToken = tokenService.generateToken();
@@ -38,7 +50,7 @@ public class PasswordChangeTokenStore {
         Duration ttl = properties.getPasswordChangeTokenTtl();
         Record record = new Record(userId, clientType.getCode(), credentialVersion);
         try {
-            RBucket<String> bucket = redissonClient.getBucket(KEY_PREFIX + hashHex);
+            RBucket<String> bucket = redissonClient.getBucket(tokenKeyByHash(hashHex));
             bucket.set(objectMapper.writeValueAsString(record), ttl);
             return new IssuedToken(rawToken, ttl.getSeconds());
         } catch (Exception ex) {
@@ -53,7 +65,7 @@ public class PasswordChangeTokenStore {
         }
         String hashHex = tokenService.sha256Hex(rawToken.strip());
         try {
-            RBucket<String> bucket = redissonClient.getBucket(KEY_PREFIX + hashHex);
+            RBucket<String> bucket = redissonClient.getBucket(tokenKeyByHash(hashHex));
             String json = bucket.get();
             if (json == null || json.isBlank()) {
                 throw new ServiceException(AuthErrorCodeConstants.PASSWORD_CHANGE_TOKEN_INVALID);
@@ -80,7 +92,7 @@ public class PasswordChangeTokenStore {
         }
         String hashHex = tokenService.sha256Hex(rawToken.strip());
         try {
-            RBucket<String> bucket = redissonClient.getBucket(KEY_PREFIX + hashHex);
+            RBucket<String> bucket = redissonClient.getBucket(tokenKeyByHash(hashHex));
             String existingJson = bucket.get();
             if (existingJson == null || existingJson.isBlank()) {
                 throw new ServiceException(AuthErrorCodeConstants.PASSWORD_CHANGE_TOKEN_INVALID);

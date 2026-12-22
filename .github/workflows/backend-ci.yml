@@ -117,9 +117,11 @@ jobs:
       - name: Smoke test packaged server
         env:
           LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME: ci_admin
-          LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD: ci_only_ephemeral_passphrase_2026
         run: |
           set -euo pipefail
+          ADMIN_PW="CI_$(openssl rand -hex 16)!"
+          echo "::add-mask::$ADMIN_PW"
+          export LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD="$ADMIN_PW"
           JAR=$(ls backend/learnloop-admin/target/learnloop-admin-*.jar | grep -v '\.original$' | head -n 1)
           echo "Starting $JAR on port 18080..."
           java -jar "$JAR" --server.port=18080 > /tmp/learnloop-server.log 2>&1 &

@@ -18,8 +18,8 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     @Select("SELECT COUNT(*) FROM sys_user WHERE user_type = 'admin' AND status = 'ENABLED' AND deleted = FALSE")
     long countEnabledIndependentAdmins();
 
-    @Select("SELECT COUNT(*) FROM sys_user WHERE user_type = 'admin' AND deleted = FALSE")
-    long countIndependentAdmins();
+    @Select("SELECT COUNT(*) FROM sys_user WHERE user_type = 'admin' AND COALESCE(creator, '') <> 'demo-seed' AND deleted = FALSE")
+    long countFormalIndependentAdmins();
 
     @Select("SELECT id FROM sys_user WHERE id = #{id} FOR UPDATE")
     Long lockUserById(@Param("id") Long id);

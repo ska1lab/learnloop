@@ -1,7 +1,8 @@
 package cn.learnloop.web;
 
-import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
@@ -31,10 +32,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * M1.1 T04 学生登录与双端会话隔离集成测试（覆盖 A02、A03、A04、C10）。
  */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class MobileAuthIsolationPostgresTest {
 
-    private static final String TEMP_DB = "learnloop_m1_t04_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEST_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEMP_DB = "learnloop_m1_t04_" + TEST_ID;
+    private static final String REDIS_PREFIX = "learnloop:it:t04:" + TEST_ID + ":";
     private static final String WEB_ORIGIN = "http://localhost:5173";
     private static final String MOBILE_ORIGIN = "http://localhost:9000";
     private static final String PASS = "StudentPassphrase-2026!";
@@ -52,8 +56,6 @@ class MobileAuthIsolationPostgresTest {
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
         dbPassword = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank(),
-                "Skipping MobileAuthIsolationPostgresTest because DB_PASSWORD is not set");
 
         String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         dbUser = envOrDefault("DB_USERNAME", "learnloop");
@@ -83,12 +85,17 @@ class MobileAuthIsolationPostgresTest {
         registry.add("spring.datasource.password", () -> dbPassword);
         registry.add("learnloop.bootstrap.admin.username", () -> "");
         registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
+    }
+
+    @AfterAll
+    static void tearDownRedisPrefix() {
+        clearScopedRedis();
     }
 
     @Test
     void enforcesStrictWebAndMobileClientIsolationAndCookieSeparation() throws Exception {
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank());
-        clearRedisRateLimits();
+        clearScopedRedis();
 
         seedUser("002023001001", "王同学", "student", "student");
         seedUser("T20001", "陈老师", "teacher", "teacher");
@@ -171,6 +178,20 @@ class MobileAuthIsolationPostgresTest {
 
         assertEquals(401, get(client, "/api/mobile/auth/me", stuToken).statusCode());
         assertEquals(200, get(client, "/api/web/auth/me", teaToken).statusCode());
+
+        // P0-12: Cross-client rejections write ACCESS_DENIED audit rows with CLIENT_TYPE_MISMATCH and zero secrets
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            ResultSet rs = stmt.executeQuery(
+                    "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'ACCESS_DENIED' AND reason_code = 'CLIENT_TYPE_MISMATCH'");
+            rs.next();
+            assertEquals(2, rs.getInt(1));
+
+            ResultSet leak = stmt.executeQuery(
+                    "SELECT COUNT(*) FROM sys_audit_log WHERE detail::text LIKE '%" + stuToken + "%' OR detail::text LIKE '%" + teaToken + "%'");
+            leak.next();
+            assertEquals(0, leak.getInt(1));
+        }
     }
 
     private void seedUser(String username, String realName, String userType, String roleCode) throws Exception {
@@ -216,12 +237,12 @@ class MobileAuthIsolationPostgresTest {
                 .build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static void clearRedisRateLimits() {
+    private static void clearScopedRedis() {
         Config config = new Config();
         config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
         RedissonClient client = Redisson.create(config);
         try {
-            client.getKeys().deleteByPattern("learnloop:rl:login:*");
+            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
         } finally {
             client.shutdown();
         }

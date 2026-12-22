@@ -1,8 +1,10 @@
 package cn.learnloop.web;
 
-import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
+import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,10 +36,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * M1.1 T02 真实 HTTP 安全链 + PostgreSQL + Redis 集成测试。
  * <p>覆盖：A05、A06、C05、D01、D04、D07，以及需改密账号不得获取正常会话、旧会话退出不误伤新会话。</p>
  */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class WebAuthPostgresTest {
 
-    private static final String TEMP_DB = "learnloop_m1_t02_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEST_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEMP_DB = "learnloop_m1_t02_" + TEST_ID;
+    private static final String REDIS_PREFIX = "learnloop:it:t02:" + TEST_ID + ":";
     private static final String TRUSTED_ORIGIN = "http://localhost:5173";
     private static final String ADMIN_PASSWORD = "AdminTestPassphrase-2026!";
 
@@ -54,8 +59,6 @@ class WebAuthPostgresTest {
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
         dbPassword = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank(),
-                "Skipping WebAuthPostgresTest because DB_PASSWORD is not set");
 
         String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         dbUser = envOrDefault("DB_USERNAME", "learnloop");
@@ -85,13 +88,24 @@ class WebAuthPostgresTest {
         registry.add("spring.datasource.password", () -> dbPassword);
         registry.add("learnloop.bootstrap.admin.username", () -> "");
         registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
         registry.add("learnloop.auth.login-account-max-failures", () -> "3");
+    }
+
+    @AfterAll
+    static void tearDownRedisPrefix() {
+        clearScopedRedis();
     }
 
     @Test
     void fullAdminLoginMeLogoutSecurityAndAuditFlow() throws Exception {
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank());
-        clearRedisRateLimits();
+        String sentinelKey = "learnloop:unrelated:sentinel:" + UUID.randomUUID();
+        RedissonClient sentinelClient = createRawRedis();
+        RBucket<String> sentinelBucket = sentinelClient.getBucket(sentinelKey);
+        sentinelBucket.set("keep-me");
+        try {
+            clearScopedRedis();
+            assertTrue(sentinelBucket.isExists(), "Scoped cleanup must never delete unrelated Redis keys");
 
         seedUser("t02_admin", "admin", "ENABLED", false, ADMIN_PASSWORD, "admin");
         seedUser("t02_disabled", "admin", "DISABLED", false, ADMIN_PASSWORD, "admin");
@@ -200,15 +214,28 @@ class WebAuthPostgresTest {
         assertEquals(200, me2.statusCode());
         assertTrue(me2.body().contains("\"code\":0"));
 
-        // D01: Rate limit after 3 failures on same normalized username -> HTTP 429
-        clearRedisRateLimits();
+        // D01: Rate limit after 3 failures on same normalized username -> HTTP 429 (and verify atomic TTL > 0)
+        clearScopedRedis();
         loginWeb(client, "t02_rl_user", "bad-1");
+        long countTtlMs = sentinelClient.getKeys().remainTimeToLive(REDIS_PREFIX + "rl:login:acct:cnt:t02_rl_user");
+        assertTrue(countTtlMs > 0, "Rate limit counter key must always have a positive TTL, got " + countTtlMs);
         loginWeb(client, "t02_rl_user", "bad-2");
         loginWeb(client, "t02_rl_user", "bad-3");
+        long blockTtlMs = sentinelClient.getKeys().remainTimeToLive(REDIS_PREFIX + "rl:login:acct:blk:t02_rl_user");
+        assertTrue(blockTtlMs > 0, "Rate limit block key must always have a positive TTL, got " + blockTtlMs);
         HttpResponse<String> rateLimited = loginWeb(client, "t02_rl_user", "bad-4");
         assertEquals(429, rateLimited.statusCode());
         assertTrue(rateLimited.body().contains("\"code\":429"));
-        clearRedisRateLimits();
+        clearScopedRedis();
+
+        assertEquals("keep-me", sentinelBucket.get(), "Unrelated sentinel key must remain untouched after test & cleanup");
+        } finally {
+            try {
+                sentinelBucket.delete();
+            } finally {
+                sentinelClient.shutdown();
+            }
+        }
     }
 
     private void seedUser(String username, String userType, String status, boolean mustChange, String rawPassword, String roleCode) throws Exception {
@@ -262,14 +289,18 @@ class WebAuthPostgresTest {
         return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static void clearRedisRateLimits() {
+    private static RedissonClient createRawRedis() {
         Config config = new Config();
         String host = envOrDefault("REDIS_HOST", "127.0.0.1");
         String redisPort = envOrDefault("REDIS_PORT", "6379");
         config.useSingleServer().setAddress("redis://" + host + ":" + redisPort);
-        RedissonClient client = Redisson.create(config);
+        return Redisson.create(config);
+    }
+
+    private static void clearScopedRedis() {
+        RedissonClient client = createRawRedis();
         try {
-            client.getKeys().deleteByPattern("learnloop:rl:login:*");
+            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
         } finally {
             client.shutdown();
         }

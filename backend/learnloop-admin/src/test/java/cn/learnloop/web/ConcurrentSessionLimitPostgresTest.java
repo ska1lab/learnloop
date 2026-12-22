@@ -1,7 +1,8 @@
 package cn.learnloop.web;
 
-import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
@@ -34,10 +35,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * M1.1 T08 并发会话数量上限与淘汰最早会话集成测试（覆盖 C08）。
  */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ConcurrentSessionLimitPostgresTest {
 
-    private static final String TEMP_DB = "learnloop_m1_t08_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEST_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEMP_DB = "learnloop_m1_t08_" + TEST_ID;
+    private static final String REDIS_PREFIX = "learnloop:it:t08:" + TEST_ID + ":";
     private static final String WEB_ORIGIN = "http://localhost:5173";
     private static final String MOBILE_ORIGIN = "http://localhost:9000";
     private static final String PASS = "SessionLimitPass-2026!";
@@ -55,8 +59,6 @@ class ConcurrentSessionLimitPostgresTest {
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
         dbPassword = System.getenv("DB_PASSWORD");
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank(),
-                "Skipping ConcurrentSessionLimitPostgresTest because DB_PASSWORD is not set");
 
         String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         dbUser = envOrDefault("DB_USERNAME", "learnloop");
@@ -86,12 +88,17 @@ class ConcurrentSessionLimitPostgresTest {
         registry.add("spring.datasource.password", () -> dbPassword);
         registry.add("learnloop.bootstrap.admin.username", () -> "");
         registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
+    }
+
+    @AfterAll
+    static void tearDownRedisPrefix() {
+        clearScopedRedis();
     }
 
     @Test
     void enforcesMaxSessionsForAllFourRoleCombinationsAndConcurrentLogins() throws Exception {
-        Assumptions.assumeTrue(dbPassword != null && !dbPassword.isBlank());
-        clearRedis();
+        clearScopedRedis();
 
         long adminId = seedUser("t08_admin", "admin", List.of("admin"));
         long dualId = seedUser("t08_dual", "teacher", List.of("teacher", "admin"));
@@ -234,12 +241,12 @@ class ConcurrentSessionLimitPostgresTest {
         }
     }
 
-    private static void clearRedis() {
+    private static void clearScopedRedis() {
         Config config = new Config();
         config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
         RedissonClient client = Redisson.create(config);
         try {
-            client.getKeys().deleteByPattern("learnloop:*");
+            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
         } finally {
             client.shutdown();
         }
