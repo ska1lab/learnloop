@@ -15,11 +15,15 @@ export type ApiErrorKind =
   | 'business'
   | 'unauthorized'
   | 'forbidden'
+  | 'rate_limited'
+  | 'service_unavailable'
   | 'network'
   | 'timeout'
   | 'canceled'
   | 'invalid_response'
   | 'http'
+
+const AUTH_UNAUTHORIZED_CODES = new Set([401, 100001, 100002, 100003, 100004, 100005])
 
 export interface ApiErrorOptions {
   kind: ApiErrorKind
@@ -29,18 +33,77 @@ export interface ApiErrorOptions {
   businessCode?: number
 }
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    skipAuthRefresh?: boolean
+    idempotentRetry?: boolean
+    _retried?: boolean
+    _requestUserId?: string
+    _requestLoginEpoch?: number
+  }
+}
+
+export type RefreshResult =
+  | { status: 'ok'; accessToken: string }
+  | { status: 'invalid' }
+  | { status: 'transient'; error: unknown }
+
 type AccessTokenProvider = () => string
+type SessionIdentityProvider = () => string | undefined
+type SessionEpochProvider = () => number | undefined
 type UnauthorizedHandler = (context: UnauthorizedContext) => void
+type RefreshHandler = () => Promise<RefreshResult>
 
 let accessTokenProvider: AccessTokenProvider | null = null
+let sessionIdentityProvider: SessionIdentityProvider | null = null
+let sessionEpochProvider: SessionEpochProvider | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
+let refreshHandler: RefreshHandler | null = null
+let inFlightRefresh: Promise<RefreshResult> | null = null
 
 export function setAccessTokenProvider(provider: AccessTokenProvider | null) {
   accessTokenProvider = provider
 }
 
+export function setSessionIdentityProvider(provider: SessionIdentityProvider | null) {
+  sessionIdentityProvider = provider
+}
+
+export function setSessionEpochProvider(provider: SessionEpochProvider | null) {
+  sessionEpochProvider = provider
+}
+
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   unauthorizedHandler = handler
+}
+
+export function setRefreshHandler(handler: RefreshHandler | null) {
+  refreshHandler = handler
+  inFlightRefresh = null
+}
+
+function isSafeToRetry(config?: InternalAxiosRequestConfig): boolean {
+  if (!config) return false
+  const method = (config.method || 'get').toLowerCase()
+  if (method === 'get' || method === 'head' || method === 'options') {
+    return true
+  }
+  if (config.idempotentRetry === true) {
+    return true
+  }
+  return Boolean(config.headers?.['Idempotency-Key'])
+}
+
+async function runSingleFlightRefresh(): Promise<RefreshResult> {
+  if (!refreshHandler) {
+    return { status: 'invalid' }
+  }
+  if (!inFlightRefresh) {
+    inFlightRefresh = refreshHandler().finally(() => {
+      inFlightRefresh = null
+    })
+  }
+  return inFlightRefresh
 }
 
 export class ApiError extends Error {
@@ -120,6 +183,16 @@ function extractBearerToken(config?: InternalAxiosRequestConfig): string | undef
 }
 
 rawClient.interceptors.request.use((config) => {
+  if (config._requestUserId === undefined && sessionIdentityProvider) {
+    config._requestUserId = sessionIdentityProvider()
+  }
+  if (config._requestLoginEpoch === undefined && sessionEpochProvider) {
+    config._requestLoginEpoch = sessionEpochProvider()
+  }
+  // 调用方显式指定 Authorization 时（如绑定旧会话的 logout）保持不覆盖
+  if (config.headers.Authorization) {
+    return config
+  }
   const token = resolveAccessToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
@@ -136,8 +209,100 @@ function notifyUnauthorized(config?: InternalAxiosRequestConfig) {
   unauthorizedHandler({ accessToken: extractBearerToken(config) })
 }
 
+async function handleUnauthorizedResponse(
+  reqConfig: InternalAxiosRequestConfig | undefined,
+  httpStatus: number,
+  parsedBody: CommonResult<unknown> | null,
+) {
+  const isAccessTokenExpired = parsedBody?.code === 100001
+  if (isAccessTokenExpired && reqConfig) {
+    const requestToken = extractBearerToken(reqConfig)
+    const activeToken = resolveAccessToken()
+
+    // 过期响应来自旧会话令牌时，不触发刷新，也不清理当前新会话
+    if (requestToken && requestToken !== activeToken) {
+      throw new ApiError({
+        kind: 'unauthorized',
+        code: parsedBody.code,
+        httpStatus,
+        businessCode: parsedBody.code,
+        message: parsedBody.msg || '登录状态已变更，请重试',
+      })
+    }
+
+    if (refreshHandler && !reqConfig.skipAuthRefresh && !reqConfig._retried) {
+      const refreshResult = await runSingleFlightRefresh()
+      if (refreshResult.status === 'transient') {
+        if (isApiError(refreshResult.error)) {
+          throw refreshResult.error
+        }
+        throw new ApiError({
+          kind: 'service_unavailable',
+          code: null,
+          message:
+            refreshResult.error instanceof Error
+              ? refreshResult.error.message
+              : '会话续期暂不可用，请稍后重试',
+        })
+      }
+
+      if (refreshResult.status === 'ok') {
+        const currentUserId = sessionIdentityProvider?.()
+        const currentLoginEpoch = sessionEpochProvider?.()
+        const currentAccessToken = accessTokenProvider?.()
+        const switchedAccount = Boolean(
+          (reqConfig._requestUserId &&
+            (!currentUserId || reqConfig._requestUserId !== currentUserId)) ||
+          (reqConfig._requestLoginEpoch !== undefined &&
+            currentLoginEpoch !== reqConfig._requestLoginEpoch) ||
+          (accessTokenProvider && currentAccessToken !== refreshResult.accessToken),
+        )
+        if (switchedAccount) {
+          throw new ApiError({
+            kind: 'unauthorized',
+            code: parsedBody.code,
+            httpStatus,
+            businessCode: parsedBody.code,
+            message: '登录账号已切换，请重新操作',
+          })
+        }
+        if (isSafeToRetry(reqConfig)) {
+          reqConfig._retried = true
+          reqConfig.headers.Authorization = `Bearer ${refreshResult.accessToken}`
+          return rawClient.request(reqConfig)
+        }
+        throw new ApiError({
+          kind: 'unauthorized',
+          code: parsedBody.code,
+          httpStatus,
+          businessCode: parsedBody.code,
+          message: '登录已续期，请手动重新提交操作',
+        })
+      }
+
+      notifyUnauthorized(reqConfig)
+      throw new ApiError({
+        kind: 'unauthorized',
+        code: parsedBody.code,
+        httpStatus,
+        businessCode: parsedBody.code,
+        message: parsedBody.msg || '登录已过期',
+      })
+    }
+  }
+
+  notifyUnauthorized(reqConfig)
+  throw new ApiError({
+    kind: 'unauthorized',
+    code: parsedBody?.code ?? 401,
+    httpStatus,
+    businessCode: parsedBody?.code,
+    message: parsedBody?.msg || '账号未登录或登录已过期',
+  })
+}
+
 rawClient.interceptors.response.use(
-  (response) => {
+  async (response) => {
     const httpStatus = response.status
     const payload = parseCommonResult(response.data)
     if (!payload) {
@@ -156,15 +321,8 @@ rawClient.interceptors.response.use(
       }
     }
 
-    if (payload.code === 401) {
-      notifyUnauthorized(response.config)
-      throw new ApiError({
-        kind: 'unauthorized',
-        code: 401,
-        httpStatus,
-        businessCode: payload.code,
-        message: payload.msg || '账号未登录或登录已过期',
-      })
+    if (AUTH_UNAUTHORIZED_CODES.has(payload.code)) {
+      return handleUnauthorizedResponse(response.config, httpStatus, payload)
     }
 
     if (payload.code === 403) {
@@ -177,6 +335,26 @@ rawClient.interceptors.response.use(
       })
     }
 
+    if (payload.code === 429) {
+      throw new ApiError({
+        kind: 'rate_limited',
+        code: 429,
+        httpStatus,
+        businessCode: payload.code,
+        message: payload.msg || '请求过于频繁，请稍后重试',
+      })
+    }
+
+    if (payload.code === 503) {
+      throw new ApiError({
+        kind: 'service_unavailable',
+        code: 503,
+        httpStatus,
+        businessCode: payload.code,
+        message: payload.msg || '服务暂不可用，请稍后重试',
+      })
+    }
+
     throw new ApiError({
       kind: 'business',
       code: payload.code,
@@ -185,7 +363,7 @@ rawClient.interceptors.response.use(
       message: payload.msg || '请求失败，请稍后重试',
     })
   },
-  (error: unknown) => {
+  async (error: unknown) => {
     if (axios.isCancel(error)) {
       throw new ApiError({
         kind: 'canceled',
@@ -208,15 +386,8 @@ rawClient.interceptors.response.use(
       const status = response.status
       const parsedBody = parseCommonResult(response.data)
 
-      if (status === 401 || parsedBody?.code === 401) {
-        notifyUnauthorized(axiosError.config)
-        throw new ApiError({
-          kind: 'unauthorized',
-          code: 401,
-          httpStatus: status,
-          businessCode: parsedBody?.code,
-          message: parsedBody?.msg || '账号未登录或登录已过期',
-        })
+      if (status === 401 || (parsedBody && AUTH_UNAUTHORIZED_CODES.has(parsedBody.code))) {
+        return handleUnauthorizedResponse(axiosError.config, status, parsedBody)
       }
 
       if (status === 403 || parsedBody?.code === 403) {
@@ -226,6 +397,26 @@ rawClient.interceptors.response.use(
           httpStatus: status,
           businessCode: parsedBody?.code,
           message: parsedBody?.msg || '没有该操作权限',
+        })
+      }
+
+      if (status === 429 || parsedBody?.code === 429) {
+        throw new ApiError({
+          kind: 'rate_limited',
+          code: 429,
+          httpStatus: status,
+          businessCode: parsedBody?.code,
+          message: parsedBody?.msg || '请求过于频繁，请稍后重试',
+        })
+      }
+
+      if (status === 503 || parsedBody?.code === 503) {
+        throw new ApiError({
+          kind: 'service_unavailable',
+          code: 503,
+          httpStatus: status,
+          businessCode: parsedBody?.code,
+          message: parsedBody?.msg || '服务暂不可用，请稍后重试',
         })
       }
 

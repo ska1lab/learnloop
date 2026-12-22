@@ -1,10 +1,17 @@
 # 统一 API 契约与错误码
 
-> 状态：**工程化底座已实现**（仅实现 `GET /api/health` 与统一响应、分页对象、异常与安全骨架，**尚未进入业务表结构与业务接口开发**）
+> 状态：**工程化底座与 M1.1 双端认证接口已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**` 及 6 位认证业务错误码已落地；其余个人中心、管理与课程/RAG/Agent 业务接口待实现）
+
+## 业务接口通用约定（M1.1 起已遵循）
+
+- 采用 REST 资源路径，资源名用复数，路径小写、单词用短横线分隔。GET 查询，POST 创建或执行独立动作，PUT 完整替换，PATCH 局部修改，DELETE 删除或撤销。JSON 字段使用 camelCase。
+- 实体 ID 用十进制字符串，数量用数值。时间点使用 UTC ISO 8601（如 `2026-12-22T08:30:00Z`），日期用 `YYYY-MM-DD`，有效期按秒。数据库 TIMESTAMP 统一使用 UTC 语义，后端显式转换，客户端按本地时区展示。
+- 空集合返回 `[]`，可选字段无值返回 `null`。PATCH 省略字段保持原值，显式 null 仅能清空可选字段。无数据成功仍返回完整响应，data 为 null。
+- [M1 接口清单与认证错误处理](auth-api.md)描述目标行为，下文现有请求封装与异常处理说明描述当前底座。
 
 ## 统一响应结构
 
-所有 REST 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`），前端对应类型定义见 [web/src/types/api.ts](../../web/src/types/api.ts) 与 [mobile/src/http/types.ts](../../mobile/src/http/types.ts)。
+JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`），前端对应类型定义见 [web/src/types/api.ts](../../web/src/types/api.ts) 与 [mobile/src/http/types.ts](../../mobile/src/http/types.ts)。文件下载成功时直接返回文件，失败仍返回 JSON 错误。
 
 成功响应示例：
 
@@ -55,10 +62,10 @@
 ## 路由前缀与白名单
 
 - `GET /api/health`：服务健康检查（**已实现**，返回 `CommonResult`）。
-- `/api/web/**`：教师 / 管理员 Web 端接口（预留目录 `cn.learnloop.web.controller.web`，**待实现**）。
-- `/api/mobile/**`：学生 Mobile 端接口（预留目录 `cn.learnloop.web.controller.mobile`，**待实现**）。
+- `/api/web/**`：教师 / 管理员 Web 端接口（`cn.learnloop.web.controller.web`，已实现 `/api/web/auth/**`，其余管理与业务接口待实现）。
+- `/api/mobile/**`：学生 Mobile 端接口（`cn.learnloop.web.controller.mobile`，已实现 `/api/mobile/auth/**`，其余个人中心与业务接口待实现）。
 - 当前匿名访问白名单（定义于 `SecurityConfig` 与 `application.yaml`）：
-  `/api/health`、`/v3/api-docs/**`、`/swagger-ui.html`、`/swagger-ui/**`、`/doc.html`、`/webjars/**`。
+  `/api/health`、`/api/{web,mobile}/auth/{login,logout,refresh,change-required-password,cancel-password-change}`、`/v3/api-docs/**`、`/swagger-ui.html`、`/swagger-ui/**`、`/doc.html`、`/webjars/**`。
 
 ## 健康检查接口
 
@@ -90,32 +97,39 @@
 | `403` | `FORBIDDEN` | `没有该操作权限` | 已实现（`SecurityExceptionHandler` / `accessDeniedHandler`） |
 | `404` | `NOT_FOUND` | `请求未找到` | 已实现（`GlobalExceptionHandler` `NoResourceFoundException`） |
 | `405` | `METHOD_NOT_ALLOWED` | `请求方法不正确` | 已实现（`GlobalExceptionHandler` `HttpRequestMethodNotSupportedException`） |
-| `429` | `TOO_MANY_REQUESTS` | `请求过于频繁，请稍后重试` | 仅定义常量（暂无触发路径） |
+| `429` | `TOO_MANY_REQUESTS` | `请求过于频繁，请稍后重试` | 已实现（登录与刷新限流，返回 HTTP `429`） |
 | `500` | `INTERNAL_SERVER_ERROR` | `系统异常` | 已实现（`GlobalExceptionHandler` 兜底 `Exception`） |
 | `501` | `NOT_IMPLEMENTED` | `功能未实现或未开启` | 仅定义常量（暂无触发路径） |
-| `503` | `SERVICE_UNAVAILABLE` | `服务暂不可用` | 仅定义常量（暂无触发路径） |
+| `503` | `SERVICE_UNAVAILABLE` | `服务暂不可用` | 已实现（Redis / PostgreSQL 故障降级，返回 HTTP `503`） |
 | `999` | `UNKNOWN` | `未知错误` | 仅定义常量（暂无触发路径） |
 
-## 业务错误码分段规划（待实现）
+## 业务错误码分段规划（`100xxx` 已落地）
 
 | 段位 | 范围 | 含义 |
 | --- | --- | --- |
-| `system` | `1_001_000_000` – `1_001_999_999` | 账号、认证、角色、院系、班级 |
-| `infra` | `1_002_000_000` – `1_002_999_999` | 文件、配置、审计 |
-| `course` | `1_003_000_000` – `1_003_999_999` | 课程、成员、任务、作业、计划 |
-| `ai` | `1_004_000_000` – `1_004_999_999` | RAG 检索、模型调用、Agent、确认流转 |
+| 认证 | `100xxx` | 登录、会话与凭据 |
+| 用户 | `101xxx` | 用户管理 |
+| 权限 | `102xxx` | 角色与授权 |
+| 课程 | `200xxx` | 课程教学 |
+| 资料 | `300xxx` | 教学资料与 RAG |
+| 智能体 | `400xxx` | Agent 工作流 |
+
+六位业务码沿用通用码之外的独立范围，已在 [ErrorCode.java](../../backend/learnloop-common/src/main/java/cn/learnloop/common/exception/ErrorCode.java) 注释与 `AuthErrorCodeConstants` 中落地。
 
 ## HTTP 状态码与业务错误码
 
-当前 `SecurityConfig` 与 `SecurityExceptionHandler` 会显式设置 HTTP `401` / `403`，而 `GlobalExceptionHandler` 未标注 `@ResponseStatus`，因此由其处理的异常默认返回 **HTTP `200`** 搭配非 `0` 业务 `code`：
+`SecurityConfig`、`SecurityExceptionHandler`、`TokenAuthenticationFilter` 与 `GlobalExceptionHandler` 对认证/权限/限流/服务不可用显式返回对应的 HTTP 状态码（`401` / `403` / `429` / `503`）；其余业务异常（如 `100010`、`100012`）与参数校验异常默认返回 **HTTP `200`** 搭配非 `0` 业务 `code`：
 
 | 场景 | HTTP 状态码 | 响应体 `code` | 处理来源 |
 | --- | --- | --- | --- |
 | `GET /api/health` | `200` | `0` | `HealthController` |
 | `POST /api/health` | `200` | `405` | `GlobalExceptionHandler#handleMethodNotSupported` |
 | 匿名访问受保护路径 | `401` | `401` | `SecurityConfig` `authenticationEntryPoint` |
-| 方法级 `@PreAuthorize` 或过滤链拒绝 | `403` | `403` | `SecurityExceptionHandler` / `SecurityConfig` `accessDeniedHandler` |
-| 其他由 `GlobalExceptionHandler` 捕获的异常 | `200` | `400` / `404` / `500` 或业务码 | `GlobalExceptionHandler` |
+| 令牌过期/无效/撤销/受限凭据失效 | `401` | `100001`–`100005` | `TokenAuthenticationFilter` / `GlobalExceptionHandler` |
+| 方法级 `@PreAuthorize` 或跨端令牌过滤链拒绝 | `403` | `403` | `SecurityExceptionHandler` / `ClientTypeEnforcementFilter` / `SecurityConfig` |
+| 登录或刷新限流 | `429` | `429` | `GlobalExceptionHandler` |
+| Redis / PostgreSQL 故障无法可靠鉴权或执行认证 | `503` | `503` | `TokenAuthenticationFilter` / `GlobalExceptionHandler` |
+| 其他业务异常（如 `100010`、`100012`）及参数校验异常 | `200` | `400` / `404` / `500` 或业务码 | `GlobalExceptionHandler` |
 
 > 调用端不得假设所有错误响应都会返回与业务 `code` 相同的 HTTP 状态码。HTTP 请求成功且响应结构合法时，统一以 `code === 0` 作为业务成功判定依据（`success` 为等价便捷字段）。
 
@@ -123,15 +137,15 @@
 
 - 除白名单接口外，请求头携带：`Authorization: Bearer <accessToken>`。
 - 未认证访问受保护路径返回 HTTP `401` 与 `{ "code": 401, "data": null, "msg": "账号未登录", "success": false }`。
-- 真实登录接口（预留 `/api/web/auth/login`、`/api/mobile/auth/login`）与 Token 刷新接口**尚未实现**；请求体与响应体字段待认证模块开发时确定。
+- 双端认证接口（`/api/web/auth/**`、`/api/mobile/auth/**`）已按 [M1 认证与用户管理 API](auth-api.md) 实现。
 - 前端请求封装现状：
   - Web 端 [web/src/utils/request.ts](../../web/src/utils/request.ts) 与 [web/src/types/api.ts](../../web/src/types/api.ts)：
     - **类型与空值语义**：`CommonResult<T>.data` 为 `T | null`；`HealthPayload` 精确约束为 `{ status: 'UP', service: 'learnloop-admin', timestamp: string }`（无任意索引签名或宽泛 `string` 兼容）。
     - **运行时校验**：将响应体视为未经验证的数据，严格校验普通对象结构、`data` 属性存在性（区分缺失 `data` 与合法 `data: null`）、`code`（整数）、`msg`（字符串）、`success`（布尔值）以及 `success === (code === 0)` 一致性；`GET /api/health` 在 [web/src/api/health.ts](../../web/src/api/health.ts) 边界通过 `isValidHealthPayload` 校验业务载荷，异常数据不会在工作台展示为“已连接”。
     - **返回语义**：`request<T>` 解包必需的业务数据，若 `data` 为 `null` 或 `undefined` 抛出 `invalid_response`；`requestRaw<T>` 保留完整 `CommonResult<T>`，允许合法 `data: null` 成功响应。原始 Axios 实例不再对外默认导出。
-    - **异常分类（`ApiError`）**：通过 `kind` 区分 `business`、`unauthorized`、`forbidden`、`network`、`timeout`、`canceled`、`invalid_response`、`http`，并保留 `httpStatus` / `businessCode`；无后端状态或业务码的错误（`network` / `timeout` / `canceled` / `invalid_response`）的 `code` 设为 `null`（不使用与业务成功冲突的 `0`）。异常信息不包含 Token、密码或敏感请求数据。
+    - **异常分类（`ApiError`）**：通过 `kind` 区分 `business`、`unauthorized`、`forbidden`、`rate_limited`、`service_unavailable`、`network`、`timeout`、`canceled`、`invalid_response`、`http`，并保留 `httpStatus` / `businessCode`；无后端状态或业务码的错误（`network` / `timeout` / `canceled` / `invalid_response`）的 `code` 设为 `null`（不使用与业务成功冲突的 `0`）。异常信息不包含 Token、密码或敏感请求数据。
     - **认证联动**：通过 [web/src/utils/session.ts](../../web/src/utils/session.ts) / `setAccessTokenProvider` 附加有效 Bearer Token；HTTP `401` 或业务 `code === 401` 时携带本次请求发送的 Token 通知未登录回调（由 `stores/auth.ts` 统一去重清理，旧请求延迟 `401` 不影响新会话）；HTTP/业务 `403` 保留当前会话；主动取消（`AbortController`）归类为 `canceled`，不误报断网。
-  - 移动端 [mobile/src/http/interceptor.ts](../../mobile/src/http/interceptor.ts) 与 [mobile/src/http/http.ts](../../mobile/src/http/http.ts)：自动附加 Bearer Token；`http<T>` 解包 `data`，`httpRaw<T>` 保留完整 `CommonResult<T>`；HTTP `401` 或业务 `code === 401` 时清理本地会话并默认跳转登录页（可通过 `skipAuthRedirect` 跳过）。
+  - 移动端 [mobile/src/http/interceptor.ts](../../mobile/src/http/interceptor.ts) 与 [mobile/src/http/http.ts](../../mobile/src/http/http.ts)：克隆请求头后附加 Bearer Token 并记录 `_dispatchedToken`；`http<T>` 解包 `data`，`httpRaw<T>` 保留完整 `CommonResult<T>`；统一使用 `MobileApiError` 区分 `business`、`auth`、`rate_limited`、`service_unavailable`、`http`、`network`、`timeout`、`canceled`、`invalid_response`；仅在 `100001` 时触发单飞刷新与最多一次重试，`403`/`429`/`503`/网络异常保留会话，延迟 `401` 不会误清新会话。
 - 接口文档由 Springdoc OpenAPI `3.2.0` + Knife4j UI `4.5.0`（`knife4j-openapi3-ui`）自动生成：`/v3/api-docs`、`/swagger-ui.html`、`/doc.html`。
 
 ## 关键源码与测试

@@ -2,6 +2,16 @@ import type { CustomRequestOptions } from '@/http/types'
 import { useAuthStore } from '@/store/auth'
 import { stringifyQuery } from './tools/queryString'
 
+function extractBearerToken(header?: Record<string, any>): string {
+  if (!header) {
+    return ''
+  }
+  const rawAuth = header.Authorization ?? header.authorization
+  return typeof rawAuth === 'string'
+    ? rawAuth.replace(/^Bearer\s+/i, '').trim()
+    : ''
+}
+
 const httpInterceptor = {
   invoke(options: CustomRequestOptions) {
     if (options.query) {
@@ -35,15 +45,23 @@ const httpInterceptor = {
     }
 
     options.timeout = options.timeout ?? 15000
-    options.header = {
+    // 克隆 header，避免污染调用方共享对象（例如 api/auth.ts 中的 COOKIE_HEADERS）
+    const clonedHeader: Record<string, any> = {
       'Content-Type': 'application/json',
-      ...options.header,
+      ...(options.header as Record<string, any> | undefined),
     }
+    options.header = clonedHeader
 
     const authStore = useAuthStore()
-    if (authStore.accessToken) {
-      options.header.Authorization = `Bearer ${authStore.accessToken}`
+    const existingAuth = clonedHeader.Authorization ?? clonedHeader.authorization
+    if (!existingAuth && authStore.accessToken) {
+      clonedHeader.Authorization = `Bearer ${authStore.accessToken}`
     }
+
+    // 记录请求实际发出的令牌快照，供延迟 401 / 100001 归属校验使用
+    const dispatchedToken = extractBearerToken(clonedHeader)
+    options._dispatchedToken = dispatchedToken
+    options._onDispatchedToken?.(dispatchedToken)
 
     return options
   },

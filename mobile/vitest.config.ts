@@ -26,7 +26,7 @@ function stripPagesJsonComments() {
 export default defineConfig({
   plugins: [stripPagesJsonComments(), vue()],
   test: {
-    environment: 'jsdom',
+    environment: 'node',
     globals: true,
     setupFiles: ['src/test-setup.ts'],
     include: ['src/**/*.{test,spec}.{ts,tsx}'],

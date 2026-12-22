@@ -26,6 +26,65 @@ const submitting = ref(false)
 const errorMessage = ref('')
 const usernameError = ref('')
 const passwordError = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const passwordChangeError = ref('')
+
+const utf8Encoder = new TextEncoder()
+
+function validateNewPasswordPolicy(): boolean {
+  passwordChangeError.value = ''
+  const value = newPassword.value
+  const codePoints = Array.from(value).length
+  const byteLen = utf8Encoder.encode(value).length
+  if (codePoints < 15) {
+    passwordChangeError.value = '新密码至少需要 15 个字符'
+    return false
+  }
+  if (byteLen > 72) {
+    passwordChangeError.value = '新密码 UTF-8 编码不能超过 72 字节'
+    return false
+  }
+  if (value !== confirmPassword.value) {
+    passwordChangeError.value = '两次输入的新密码不一致'
+    return false
+  }
+  return true
+}
+
+async function handleRequiredPasswordSubmit() {
+  if (!validateNewPasswordPolicy()) return
+  submitting.value = true
+  passwordChangeError.value = ''
+  try {
+    await authStore.completeRequiredPasswordChange(newPassword.value)
+    newPassword.value = ''
+    confirmPassword.value = ''
+    password.value = ''
+    errorMessage.value = ''
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '修改密码失败，请重试'
+    if (!authStore.requiresPasswordChange) {
+      newPassword.value = ''
+      confirmPassword.value = ''
+      password.value = ''
+      passwordChangeError.value = ''
+      errorMessage.value = message
+    } else {
+      passwordChangeError.value = message
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function handleCancelPasswordChange() {
+  await authStore.cancelRequiredPasswordChange()
+  newPassword.value = ''
+  confirmPassword.value = ''
+  passwordChangeError.value = ''
+  errorMessage.value = ''
+}
 
 const loopStages = [
   { step: '任务发布', note: '按课程目标与知识点组织学习任务' },
@@ -54,18 +113,12 @@ function validate(): boolean {
   }
   if (!password.value) {
     passwordError.value = '请输入登录密码'
-  } else if (password.value.length < 4) {
-    passwordError.value = '密码长度至少为 4 位'
   }
 
   return !usernameError.value && !passwordError.value
 }
 
 async function handleSubmit() {
-  if (!isDevAuthEnabled.value) {
-    errorMessage.value = '当前环境登录功能暂不可用（后端 POST /api/web/auth/login 尚未接入）'
-    return
-  }
   if (!validate()) return
   submitting.value = true
   errorMessage.value = ''
@@ -74,7 +127,7 @@ async function handleSubmit() {
     await authStore.login({
       username: username.value,
       password: password.value,
-      role: role.value,
+      ...(isDevAuthEnabled.value ? { role: role.value } : {}),
     })
     router.replace(sanitizeRedirectPath(route.query.redirect))
   } catch (err) {
@@ -140,7 +193,7 @@ async function handleSubmit() {
         class="relative z-10 flex items-center justify-between border-t border-white/12 pt-5 text-xs text-white/60"
       >
         <span>RAG 课程级隔离 · 师生 Agent 人工确认</span>
-        <span class="font-mono">POST /api/web/auth/login (TODO)</span>
+        <span class="font-mono">POST /api/web/auth/login</span>
       </div>
     </section>
 
@@ -170,19 +223,8 @@ async function handleSubmit() {
           <Info />
           <AlertTitle>本地开发预览模式</AlertTitle>
           <AlertDescription>
-            后端登录接口尚待开发，当前表单使用本地占位鉴权（<code class="font-mono text-xs"
-              >VITE_ENABLE_DEV_AUTH=true</code
+            当前启用了本地占位鉴权（<code class="font-mono text-xs">VITE_ENABLE_DEV_AUTH=true</code
             >），仅用于开发环境预览后台布局。
-          </AlertDescription>
-        </Alert>
-
-        <Alert v-else variant="accent">
-          <AlertCircle />
-          <AlertTitle>登录接口暂不可用</AlertTitle>
-          <AlertDescription>
-            当前环境未启用本地开发预览，且后端真实登录接口尚未接入（<code class="font-mono text-xs"
-              >POST /api/web/auth/login</code
-            >），暂时无法登录工作台。
           </AlertDescription>
         </Alert>
 
@@ -192,7 +234,67 @@ async function handleSubmit() {
           <AlertDescription>{{ errorMessage }}</AlertDescription>
         </Alert>
 
-        <form class="flex flex-col gap-4" novalidate @submit.prevent="handleSubmit">
+        <form
+          v-if="authStore.requiresPasswordChange"
+          class="flex flex-col gap-4"
+          novalidate
+          @submit.prevent="handleRequiredPasswordSubmit"
+        >
+          <Alert variant="accent">
+            <Info />
+            <AlertTitle>请先设置新密码</AlertTitle>
+            <AlertDescription>
+              首次登录或密码已重置，须完成改密后重新登录。至少 15 个字符，UTF-8 编码不超过 72
+              字节（允许中文与空格）。
+            </AlertDescription>
+          </Alert>
+
+          <Alert v-if="passwordChangeError" variant="destructive">
+            <AlertCircle />
+            <AlertTitle>无法修改密码</AlertTitle>
+            <AlertDescription>{{ passwordChangeError }}</AlertDescription>
+          </Alert>
+
+          <div class="flex flex-col gap-2">
+            <Label for="new-password">新密码</Label>
+            <Input
+              id="new-password"
+              v-model="newPassword"
+              type="password"
+              autocomplete="new-password"
+              placeholder="至少 15 个字符，最多 72 UTF-8 字节"
+              :disabled="submitting"
+            />
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <Label for="confirm-new-password">确认新密码</Label>
+            <Input
+              id="confirm-new-password"
+              v-model="confirmPassword"
+              type="password"
+              autocomplete="new-password"
+              placeholder="请再次输入新密码"
+              :disabled="submitting"
+            />
+          </div>
+
+          <Button type="submit" size="lg" class="mt-1 w-full" :disabled="submitting">
+            <Loader2 v-if="submitting" class="animate-spin" />
+            <span>{{ submitting ? '正在保存...' : '确认修改密码' }}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            class="w-full"
+            :disabled="submitting"
+            @click="handleCancelPasswordChange"
+          >
+            取消并返回登录
+          </Button>
+        </form>
+
+        <form v-else class="flex flex-col gap-4" novalidate @submit.prevent="handleSubmit">
           <!-- Dev Role Switcher -->
           <div v-if="isDevAuthEnabled" class="flex flex-col gap-2">
             <div class="flex items-center justify-between">
@@ -235,7 +337,7 @@ async function handleSubmit() {
               type="text"
               autocomplete="username"
               placeholder="请输入工号或用户名"
-              :disabled="!isDevAuthEnabled || submitting"
+              :disabled="submitting"
               :aria-invalid="Boolean(usernameError)"
             />
             <p v-if="usernameError" class="text-xs text-destructive">{{ usernameError }}</p>
@@ -251,13 +353,13 @@ async function handleSubmit() {
                 autocomplete="current-password"
                 placeholder="请输入登录密码"
                 class="pr-10"
-                :disabled="!isDevAuthEnabled || submitting"
+                :disabled="submitting"
                 :aria-invalid="Boolean(passwordError)"
               />
               <button
                 type="button"
                 class="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                :disabled="!isDevAuthEnabled || submitting"
+                :disabled="submitting"
                 :aria-label="showPassword ? '隐藏密码' : '显示密码'"
                 @click="showPassword = !showPassword"
               >
@@ -268,20 +370,9 @@ async function handleSubmit() {
             <p v-if="passwordError" class="text-xs text-destructive">{{ passwordError }}</p>
           </div>
 
-          <Button
-            type="submit"
-            size="lg"
-            class="mt-1 w-full"
-            :disabled="!isDevAuthEnabled || submitting"
-          >
+          <Button type="submit" size="lg" class="mt-1 w-full" :disabled="submitting">
             <Loader2 v-if="submitting" class="animate-spin" />
-            <span>{{
-              !isDevAuthEnabled
-                ? '登录功能暂不可用'
-                : submitting
-                  ? '正在进入工作台...'
-                  : '进入工作台'
-            }}</span>
+            <span>{{ submitting ? '正在进入工作台...' : '进入工作台' }}</span>
           </Button>
         </form>
       </div>

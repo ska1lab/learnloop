@@ -32,16 +32,26 @@ function handlePlaceholderClick(title: string) {
 function handleLogout() {
   uni.showModal({
     title: '退出登录',
-    content: '确认退出当前学生预览会话并返回登录页？',
+    content: '确认退出当前学生会话并返回登录页？',
     confirmColor: '#1F5E5B',
-    success(res) {
+    async success(res) {
       if (!res.confirm) {
         return
       }
-      authStore.logout()
-      uni.reLaunch({
-        url: '/pages/login/index',
-      })
+      try {
+        const loggedOut = await authStore.logout()
+        if (loggedOut) {
+          uni.reLaunch({
+            url: '/pages/login/index',
+          })
+        }
+      }
+      catch {
+        uni.showToast({
+          title: '退出失败，请检查网络后重试',
+          icon: 'none',
+        })
+      }
     },
   })
 }

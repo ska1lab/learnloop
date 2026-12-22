@@ -2,13 +2,27 @@
 
 `learnloop` 是面向《基于检索增强生成与智能体的课程智能教学辅助平台的设计与实现》的毕业设计项目。
 
-> **当前状态**：三端（`backend/`、`web/`、`mobile/`）均已完成**工程化底座**搭建，**尚未进入业务表结构与业务接口开发**。改动时只修改任务目标涉及的端，不要顺手改无关目录。
+> **当前状态**：三端（`backend/`、`web/`、`mobile/`）已完成**工程化底座**及 **M1.1 真实认证核心链路（#30–#38）**；M1.2（用户与权限管理）、M1.3（批量开户/头像/在线会话/审计查询/移除预览开关）及课程/RAG/Agent 业务尚未开始。改动时只修改任务目标涉及的端，不要顺手改无关目录。
 
 ## 必读索引
 
 - **子系统设计**：修改任一子系统前，先读 [docs/subsystems/README.md](docs/subsystems/README.md) 及对应设计文档，并核对源码实现。
 - **编码与验收规范**：编写和审查代码遵循 [docs/code-standards.md](docs/code-standards.md)。
 - **踩坑记录**：修改代码前先读 [LESSONS.md](LESSONS.md)，避免重复踩已知问题。
+
+## Agent skills
+
+### Issue tracker
+
+需求与开发任务统一使用 GitHub Issues，见 [操作说明](docs/agents/issue-tracker.md)。
+
+### Triage labels
+
+使用五个默认分类标签，见 [标签映射](docs/agents/triage-labels.md)。
+
+### Domain docs
+
+三端共享单一领域上下文（single-context），见 [领域文档约定](docs/agents/domain.md)。
 
 ## 架构与命名铁律
 
@@ -30,8 +44,8 @@
 | 目录 | 定位与技术栈 | 关键入口 / 请求封装 |
 | --- | --- | --- |
 | `backend/` | 统一后端：经典 RuoYi 四模块（JDK `21` + Spring Boot `4.1.2` + MyBatis-Plus `3.5.18.1` + PG/`pgvector` + Redis + Security） | `learnloop-admin`（`/api/health`、预留 `/api/web/**` 与 `/api/mobile/**`） |
-| `web/` | 教师与管理员端：Vue 3 + Vite + TS + Pinia + Vue Router + Tailwind CSS v4 + `shadcn-vue` | `src/utils/request.ts`（`CommonResult<T>` / Bearer / `401`）、`src/stores/auth.ts`（待接 `POST /api/web/auth/login`，开发态 `VITE_ENABLE_DEV_AUTH` 占位） |
-| `mobile/` | 学生端：`unibest`（`uni-app` + Vue 3 + TS + Vite 5 + UnoCSS + Pinia + WotUI v2） | `src/http/http.ts`（`CommonResult<T>` / Bearer / `401`）、`src/store/auth.ts`（待接 `POST /api/mobile/auth/login`，开发态 `VITE_ENABLE_DEV_AUTH` 占位） |
+| `web/` | 教师与管理员端：Vue 3 + Vite + TS + Pinia + Vue Router + Tailwind CSS v4 + `shadcn-vue` | `src/utils/request.ts`（`CommonResult<T>` / Bearer / `401` 自动续期）、`src/stores/auth.ts`（已接 `/api/web/auth/**`，内存态令牌 + 跨标签页会话锁，预览开关 `VITE_ENABLE_DEV_AUTH` 待 M1.3 #53 移除） |
+| `mobile/` | 学生端：`unibest`（`uni-app` + Vue 3 + TS + Vite 5 + UnoCSS + Pinia + WotUI v2） | `src/http/http.ts`（`CommonResult<T>` / Bearer / `401` 自动续期）、`src/store/auth.ts`（已接 `/api/mobile/auth/**`，内存态令牌 + H5 冷启动恢复，预览开关 `VITE_ENABLE_DEV_AUTH` 待 M1.3 #53 移除） |
 
 ## 当前后端模块划分（经典 RuoYi 四模块，`backend/`）
 
@@ -39,8 +53,8 @@
 | --- | --- |
 | `learnloop-common` | `CommonResult`、`ServiceException`、`ErrorCode`、`GlobalErrorCodeConstants`、`PageParam`、`PageResult`、`BaseEntity`（包名 `cn.learnloop.common.*`） |
 | `learnloop-framework` | `WebConfig`、`SwaggerConfig`、`MybatisPlusConfig`（PG）、`RedisConfig`、`SecurityConfig`、`GlobalExceptionHandler`、`SecurityExceptionHandler`、`DefaultDBFieldHandler`、`LoginUser`、`TokenAuthenticator`、`TokenAuthenticationFilter`、`@ss`（包名 `cn.learnloop.framework.*`） |
-| `learnloop-system` | 业务分层空骨架，按 `system` / `infra` / `course` / `ai` 预留 `domain/{entity,bo,vo}`、`service/impl`、`mapper` 及 `resources/mapper/<domain>/`（当前仅 `.gitkeep` 占位） |
-| `learnloop-admin` | 启动入口（`cn.learnloop.web.LearnLoopApplication`）、`application.yaml`、`HealthController`（`/api/health`），以及预留 `controller/web/`（`/api/web/**`）与 `controller/mobile/`（`/api/mobile/**`） |
+| `learnloop-system` | 业务分层：`system` 已实现 M1.1 认证/会话/限流/审计/初始化，`infra` / `course` / `ai` 预留 `domain/{entity,bo,vo}`、`service/impl`、`mapper` 及 `resources/mapper/<domain>/` 占位 |
+| `learnloop-admin` | 启动入口（`cn.learnloop.web.LearnLoopApplication`）、`application.yaml`、`HealthController`（`/api/health`）、`controller/web/WebAuthController`（`/api/web/auth/**`）、`controller/mobile/MobileAuthController`（`/api/mobile/auth/**`）及共享 `controller/common/` |
 
 ## 常用命令与仓库约定
 

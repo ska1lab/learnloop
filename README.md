@@ -8,18 +8,18 @@
 - **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
-> **当前阶段**：三端（`backend/`、`web/`、`mobile/`）均已完成**工程化底座**搭建，**尚未进入业务表结构、业务接口及核心业务功能开发**。
-> - **后端**：已提供统一响应（`CommonResult`）、异常处理、无状态安全骨架（默认 fail-closed）、数据访问/缓存基础配置与 `GET /api/health` 健康检查。
-> - **Web 端与学生端**：已具备基础页面、本地占位登录、请求封装、导航布局与健康检查连通性检测。
-> - **待开发**：课程、任务、作业、评价、RAG、Agent、学习计划、真实登录认证及业务数据库表。
+> **当前阶段**：三端已完成工程化底座及 **M1.1 真实认证核心链路（#30–#38）**；**M1.2（用户与权限管理，#39–#46）、M1.3（批量开户/头像/在线会话/审计查询/留存清理/移除预览开关，#47–#53）及课程/RAG/Agent 业务尚未开发**。
+> - **后端**：已实现 Flyway 版本化迁移（`sql/migrations/V001–V005`）、平台管理员环境变量初始化、不透明双令牌认证、跨端隔离、强制改密（Redis 受限凭据）、原子轮换与重用检测、并发会话上限淘汰、Redis Lua 原子限流、故障回源/503 降级及定时审计补偿（`sys_audit_outbox`）。
+> - **Web 端与学生端**：已接入真实登录、强制改密/取消、内存态访问令牌、HttpOnly Refresh Cookie 自动续期、跨标签页协调、冷启动恢复（H5）与退出确认失败处理；开发预览开关 `VITE_ENABLE_DEV_AUTH` 仍保留待 M1.3（#53）移除。
+> - **待开发**：M1.2 用户/角色管理与个人资料、M1.3 批量开户/头像/在线会话/审计查询与清理、以及后续课程、任务、作业、评价、RAG、Agent 与学习计划。
 
 ## 技术栈
 
 | 端 / 组件 | 选型 |
 | --- | --- |
 | JDK / 后端框架 | JDK `21 LTS` + Spring Boot `4.1.2`（经典 RuoYi 四模块） |
-| ORM / 数据库 / 向量库 | MyBatis-Plus `3.5.18.1` + PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 仅启用扩展） |
-| 缓存 / 认证 | Redis + Redisson `4.8.0` + Spring Security（无状态 Bearer Token 骨架，默认 fail-closed） |
+| ORM / 数据库 / 向量库 | MyBatis-Plus `3.5.18.1` + PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 启用扩展，Flyway 管理 `sql/migrations/V001–V005`） |
+| 缓存 / 认证 | Redis + Redisson `4.8.0` + Spring Security（Opaque 双令牌、跨端隔离、原子轮换与重用检测，默认 fail-closed） |
 | API 文档 | Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` |
 | AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector` |
 | Web 端（`web/`） | Vue 3 + Vite + TypeScript + Pinia + Vue Router + Tailwind CSS v4 + `shadcn-vue` |
@@ -33,13 +33,21 @@ learnloop/
 ├── AGENTS.md                 # AI 协作代理入口与红线索引
 ├── CLAUDE.md                 # 指向 AGENTS.md 与 LESSONS.md
 ├── LESSONS.md                # 开发踩坑与经验沉淀（动态错题本）
+├── GLOSSARY.md               # 领域术语表
 ├── sql/
-│   └── 00_init_extensions.sql  # 仅启用 pgvector 扩展与审计字段约定
+│   ├── 00_init_extensions.sql  # 启用 pgvector 扩展与审计字段约定
+│   └── migrations/             # Flyway 版本化迁移脚本（V001–V005）
 ├── docs/
 │   ├── code-standards.md     # 编码规范、提交规范与验收清单
+│   ├── adr/                  # 架构决策记录（ADR）
+│   ├── agents/               # 协作代理约定（Issue、标签与领域文档）
 │   └── subsystems/           # 子系统设计契约（单一事实来源）
 │       ├── README.md
 │       ├── auth-permission.md
+│       ├── auth-database.md
+│       ├── auth-api.md
+│       ├── auth-security.md
+│       ├── auth-acceptance.md
 │       ├── course-loop.md
 │       ├── rag-pipeline.md
 │       ├── agent-workflow.md
@@ -48,8 +56,8 @@ learnloop/
 │   ├── pom.xml               # 父 POM：统一依赖版本与构建插件
 │   ├── learnloop-common/     # CommonResult / ServiceException / ErrorCode / Page* / BaseEntity
 │   ├── learnloop-framework/  # Web / Swagger / MyBatis-Plus / Redis / Security / 全局异常 / @ss
-│   ├── learnloop-system/     # system / infra / course / ai 空分层骨架（.gitkeep）
-│   └── learnloop-admin/      # LearnLoopApplication / HealthController / web & mobile 控制器占位
+│   ├── learnloop-system/     # system（M1.1 认证/会话/审计/初始化）及 infra / course / ai 预留分层
+│   └── learnloop-admin/      # LearnLoopApplication / HealthController / Web & Mobile AuthController
 ├── web/                      # 教师与管理员端脚手架（Vue 3 + Vite + TypeScript + shadcn-vue）
 └── mobile/                   # 学生端脚手架（unibest / uni-app + Vue 3 + UnoCSS + WotUI）
 ```
@@ -120,6 +128,12 @@ docker compose up -d
 | `REDIS_DATABASE` | Spring Boot | `0` | Redis 逻辑库编号 |
 | `SPRING_DATA_REDIS_PASSWORD` | Spring Boot | 未配置（省略） | Redis 有密码时通过该环境变量传入（避免在 YAML 写空串触发 Redisson `AUTH`） |
 | `SERVER_PORT` | Spring Boot | `8080` | 后端 HTTP 服务端口 |
+| `LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME` | Spring Boot | 未配置（按需） | 首次启动无正式独立管理员时初始化部署管理员用户名 |
+| `LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD` | Spring Boot | 未配置（按需） | 首次启动部署管理员密码（须符合密码策略：>=15 字符、<=72 字节） |
+| `LEARNLOOP_DEMO_ENABLED` | Spring Boot（`dev`/`test`） | `false` | 开发/测试环境可选加载演示教师与学生账号 |
+| `LEARNLOOP_DEMO_PASSWORD` | Spring Boot（`dev`/`test`） | 未配置（启用时必填） | 演示账号初始密码（无硬编码默认密码） |
+| `LEARNLOOP_AUTH_COOKIE_SECURE` | Spring Boot | `false`（生产 HTTPS 应设为 `true`） | Refresh Cookie `Secure` 属性 |
+| `LEARNLOOP_AUTH_COOKIE_SAME_SITE` | Spring Boot | `Lax` | Refresh Cookie `SameSite` 属性 |
 
 > **配置差异提示**：`.env.example` 中列出了 `REDIS_PASSWORD=`，但当前 `docker-compose.yml`（Redis 容器无密码配置）和 `application.yaml` **均未读取**该变量，不会生效。如需为后端配置 Redis 密码，请使用 `SPRING_DATA_REDIS_PASSWORD`；同时注意 `.env.example` 中的密码占位值与 `docker-compose.yml` 的回退默认值不同，本地启用 `.env` 时请确保 `POSTGRES_PASSWORD` 与 `DB_PASSWORD` 一致。
 
@@ -186,7 +200,7 @@ pnpm build
 pnpm build-only
 ```
 
-> **占位登录限制与风险**：后端 `POST /api/web/auth/login` 尚未实现。Web 端 `web/src/utils/session.ts` 与 `web/src/stores/auth.ts` 仅在开发环境（`import.meta.env.DEV === true`）且 `VITE_ENABLE_DEV_AUTH === 'true'` 时启用本地占位预览登录；未配置、非法值或生产构建（即使误设 `true`）均默认关闭且不会恢复历史 `dev-local-*` 占位会话。该占位登录仅用于本地页面预览（登录、布局、主题切换与 `/api/health` 连通性检测），不代表后端真实认证或业务权限已生效。
+> **真实认证与开发预览说明**：后端已实现 `POST /api/web/auth/{login,refresh,logout,change-required-password,cancel-password-change}` 与 `GET /api/web/auth/me`（M1.1）。Web 端默认走真实认证；`web/src/utils/session.ts` 与 `web/src/stores/auth.ts` 仅在开发环境（`import.meta.env.DEV === true`）且显式 `VITE_ENABLE_DEV_AUTH === 'true'` 时启用本地占位预览登录（待 M1.3 #53 移除），生产构建默认关闭且不恢复历史 `dev-local-*` 占位会话。
 
 ## 快速启动（学生端 `mobile/`）
 
@@ -207,7 +221,7 @@ pnpm build:h5
 pnpm type-check
 ```
 
-> **占位登录与环境变量**：后端 `POST /api/mobile/auth/login` 尚未实现。与 Web 端不同，`mobile/src/store/auth.ts` 使用 `import.meta.env.VITE_ENABLE_DEV_AUTH === 'true'` 判定——仅显式为 `'true'` 时启用。仓库受控配置中 `mobile/env/.env.development` 为 `true`（可预览登录、底部 4 Tab 布局与 `/api/health` 连通性检测），`mobile/env/.env.production` 为 `false`。占位登录同样不代表真实认证或业务权限已生效。
+> **真实认证与开发预览说明**：后端已实现 `POST /api/mobile/auth/{login,refresh,logout,change-required-password,cancel-password-change}` 与 `GET /api/mobile/auth/me`（M1.1）。学生端 `mobile/src/store/auth.ts` 仅在开发环境（`import.meta.env.DEV`）且显式 `VITE_ENABLE_DEV_AUTH === 'true'` 时启用本地占位预览登录（待 M1.3 #53 移除）；仓库受控配置中 `mobile/env/.env.development` 默认 `true`，`mobile/env/.env.production` 为 `false`。联调真实认证时请设置 `VITE_ENABLE_DEV_AUTH=false`。
 
 ## 当前状态
 
@@ -215,10 +229,12 @@ pnpm type-check
 - [x] 根目录文档与 `docs/` 骨架搭建
 - [x] `backend/` 经典 RuoYi 四模块工程化底座（`common` / `framework` / `system` 空骨架 / `admin` 启动入口与健康检查）
 - [x] `sql/00_init_extensions.sql` 启用 `pgvector` 扩展
-- [x] `web/` 教师与管理员端基础脚手架（登录页、布局、请求封装、明暗主题）
-- [x] `mobile/` 学生端最小工程化脚手架（基于 `skiyee/unibest`，登录页、4 Tab 布局、请求封装与 `/api/health` 检测）
-- [ ] 业务表结构设计与 DDL 落地
-- [ ] 业务接口实现（`/api/web/**`、`/api/mobile/**`）与三端业务联调
+- [x] `web/` 教师与管理员端脚手架与真实认证（M1.1）
+- [x] `mobile/` 学生端脚手架与真实认证/H5 会话恢复（M1.1）
+- [x] M1.1 数据库迁移与真实认证链路（Issues #30–#38，`sql/migrations/V001–V005`）
+- [ ] M1.2 用户与权限管理、个人资料（Issues #39–#46）
+- [ ] M1.3 批量开户、头像、会话/审计管理、清理与移除预览认证（Issues #47–#53）
+- [ ] 课程、RAG 与 Agent 业务表结构及接口实现（`/api/web/**`、`/api/mobile/**`）
 
 ### Web 工程化改进计划
 
@@ -231,7 +247,7 @@ pnpm type-check
 | [#22 API 契约与异常处理](https://github.com/ska1lab/learnloop/issues/22) | P0 校验响应结构、空值和健康检查数据 | P1 区分取消、超时、网络和业务错误 |
 | [#23 路由与导航](https://github.com/ska1lab/learnloop/issues/23) | P1 统一路由元数据类型和导航入口 | P2 补齐 404 与权限、页面加载失败提示 |
 
-真实登录、权限和 Token 刷新待[认证契约](docs/subsystems/auth-permission.md)确定后对接。新增业务接口时按领域组织 API 与类型，出现重复逻辑再提取组合式函数。核心流程稳定后补端到端测试，构建产物明显增大时再评估分包。
+M1.1 真实认证、Token 轮换、强制改密与会话恢复已按[认证契约](docs/subsystems/auth-permission.md)完成对接；M1.2 用户/权限管理、M1.3 会话/审计管理与移除预览开关以及后续课程/RAG/Agent 业务待实现。新增业务接口时按领域组织 API 与类型，出现重复逻辑再提取组合式函数。
 
 ## 协作工作流
 

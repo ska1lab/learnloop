@@ -1,38 +1,245 @@
-import type { CommonResult, CustomRequestOptions, HttpError } from '@/http/types'
+import type { CommonResult, CustomRequestOptions, HttpErrorTypeName, MobileRefreshResult } from '@/http/types'
 import { useAuthStore } from '@/store/auth'
 import { toLoginPage } from '@/utils/toLoginPage'
 import {
   createHttpError,
   getResponseMessage,
   HttpErrorType,
+  isMobileApiError,
   isSuccessResultCode,
   ResultEnum,
   showHttpStatusMessage,
 } from './tools/enum'
 
-function handleUnauthorized(options: CustomRequestOptions) {
+export type { MobileRefreshResult }
+
+const AUTH_UNAUTHORIZED_CODES = new Set([401, 100001, 100002, 100003, 100004, 100005])
+const REFRESH_ENDPOINT_PATH = '/api/mobile/auth/refresh'
+
+type MobileRefreshHandler = () => Promise<MobileRefreshResult>
+let mobileRefreshHandler: MobileRefreshHandler | null = null
+let inFlightMobileRefresh: Promise<MobileRefreshResult> | null = null
+
+export function setMobileRefreshHandler(handler: MobileRefreshHandler | null) {
+  mobileRefreshHandler = handler
+  inFlightMobileRefresh = null
+}
+
+function isRefreshEndpoint(url: string): boolean {
+  return url.split('?')[0].endsWith(REFRESH_ENDPOINT_PATH)
+}
+
+function extractBearerToken(header?: Record<string, any>): string {
+  if (!header) {
+    return ''
+  }
+  const rawAuth = header.Authorization ?? header.authorization
+  return typeof rawAuth === 'string'
+    ? rawAuth.replace(/^Bearer\s+/i, '').trim()
+    : ''
+}
+
+function isSafeToRetry(options: CustomRequestOptions): boolean {
+  const method = (options.method || 'GET').toUpperCase()
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true
+  }
+  if (options.idempotentRetry === true) {
+    return true
+  }
+  const header = options.header as Record<string, string> | undefined
+  return Boolean(header?.['Idempotency-Key'] || header?.['idempotency-key'])
+}
+
+async function runSingleFlightRefresh(): Promise<MobileRefreshResult> {
+  if (!mobileRefreshHandler) {
+    return { status: 'invalid' }
+  }
+  if (!inFlightMobileRefresh) {
+    inFlightMobileRefresh = mobileRefreshHandler()
+      .catch((error): MobileRefreshResult => ({ status: 'transient', error }))
+      .finally(() => {
+        inFlightMobileRefresh = null
+      })
+  }
+  return inFlightMobileRefresh
+}
+
+function handleUnauthorized(requestToken: string | undefined, options: CustomRequestOptions) {
   const authStore = useAuthStore()
-  authStore.clearSession()
+  if (!authStore.invalidateSession(requestToken)) {
+    return
+  }
   if (!options.skipAuthRedirect) {
     toLoginPage({ mode: 'reLaunch' })
   }
 }
 
+function isValidCommonResultEnvelope<T>(raw: unknown): raw is CommonResult<T> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return false
+  }
+  const obj = raw as Record<string, unknown>
+  // 区分合法 data: null 与缺少 data 字段的异常响应
+  if (!Object.prototype.hasOwnProperty.call(obj, 'data')) {
+    return false
+  }
+  return (
+    typeof obj.code === 'number'
+    && Number.isInteger(obj.code)
+    && typeof obj.msg === 'string'
+    && typeof obj.success === 'boolean'
+    && obj.success === (obj.code === 0)
+  )
+}
+
+function classifyNetworkFailure(err: unknown): { type: HttpErrorTypeName, message: string } {
+  const rawMsg = typeof (err as { errMsg?: unknown })?.errMsg === 'string'
+    ? (err as { errMsg: string }).errMsg.toLowerCase()
+    : ''
+  if (rawMsg.includes('timeout')) {
+    return { type: HttpErrorType.Timeout, message: '请求超时，请稍后重试' }
+  }
+  if (rawMsg.includes('abort') || rawMsg.includes('cancel')) {
+    return { type: HttpErrorType.Canceled, message: '请求已取消' }
+  }
+  return {
+    type: HttpErrorType.Network,
+    message: '无法连接后端服务，请确认服务已启动（默认端口 8080）',
+  }
+}
+
+function createTransientRefreshError(error: unknown) {
+  if (isMobileApiError(error)) {
+    return error
+  }
+  return createHttpError({
+    type: HttpErrorType.Network,
+    message: error instanceof Error && error.message
+      ? error.message
+      : '网络异常，会话续期暂不可用，请稍后重试',
+    raw: error,
+  })
+}
+
 function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>> {
   return new Promise<CommonResult<T>>((resolve, reject) => {
-    uni.request({
+    const initialToken = options._dispatchedToken ?? extractBearerToken(options.header as Record<string, any> | undefined)
+    let dispatchedToken: string | undefined = initialToken || undefined
+
+    const requestOptions: CustomRequestOptions = {
       ...options,
+      header: options.header ? { ...(options.header as Record<string, any>) } : undefined,
+      _onDispatchedToken: (token: string) => {
+        dispatchedToken = token || undefined
+      },
+    }
+
+    uni.request({
+      ...requestOptions,
       dataType: 'json',
       // #ifndef MP-WEIXIN
       responseType: 'json',
       // #endif
-      success(res) {
+      async success(res) {
         const responseData = res.data as Partial<CommonResult<T>> | undefined
         const code = responseData?.code
+        const requestToken = dispatchedToken
+          ?? requestOptions._dispatchedToken
+          ?? extractBearerToken(requestOptions.header as Record<string, any> | undefined)
+          ?? undefined
 
-        // HTTP 401 或业务 code === 401 统一清理登录态并跳转登录页
-        if (res.statusCode === ResultEnum.Unauthorized || code === ResultEnum.Unauthorized) {
-          handleUnauthorized(options)
+        // HTTP 401 或认证类业务码（401 / 100001-100005）
+        if (
+          res.statusCode === ResultEnum.Unauthorized
+          || (typeof code === 'number' && AUTH_UNAUTHORIZED_CODES.has(code))
+        ) {
+          const isAccessTokenExpired = code === 100001
+          const authStore = useAuthStore()
+          const isCurrentSessionToken = Boolean(
+            requestToken && authStore.accessToken && requestToken === authStore.accessToken,
+          )
+
+          if (
+            isAccessTokenExpired
+            && isCurrentSessionToken
+            && mobileRefreshHandler
+            && !options.skipAuthRefresh
+            && !isRefreshEndpoint(options.url)
+            && !options._retried
+          ) {
+            const userIdBefore = authStore.user?.id
+            const usernameBefore = authStore.user?.username
+            const loginEpochBefore = authStore.loginEpoch
+            const refreshResult = await runSingleFlightRefresh()
+
+            if (refreshResult.status === 'ok') {
+              const newToken = refreshResult.accessToken
+              const sameLoginSession = loginEpochBefore === authStore.loginEpoch
+              const sameUserId = userIdBefore === undefined
+                ? true
+                : authStore.user?.id === userIdBefore
+              const sameUsername = usernameBefore === undefined
+                ? true
+                : authStore.user?.username === usernameBefore
+              const sameActiveSession = authStore.accessToken === newToken
+                && sameLoginSession
+                && sameUserId
+                && sameUsername
+
+              if (sameActiveSession && isSafeToRetry(options)) {
+                const retryOptions: CustomRequestOptions = {
+                  ...options,
+                  _retried: true,
+                  _dispatchedToken: newToken,
+                  header: {
+                    ...(options.header as Record<string, any> | undefined),
+                    Authorization: `Bearer ${newToken}`,
+                  },
+                }
+                return sendRequest<T>(retryOptions).then(resolve, reject)
+              }
+
+              const httpError = createHttpError({
+                type: HttpErrorType.Auth,
+                code: code ?? ResultEnum.Unauthorized,
+                statusCode: res.statusCode,
+                message: sameActiveSession ? '登录已续期，请手动重新提交操作' : '会话已切换，请重新操作',
+                data: responseData?.data,
+                raw: res,
+              })
+              if (!options.hideErrorToast) {
+                uni.showToast({ icon: 'none', title: httpError.message })
+              }
+              return reject(httpError)
+            }
+
+            if (refreshResult.status === 'transient') {
+              // 暂时性续期失败保留当前会话，不触发登出或重定向
+              const transientError = createTransientRefreshError(refreshResult.error)
+              if (!options.hideErrorToast) {
+                uni.showToast({ icon: 'none', title: transientError.message })
+              }
+              return reject(transientError)
+            }
+
+            // refreshResult.status === 'invalid'
+            handleUnauthorized(requestToken, options)
+            const httpError = createHttpError({
+              type: HttpErrorType.Auth,
+              code: code ?? ResultEnum.Unauthorized,
+              statusCode: res.statusCode,
+              message: getResponseMessage(responseData, '登录已过期'),
+              data: responseData?.data,
+              raw: res,
+            })
+            if (!options.hideErrorToast) {
+              uni.showToast({ icon: 'none', title: httpError.message })
+            }
+            return reject(httpError)
+          }
+
+          handleUnauthorized(requestToken, options)
           const httpError = createHttpError({
             type: HttpErrorType.Auth,
             code: code ?? ResultEnum.Unauthorized,
@@ -47,10 +254,41 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
           return reject(httpError)
         }
 
+        // 429 限流与 503 服务暂不可用均保留当前会话
+        if (res.statusCode === 429 || code === 429) {
+          const httpError = createHttpError({
+            type: HttpErrorType.RateLimited,
+            code: 429,
+            statusCode: res.statusCode,
+            message: getResponseMessage(responseData, '请求过于频繁，请稍后重试'),
+            data: responseData?.data,
+            raw: res,
+          })
+          if (!options.hideErrorToast) {
+            uni.showToast({ icon: 'none', title: httpError.message })
+          }
+          return reject(httpError)
+        }
+
+        if (res.statusCode === 503 || code === 503) {
+          const httpError = createHttpError({
+            type: HttpErrorType.ServiceUnavailable,
+            code: 503,
+            statusCode: res.statusCode,
+            message: getResponseMessage(responseData, '服务暂不可用，请稍后重试'),
+            data: responseData?.data,
+            raw: res,
+          })
+          if (!options.hideErrorToast) {
+            uni.showToast({ icon: 'none', title: httpError.message })
+          }
+          return reject(httpError)
+        }
+
         if (res.statusCode >= 200 && res.statusCode < 300) {
-          if (!responseData || typeof code !== 'number') {
+          if (!isValidCommonResultEnvelope<T>(responseData)) {
             const httpError = createHttpError({
-              type: HttpErrorType.Business,
+              type: HttpErrorType.InvalidResponse,
               statusCode: res.statusCode,
               message: '服务返回格式不符合统一契约',
               raw: res.data,
@@ -61,10 +299,10 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
             return reject(httpError)
           }
 
-          if (!isSuccessResultCode(code)) {
+          if (!isSuccessResultCode(responseData.code)) {
             const httpError = createHttpError({
               type: HttpErrorType.Business,
-              code,
+              code: responseData.code,
               statusCode: res.statusCode,
               message: getResponseMessage(responseData),
               data: responseData.data,
@@ -77,10 +315,10 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
           }
 
           return resolve({
-            code: responseData.code as number,
-            data: responseData.data as T,
-            msg: responseData.msg ?? '',
-            success: responseData.success ?? true,
+            code: responseData.code,
+            data: responseData.data,
+            msg: responseData.msg,
+            success: responseData.success,
           })
         }
 
@@ -98,11 +336,12 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
         return reject(httpError)
       },
       fail(err) {
+        const failure = classifyNetworkFailure(err)
         const httpError = createHttpError({
-          type: HttpErrorType.Network,
-          message: '无法连接后端服务，请确认服务已启动（默认端口 8080）',
+          type: failure.type,
+          message: failure.message,
           raw: err,
-        } satisfies HttpError)
+        })
         if (!options.hideErrorToast) {
           uni.showToast({ icon: 'none', title: httpError.message })
         }
@@ -113,15 +352,22 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
 }
 
 /**
- * 发起请求并解包返回 CommonResult.data（仅 code === 0 成功）
+ * 发起请求并解包返回 CommonResult.data（仅 code === 0 且 data 非空时成功）
  */
 export async function http<T>(options: CustomRequestOptions): Promise<T> {
   const result = await sendRequest<T>(options)
+  if (result.data === null || result.data === undefined) {
+    throw createHttpError({
+      type: HttpErrorType.InvalidResponse,
+      statusCode: 200,
+      message: '服务未返回预期的业务数据',
+    })
+  }
   return result.data
 }
 
 /**
- * 发起请求并保留完整 CommonResult<T>（适用于健康检查等需要查看 code/msg/success 的场景）
+ * 发起请求并保留完整 CommonResult<T>（允许合法 data: null 成功响应）
  */
 export function httpRaw<T>(options: CustomRequestOptions): Promise<CommonResult<T>> {
   return sendRequest<T>(options)

@@ -4,17 +4,19 @@ import type { RouteMeta } from 'vue-router'
 import { NAV_GROUPS, WORKBENCH_SHORTCUTS } from '@/config/navigation'
 import { APP_PAGES, ROUTE_NAMES, type AppPageDefinition } from '@/config/pages'
 import { router } from '@/router'
-import { ACCESS_TOKEN_STORAGE_KEY, USER_STORAGE_KEY, sanitizeRedirectPath } from '@/utils/session'
+import { useAuthStore } from '@/stores/auth'
+import { sanitizeRedirectPath } from '@/utils/session'
 
 function seedAuthenticatedSession() {
-  localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, 'test-token')
-  localStorage.setItem(
-    USER_STORAGE_KEY,
-    JSON.stringify({
+  const auth = useAuthStore()
+  auth.setSession(
+    'test-token',
+    {
       username: 'teacher1',
       displayName: '测试教师',
       role: 'teacher',
-    }),
+    },
+    'standard',
   )
 }
 
@@ -109,8 +111,8 @@ describe('router navigation guard and 404 fallback', () => {
     const redirectTarget = sanitizeRedirectPath(router.currentRoute.value.query.redirect)
     expect(redirectTarget).toBe('/courses?tab=members')
 
-    seedAuthenticatedSession()
     setActivePinia(createPinia())
+    seedAuthenticatedSession()
 
     const failure = await router.replace(redirectTarget)
     expect(failure).toBeUndefined()
@@ -120,8 +122,8 @@ describe('router navigation guard and 404 fallback', () => {
   })
 
   it('allows authenticated access to protected route', async () => {
-    seedAuthenticatedSession()
     setActivePinia(createPinia())
+    seedAuthenticatedSession()
 
     const failure = await router.push('/dashboard')
 
@@ -132,8 +134,8 @@ describe('router navigation guard and 404 fallback', () => {
   })
 
   it('redirects authenticated user away from login to dashboard', async () => {
-    seedAuthenticatedSession()
     setActivePinia(createPinia())
+    seedAuthenticatedSession()
 
     const failure = await router.push('/login?from=guard-test')
 
@@ -144,8 +146,8 @@ describe('router navigation guard and 404 fallback', () => {
   })
 
   it('renders 404 route for authenticated user visiting unknown path and returns to dashboard', async () => {
-    seedAuthenticatedSession()
     setActivePinia(createPinia())
+    seedAuthenticatedSession()
 
     const notFoundFailure = await router.push('/unknown/section?foo=bar')
     expect(notFoundFailure).toBeUndefined()

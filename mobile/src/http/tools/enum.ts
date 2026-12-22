@@ -1,4 +1,4 @@
-import type { CommonResult, HttpError } from '@/http/types'
+import type { CommonResult, HttpError, HttpErrorTypeName } from '@/http/types'
 
 export enum ResultEnum {
   Success = 0,
@@ -14,6 +14,34 @@ export enum HttpErrorType {
   Auth = 'auth',
   Http = 'http',
   Network = 'network',
+  Timeout = 'timeout',
+  Canceled = 'canceled',
+  InvalidResponse = 'invalid_response',
+  RateLimited = 'rate_limited',
+  ServiceUnavailable = 'service_unavailable',
+}
+
+export class MobileApiError<T = any> extends Error {
+  readonly type: HttpErrorTypeName
+  readonly code: number | null
+  readonly statusCode?: number
+  readonly data?: T
+  readonly raw?: unknown
+
+  constructor(params: HttpError<T>) {
+    super(params.message)
+    this.name = 'MobileApiError'
+    Object.setPrototypeOf(this, MobileApiError.prototype)
+    this.type = params.type
+    this.code = params.code ?? null
+    this.statusCode = params.statusCode
+    this.data = params.data
+    this.raw = params.raw
+  }
+}
+
+export function isMobileApiError(err: unknown): err is MobileApiError {
+  return err instanceof MobileApiError
 }
 
 /**
@@ -23,12 +51,17 @@ export function isSuccessResultCode(code: unknown): code is number {
   return code === ResultEnum.Success
 }
 
-export function getResponseMessage(responseData: Partial<CommonResult<any>> | undefined, fallback = '请求失败，请稍后重试'): string {
-  return responseData?.msg || fallback
+export function getResponseMessage(
+  responseData: Partial<CommonResult<any>> | undefined,
+  fallback = '请求失败，请稍后重试',
+): string {
+  return typeof responseData?.msg === 'string' && responseData.msg.trim()
+    ? responseData.msg
+    : fallback
 }
 
-export function createHttpError<T>(params: HttpError<T>): HttpError<T> {
-  return params
+export function createHttpError<T = any>(params: HttpError<T>): MobileApiError<T> {
+  return new MobileApiError<T>(params)
 }
 
 export function showHttpStatusMessage(status: number | string): string {

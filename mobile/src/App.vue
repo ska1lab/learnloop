@@ -16,10 +16,13 @@ onLaunch(() => {})
 
 onAppShow((options) => {
   if (options?.path) {
-    navigateToInterceptor.invoke({ url: `/${options.path}` })
-  }
-  else {
-    navigateToInterceptor.invoke({ url: '/' })
+    const queryEntries = options.query && typeof options.query === 'object'
+      ? Object.entries(options.query)
+          .filter(([, value]) => value !== undefined && value !== null)
+          .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
+      : []
+    const suffix = queryEntries.length > 0 ? `?${queryEntries.join('&')}` : ''
+    navigateToInterceptor.invoke({ url: `/${options.path}${suffix}` })
   }
 })
 

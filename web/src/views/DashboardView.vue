@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { BookOpen, CheckCircle2, RefreshCw, Server, Smartphone, WifiOff } from 'lucide-vue-next'
 import { fetchHealth, isValidHealthPayload } from '@/api/health'
-import { WORKBENCH_SHORTCUTS } from '@/config/navigation'
+import { formatIdentityLabel, getVisibleWorkbenchShortcuts } from '@/config/navigation'
 import { isApiError } from '@/utils/request'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -33,7 +33,11 @@ const greeting = computed(() => {
   return '晚上好'
 })
 
-const roleText = computed(() => (authStore.user?.role === 'admin' ? '平台管理员' : '授课教师'))
+const roleText = computed(() => formatIdentityLabel(authStore.user, authStore.isDevPreviewSession))
+const displayName = computed(
+  () =>
+    authStore.user?.realName || authStore.user?.displayName || authStore.user?.username || '用户',
+)
 
 const stackCards = [
   {
@@ -63,7 +67,7 @@ const stackCards = [
   },
 ]
 
-const upcomingModules = WORKBENCH_SHORTCUTS
+const upcomingModules = computed(() => getVisibleWorkbenchShortcuts(authStore.user))
 
 async function checkBackendHealth() {
   healthState.value = 'loading'
@@ -112,7 +116,7 @@ onMounted(() => {
       <div class="flex flex-col gap-1.5">
         <div class="flex flex-wrap items-center gap-2">
           <h1 class="text-2xl font-semibold tracking-tight text-foreground">
-            {{ greeting }}，{{ authStore.user?.username || '用户' }}
+            {{ greeting }}，{{ displayName }}
           </h1>
           <Badge variant="accent">{{ roleText }}</Badge>
         </div>

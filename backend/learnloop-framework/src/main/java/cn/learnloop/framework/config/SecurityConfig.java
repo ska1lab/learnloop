@@ -1,8 +1,12 @@
 package cn.learnloop.framework.config;
 
+import cn.learnloop.common.exception.ErrorCode;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.common.pojo.CommonResult;
+import cn.learnloop.framework.security.ClientTypeEnforcementFilter;
+import cn.learnloop.framework.security.SecurityAuditPublisher;
 import cn.learnloop.framework.security.SecurityFrameworkService;
+import cn.learnloop.framework.security.SecurityFrameworkUtils;
 import cn.learnloop.framework.security.TokenAuthenticationFilter;
 import cn.learnloop.framework.security.TokenAuthenticator;
 import jakarta.servlet.http.HttpServletResponse;
@@ -67,6 +71,13 @@ public class SecurityConfig {
 
     @Bean
     @ConditionalOnMissingBean
+    public SecurityAuditPublisher securityAuditPublisher() {
+        return (request, loginUser, reason) -> {
+        };
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public TokenAuthenticationFilter tokenAuthenticationFilter(TokenAuthenticator tokenAuthenticator) {
         return new TokenAuthenticationFilter(tokenAuthenticator);
     }
@@ -75,7 +86,8 @@ public class SecurityConfig {
     @ConditionalOnMissingBean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    SecurityProperties properties,
-                                                   TokenAuthenticationFilter tokenAuthenticationFilter) throws Exception {
+                                                   TokenAuthenticationFilter tokenAuthenticationFilter,
+                                                   SecurityAuditPublisher securityAuditPublisher) throws Exception {
         List<String> permitAll = new ArrayList<>(DEFAULT_PERMIT_ALL_URLS);
         if (properties.getPermitAllUrls() != null) {
             permitAll.addAll(properties.getPermitAllUrls());
@@ -91,13 +103,25 @@ public class SecurityConfig {
                         .requestMatchers(permitAll.toArray(String[]::new)).permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
-                        .authenticationEntryPoint((request, response, authException) ->
-                                writeErrorJson(response, HttpServletResponse.SC_UNAUTHORIZED,
-                                        CommonResult.error(GlobalErrorCodeConstants.UNAUTHORIZED)))
-                        .accessDeniedHandler((request, response, accessDeniedException) ->
-                                writeErrorJson(response, HttpServletResponse.SC_FORBIDDEN,
-                                        CommonResult.error(GlobalErrorCodeConstants.FORBIDDEN))))
-                .addFilterBefore(tokenAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                        .authenticationEntryPoint((request, response, authException) -> {
+                            Object errorAttr = request.getAttribute(TokenAuthenticationFilter.AUTH_ERROR_CODE_ATTR);
+                            Object statusAttr = request.getAttribute(TokenAuthenticationFilter.AUTH_ERROR_HTTP_STATUS_ATTR);
+                            ErrorCode errorCode = errorAttr instanceof ErrorCode ec
+                                    ? ec
+                                    : GlobalErrorCodeConstants.UNAUTHORIZED;
+                            int httpStatus = statusAttr instanceof Integer s
+                                    ? s
+                                    : HttpServletResponse.SC_UNAUTHORIZED;
+                            writeErrorJson(response, httpStatus, CommonResult.error(errorCode));
+                        })
+                        .accessDeniedHandler((request, response, accessDeniedException) -> {
+                            securityAuditPublisher.publishAccessDenied(
+                                    request, SecurityFrameworkUtils.getLoginUser().orElse(null), "ACCESS_DENIED");
+                            writeErrorJson(response, HttpServletResponse.SC_FORBIDDEN,
+                                    CommonResult.error(GlobalErrorCodeConstants.FORBIDDEN));
+                        }))
+                .addFilterBefore(tokenAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(new ClientTypeEnforcementFilter(securityAuditPublisher), TokenAuthenticationFilter.class);
 
         return http.build();
     }

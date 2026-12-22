@@ -17,6 +17,9 @@ import java.util.Optional;
 @Slf4j
 public class TokenAuthenticationFilter extends OncePerRequestFilter {
 
+    public static final String AUTH_ERROR_CODE_ATTR = "learnloop.auth.errorCode";
+    public static final String AUTH_ERROR_HTTP_STATUS_ATTR = "learnloop.auth.httpStatus";
+
     private final TokenAuthenticator tokenAuthenticator;
 
     public TokenAuthenticationFilter(TokenAuthenticator tokenAuthenticator) {
@@ -32,6 +35,10 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
             try {
                 Optional<LoginUser> loginUser = tokenAuthenticator.authenticate(token);
                 loginUser.ifPresent(SecurityFrameworkUtils::setLoginUser);
+            } catch (TokenAuthFailureException ex) {
+                SecurityContextHolder.clearContext();
+                request.setAttribute(AUTH_ERROR_CODE_ATTR, ex.getErrorCode());
+                request.setAttribute(AUTH_ERROR_HTTP_STATUS_ATTR, ex.getHttpStatus());
             } catch (Exception ex) {
                 SecurityContextHolder.clearContext();
                 log.warn("[tokenAuth][uri={} failed={}]", request.getRequestURI(), ex.getClass().getSimpleName());

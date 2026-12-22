@@ -7,6 +7,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -25,9 +31,22 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(ServiceException.class)
-    public CommonResult<Void> handleServiceException(ServiceException ex, HttpServletRequest request) {
+    public ResponseEntity<CommonResult<Void>> handleServiceException(ServiceException ex, HttpServletRequest request) {
         log.warn("[serviceException][uri={} code={} msg={}]", request.getRequestURI(), ex.getCode(), ex.getMessage());
-        return CommonResult.error(ex);
+        int code = ex.getCode() == null ? HttpStatus.OK.value() : ex.getCode();
+        HttpStatus status = switch (code) {
+            case 401, 100001, 100002, 100003, 100004, 100005 -> HttpStatus.UNAUTHORIZED;
+            case 403 -> HttpStatus.FORBIDDEN;
+            case 429 -> HttpStatus.TOO_MANY_REQUESTS;
+            case 503 -> HttpStatus.SERVICE_UNAVAILABLE;
+            default -> HttpStatus.OK;
+        };
+        return ResponseEntity.status(status).body(CommonResult.error(ex));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public CommonResult<Void> handleNotReadable(HttpMessageNotReadableException ex) {
+        return CommonResult.error(GlobalErrorCodeConstants.BAD_REQUEST, "请求体格式不正确");
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -69,6 +88,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     public CommonResult<Void> handleNoResourceFound(NoResourceFoundException ex) {
         return CommonResult.error(GlobalErrorCodeConstants.NOT_FOUND, "请求地址不存在");
+    }
+
+    @ExceptionHandler({CannotCreateTransactionException.class, TransactionException.class, DataAccessException.class})
+    public ResponseEntity<CommonResult<Void>> handleDatabaseUnavailable(Exception ex, HttpServletRequest request) {
+        log.error("[databaseUnavailable][uri={} err={}]", request.getRequestURI(), ex.getClass().getSimpleName());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(CommonResult.error(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "服务暂不可用，请稍后重试"));
     }
 
     @ExceptionHandler(Exception.class)

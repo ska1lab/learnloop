@@ -7,16 +7,44 @@ export type CustomRequestOptions = UniApp.RequestOptions & {
   hideErrorToast?: boolean
   /** 跳过 401 自动清理登录态并跳转登录页（仅极少数特殊场景使用） */
   skipAuthRedirect?: boolean
+  /** H5 跨域/Cookie 会话请求携带凭据 */
+  withCredentials?: boolean
+  /** 跳过 100001 自动续期（用于登录/刷新/退出等认证接口自身） */
+  skipAuthRefresh?: boolean
+  /** 写请求明确具备幂等保障时才允许续期后自动重试一次 */
+  idempotentRetry?: boolean
+  /** 内部重试标记，保证最多重试一次 */
+  _retried?: boolean
+  /** 内部记录请求实际发出的 AccessToken（由请求拦截器写入） */
+  _dispatchedToken?: string
+  /** 内部回传请求实际发出的 AccessToken，兼容拦截器克隆 options 的场景 */
+  _onDispatchedToken?: (token: string) => void
 }
 
+export type HttpErrorTypeName
+  = | 'business'
+    | 'auth'
+    | 'http'
+    | 'network'
+    | 'timeout'
+    | 'canceled'
+    | 'invalid_response'
+    | 'rate_limited'
+    | 'service_unavailable'
+
 export interface HttpError<T = any> {
-  type: 'business' | 'auth' | 'http' | 'network'
-  code?: number
+  type: HttpErrorTypeName
+  code?: number | null
   statusCode?: number
   message: string
   data?: T
   raw?: unknown
 }
+
+export type MobileRefreshResult
+  = | { status: 'ok', accessToken: string }
+    | { status: 'invalid' }
+    | { status: 'transient', error: unknown }
 
 /**
  * 对齐 docs/subsystems/api-contract.md 的统一响应结构
@@ -24,7 +52,7 @@ export interface HttpError<T = any> {
  */
 export interface CommonResult<T = unknown> {
   code: number
-  data: T
+  data: T | null
   msg: string
   success: boolean
 }
