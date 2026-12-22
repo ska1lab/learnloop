@@ -849,6 +849,39 @@ describe('request authentication invalidation lifecycle', () => {
     expect(authStore.user?.id).toBe('user-b')
   })
 
+  it('fails closed when session identity becomes missing after 100001 refresh', async () => {
+    authStore.setSession(
+      'token-user-a',
+      { id: 'user-a', username: 'teacher_a', displayName: '教师A', role: 'teacher' },
+      'standard',
+    )
+    setSessionIdentityProvider(() => authStore.user?.id)
+
+    setRefreshHandler(async (): Promise<RefreshResult> => {
+      authStore.setSession(
+        'token-missing-id',
+        { username: 'teacher_a', displayName: '教师A', role: 'teacher' },
+        'standard',
+      )
+      return { status: 'ok', accessToken: 'token-missing-id' }
+    })
+
+    let attempts = 0
+    const adapter: AxiosAdapter = async (config) => {
+      attempts += 1
+      throw makeHttpError(config, 401, {
+        code: 100001,
+        data: null,
+        msg: '访问令牌已过期',
+        success: false,
+      })
+    }
+
+    const err = await expectApiError(request({ url: '/user-a-data', method: 'get', adapter }))
+    expect(err.kind).toBe('unauthorized')
+    expect(attempts).toBe(1)
+  })
+
   it('retries POST with idempotentRetry or Idempotency-Key once after 100001 refresh', async () => {
     setRefreshHandler(async (): Promise<RefreshResult> => {
       authStore.setSession(

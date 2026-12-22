@@ -9,7 +9,13 @@ import {
   refreshWebApi,
 } from '@/api/auth'
 import { ApiError, isApiError, type RefreshResult } from '@/utils/request'
-import { createAuthSyncChannel, withCrossTabRefreshLock } from '@/utils/sessionSync'
+import {
+  createAuthSyncChannel,
+  createSyncSenderId,
+  nextSyncOrder,
+  withSessionLock,
+  type AuthSyncMessage,
+} from '@/utils/sessionSync'
 import {
   clearStoredSession,
   createDevPlaceholderToken,
@@ -51,8 +57,14 @@ export const useAuthStore = defineStore('auth', () => {
   const sessionKind = ref<AuthSessionKind | null>(initialSession?.kind ?? null)
   const sessionExpiresAt = ref<string | undefined>(undefined)
   const sessionVersion = ref<number>(initialSession ? 1 : 0)
+  const loginEpoch = ref<number>(0)
   const pendingPasswordChangeToken = ref<string>('')
   const pendingPasswordChangeExpiresIn = ref<number>(0)
+  const syncSenderId = createSyncSenderId()
+  let lastAppliedSyncOrder = 0
+  let lastAppliedSenderId = ''
+  let latestLoginAttemptId = 0
+  let activeLoginOps = 0
   let lastInvalidatedVersion = -1
   let refreshPromise: Promise<RefreshResult> | null = null
   let sessionRestoreAttempted = false
@@ -61,7 +73,54 @@ export const useAuthStore = defineStore('auth', () => {
   const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
   const requiresPasswordChange = computed(() => Boolean(pendingPasswordChangeToken.value))
 
+  function isStaleSyncMessage(msg: AuthSyncMessage): boolean {
+    if (typeof msg.syncOrder !== 'number' || !Number.isFinite(msg.syncOrder)) {
+      return false
+    }
+    if (msg.syncOrder < lastAppliedSyncOrder) {
+      return true
+    }
+    if (msg.syncOrder === lastAppliedSyncOrder && msg.senderId && lastAppliedSenderId) {
+      if (msg.senderId === lastAppliedSenderId) {
+        return true
+      }
+      if (msg.senderId < lastAppliedSenderId) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function recordSyncOrder(order?: number, senderId?: string) {
+    if (typeof order !== 'number' || !Number.isFinite(order)) {
+      return
+    }
+    if (order > lastAppliedSyncOrder) {
+      lastAppliedSyncOrder = order
+      lastAppliedSenderId = senderId ?? ''
+    } else if (
+      order === lastAppliedSyncOrder &&
+      senderId &&
+      (!lastAppliedSenderId || senderId > lastAppliedSenderId)
+    ) {
+      lastAppliedSenderId = senderId
+    }
+  }
+
+  function emitSyncMessage(msg: AuthSyncMessage) {
+    const syncOrder = nextSyncOrder(lastAppliedSyncOrder)
+    recordSyncOrder(syncOrder, syncSenderId)
+    syncChannel.post({
+      ...msg,
+      syncOrder,
+      senderId: syncSenderId,
+    })
+  }
+
   const syncChannel = createAuthSyncChannel((msg) => {
+    if (isStaleSyncMessage(msg)) {
+      return
+    }
     if (msg.type === 'SESSION_REFRESHED' || msg.type === 'SESSION_LOGGED_IN') {
       if (sessionKind.value === 'dev-preview') {
         return
@@ -69,11 +128,17 @@ export const useAuthStore = defineStore('auth', () => {
       if (!msg.accessToken || !isValidUserInfo(msg.user)) {
         return
       }
+      recordSyncOrder(msg.syncOrder, msg.senderId)
       const nextUser = clonePlainUser(msg.user)
+      pendingPasswordChangeToken.value = ''
+      pendingPasswordChangeExpiresIn.value = 0
       if (accessToken.value === msg.accessToken && sessionKind.value === 'standard') {
         user.value = nextUser
         sessionExpiresAt.value = msg.sessionExpiresAt
         return
+      }
+      if (msg.type === 'SESSION_LOGGED_IN') {
+        loginEpoch.value += 1
       }
       setSession(msg.accessToken, nextUser, 'standard', msg.sessionExpiresAt)
     } else if (msg.type === 'SESSION_LOGGED_OUT') {
@@ -82,6 +147,7 @@ export const useAuthStore = defineStore('auth', () => {
         msg.accessToken &&
         accessToken.value === msg.accessToken
       ) {
+        recordSyncOrder(msg.syncOrder, msg.senderId)
         clearSession(accessToken.value, false)
       }
     }
@@ -158,32 +224,51 @@ export const useAuthStore = defineStore('auth', () => {
       return mockUser
     }
 
-    const result = await loginWebApi({ username, password })
-    if (result.loginState === 'PASSWORD_CHANGE_REQUIRED') {
-      if (!result.changePasswordToken) {
-        throw new Error('响应缺少受限改密凭据')
+    const attemptId = ++latestLoginAttemptId
+    return withSessionLock(async () => {
+      if (attemptId !== latestLoginAttemptId) {
+        throw new Error('登录状态已变更，请重试')
       }
-      pendingPasswordChangeToken.value = result.changePasswordToken
-      pendingPasswordChangeExpiresIn.value = result.expiresIn
-      throw new Error('首次登录或密码已重置，请先修改密码')
-    }
-    pendingPasswordChangeToken.value = ''
-    pendingPasswordChangeExpiresIn.value = 0
-    if (!result.accessToken) {
-      throw new Error('登录响应缺少访问令牌')
-    }
+      const startVersion = sessionVersion.value
+      activeLoginOps += 1
+      try {
+        const result = await loginWebApi({ username, password })
+        if (attemptId !== latestLoginAttemptId || sessionVersion.value !== startVersion) {
+          throw new Error('登录状态已变更，请重试')
+        }
+        if (result.loginState === 'PASSWORD_CHANGE_REQUIRED') {
+          if (!result.changePasswordToken) {
+            throw new Error('响应缺少受限改密凭据')
+          }
+          pendingPasswordChangeToken.value = result.changePasswordToken
+          pendingPasswordChangeExpiresIn.value = result.expiresIn
+          throw new Error('首次登录或密码已重置，请先修改密码')
+        }
+        if (!result.accessToken) {
+          throw new Error('登录响应缺少访问令牌')
+        }
 
-    const token = result.accessToken
-    const resolvedUser = await fetchUserInfo(token)
-    setSession(token, resolvedUser, 'standard', result.sessionExpiresAt)
-    syncChannel.post({
-      type: 'SESSION_LOGGED_IN',
-      accessToken: token,
-      user: clonePlainUser(resolvedUser),
-      expiresIn: result.expiresIn,
-      sessionExpiresAt: result.sessionExpiresAt,
+        const token = result.accessToken
+        const resolvedUser = await fetchUserInfo(token)
+        if (attemptId !== latestLoginAttemptId || sessionVersion.value !== startVersion) {
+          throw new Error('登录状态已变更，请重试')
+        }
+        pendingPasswordChangeToken.value = ''
+        pendingPasswordChangeExpiresIn.value = 0
+        loginEpoch.value += 1
+        setSession(token, resolvedUser, 'standard', result.sessionExpiresAt)
+        emitSyncMessage({
+          type: 'SESSION_LOGGED_IN',
+          accessToken: token,
+          user: clonePlainUser(resolvedUser),
+          expiresIn: result.expiresIn,
+          sessionExpiresAt: result.sessionExpiresAt,
+        })
+        return resolvedUser
+      } finally {
+        activeLoginOps = Math.max(0, activeLoginOps - 1)
+      }
     })
-    return resolvedUser
   }
 
   async function completeRequiredPasswordChange(newPassword: string): Promise<void> {
@@ -233,95 +318,126 @@ export const useAuthStore = defineStore('auth', () => {
     if (isDevPreviewSession.value) {
       return { status: 'invalid' }
     }
-    if (!refreshPromise) {
-      const startToken = accessToken.value
-      const startVersion = sessionVersion.value
-      refreshPromise = withCrossTabRefreshLock(async (): Promise<RefreshResult> => {
-        // 获取跨标签锁后二次校验：若等待期间其他标签已完成续期/登录/登出，绝不重复消耗 refresh cookie
-        if (isDevPreviewSession.value) {
-          return { status: 'invalid' }
-        }
-        if (accessToken.value !== startToken) {
-          if (accessToken.value && isAuthenticated.value) {
-            return { status: 'ok', accessToken: accessToken.value }
-          }
-          return { status: 'invalid' }
-        }
-
-        try {
-          const result = await refreshWebApi()
-          if (!result.accessToken) {
-            return { status: 'invalid' }
-          }
-          // 若刷新期间已发生新登录或登出，旧刷新结果不得覆盖新会话（包括 startToken === '' 后经历登录再登出的场景）
-          if (sessionVersion.value !== startVersion) {
-            if (accessToken.value && isAuthenticated.value) {
-              return { status: 'ok', accessToken: accessToken.value }
-            }
-            return { status: 'invalid' }
-          }
-          const resolvedUser = await fetchUserInfo(result.accessToken)
-          if (sessionVersion.value !== startVersion) {
-            if (accessToken.value && isAuthenticated.value) {
-              return { status: 'ok', accessToken: accessToken.value }
-            }
-            return { status: 'invalid' }
-          }
-          setSession(result.accessToken, resolvedUser, 'standard', result.sessionExpiresAt)
-          syncChannel.post({
-            type: 'SESSION_REFRESHED',
-            accessToken: result.accessToken,
-            user: clonePlainUser(resolvedUser),
-            expiresIn: result.expiresIn,
-            sessionExpiresAt: result.sessionExpiresAt,
-          })
-          return { status: 'ok', accessToken: result.accessToken }
-        } catch (error) {
-          if (isApiError(error) && error.kind === 'unauthorized') {
-            return { status: 'invalid' }
-          }
-          return { status: 'transient', error }
-        }
-      }).finally(() => {
-        refreshPromise = null
-      })
+    if (refreshPromise) {
+      return refreshPromise
     }
+    // 防止 login 持锁期间 /me 意外触发递归续期导致死锁
+    if (activeLoginOps > 0) {
+      return { status: 'invalid' }
+    }
+    const startToken = accessToken.value
+    const startVersion = sessionVersion.value
+    const startLoginEpoch = loginEpoch.value
+    const resolveChangedSession = (): RefreshResult => {
+      if (loginEpoch.value === startLoginEpoch && accessToken.value && isAuthenticated.value) {
+        return { status: 'ok', accessToken: accessToken.value }
+      }
+      return { status: 'invalid' }
+    }
+    refreshPromise = withSessionLock(async (): Promise<RefreshResult> => {
+      // 获取跨标签锁后二次校验：若等待期间其他标签已完成续期/登录/登出，绝不重复消耗 refresh cookie
+      if (isDevPreviewSession.value) {
+        return { status: 'invalid' }
+      }
+      if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
+        return resolveChangedSession()
+      }
+
+      try {
+        const result = await refreshWebApi()
+        if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
+          return resolveChangedSession()
+        }
+        if (!result.accessToken) {
+          return { status: 'invalid' }
+        }
+        const resolvedUser = await fetchUserInfo(result.accessToken)
+        if (
+          isDevPreviewSession.value ||
+          sessionVersion.value !== startVersion ||
+          accessToken.value !== startToken
+        ) {
+          return resolveChangedSession()
+        }
+        setSession(result.accessToken, resolvedUser, 'standard', result.sessionExpiresAt)
+        emitSyncMessage({
+          type: 'SESSION_REFRESHED',
+          accessToken: result.accessToken,
+          user: clonePlainUser(resolvedUser),
+          expiresIn: result.expiresIn,
+          sessionExpiresAt: result.sessionExpiresAt,
+        })
+        return { status: 'ok', accessToken: result.accessToken }
+      } catch (error) {
+        if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
+          return resolveChangedSession()
+        }
+        if (isApiError(error) && error.kind === 'unauthorized') {
+          return { status: 'invalid' }
+        }
+        return { status: 'transient', error }
+      }
+    }).finally(() => {
+      refreshPromise = null
+    })
     return refreshPromise
   }
 
   async function restoreSession(): Promise<boolean> {
-    if (sessionRestoreAttempted || isAuthenticated.value || isDevAuthEnabled.value) {
+    if (isAuthenticated.value) {
+      sessionRestoreAttempted = true
+      return true
+    }
+    if (sessionRestoreAttempted || isDevAuthEnabled.value) {
       return isAuthenticated.value
     }
     sessionRestoreAttempted = true
-    const result = await refreshSession()
-    return result.status === 'ok' && isAuthenticated.value
+    await refreshSession()
+    return isAuthenticated.value
   }
 
   async function logout(): Promise<void> {
     const activeToken = accessToken.value
+    const startVersion = sessionVersion.value
     const wasPreview = sessionKind.value === 'dev-preview'
-    if (activeToken && !wasPreview) {
+    if (wasPreview) {
+      if (accessToken.value === activeToken && sessionVersion.value === startVersion) {
+        clearSession(activeToken, true)
+      }
+      return
+    }
+    if (!activeToken) {
+      return
+    }
+    await withSessionLock(async () => {
+      if (
+        accessToken.value !== activeToken ||
+        sessionVersion.value !== startVersion ||
+        sessionKind.value === 'dev-preview'
+      ) {
+        return
+      }
       try {
         await logoutWebApi(activeToken)
       } catch (error) {
+        if (accessToken.value !== activeToken || sessionVersion.value !== startVersion) {
+          return
+        }
         // 后端确认会话已失效/撤销时幂等清理本地态；临时故障保留会话并向上抛错
         if (!isApiError(error) || error.kind !== 'unauthorized') {
           throw error
         }
       }
-    }
-    if (accessToken.value === activeToken) {
-      const activeUserId = user.value?.id
-      clearSession(activeToken, wasPreview)
-      if (!wasPreview && activeToken) {
-        syncChannel.post({
+      if (accessToken.value === activeToken && sessionVersion.value === startVersion) {
+        const activeUserId = user.value?.id
+        clearSession(activeToken, false)
+        emitSyncMessage({
           type: 'SESSION_LOGGED_OUT',
           accessToken: activeToken,
           userId: activeUserId,
         })
       }
-    }
+    })
   }
 
   function invalidateSession(requestAccessToken?: string): boolean {
@@ -345,6 +461,8 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     sessionKind,
     sessionExpiresAt,
+    sessionVersion,
+    loginEpoch,
     isAuthenticated,
     isDevAuthEnabled,
     isDevPreviewSession,

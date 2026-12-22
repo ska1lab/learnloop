@@ -341,4 +341,95 @@ describe('mobile http recovery, retry, error contract, and interceptor integrati
     expect(auth.accessToken).toBe('mob-token-new')
     expect(auth.user?.username).toBe('002023002002')
   })
+
+  it('prevents cross-account or cross-login-session replay after 100001 refresh', async () => {
+    const auth = useAuthStore()
+    let attempts = 0
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      attempts += 1
+      options.success({
+        statusCode: 401,
+        data: { code: 100001, data: null, msg: '访问令牌已过期', success: false },
+      })
+    })
+
+    // 场景1：刷新期间账号切换（user.id 变更）
+    setMobileRefreshHandler(async () => {
+      auth.setSession('mob-token-b', {
+        id: '202',
+        username: '002023002002',
+        realName: '李同学',
+        displayName: '李同学',
+        role: 'student',
+      })
+      return { status: 'ok', accessToken: 'mob-token-b' }
+    })
+    const errSwitch = await http({
+      url: '/student-a-data',
+      method: 'GET',
+      header: { Authorization: 'Bearer mob-token-1' },
+      skipAuthRedirect: true,
+      hideErrorToast: true,
+    }).catch(e => e)
+    expect(errSwitch).toBeInstanceOf(MobileApiError)
+    expect(attempts).toBe(1)
+
+    // 场景2：刷新期间 user.id 缺失（fail closed）
+    attempts = 0
+    auth.setSession('mob-token-2', {
+      id: '101',
+      username: '002023001001',
+      realName: '王同学',
+      displayName: '王同学',
+      role: 'student',
+    })
+    setMobileRefreshHandler(async () => {
+      auth.setSession('mob-token-missing-id', {
+        username: '002023001001',
+        realName: '王同学',
+        displayName: '王同学',
+        role: 'student',
+      })
+      return { status: 'ok', accessToken: 'mob-token-missing-id' }
+    })
+    const errMissingId = await http({
+      url: '/student-a-data',
+      method: 'GET',
+      header: { Authorization: 'Bearer mob-token-2' },
+      skipAuthRedirect: true,
+      hideErrorToast: true,
+    }).catch(e => e)
+    expect(errMissingId).toBeInstanceOf(MobileApiError)
+    expect(attempts).toBe(1)
+
+    // 场景3：同账号重新登录（user.id/username 相同，但 loginEpoch 递增）
+    attempts = 0
+    auth.setSession('mob-token-3', {
+      id: '101',
+      username: '002023001001',
+      realName: '王同学',
+      displayName: '王同学',
+      role: 'student',
+    })
+    setMobileRefreshHandler(async () => {
+      auth.loginEpoch += 1
+      auth.setSession('mob-token-relogin', {
+        id: '101',
+        username: '002023001001',
+        realName: '王同学',
+        displayName: '王同学',
+        role: 'student',
+      })
+      return { status: 'ok', accessToken: 'mob-token-relogin' }
+    })
+    const errRelogin = await http({
+      url: '/student-a-data',
+      method: 'GET',
+      header: { Authorization: 'Bearer mob-token-3' },
+      skipAuthRedirect: true,
+      hideErrorToast: true,
+    }).catch(e => e)
+    expect(errRelogin).toBeInstanceOf(MobileApiError)
+    expect(attempts).toBe(1)
+  })
 })

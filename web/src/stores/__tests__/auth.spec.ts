@@ -771,11 +771,15 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
     await authA.logout()
     expect(authA.isAuthenticated).toBe(false)
     expect(authA.accessToken).toBe('')
-    expect(FakeBroadcastChannel.posted).toContainEqual({
-      type: 'SESSION_LOGGED_OUT',
-      accessToken: 'token-revoked',
-      userId: 'u1',
-    })
+    expect(FakeBroadcastChannel.posted).toContainEqual(
+      expect.objectContaining({
+        type: 'SESSION_LOGGED_OUT',
+        accessToken: 'token-revoked',
+        userId: 'u1',
+        syncOrder: expect.any(Number),
+        senderId: expect.stringMatching(/^web-/),
+      }),
+    )
   })
 
   it('clears pending password change token on 100005 and preserves it on 100012 or 503', async () => {
@@ -917,5 +921,499 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
     expect(authStore.isAuthenticated).toBe(false)
     expect(authStore.accessToken).toBe('')
     expect(meSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('R02 cross-tab session lifecycle consistency', () => {
+  const originalBroadcastChannel = globalThis.BroadcastChannel
+  const originalLocks = navigator.locks
+
+  function createDeferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function createSerializingLock() {
+    let tail: Promise<unknown> = Promise.resolve()
+    const acquiredNames: string[] = []
+    const lockApi = {
+      request: async <T>(name: string, task: () => Promise<T>): Promise<T> => {
+        acquiredNames.push(name)
+        const prev = tail
+        let release!: () => void
+        tail = new Promise<void>((res) => {
+          release = res
+        })
+        await prev
+        try {
+          return await task()
+        } finally {
+          release()
+        }
+      },
+    }
+    return { lockApi, acquiredNames }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    FakeBroadcastChannel.reset()
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: FakeBroadcastChannel,
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    FakeBroadcastChannel.reset()
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: originalBroadcastChannel,
+    })
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: originalLocks,
+    })
+  })
+
+  it('uses isolated web channel and session lock names for login, refresh, and logout', async () => {
+    const { lockApi, acquiredNames } = createSerializingLock()
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: lockApi,
+    })
+    vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'web-tok-1',
+      expiresIn: 1800,
+    })
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValue({
+      id: 'u1',
+      username: 'teacher1',
+      realName: '张老师',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: ['course:view'],
+    })
+    vi.spyOn(authApi, 'refreshWebApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'web-tok-2',
+      expiresIn: 1800,
+    })
+    vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    await store.login({ username: 'teacher1', password: 'Password-2026!' })
+    await store.refreshSession()
+    await store.logout()
+
+    expect(acquiredNames).toEqual([
+      'learnloop_web_auth_session',
+      'learnloop_web_auth_session',
+      'learnloop_web_auth_session',
+    ])
+    expect(FakeBroadcastChannel.channels.has('learnloop_web_auth')).toBe(true)
+    expect(FakeBroadcastChannel.channels.has('learnloop_mobile_auth')).toBe(false)
+  })
+
+  it('switches cleanly from account A to account B and updates all identity and permission fields', async () => {
+    const loginSpy = vi
+      .spyOn(authApi, 'loginWebApi')
+      .mockResolvedValueOnce({
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-a',
+        expiresIn: 1800,
+      })
+      .mockResolvedValueOnce({
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-b',
+        expiresIn: 1800,
+      })
+    vi.spyOn(authApi, 'fetchMeApi')
+      .mockResolvedValueOnce({
+        id: 'u-a',
+        username: 'teacher_a',
+        realName: '甲老师',
+        userType: 'teacher',
+        avatarUrl: null,
+        roles: ['teacher'],
+        permissions: ['course:read'],
+      })
+      .mockResolvedValueOnce({
+        id: 'u-b',
+        username: 'admin_b',
+        realName: '乙管理员',
+        userType: 'admin',
+        avatarUrl: null,
+        roles: ['admin'],
+        permissions: ['system:user:list', 'system:audit:list'],
+      })
+
+    const store = useAuthStore(createPinia())
+    await store.login({ username: 'teacher_a', password: 'PasswordA-2026!' })
+    const epochAfterA = store.loginEpoch
+    expect(store.user?.id).toBe('u-a')
+    expect(store.user?.permissions).toEqual(['course:read'])
+
+    await store.login({ username: 'admin_b', password: 'PasswordB-2026!' })
+    expect(loginSpy).toHaveBeenCalledTimes(2)
+    expect(store.accessToken).toBe('tok-b')
+    expect(store.user?.id).toBe('u-b')
+    expect(store.user?.role).toBe('admin')
+    expect(store.user?.permissions).toEqual(['system:user:list', 'system:audit:list'])
+    expect(store.loginEpoch).toBeGreaterThan(epochAfterA)
+  })
+
+  it('creates a new distinct session when the same user logs in twice sequentially', async () => {
+    vi.spyOn(authApi, 'loginWebApi')
+      .mockResolvedValueOnce({
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-same-user-1',
+        expiresIn: 1800,
+      })
+      .mockResolvedValueOnce({
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-same-user-2',
+        expiresIn: 1800,
+      })
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValue({
+      id: 'u-same',
+      username: 'teacher_same',
+      realName: '同账号教师',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: ['course:view'],
+    })
+
+    const store = useAuthStore(createPinia())
+    await store.login({ username: 'teacher_same', password: 'Password-2026!' })
+    const epoch1 = store.loginEpoch
+    await store.login({ username: 'teacher_same', password: 'Password-2026!' })
+
+    expect(store.loginEpoch).toBe(epoch1 + 1)
+    expect(store.accessToken).toBe('tok-same-user-2')
+    expect(store.invalidateSession('tok-same-user-1')).toBe(false)
+
+    const sender = new FakeBroadcastChannel('learnloop_web_auth')
+    sender.postMessage({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'tok-same-user-1',
+      userId: 'u-same',
+      syncOrder: Date.now() * 1000 + 999999,
+      senderId: 'web-peer-1',
+    })
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('tok-same-user-2')
+    sender.close()
+  })
+
+  it('prevents delayed /me from Login A from overwriting completed Login B', async () => {
+    const meADeferred = createDeferred<authApi.AuthMePayload>()
+    vi.spyOn(authApi, 'loginWebApi')
+      .mockResolvedValueOnce({
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-login-a',
+        expiresIn: 1800,
+      })
+      .mockResolvedValueOnce({
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-login-b',
+        expiresIn: 1800,
+      })
+    vi.spyOn(authApi, 'fetchMeApi')
+      .mockImplementationOnce(() => meADeferred.promise)
+      .mockResolvedValueOnce({
+        id: 'u-b',
+        username: 'teacher_b',
+        realName: '教师B',
+        userType: 'teacher',
+        avatarUrl: null,
+        roles: ['teacher'],
+        permissions: ['course:b'],
+      })
+
+    // 使用直通锁模拟缺少 Web Locks 时两条登录并发交错
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    })
+
+    const store = useAuthStore(createPinia())
+    const loginAPromise = store.login({ username: 'teacher_a', password: 'PasswordA-2026!' })
+    await Promise.resolve()
+    const loginBUser = await store.login({ username: 'teacher_b', password: 'PasswordB-2026!' })
+    expect(loginBUser.id).toBe('u-b')
+    expect(store.accessToken).toBe('tok-login-b')
+
+    const postedBefore = FakeBroadcastChannel.posted.length
+    meADeferred.resolve({
+      id: 'u-a',
+      username: 'teacher_a',
+      realName: '教师A',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: ['course:a'],
+    })
+
+    await expect(loginAPromise).rejects.toThrow('登录状态已变更')
+    expect(store.accessToken).toBe('tok-login-b')
+    expect(store.user?.id).toBe('u-b')
+    expect(FakeBroadcastChannel.posted).toHaveLength(postedBefore)
+  })
+
+  it('prevents delayed old refresh success and delayed 401 from affecting a newer login', async () => {
+    const refreshDeferred1 = createDeferred<authApi.LoginResponsePayload>()
+    const refreshDeferred2 = createDeferred<authApi.LoginResponsePayload>()
+    vi.spyOn(authApi, 'refreshWebApi')
+      .mockImplementationOnce(() => refreshDeferred1.promise)
+      .mockImplementationOnce(() => refreshDeferred2.promise)
+    const meSpy = vi.spyOn(authApi, 'fetchMeApi')
+
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      'tok-old',
+      { id: 'u-same', username: 'teacher_same', displayName: '同账号教师', role: 'teacher' },
+      'standard',
+    )
+
+    const sender = new FakeBroadcastChannel('learnloop_web_auth')
+
+    // Case 1: 旧 refresh 成功后才返回，但期间另一标签已重新登录（同账号新会话）
+    const p1 = store.refreshSession()
+    sender.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'tok-new-login-1',
+      expiresIn: 1800,
+      user: { id: 'u-same', username: 'teacher_same', displayName: '同账号教师', role: 'teacher' },
+      syncOrder: Date.now() * 1000 + 100,
+      senderId: 'web-tab-b',
+    })
+    refreshDeferred1.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'tok-stale-refresh',
+      expiresIn: 1800,
+    })
+    expect(await p1).toEqual({ status: 'invalid' })
+    expect(store.accessToken).toBe('tok-new-login-1')
+    expect(meSpy).not.toHaveBeenCalled()
+
+    // Case 2: 旧 refresh 401 延迟返回，不得清空新登录
+    const p2 = store.refreshSession()
+    sender.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'tok-new-login-2',
+      expiresIn: 1800,
+      user: { id: 'u-b', username: 'teacher_b', displayName: '教师B', role: 'teacher' },
+      syncOrder: Date.now() * 1000 + 200,
+      senderId: 'web-tab-b',
+    })
+    refreshDeferred2.reject(
+      new ApiError({ kind: 'unauthorized', code: 100004, httpStatus: 401, message: '过期' }),
+    )
+    expect(await p2).toEqual({ status: 'invalid' })
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('tok-new-login-2')
+    sender.close()
+  })
+
+  it('skips stale logout request when a new login arrives while waiting for the session lock', async () => {
+    const logoutApiSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      'tok-old-a',
+      { id: 'u-a', username: 'teacher_a', displayName: '教师A', role: 'teacher' },
+      'standard',
+    )
+
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: {
+        request: async <T>(_name: string, task: () => Promise<T>): Promise<T> => {
+          const tabB = new FakeBroadcastChannel('learnloop_web_auth')
+          tabB.postMessage({
+            type: 'SESSION_LOGGED_IN',
+            accessToken: 'tok-new-b',
+            expiresIn: 1800,
+            user: { id: 'u-b', username: 'teacher_b', displayName: '教师B', role: 'teacher' },
+            syncOrder: Date.now() * 1000 + 500,
+            senderId: 'web-tab-b',
+          })
+          tabB.close()
+          return task()
+        },
+      },
+    })
+
+    await store.logout()
+    expect(logoutApiSpy).not.toHaveBeenCalled()
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('tok-new-b')
+    expect(FakeBroadcastChannel.posted.filter((m) => m.type === 'SESSION_LOGGED_OUT')).toHaveLength(
+      0,
+    )
+  })
+
+  it('ignores delayed older SESSION_LOGGED_IN, SESSION_REFRESHED, and SESSION_LOGGED_OUT broadcasts by syncOrder', () => {
+    const store = useAuthStore(createPinia())
+    const sender = new FakeBroadcastChannel('learnloop_web_auth')
+    const baseOrder = Date.now() * 1000 + 10000
+
+    sender.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'tok-latest',
+      expiresIn: 1800,
+      user: { id: 'u2', username: 'latest', displayName: '最新用户', role: 'admin' },
+      syncOrder: baseOrder,
+      senderId: 'web-tab-b',
+    })
+    expect(store.accessToken).toBe('tok-latest')
+
+    sender.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'tok-old-login',
+      expiresIn: 1800,
+      user: { id: 'u1', username: 'old', displayName: '旧用户', role: 'teacher' },
+      syncOrder: baseOrder - 10,
+      senderId: 'web-tab-a',
+    })
+    sender.postMessage({
+      type: 'SESSION_REFRESHED',
+      accessToken: 'tok-old-refresh',
+      expiresIn: 1800,
+      user: { id: 'u1', username: 'old', displayName: '旧用户', role: 'teacher' },
+      syncOrder: baseOrder - 5,
+      senderId: 'web-tab-a',
+    })
+    sender.postMessage({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'tok-latest',
+      userId: 'u2',
+      syncOrder: baseOrder - 1,
+      senderId: 'web-tab-a',
+    })
+
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('tok-latest')
+    expect(store.user?.id).toBe('u2')
+    sender.close()
+  })
+
+  it('serializes concurrent multi-tab restoreSession calls via Web Lock without double rotation', async () => {
+    const { lockApi } = createSerializingLock()
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: lockApi,
+    })
+
+    const refreshSpy = vi.spyOn(authApi, 'refreshWebApi').mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 10))
+      return {
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-restored-once',
+        expiresIn: 1800,
+      }
+    })
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValue({
+      id: 'u1',
+      username: 'teacher1',
+      realName: '张老师',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: ['course:view'],
+    })
+
+    const tabA = useAuthStore(createPinia())
+    const tabB = useAuthStore(createPinia())
+    const [okA, okB] = await Promise.all([tabA.restoreSession(), tabB.restoreSession()])
+
+    expect(okA).toBe(true)
+    expect(okB).toBe(true)
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
+    expect(tabA.accessToken).toBe('tok-restored-once')
+    expect(tabB.accessToken).toBe('tok-restored-once')
+  })
+
+  it('handles refresh during login without deadlocking and preserves state on transient login failure', async () => {
+    const loginDeferred = createDeferred<authApi.LoginResponsePayload>()
+    const { lockApi } = createSerializingLock()
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: lockApi,
+    })
+    vi.spyOn(authApi, 'loginWebApi').mockImplementationOnce(() => loginDeferred.promise)
+
+    const store = useAuthStore(createPinia())
+    const loginPromise = store.login({ username: 'teacher1', password: 'Password-2026!' })
+    await Promise.resolve()
+
+    const duringLoginRefresh = await store.refreshSession()
+    expect(duringLoginRefresh).toEqual({ status: 'invalid' })
+
+    loginDeferred.reject(
+      new ApiError({
+        kind: 'service_unavailable',
+        code: 503,
+        httpStatus: 503,
+        message: '服务暂不可用',
+      }),
+    )
+    await expect(loginPromise).rejects.toThrow('服务暂不可用')
+    expect(store.isAuthenticated).toBe(false)
+    expect(store.accessToken).toBe('')
+  })
+
+  it('reports missing BroadcastChannel and navigator.locks capabilities and warns once each', async () => {
+    vi.resetModules()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    })
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    })
+
+    const syncMod = await import('@/utils/sessionSync')
+    expect(syncMod.getAuthSyncCapabilities()).toEqual({
+      broadcastChannel: false,
+      webLocks: false,
+    })
+
+    const ch1 = syncMod.createAuthSyncChannel(() => {})
+    const ch2 = syncMod.createAuthSyncChannel(() => {})
+    ch1.post({ type: 'SESSION_LOGGED_OUT', accessToken: 'tok-1' })
+    ch1.close()
+    ch2.close()
+
+    await syncMod.withSessionLock(async () => 'ok-1')
+    await syncMod.withSessionLock(async () => 'ok-2')
+
+    expect(warnSpy).toHaveBeenCalledTimes(2)
+    expect(String(warnSpy.mock.calls[0]?.[0])).toContain('BroadcastChannel')
+    expect(String(warnSpy.mock.calls[1]?.[0])).toContain('Web Locks')
   })
 })

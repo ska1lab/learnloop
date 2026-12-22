@@ -168,13 +168,24 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
             && !isRefreshEndpoint(options.url)
             && !options._retried
           ) {
+            const userIdBefore = authStore.user?.id
             const usernameBefore = authStore.user?.username
+            const loginEpochBefore = authStore.loginEpoch
             const refreshResult = await runSingleFlightRefresh()
 
             if (refreshResult.status === 'ok') {
               const newToken = refreshResult.accessToken
+              const sameLoginSession = loginEpochBefore === authStore.loginEpoch
+              const sameUserId = userIdBefore === undefined
+                ? true
+                : authStore.user?.id === userIdBefore
+              const sameUsername = usernameBefore === undefined
+                ? true
+                : authStore.user?.username === usernameBefore
               const sameActiveSession = authStore.accessToken === newToken
-                && (!usernameBefore || !authStore.user?.username || usernameBefore === authStore.user.username)
+                && sameLoginSession
+                && sameUserId
+                && sameUsername
 
               if (sameActiveSession && isSafeToRetry(options)) {
                 const retryOptions: CustomRequestOptions = {

@@ -110,7 +110,12 @@ describe('mobile student auth store', () => {
     expect(logoutSpy).toHaveBeenCalledWith('mob-opaque-token-1')
     expect(authStore.isAuthenticated).toBe(false)
     expect(authStore.accessToken).toBe('')
-    expect(ch!.posted).toContainEqual({ type: 'SESSION_LOGGED_OUT', accessToken: 'mob-opaque-token-1' })
+    expect(ch!.posted).toContainEqual(expect.objectContaining({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'mob-opaque-token-1',
+      syncOrder: expect.any(Number),
+      senderId: expect.stringMatching(/^mobile-/),
+    }))
   })
 
   it('syncs accessToken, user, and sessionExpiresAt atomically across tabs', () => {
@@ -284,7 +289,12 @@ describe('mobile student auth store', () => {
     )
     await authStore.logout()
     expect(authStore.isAuthenticated).toBe(false)
-    expect(ch.posted).toContainEqual({ type: 'SESSION_LOGGED_OUT', accessToken: 'mob-token-1' })
+    expect(ch.posted).toContainEqual(expect.objectContaining({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'mob-token-1',
+      syncOrder: expect.any(Number),
+      senderId: expect.stringMatching(/^mobile-/),
+    }))
   })
 
   it('rejects non-student /auth/me payload without creating session', async () => {
@@ -393,5 +403,362 @@ describe('mobile student auth store', () => {
     }
     expect(authStore.isAuthenticated).toBe(true)
     expect(authStore.accessToken).toBe('active-mob-tok')
+  })
+})
+
+describe('mobile R02 cross-tab session lifecycle consistency', () => {
+  function createDeferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function createSerializingLock() {
+    let tail: Promise<unknown> = Promise.resolve()
+    const acquiredNames: string[] = []
+    const lockApi = {
+      request: async <T>(name: string, task: () => Promise<T>): Promise<T> => {
+        acquiredNames.push(name)
+        const prev = tail
+        let release!: () => void
+        tail = new Promise<void>((res) => {
+          release = res
+        })
+        await prev
+        try {
+          return await task()
+        }
+        finally {
+          release()
+        }
+      },
+    }
+    return { lockApi, acquiredNames }
+  }
+
+  beforeEach(() => {
+    FakeBroadcastChannel.instances = []
+    vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel)
+    uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
+    uni.removeStorageSync(USER_STORAGE_KEY)
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it('uses isolated mobile channel and session lock names for login, refresh, and logout', async () => {
+    const { lockApi, acquiredNames } = createSerializingLock()
+    vi.stubGlobal('navigator', { locks: lockApi })
+    vi.spyOn(authApi, 'loginMobileApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'mob-tok-1',
+      expiresIn: 1800,
+    })
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValue({
+      id: '2001',
+      username: '002023001001',
+      realName: '王同学',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    vi.spyOn(authApi, 'refreshMobileApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'mob-tok-2',
+      expiresIn: 1800,
+    })
+    vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    await store.login({ username: '002023001001', password: 'Password-2026!' })
+    await store.refreshSession()
+    await store.logout()
+
+    expect(acquiredNames).toEqual([
+      'learnloop_mobile_auth_session',
+      'learnloop_mobile_auth_session',
+      'learnloop_mobile_auth_session',
+    ])
+    expect(FakeBroadcastChannel.instances.some(i => i.name === 'learnloop_mobile_auth')).toBe(true)
+    expect(FakeBroadcastChannel.instances.some(i => i.name === 'learnloop_web_auth')).toBe(false)
+  })
+
+  it('switches account A to B, and creates distinct loginEpoch on same-user re-login', async () => {
+    vi.spyOn(authApi, 'loginMobileApi')
+      .mockResolvedValueOnce({ loginState: 'AUTHENTICATED', accessToken: 'm-a', expiresIn: 1800 })
+      .mockResolvedValueOnce({ loginState: 'AUTHENTICATED', accessToken: 'm-b1', expiresIn: 1800 })
+      .mockResolvedValueOnce({ loginState: 'AUTHENTICATED', accessToken: 'm-b2', expiresIn: 1800 })
+    vi.spyOn(authApi, 'fetchMobileMeApi')
+      .mockResolvedValueOnce({
+        id: '101',
+        username: 'stuA',
+        realName: '甲同学',
+        userType: 'student',
+        avatarUrl: null,
+        roles: ['student'],
+        permissions: ['a'],
+      })
+      .mockResolvedValueOnce({
+        id: '202',
+        username: 'stuB',
+        realName: '乙同学',
+        userType: 'student',
+        avatarUrl: null,
+        roles: ['student'],
+        permissions: ['b'],
+      })
+      .mockResolvedValueOnce({
+        id: '202',
+        username: 'stuB',
+        realName: '乙同学',
+        userType: 'student',
+        avatarUrl: null,
+        roles: ['student'],
+        permissions: ['b'],
+      })
+
+    const store = useAuthStore(createPinia())
+    await store.login({ username: 'stuA', password: 'Password-2026!' })
+    const epochA = store.loginEpoch
+    await store.login({ username: 'stuB', password: 'Password-2026!' })
+    const epochB1 = store.loginEpoch
+    await store.login({ username: 'stuB', password: 'Password-2026!' })
+
+    expect(epochB1).toBe(epochA + 1)
+    expect(store.loginEpoch).toBe(epochB1 + 1)
+    expect(store.accessToken).toBe('m-b2')
+    expect(store.user?.id).toBe('202')
+    expect(store.user?.permissions).toEqual(['b'])
+    expect(store.invalidateSession('m-b1')).toBe(false)
+  })
+
+  it('prevents delayed /me from Login A from overwriting Login B', async () => {
+    const meADeferred = createDeferred<authApi.MobileAuthMeResponse>()
+    vi.spyOn(authApi, 'loginMobileApi')
+      .mockResolvedValueOnce({ loginState: 'AUTHENTICATED', accessToken: 'm-tok-a', expiresIn: 1800 })
+      .mockResolvedValueOnce({ loginState: 'AUTHENTICATED', accessToken: 'm-tok-b', expiresIn: 1800 })
+    vi.spyOn(authApi, 'fetchMobileMeApi')
+      .mockImplementationOnce(() => meADeferred.promise)
+      .mockResolvedValueOnce({
+        id: '202',
+        username: 'stuB',
+        realName: '乙同学',
+        userType: 'student',
+        avatarUrl: null,
+        roles: ['student'],
+        permissions: [],
+      })
+
+    // 模拟缺少 Web Locks 时两条登录并发交错
+    vi.stubGlobal('navigator', {})
+
+    const store = useAuthStore(createPinia())
+    const loginAPromise = store.login({ username: 'stuA', password: 'Password-2026!' })
+    await Promise.resolve()
+    await store.login({ username: 'stuB', password: 'Password-2026!' })
+    expect(store.accessToken).toBe('m-tok-b')
+
+    meADeferred.resolve({
+      id: '101',
+      username: 'stuA',
+      realName: '甲同学',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    await expect(loginAPromise).rejects.toThrow('登录状态已变更')
+    expect(store.accessToken).toBe('m-tok-b')
+    expect(store.user?.id).toBe('202')
+  })
+
+  it('prevents delayed refresh success/401 and queued stale logout from affecting a newer login', async () => {
+    const refreshDeferred = createDeferred<authApi.MobileLoginResponse>()
+    const refresh401Deferred = createDeferred<authApi.MobileLoginResponse>()
+    vi.spyOn(authApi, 'refreshMobileApi')
+      .mockImplementationOnce(() => refreshDeferred.promise)
+      .mockImplementationOnce(() => refresh401Deferred.promise)
+    const logoutSpy = vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    store.setSession('m-old', {
+      id: '101',
+      username: 'stuA',
+      realName: '甲同学',
+      displayName: '甲同学',
+      role: 'student',
+    })
+    const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
+
+    const pRefresh = store.refreshSession()
+    peer.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'm-new-login',
+      expiresIn: 1800,
+      user: {
+        id: '101',
+        username: 'stuA',
+        realName: '甲同学',
+        displayName: '甲同学',
+        role: 'student',
+      },
+      syncOrder: Date.now() * 1000 + 100,
+      senderId: 'mobile-peer-1',
+    })
+    refreshDeferred.resolve({ loginState: 'AUTHENTICATED', accessToken: 'm-stale-refresh', expiresIn: 1800 })
+    expect(await pRefresh).toEqual({ status: 'invalid' })
+    expect(store.accessToken).toBe('m-new-login')
+
+    const pRefresh401 = store.refreshSession()
+    peer.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'm-new-login-401',
+      expiresIn: 1800,
+      user: {
+        id: '202',
+        username: 'stuB',
+        realName: '乙同学',
+        displayName: '乙同学',
+        role: 'student',
+      },
+      syncOrder: Date.now() * 1000 + 150,
+      senderId: 'mobile-peer-1',
+    })
+    refresh401Deferred.reject(createHttpError({ type: 'auth', code: 100004, statusCode: 401, message: '过期' }))
+    expect(await pRefresh401).toEqual({ status: 'invalid' })
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('m-new-login-401')
+
+    vi.stubGlobal('navigator', {
+      locks: {
+        async request(_name: string, task: () => Promise<unknown>) {
+          peer.postMessage({
+            type: 'SESSION_LOGGED_IN',
+            accessToken: 'm-newer-login',
+            expiresIn: 1800,
+            user: {
+              id: '202',
+              username: 'stuB',
+              realName: '乙同学',
+              displayName: '乙同学',
+              role: 'student',
+            },
+            syncOrder: Date.now() * 1000 + 200,
+            senderId: 'mobile-peer-2',
+          })
+          return task()
+        },
+      },
+    })
+    await store.logout()
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('m-newer-login')
+  })
+
+  it('ignores older SESSION_LOGGED_IN / SESSION_REFRESHED / SESSION_LOGGED_OUT broadcasts by syncOrder', () => {
+    const store = useAuthStore(createPinia())
+    const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
+    const baseOrder = Date.now() * 1000 + 5000
+
+    peer.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'm-latest',
+      expiresIn: 1800,
+      user: { id: '202', username: 'stuB', realName: '乙同学', displayName: '乙同学', role: 'student' },
+      syncOrder: baseOrder,
+      senderId: 'mobile-peer-b',
+    })
+
+    peer.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'm-stale-in',
+      expiresIn: 1800,
+      user: { id: '101', username: 'stuA', realName: '甲同学', displayName: '甲同学', role: 'student' },
+      syncOrder: baseOrder - 10,
+      senderId: 'mobile-peer-a',
+    })
+    peer.postMessage({
+      type: 'SESSION_REFRESHED',
+      accessToken: 'm-stale-ref',
+      expiresIn: 1800,
+      user: { id: '101', username: 'stuA', realName: '甲同学', displayName: '甲同学', role: 'student' },
+      syncOrder: baseOrder - 5,
+      senderId: 'mobile-peer-a',
+    })
+    peer.postMessage({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'm-latest',
+      syncOrder: baseOrder - 1,
+      senderId: 'mobile-peer-a',
+    })
+
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('m-latest')
+    expect(store.user?.id).toBe('202')
+  })
+
+  it('serializes concurrent multi-tab restoreSession calls via Web Lock and reports missing capabilities once', async () => {
+    const { lockApi } = createSerializingLock()
+    vi.stubGlobal('navigator', { locks: lockApi })
+    const refreshSpy = vi.spyOn(authApi, 'refreshMobileApi').mockImplementation(async () => {
+      await new Promise(r => setTimeout(r, 10))
+      return { loginState: 'AUTHENTICATED', accessToken: 'm-restored-1', expiresIn: 1800 }
+    })
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValue({
+      id: '2001',
+      username: '002023001001',
+      realName: '王同学',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+
+    const tabA = useAuthStore(createPinia())
+    const tabB = useAuthStore(createPinia())
+    const [statusA, statusB] = await Promise.all([tabA.restoreSession(), tabB.restoreSession()])
+    expect(statusA).toBe('authenticated')
+    expect(statusB).toBe('authenticated')
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
+
+    vi.resetModules()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('document', {})
+    vi.stubGlobal('BroadcastChannel', undefined)
+    vi.stubGlobal('navigator', {})
+
+    const syncMod = await import('@/utils/sessionSync')
+    expect(syncMod.getMobileAuthSyncCapabilities()).toEqual({
+      broadcastChannel: false,
+      webLocks: false,
+    })
+    syncMod.createMobileAuthSyncChannel(() => {})
+    syncMod.createMobileAuthSyncChannel(() => {})
+    await syncMod.withMobileSessionLock(async () => 'ok')
+    await syncMod.withMobileSessionLock(async () => 'ok')
+
+    expect(warnSpy).toHaveBeenCalledTimes(2)
+    expect(String(warnSpy.mock.calls[0]?.[0])).toContain('BroadcastChannel')
+    expect(String(warnSpy.mock.calls[1]?.[0])).toContain('Web Locks')
+  })
+
+  it('closes BroadcastChannel when Pinia scope is disposed', () => {
+    const closeSpy = vi.spyOn(FakeBroadcastChannel.prototype, 'close')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore(pinia)
+    ;(pinia as unknown as { _e: { stop: () => void } })._e.stop()
+    expect(closeSpy).toHaveBeenCalledTimes(1)
   })
 })

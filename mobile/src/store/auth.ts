@@ -1,6 +1,7 @@
 import type { MobileRefreshResult } from '@/http/types'
+import type { MobileAuthSyncMessage } from '@/utils/sessionSync'
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import {
   cancelPasswordChangeMobileApi,
   changeRequiredPasswordMobileApi,
@@ -10,7 +11,12 @@ import {
   refreshMobileApi,
 } from '@/api/auth'
 import { createHttpError, isMobileApiError } from '@/http/tools/enum'
-import { createMobileAuthSyncChannel, withMobileRefreshLock } from '@/utils/sessionSync'
+import {
+  createMobileAuthSyncChannel,
+  createMobileSyncSenderId,
+  nextMobileSyncOrder,
+  withMobileSessionLock,
+} from '@/utils/sessionSync'
 
 export type StudentRole = 'student'
 export type AuthSessionKind = 'dev-preview' | 'standard'
@@ -103,11 +109,17 @@ export const useAuthStore = defineStore('auth', () => {
   const sessionKind = ref<AuthSessionKind | null>(initialPreview ? 'dev-preview' : null)
   const sessionExpiresAt = ref<string | null>(null)
   const sessionVersion = ref<number>(initialPreview ? 1 : 0)
+  const loginEpoch = ref<number>(0)
   const authStatus = ref<AuthStatus>(initialAuthStatus)
   const restoreError = ref<string | null>(null)
   const pendingRestoreTargetUrl = ref<string | null>(null)
   const pendingPasswordChangeToken = ref<string>('')
   const pendingPasswordChangeExpiresIn = ref<number>(0)
+  const syncSenderId = createMobileSyncSenderId()
+  let lastAppliedSyncOrder = 0
+  let lastAppliedSenderId = ''
+  let latestLoginAttemptId = 0
+  let activeLoginOps = 0
   let lastInvalidatedVersion = -1
   let refreshPromise: Promise<MobileRefreshResult> | null = null
   let restorePromise: Promise<AuthStatus> | null = null
@@ -117,16 +129,62 @@ export const useAuthStore = defineStore('auth', () => {
   const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
   const requiresPasswordChange = computed(() => Boolean(pendingPasswordChangeToken.value))
 
+  function isStaleSyncMessage(msg: MobileAuthSyncMessage): boolean {
+    if (typeof msg.syncOrder !== 'number' || !Number.isFinite(msg.syncOrder)) {
+      return false
+    }
+    if (msg.syncOrder < lastAppliedSyncOrder) {
+      return true
+    }
+    if (msg.syncOrder === lastAppliedSyncOrder && msg.senderId && lastAppliedSenderId) {
+      if (msg.senderId === lastAppliedSenderId) {
+        return true
+      }
+      if (msg.senderId < lastAppliedSenderId) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function recordSyncOrder(order?: number, senderId?: string) {
+    if (typeof order !== 'number' || !Number.isFinite(order)) {
+      return
+    }
+    if (order > lastAppliedSyncOrder) {
+      lastAppliedSyncOrder = order
+      lastAppliedSenderId = senderId ?? ''
+    }
+    else if (
+      order === lastAppliedSyncOrder
+      && senderId
+      && (!lastAppliedSenderId || senderId > lastAppliedSenderId)
+    ) {
+      lastAppliedSenderId = senderId
+    }
+  }
+
   function applySyncedSession(
     token: string,
     info: StudentUser,
     expiresAt?: string,
+    isNewLogin = false,
   ) {
+    const isSameToken = accessToken.value === token && sessionKind.value === 'standard'
     accessToken.value = token
-    user.value = { ...info }
+    user.value = {
+      ...info,
+      ...(info.roles ? { roles: [...info.roles] } : {}),
+      ...(info.permissions ? { permissions: [...info.permissions] } : {}),
+    }
     sessionKind.value = 'standard'
     sessionExpiresAt.value = expiresAt ?? null
-    sessionVersion.value += 1
+    if (!isSameToken) {
+      if (isNewLogin) {
+        loginEpoch.value += 1
+      }
+      sessionVersion.value += 1
+    }
     authStatus.value = 'authenticated'
     restoreError.value = null
     pendingPasswordChangeToken.value = ''
@@ -134,19 +192,43 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   const syncChannel = createMobileAuthSyncChannel((msg) => {
+    if (isStaleSyncMessage(msg)) {
+      return
+    }
     if (msg.type === 'SESSION_REFRESHED' || msg.type === 'SESSION_LOGGED_IN') {
       if (sessionKind.value === 'dev-preview') {
         return
       }
       if (msg.accessToken && msg.user) {
-        applySyncedSession(msg.accessToken, msg.user, msg.sessionExpiresAt)
+        recordSyncOrder(msg.syncOrder, msg.senderId)
+        applySyncedSession(
+          msg.accessToken,
+          msg.user,
+          msg.sessionExpiresAt,
+          msg.type === 'SESSION_LOGGED_IN',
+        )
       }
     }
     else if (msg.type === 'SESSION_LOGGED_OUT') {
       if (typeof msg.accessToken === 'string' && msg.accessToken && accessToken.value === msg.accessToken) {
+        recordSyncOrder(msg.syncOrder, msg.senderId)
         clearSession(false)
       }
     }
+  })
+
+  function emitSyncMessage(msg: MobileAuthSyncMessage) {
+    const syncOrder = nextMobileSyncOrder(lastAppliedSyncOrder)
+    recordSyncOrder(syncOrder, syncSenderId)
+    syncChannel.post({
+      ...msg,
+      syncOrder,
+      senderId: syncSenderId,
+    })
+  }
+
+  onScopeDispose(() => {
+    syncChannel.close()
   })
 
   function setSession(
@@ -222,46 +304,70 @@ export const useAuthStore = defineStore('auth', () => {
       return mockUser
     }
 
-    const res = await loginMobileApi({ username, password })
-    if (res.loginState === 'PASSWORD_CHANGE_REQUIRED') {
-      if (!res.changePasswordToken) {
-        throw new Error('响应缺少受限改密凭据')
+    const attemptId = ++latestLoginAttemptId
+    return withMobileSessionLock(async () => {
+      if (attemptId !== latestLoginAttemptId) {
+        throw new Error('登录状态已变更，请重试')
       }
-      pendingPasswordChangeToken.value = res.changePasswordToken
-      pendingPasswordChangeExpiresIn.value = res.expiresIn
-      throw new Error('首次登录或密码已重置，请先修改密码')
-    }
-    pendingPasswordChangeToken.value = ''
-    pendingPasswordChangeExpiresIn.value = 0
-    if (!res.accessToken) {
-      throw new Error('登录响应缺少访问令牌')
-    }
+      const startVersion = sessionVersion.value
+      activeLoginOps += 1
+      try {
+        const res = await loginMobileApi({ username, password })
+        if (attemptId !== latestLoginAttemptId || sessionVersion.value !== startVersion) {
+          throw new Error('登录状态已变更，请重试')
+        }
+        if (res.loginState === 'PASSWORD_CHANGE_REQUIRED') {
+          if (!res.changePasswordToken) {
+            throw new Error('响应缺少受限改密凭据')
+          }
+          pendingPasswordChangeToken.value = res.changePasswordToken
+          pendingPasswordChangeExpiresIn.value = res.expiresIn
+          throw new Error('首次登录或密码已重置，请先修改密码')
+        }
+        if (!res.accessToken) {
+          throw new Error('登录响应缺少访问令牌')
+        }
 
-    const token = res.accessToken
-    const me = await fetchMobileMeApi(token)
-    if (me.userType !== 'student') {
-      throw new Error('账号或密码错误')
-    }
-    const student: StudentUser = {
-      id: me.id,
-      username: me.username,
-      realName: me.realName,
-      displayName: me.realName,
-      role: 'student',
-      userType: 'student',
-      avatarUrl: me.avatarUrl,
-      roles: me.roles,
-      permissions: me.permissions,
-    }
-    setSession(token, student, 'standard', res.sessionExpiresAt ?? null)
-    syncChannel.post({
-      type: 'SESSION_LOGGED_IN',
-      accessToken: token,
-      user: student,
-      expiresIn: res.expiresIn,
-      sessionExpiresAt: res.sessionExpiresAt,
+        const token = res.accessToken
+        const me = await fetchMobileMeApi(token)
+        if (attemptId !== latestLoginAttemptId || sessionVersion.value !== startVersion) {
+          throw new Error('登录状态已变更，请重试')
+        }
+        if (me.userType !== 'student') {
+          throw new Error('账号或密码错误')
+        }
+        const student: StudentUser = {
+          id: me.id,
+          username: me.username,
+          realName: me.realName,
+          displayName: me.realName,
+          role: 'student',
+          userType: 'student',
+          avatarUrl: me.avatarUrl,
+          roles: [...me.roles],
+          permissions: [...me.permissions],
+        }
+        pendingPasswordChangeToken.value = ''
+        pendingPasswordChangeExpiresIn.value = 0
+        loginEpoch.value += 1
+        setSession(token, student, 'standard', res.sessionExpiresAt ?? null)
+        emitSyncMessage({
+          type: 'SESSION_LOGGED_IN',
+          accessToken: token,
+          user: {
+            ...student,
+            ...(student.roles ? { roles: [...student.roles] } : {}),
+            ...(student.permissions ? { permissions: [...student.permissions] } : {}),
+          },
+          expiresIn: res.expiresIn,
+          sessionExpiresAt: res.sessionExpiresAt,
+        })
+        return student
+      }
+      finally {
+        activeLoginOps = Math.max(0, activeLoginOps - 1)
+      }
     })
-    return student
   }
 
   async function completeRequiredPasswordChange(newPassword: string): Promise<void> {
@@ -308,64 +414,83 @@ export const useAuthStore = defineStore('auth', () => {
     if (isDevPreviewSession.value) {
       return { status: 'invalid' }
     }
-    if (!refreshPromise) {
-      const startToken = accessToken.value
-      const startVersion = sessionVersion.value
-      refreshPromise = withMobileRefreshLock(async (): Promise<MobileRefreshResult> => {
-        // 获取锁后复检：若等待期间另一标签页已完成轮换或登出，直接复用结果避免重复刷新
-        if (accessToken.value !== startToken) {
-          if (accessToken.value) {
-            return { status: 'ok', accessToken: accessToken.value }
-          }
+    if (refreshPromise) {
+      return refreshPromise
+    }
+    // 防止 login 持锁期间 /me 意外触发递归续期导致死锁
+    if (activeLoginOps > 0) {
+      return { status: 'invalid' }
+    }
+    const startToken = accessToken.value
+    const startVersion = sessionVersion.value
+    const startLoginEpoch = loginEpoch.value
+    const resolveChangedSession = (): MobileRefreshResult => {
+      if (loginEpoch.value === startLoginEpoch && accessToken.value && isAuthenticated.value) {
+        return { status: 'ok', accessToken: accessToken.value }
+      }
+      return { status: 'invalid' }
+    }
+    refreshPromise = withMobileSessionLock(async (): Promise<MobileRefreshResult> => {
+      // 获取锁后复检：若等待期间另一标签页已完成轮换/登录/登出，直接复用结果避免重复刷新
+      if (isDevPreviewSession.value) {
+        return { status: 'invalid' }
+      }
+      if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
+        return resolveChangedSession()
+      }
+      try {
+        const res = await refreshMobileApi()
+        if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
+          return resolveChangedSession()
+        }
+        if (!res.accessToken) {
           return { status: 'invalid' }
         }
-        try {
-          const res = await refreshMobileApi()
-          if (!res.accessToken) {
-            return { status: 'invalid' }
-          }
-          if (sessionVersion.value !== startVersion) {
-            return accessToken.value
-              ? { status: 'ok', accessToken: accessToken.value }
-              : { status: 'invalid' }
-          }
-          const me = await fetchMobileMeApi(res.accessToken)
-          if (me.userType !== 'student') {
-            return { status: 'invalid' }
-          }
-          if (sessionVersion.value !== startVersion) {
-            return accessToken.value
-              ? { status: 'ok', accessToken: accessToken.value }
-              : { status: 'invalid' }
-          }
-          const student: StudentUser = {
-            id: me.id,
-            username: me.username,
-            realName: me.realName,
-            displayName: me.realName,
-            role: 'student',
-            userType: 'student',
-            avatarUrl: me.avatarUrl,
-            roles: me.roles,
-            permissions: me.permissions,
-          }
-          setSession(res.accessToken, student, 'standard', res.sessionExpiresAt ?? null)
-          syncChannel.post({
-            type: 'SESSION_REFRESHED',
-            accessToken: res.accessToken,
-            user: student,
-            expiresIn: res.expiresIn,
-            sessionExpiresAt: res.sessionExpiresAt,
-          })
-          return { status: 'ok', accessToken: res.accessToken }
+        const me = await fetchMobileMeApi(res.accessToken)
+        if (
+          isDevPreviewSession.value
+          || sessionVersion.value !== startVersion
+          || accessToken.value !== startToken
+        ) {
+          return resolveChangedSession()
         }
-        catch (err) {
-          return classifyRefreshError(err)
+        if (me.userType !== 'student') {
+          return { status: 'invalid' }
         }
-      }).finally(() => {
-        refreshPromise = null
-      })
-    }
+        const student: StudentUser = {
+          id: me.id,
+          username: me.username,
+          realName: me.realName,
+          displayName: me.realName,
+          role: 'student',
+          userType: 'student',
+          avatarUrl: me.avatarUrl,
+          roles: [...me.roles],
+          permissions: [...me.permissions],
+        }
+        setSession(res.accessToken, student, 'standard', res.sessionExpiresAt ?? null)
+        emitSyncMessage({
+          type: 'SESSION_REFRESHED',
+          accessToken: res.accessToken,
+          user: {
+            ...student,
+            ...(student.roles ? { roles: [...student.roles] } : {}),
+            ...(student.permissions ? { permissions: [...student.permissions] } : {}),
+          },
+          expiresIn: res.expiresIn,
+          sessionExpiresAt: res.sessionExpiresAt,
+        })
+        return { status: 'ok', accessToken: res.accessToken }
+      }
+      catch (err) {
+        if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
+          return resolveChangedSession()
+        }
+        return classifyRefreshError(err)
+      }
+    }).finally(() => {
+      refreshPromise = null
+    })
     return refreshPromise
   }
 
@@ -424,24 +549,42 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout(): Promise<void> {
     const activeToken = accessToken.value
+    const startVersion = sessionVersion.value
     const wasPreview = sessionKind.value === 'dev-preview'
-    if (activeToken && !wasPreview) {
+    if (wasPreview) {
+      if (accessToken.value === activeToken && sessionVersion.value === startVersion) {
+        clearSession(true)
+      }
+      return
+    }
+    if (!activeToken) {
+      return
+    }
+    await withMobileSessionLock(async () => {
+      if (
+        accessToken.value !== activeToken
+        || sessionVersion.value !== startVersion
+        || sessionKind.value === 'dev-preview'
+      ) {
+        return
+      }
       try {
         await logoutMobileApi(activeToken)
       }
       catch (err) {
+        if (accessToken.value !== activeToken || sessionVersion.value !== startVersion) {
+          return
+        }
         // 仅在服务端已判定认证失效时视作退出完成；网络/500/503 等错误保留本地会话并上抛
         if (!(isMobileApiError(err) && err.type === 'auth')) {
           throw err
         }
       }
-    }
-    if (accessToken.value === activeToken) {
-      clearSession(wasPreview)
-      if (!wasPreview && activeToken) {
-        syncChannel.post({ type: 'SESSION_LOGGED_OUT', accessToken: activeToken })
+      if (accessToken.value === activeToken && sessionVersion.value === startVersion) {
+        clearSession(false)
+        emitSyncMessage({ type: 'SESSION_LOGGED_OUT', accessToken: activeToken })
       }
-    }
+    })
   }
 
   function setPendingRestoreTarget(url: string | null) {
@@ -460,6 +603,7 @@ export const useAuthStore = defineStore('auth', () => {
     sessionKind,
     sessionExpiresAt,
     sessionVersion,
+    loginEpoch,
     authStatus,
     restoreError,
     pendingRestoreTargetUrl,
