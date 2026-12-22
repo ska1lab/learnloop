@@ -1,0 +1,108 @@
+package cn.learnloop.system.system.service.bootstrap;
+
+import cn.learnloop.system.system.domain.entity.SysRole;
+import cn.learnloop.system.system.domain.entity.SysStudentProfile;
+import cn.learnloop.system.system.domain.entity.SysTeacherProfile;
+import cn.learnloop.system.system.domain.entity.SysUser;
+import cn.learnloop.system.system.mapper.SysRoleMapper;
+import cn.learnloop.system.system.mapper.SysStudentProfileMapper;
+import cn.learnloop.system.system.mapper.SysTeacherProfileMapper;
+import cn.learnloop.system.system.mapper.SysUserMapper;
+import cn.learnloop.system.system.mapper.SysUserRoleMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class DemoDataBootstrapServiceTest {
+
+    @Mock
+    private SysUserMapper sysUserMapper;
+    @Mock
+    private SysStudentProfileMapper sysStudentProfileMapper;
+    @Mock
+    private SysTeacherProfileMapper sysTeacherProfileMapper;
+    @Mock
+    private SysRoleMapper sysRoleMapper;
+    @Mock
+    private SysUserRoleMapper sysUserRoleMapper;
+
+    private DemoDataProperties properties;
+    private DemoDataBootstrapService service;
+
+    @BeforeEach
+    void setUp() {
+        properties = new DemoDataProperties();
+        service = new DemoDataBootstrapService(
+                sysUserMapper,
+                sysStudentProfileMapper,
+                sysTeacherProfileMapper,
+                sysRoleMapper,
+                sysUserRoleMapper,
+                new BCryptPasswordEncoder(4),
+                properties
+        );
+    }
+
+    @Test
+    void rejectsBlankPassword() {
+        properties.setEnabled(true);
+        properties.setPassword("");
+
+        assertThrows(IllegalStateException.class, () -> service.seedDemoUsers());
+    }
+
+    @Test
+    void seedsSevenDemoAccountsIdempotently() {
+        properties.setEnabled(true);
+        properties.setPassword("Demo-Only-Passphrase-2026!");
+
+        when(sysRoleMapper.selectByRoleCode("admin")).thenReturn(role(1L, "admin"));
+        when(sysRoleMapper.selectByRoleCode("teacher")).thenReturn(role(2L, "teacher"));
+        when(sysRoleMapper.selectByRoleCode("student")).thenReturn(role(3L, "student"));
+
+        Map<String, SysUser> stored = new HashMap<>();
+        AtomicLong seq = new AtomicLong(1);
+        when(sysUserMapper.selectByNormalizedUsername(any())).thenAnswer(inv -> {
+            String key = inv.getArgument(0);
+            return stored.get(key.toLowerCase());
+        });
+        doAnswer(inv -> {
+            SysUser user = inv.getArgument(0);
+            user.setId(seq.getAndIncrement());
+            stored.put(user.getUsername().toLowerCase(), user);
+            return 1;
+        }).when(sysUserMapper).insert(any(SysUser.class));
+        when(sysStudentProfileMapper.insert(any(SysStudentProfile.class))).thenReturn(1);
+        when(sysTeacherProfileMapper.insert(any(SysTeacherProfile.class))).thenReturn(1);
+
+        int firstRun = service.seedDemoUsers();
+        int secondRun = service.seedDemoUsers();
+
+        assertEquals(7, firstRun);
+        assertEquals(0, secondRun);
+        assertEquals("DISABLED", stored.get("2023001003").getStatus());
+        assertEquals("ENABLED", stored.get("demo_admin").getStatus());
+        assertEquals("teacher", stored.get("t10002").getUserType());
+    }
+
+    private SysRole role(Long id, String code) {
+        SysRole role = new SysRole();
+        role.setId(id);
+        role.setRoleCode(code);
+        return role;
+    }
+}

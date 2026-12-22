@@ -9,6 +9,11 @@ spring:
     username: ${DB_USERNAME:learnloop}
     password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -50,6 +55,15 @@ learnloop:
     title: LearnLoop API
     description: 基于检索增强生成与智能体的课程智能教学辅助平台接口文档
     version: 1.0.0
+  bootstrap:
+    admin:
+      username: ${LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME:}
+      password: ${LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD:}
+      real-name: ${LEARNLOOP_BOOTSTRAP_ADMIN_REAL_NAME:平台管理员}
+      must-change-password: ${LEARNLOOP_BOOTSTRAP_ADMIN_MUST_CHANGE_PASSWORD:false}
+  demo:
+    enabled: ${LEARNLOOP_DEMO_ENABLED:false}
+    password: ${LEARNLOOP_DEMO_PASSWORD:}
 
 springdoc:
   api-docs:

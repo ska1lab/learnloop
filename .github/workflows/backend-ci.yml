@@ -39,6 +39,14 @@ jobs:
           fi
           echo "OK: no disallowed database drivers in backend POMs"
 
+      - name: Forbid user credentials inside Flyway migrations
+        run: |
+          if [ -d sql/migrations ] && grep -rnIiE 'INSERT[[:space:]]+INTO[[:space:]]+sys_user' sql/migrations/; then
+            echo "::error::Flyway migrations must not contain seeded user accounts or credentials"
+            exit 1
+          fi
+          echo "OK: no seeded user accounts found in sql/migrations"
+
   build-and-test:
     name: Build, test & smoke check (JDK 21)
     needs: guardrails
@@ -98,7 +106,18 @@ jobs:
       - name: Compile, test, and package backend
         run: ./backend/mvnw -f backend/pom.xml -B test package
 
+      - name: Verify Flyway migrations are packaged from single source
+        run: |
+          set -euo pipefail
+          JAR=$(ls backend/learnloop-admin/target/learnloop-admin-*.jar | grep -v '\.original$' | head -n 1)
+          jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V001__create_user_and_profile_tables.sql$'
+          jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V003__seed_rbac.sql$'
+          echo "OK: Flyway SQL migrations packaged in $JAR"
+
       - name: Smoke test packaged server
+        env:
+          LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME: ci_admin
+          LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD: ci_only_ephemeral_passphrase_2026
         run: |
           set -euo pipefail
           JAR=$(ls backend/learnloop-admin/target/learnloop-admin-*.jar | grep -v '\.original$' | head -n 1)
