@@ -2341,3 +2341,348 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
     peer.close()
   })
 })
+
+describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)', () => {
+  const originalBroadcastChannel = globalThis.BroadcastChannel
+  const originalLocks = navigator.locks
+
+  function createSerializingLock() {
+    let busy = false
+    const waiters: Array<() => void> = []
+    return {
+      request<T>(_name: string, task: () => Promise<T>): Promise<T> {
+        const run = (): Promise<T> => {
+          busy = true
+          let p: Promise<T>
+          try {
+            p = Promise.resolve(task())
+          } catch (err) {
+            p = Promise.reject(err)
+          }
+          return p.finally(() => {
+            const next = waiters.shift()
+            if (next) next()
+            else busy = false
+          })
+        }
+        if (!busy) return run()
+        return new Promise<T>((res, rej) => {
+          waiters.push(() => run().then(res, rej))
+        })
+      },
+    }
+  }
+
+  function createDeferred<T>() {
+    let resolve!: (val: T) => void
+    let reject!: (err: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  class FakeBroadcastChannel {
+    static instances: FakeBroadcastChannel[] = []
+    static posted: unknown[] = []
+    name: string
+    listeners: Array<(event: MessageEvent) => void> = []
+    constructor(name: string) {
+      this.name = name
+      FakeBroadcastChannel.instances.push(this)
+    }
+    addEventListener(type: string, listener: (event: MessageEvent) => void) {
+      if (type === 'message') this.listeners.push(listener)
+    }
+    postMessage(data: unknown) {
+      FakeBroadcastChannel.posted.push(data)
+      for (const inst of FakeBroadcastChannel.instances) {
+        if (inst !== this && inst.name === this.name) {
+          for (const listener of inst.listeners) {
+            listener({ data } as MessageEvent)
+          }
+        }
+      }
+    }
+    close() {
+      FakeBroadcastChannel.instances = FakeBroadcastChannel.instances.filter((i) => i !== this)
+    }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    FakeBroadcastChannel.instances = []
+    FakeBroadcastChannel.posted = []
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: FakeBroadcastChannel,
+    })
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: createSerializingLock(),
+    })
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: originalBroadcastChannel,
+    })
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: originalLocks,
+    })
+  })
+
+  it('R11-T01: cross-account refresh broadcasts SESSION_REFRESHED so Tab B queued logout still runs with B2', async () => {
+    const refreshDeferred = createDeferred<authApi.LoginResponsePayload>()
+    vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => refreshDeferred.promise)
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValueOnce({
+      id: 'u-b',
+      username: 'T10002',
+      realName: '教师乙',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list'],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    const tabA = useAuthStore(createPinia())
+    const tabB = useAuthStore(createPinia())
+    tabA.setSession(
+      'tok-a1',
+      { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    tabB.setSession(
+      'tok-b1',
+      { id: 'u-b', username: 'T10002', displayName: '教师乙', role: 'admin' },
+      'standard',
+      undefined,
+      '202',
+    )
+    const epochA = tabA.loginEpoch
+    const epochB = tabB.loginEpoch
+
+    const rp = tabA.refreshSession()
+    const lp = tabB.logout()
+
+    refreshDeferred.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'tok-b2',
+      expiresIn: 1800,
+      sessionId: '202',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(true)
+    expect(tabA.loginEpoch).toBeGreaterThan(epochA)
+    expect(tabB.loginEpoch).toBe(epochB)
+    expect(FakeBroadcastChannel.posted[0]).toEqual(
+      expect.objectContaining({
+        type: 'SESSION_REFRESHED',
+        sessionId: '202',
+        accessToken: 'tok-b2',
+      }),
+    )
+    expect(logoutSpy).toHaveBeenCalledTimes(1)
+    expect(logoutSpy).toHaveBeenCalledWith('tok-b2')
+    expect(tabB.isAuthenticated).toBe(false)
+    expect(tabA.isAuthenticated).toBe(false)
+  })
+
+  it('R11-T02: same-user re-login refresh broadcasts SESSION_REFRESHED so Tab B (S2) logs out with A3', async () => {
+    const refreshDeferred = createDeferred<authApi.LoginResponsePayload>()
+    vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => refreshDeferred.promise)
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValueOnce({
+      id: 'u-a',
+      username: 'T10001',
+      realName: '教师甲',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: [],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    const tabA = useAuthStore(createPinia())
+    const tabB = useAuthStore(createPinia())
+    tabA.setSession(
+      'tok-a1',
+      { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    tabB.setSession(
+      'tok-a2',
+      { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '202',
+    )
+    const epochA = tabA.loginEpoch
+    const epochB = tabB.loginEpoch
+
+    const rp = tabA.refreshSession()
+    const lp = tabB.logout()
+    refreshDeferred.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'tok-a3',
+      expiresIn: 1800,
+      sessionId: '202',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(true)
+    expect(tabA.loginEpoch).toBeGreaterThan(epochA)
+    expect(tabB.loginEpoch).toBe(epochB)
+    expect(FakeBroadcastChannel.posted[0]).toEqual(
+      expect.objectContaining({
+        type: 'SESSION_REFRESHED',
+        sessionId: '202',
+        accessToken: 'tok-a3',
+      }),
+    )
+    expect(logoutSpy).toHaveBeenCalledTimes(1)
+    expect(logoutSpy).toHaveBeenCalledWith('tok-a3')
+    expect(tabB.isAuthenticated).toBe(false)
+    expect(tabA.isAuthenticated).toBe(false)
+  })
+
+  it('R11-T03 & T05: evaluates ownership independently across 3 tabs (S1 sender, S2 same session, S3 other session)', async () => {
+    const refreshDeferred = createDeferred<authApi.LoginResponsePayload>()
+    vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => refreshDeferred.promise)
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValueOnce({
+      id: 'u-b',
+      username: 'T10002',
+      realName: '教师乙',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: [],
+    })
+
+    const tabA = useAuthStore(createPinia())
+    const tabB = useAuthStore(createPinia())
+    const tabC = useAuthStore(createPinia())
+    tabA.setSession(
+      't-a1',
+      { id: 'u-a', username: 'T1', displayName: '甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    tabB.setSession(
+      't-b1',
+      { id: 'u-b', username: 'T2', displayName: '乙', role: 'teacher' },
+      'standard',
+      undefined,
+      '202',
+    )
+    tabC.setSession(
+      't-c1',
+      { id: 'u-c', username: 'T3', displayName: '丙', role: 'teacher' },
+      'standard',
+      undefined,
+      '303',
+    )
+
+    const epochA = tabA.loginEpoch
+    const epochB = tabB.loginEpoch
+    const epochC = tabC.loginEpoch
+
+    const rp = tabA.refreshSession()
+    refreshDeferred.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 't-b2',
+      expiresIn: 1800,
+      sessionId: '202',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(tabA.loginEpoch).toBeGreaterThan(epochA)
+    expect(tabB.loginEpoch).toBe(epochB)
+    expect(tabC.loginEpoch).toBeGreaterThan(epochC)
+    expect(tabA.accessToken).toBe('t-b2')
+    expect(tabB.accessToken).toBe('t-b2')
+    expect(tabC.accessToken).toBe('t-b2')
+    expect(tabB.sessionId).toBe('202')
+  })
+
+  it('R11-T04 & T06: keeps sender old logout returning false and preserves real login SESSION_LOGGED_IN broadcast', async () => {
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+    const d = createDeferred<authApi.LoginResponsePayload>()
+    vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => d.promise)
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValueOnce({
+      id: 'u-b',
+      username: 'T2',
+      realName: '乙',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: [],
+    })
+
+    const tabA = useAuthStore(createPinia())
+    tabA.setSession(
+      't-a1',
+      { id: 'u-a', username: 'T1', displayName: '甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    const rp = tabA.refreshSession()
+    const lp = tabA.logout()
+    d.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 't-b2',
+      expiresIn: 1800,
+      sessionId: '202',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(false)
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(tabA.isAuthenticated).toBe(true)
+    expect(tabA.accessToken).toBe('t-b2')
+
+    // T06: actual login() must still emit SESSION_LOGGED_IN
+    FakeBroadcastChannel.posted = []
+    vi.spyOn(authApi, 'loginWebApi').mockResolvedValueOnce({
+      loginState: 'AUTHENTICATED',
+      accessToken: 't-real-login',
+      expiresIn: 1800,
+      sessionId: '909',
+    })
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValueOnce({
+      id: 'u-c',
+      username: 'T3',
+      realName: '丙',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: [],
+    })
+    await tabA.login({ username: 'T3', password: 'ValidPassword-2026!' })
+    expect(FakeBroadcastChannel.posted).toContainEqual(
+      expect.objectContaining({
+        type: 'SESSION_LOGGED_IN',
+        accessToken: 't-real-login',
+        sessionId: '909',
+      }),
+    )
+  })
+})

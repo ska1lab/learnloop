@@ -29,6 +29,7 @@
 - **不要在持有外层 `@Transactional` 数据库连接的方法内调用 `REQUIRES_NEW` 独立审计事务**：小容量连接池（如 Hikari `maximum-pool-size=2`）下并发登录失败会因嵌套抢占双连接而死锁超时，且审计异常不得阻断失败限流计次；应缩小事务边界至成功建会话路径。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuthServiceImpl.java`、`LoginTransactionPoolPostgresTest.java`，Seen: 1）
 - **串行会话锁下的 `logout()` 须绑定 `loginEpoch` 而非锁前 `accessToken`/`sessionVersion` 快照**：否则同会话正常轮换（Token A → Token B）会让排队的主动退出误判为会话已变更而静默放弃；且 Web Locks 不可用时降级路径须维持页内 Promise 串行队列。（证据：`web/src/stores/auth.ts`、`mobile/src/store/auth.ts`、`web/src/utils/sessionSync.ts`、`mobile/src/utils/sessionSync.ts`，Seen: 1）
 - **刷新接口与广播须携带非认证性稳定 `sessionId`（`sys_session.id` 字符串）判定会话归属**：仅靠前端 `user.id` 或登录广播在“共享 Cookie 已切换且广播丢失/乱序”时无法区分同会话轮换与同账号重登，会导致旧退出误撤销新会话。（证据：`LoginVO.java`、`AuthServiceImpl.java`、`web/src/stores/auth.ts`、`mobile/src/store/auth.ts`，Seen: 1）
+- **刷新发现自身会话归属变化时仍应广播 `SESSION_REFRESHED` 而非 `SESSION_LOGGED_IN`**：发送方切换会话不代表所有接收方均发生新登录；若广播为 `SESSION_LOGGED_IN`，已持有目标 `sessionId` 的标签页会误推进 `loginEpoch` 并取消排队中的合法退出。（证据：`web/src/stores/auth.ts`、`mobile/src/store/auth.ts`，Seen: 1）
 
 ## 已迁入 `docs/code-standards.md`
 

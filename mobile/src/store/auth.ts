@@ -542,8 +542,9 @@ export const useAuthStore = defineStore('auth', () => {
         if (ownershipChanged) {
           loginEpoch.value += 1
           setSession(res.accessToken, student, 'standard', res.sessionExpiresAt ?? null, res.sessionId ?? null)
+          // 发送方切换会话 ≠ 所有接收方均发生新登录：广播 SESSION_REFRESHED，由各接收方按自身 sessionId 独立判定归属
           emitSyncMessage({
-            type: 'SESSION_LOGGED_IN',
+            type: 'SESSION_REFRESHED',
             accessToken: res.accessToken,
             user: {
               ...student,

@@ -54,7 +54,7 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | Web | ll_web_refresh | /api/web/auth |
 | Mobile H5 | ll_mobile_refresh | /api/mobile/auth |
 
-两端各自通过统一的终端级跨标签页锁（Web Locks API）串行协调登录、刷新和退出，并通过 `BroadcastChannel` 附带单调 `syncOrder` 与 `sessionId` 同步完整身份状态，防止旧请求/旧响应或延迟广播覆盖新会话。前端通过服务端返回的 `sessionId` 区分“同一次登录内的正常轮换”与“新登录/账号切换/同账号重登（含登录广播丢失场景）”：同会话轮换不推进登录代际，排队中的主动退出继续读取最新有效访问令牌执行；跨账号或新 `sessionId` 会立即推进登录代际并更新归属，使旧退出和旧业务请求重试全部失效（旧退出返回 `false`，UI 不误跳登录页）。缺乏 Web Locks 时显式告警并降级为页内 Promise 串行队列（详见[认证与双重权限](auth-permission.md#web-端会话与开发预览隔离已实现)），缺乏 BroadcastChannel 时退化为单标签页模式。使用 HttpOnly、默认 SameSite=Lax、生产 Secure，按部署域名复核，Cookie 认证接口须防 CSRF。退出按对应名称及路径清除。访问令牌、身份信息与 `sessionId` 只存内存。页面重载主动刷新恢复，正常登录或恢复后通过 /auth/me 获取最新身份。
+两端各自通过统一的终端级跨标签页锁（Web Locks API）串行协调登录、刷新和退出，并通过 `BroadcastChannel` 附带单调 `syncOrder` 与 `sessionId` 同步完整身份状态，防止旧请求/旧响应或延迟广播覆盖新会话。`SESSION_LOGGED_IN` 仅表示真实新登录；刷新接口完成令牌轮换（含发送方首次发现会话归属变化）统一广播 `SESSION_REFRESHED`，由各接收方按自身 `sessionId` 独立判定归属：同会话轮换不推进登录代际，排队中的主动退出继续读取最新有效访问令牌执行；跨账号或新 `sessionId` 会立即推进登录代际并更新归属，使旧退出和旧业务请求重试全部失效（旧退出返回 `false`，UI 不误跳登录页）。缺乏 Web Locks 时显式告警并降级为页内 Promise 串行队列（详见[认证与双重权限](auth-permission.md#web-端会话与开发预览隔离已实现)），缺乏 BroadcastChannel 时退化为单标签页模式。使用 HttpOnly、默认 SameSite=Lax、生产 Secure，按部署域名复核，Cookie 认证接口须防 CSRF。退出按对应名称及路径清除。访问令牌、身份信息与 `sessionId` 只存内存。页面重载主动刷新恢复，正常登录或恢复后通过 /auth/me 获取最新身份。
 
 刷新请求禁止自动重试。响应丢失后无法安全恢复则提示重新登录。服务端按 `sys_session -> sys_session_token` 顺序加行锁并在加锁后绕过 MyBatis 一级缓存重读权威令牌状态；重复提交已使用的刷新令牌在普通刷新限流前即触发会话撤销与 `TOKEN_REUSE_DETECTED` 审计。来源校验、限流及审计可见范围见[安全与审计](auth-security.md)。
 

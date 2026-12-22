@@ -1183,4 +1183,164 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     expect(store.sessionId).toBeNull()
     peer.close()
   })
+
+  it('r11-T01: cross-account refresh broadcasts SESSION_REFRESHED so Tab B queued logout still runs with B2', async () => {
+    const { lockApi } = createSerializingLock()
+    vi.stubGlobal('navigator', { locks: lockApi })
+    const refreshDeferred = createDeferred<authApi.MobileLoginResponse>()
+    vi.spyOn(authApi, 'refreshMobileApi').mockImplementationOnce(() => refreshDeferred.promise)
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValueOnce({
+      id: '2002',
+      username: '002023001002',
+      realName: '乙同学',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+
+    const tabA = useAuthStore(createPinia())
+    const chA = FakeBroadcastChannel.instances[FakeBroadcastChannel.instances.length - 1]!
+    const tabB = useAuthStore(createPinia())
+    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    tabB.setSession('m-b1', { id: '2002', username: 's2', displayName: '乙', role: 'student' }, 'standard', null, '202')
+    const epochA = tabA.loginEpoch
+    const epochB = tabB.loginEpoch
+
+    const rp = tabA.refreshSession()
+    const lp = tabB.logout()
+    refreshDeferred.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'm-b2',
+      expiresIn: 1800,
+      sessionId: '202',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(true)
+    expect(tabA.loginEpoch).toBeGreaterThan(epochA)
+    expect(tabB.loginEpoch).toBe(epochB)
+    expect(chA.posted[0]).toEqual(
+      expect.objectContaining({
+        type: 'SESSION_REFRESHED',
+        sessionId: '202',
+        accessToken: 'm-b2',
+      }),
+    )
+    expect(logoutSpy).toHaveBeenCalledTimes(1)
+    expect(logoutSpy).toHaveBeenCalledWith('m-b2')
+    expect(tabB.isAuthenticated).toBe(false)
+    expect(tabA.isAuthenticated).toBe(false)
+  })
+
+  it('r11-T02 & T05: evaluates ownership independently for same-user re-login and 3-tab broadcast', async () => {
+    const { lockApi } = createSerializingLock()
+    vi.stubGlobal('navigator', { locks: lockApi })
+    const refreshDeferred = createDeferred<authApi.MobileLoginResponse>()
+    vi.spyOn(authApi, 'refreshMobileApi').mockImplementationOnce(() => refreshDeferred.promise)
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValueOnce({
+      id: '2001',
+      username: 's1',
+      realName: '甲',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+
+    const tabA = useAuthStore(createPinia())
+    const chA = FakeBroadcastChannel.instances[FakeBroadcastChannel.instances.length - 1]!
+    const tabB = useAuthStore(createPinia())
+    const tabC = useAuthStore(createPinia())
+    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    tabB.setSession('m-a2', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '202')
+    tabC.setSession('m-c1', { id: '2003', username: 's3', displayName: '丙', role: 'student' }, 'standard', null, '303')
+    const epochA = tabA.loginEpoch
+    const epochB = tabB.loginEpoch
+    const epochC = tabC.loginEpoch
+
+    const rp = tabA.refreshSession()
+    const lp = tabB.logout()
+    refreshDeferred.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'm-a3',
+      expiresIn: 1800,
+      sessionId: '202',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(true)
+    expect(tabA.loginEpoch).toBeGreaterThan(epochA)
+    expect(tabB.loginEpoch).toBe(epochB)
+    expect(tabC.loginEpoch).toBeGreaterThan(epochC)
+    expect(chA.posted[0]).toEqual(
+      expect.objectContaining({
+        type: 'SESSION_REFRESHED',
+        sessionId: '202',
+        accessToken: 'm-a3',
+      }),
+    )
+    expect(logoutSpy).toHaveBeenCalledTimes(1)
+    expect(logoutSpy).toHaveBeenCalledWith('m-a3')
+    expect(tabA.isAuthenticated).toBe(false)
+    expect(tabB.isAuthenticated).toBe(false)
+    expect(tabC.isAuthenticated).toBe(false)
+  })
+
+  it('r11-T04 & T06: keeps sender old logout returning false and preserves real login SESSION_LOGGED_IN', async () => {
+    const { lockApi } = createSerializingLock()
+    vi.stubGlobal('navigator', { locks: lockApi })
+    const logoutSpy = vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+    const d = createDeferred<authApi.MobileLoginResponse>()
+    vi.spyOn(authApi, 'refreshMobileApi').mockImplementationOnce(() => d.promise)
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValueOnce({
+      id: '2002',
+      username: 's2',
+      realName: '乙',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+
+    const tabA = useAuthStore(createPinia())
+    const chA = FakeBroadcastChannel.instances[FakeBroadcastChannel.instances.length - 1]!
+    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    const rp = tabA.refreshSession()
+    const lp = tabA.logout()
+    d.resolve({ loginState: 'AUTHENTICATED', accessToken: 'm-b2', expiresIn: 1800, sessionId: '202' })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(false)
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(tabA.isAuthenticated).toBe(true)
+    expect(tabA.accessToken).toBe('m-b2')
+
+    chA.posted = []
+    vi.spyOn(authApi, 'loginMobileApi').mockResolvedValueOnce({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'm-real-login',
+      expiresIn: 1800,
+      sessionId: '909',
+    })
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValueOnce({
+      id: '2003',
+      username: 's3',
+      realName: '丙',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    await tabA.login({ username: 's3', password: 'ValidPassword-2026!' })
+    expect(chA.posted).toContainEqual(
+      expect.objectContaining({
+        type: 'SESSION_LOGGED_IN',
+        accessToken: 'm-real-login',
+        sessionId: '909',
+      }),
+    )
+  })
 })
