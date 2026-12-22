@@ -17,7 +17,7 @@
 - **包名与坐标**：统一 `cn.learnloop`，配置文件前缀 `learnloop.*`，按毕设实际需求引入依赖。
 - **分层结构**：`controller (web / mobile) -> I*Service / *ServiceImpl -> *Mapper (+ XML) -> domain/entity`，入参使用 `BO`、出参使用 `VO`，对象转换可使用 MapStruct，不直接把 `Entity` 暴露给接口。
 - **统一响应与异常**：接口统一返回 `CommonResult<T>`；业务错误抛 `ServiceException(ErrorCode)`；参数校验使用 Jakarta Validation。
-- **数据库**：PostgreSQL 语义优先，逻辑删除与审计字段通过 `BaseEntity` 和 MyBatis-Plus `MetaObjectHandler` 统一处理；SQL 脚本放入 `sql/` 并标注变更用途。
+- **数据库**：优先采用 PostgreSQL 语义。常规实体的逻辑删除与审计字段通过 `BaseEntity` 和 MyBatis-Plus `MetaObjectHandler` 统一处理。关联表、会话及令牌表、追加式日志按各自生命周期设计。SQL 脚本放入 `sql/` 并标注变更用途，业务迁移遵循[版本化迁移约定](subsystems/auth-database.md#迁移与验收)。
 - **安全与隐私**：禁止硬编码 API Key、数据库密码或 JWT/Token 密钥；学习记录、作业、错题和评价按最小必要原则返回，敏感字段不进普通日志。
 - **AI / RAG**：
   - 每次向量检索必须显式携带 `course_id` 与权限过滤条件。

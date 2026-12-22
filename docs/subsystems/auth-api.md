@@ -1,0 +1,149 @@
+# M1 认证与用户管理 API
+
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**（`/auth/logout-all`、个人中心、用户与角色管理、在线会话与审计查询接口待 M1.2/M1.3 实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+
+## 调用约定
+
+Web 与 Mobile 使用独立 Controller，共享业务服务。下表相对路径分别拼接 `/api/web` 和 `/api/mobile`。仅 Web 的管理接口不能从 Mobile 调用。服务端根据入口校验账号身份与会话终端，不接受客户端声明的角色、终端或登录身份。
+
+下表响应列表示 CommonResult 的 data。空成功为 null，分页为 {list, total}。除明确列出的特殊凭据流程外，使用 Bearer 访问令牌，模板下载也须鉴权。个人操作只面向登录本人，禁止传入目标用户 ID。管理接口须同时检查操作权限和[目标管理范围](auth-permission.md#管理范围)，列表与详情同样受限。
+
+- 受限凭据使用 `X-Password-Change-Token`。登录、刷新、退出等 Cookie 会话操作须携带 `X-LearnLoop-Request: 1` 并严格校验来源。凭据响应统一设置 `Cache-Control: no-store`。
+- 列表默认按创建或事件发生时间降序、ID 降序排列。会话按登录时间降序、ID 降序排列。详情按资料与管理范围返回，排除密码和令牌相关字段。个人中心不返回管理员备注。
+
+## 两端认证
+
+| 方法 | 路径 | 请求与凭据 | 成功结果 |
+| --- | --- | --- | --- |
+| POST | /auth/login | JSON 仅 username、password | 正常登录或强制改密，见下文 |
+| POST | /auth/refresh | 当前终端刷新 Cookie | 新访问令牌及剩余时限，轮换 Cookie |
+| POST | /auth/logout | 当前会话凭据 | null，撤销当前会话并清对应 Cookie，重复退出成功，不影响后续新会话 |
+| POST | /auth/logout-all | 访问令牌 | null，撤销本人所有会话 |
+| GET | /auth/me | 访问令牌 | 当前用户身份、角色和权限 |
+| POST | /auth/change-required-password | 请求头携带受限凭据，正文 newPassword | null，凭据失效，重新登录 |
+| POST | /auth/cancel-password-change | 请求头携带受限凭据 | null，取消本次流程，仍须改密 |
+
+登录请求示例
+
+```json
+{"username":"T10086","password":"<用户输入>"}
+```
+
+正常登录示例。刷新令牌只通过 Set-Cookie 下发。
+
+```json
+{"code":0,"data":{"loginState":"AUTHENTICATED","accessToken":"<访问令牌>","expiresIn":1800,"sessionExpiresAt":"2026-12-29T08:00:00Z"},"msg":"","success":true}
+```
+
+强制改密示例。受限凭据不能调用普通接口或刷新。
+
+```json
+{"code":0,"data":{"loginState":"PASSWORD_CHANGE_REQUIRED","changePasswordToken":"<受限凭据>","expiresIn":600},"msg":"","success":true}
+```
+
+GET /auth/me 的 data 示例，权限集合已简化。
+
+```json
+{"id":"10001","username":"T10086","realName":"张老师","userType":"teacher","avatarUrl":null,"roles":["teacher","admin"],"permissions":["system:user:list","system:user:create"]}
+```
+
+### Cookie 与刷新
+
+| 入口 | 刷新 Cookie | Path |
+| --- | --- | --- |
+| Web | ll_web_refresh | /api/web/auth |
+| Mobile H5 | ll_mobile_refresh | /api/mobile/auth |
+
+两端各自通过统一的终端级跨标签页锁（Web Locks API）串行协调登录、刷新和退出，并通过 `BroadcastChannel` 附带单调 `syncOrder` 同步完整身份状态，防止旧请求/旧响应或延迟广播覆盖新会话。缺乏 Web Locks / BroadcastChannel 时显式告警并退化为单标签页会话版本守卫。退出绑定发起时的会话，旧请求不得撤销或清除后续新会话。使用 HttpOnly、默认 SameSite=Lax、生产 Secure，按部署域名复核，Cookie 认证接口须防 CSRF。退出按对应名称及路径清除。访问令牌和身份信息只存内存。页面重载主动刷新恢复，正常登录或恢复后通过 /auth/me 获取最新身份。
+
+刷新请求禁止自动重试。响应丢失后无法安全恢复则提示重新登录。服务端按 `sys_session -> sys_session_token` 顺序加行锁并在加锁后绕过 MyBatis 一级缓存重读权威令牌状态；重复提交已使用的刷新令牌在普通刷新限流前即触发会话撤销与 `TOKEN_REUSE_DETECTED` 审计。来源校验、限流及审计可见范围见[安全与审计](auth-security.md)。
+
+## 两端个人中心
+
+| 方法 | 路径 | 请求 | 成功结果 |
+| --- | --- | --- | --- |
+| GET | /profile | 无 | 本人可见的公共资料与身份资料 |
+| PATCH | /profile | mobile、email 中的变更字段 | null |
+| POST | /profile/change-password | oldPassword、newPassword | null，全部会话失效 |
+| GET | /profile/sessions | 无 | 本人有效会话数组 |
+| DELETE | /profile/sessions/{id} | 本人会话 ID | null |
+| POST | /profile/avatar | 图片文件 | `{"avatarUrl":"..."}` |
+
+会话展示仅需会话 ID、终端、设备或客户端摘要、脱敏 IP、登录时间、最近活动时间、到期时间及当前会话标识。管理列表还需用户标识、姓名和登录名。不返回真实凭据或摘要。
+
+## Web 用户与角色管理
+
+| 方法 | 路径 | 权限 | 请求 → 成功结果 |
+| --- | --- | --- | --- |
+| GET | /system/users | system:user:list | 分页及筛选 → 用户摘要分页 |
+| GET | /system/users/{id} | system:user:query | 用户 ID → 管理范围内的资料、角色与状态 |
+| POST | /system/users | system:user:create | 开户资料 → id、username、temporaryPassword |
+| PATCH | /system/users/{id} | system:user:update | 可维护资料的变更字段 → null |
+| PUT | /system/users/{id}/status | system:user:change-status | status → null |
+| POST | /system/users/{id}/reset-password | system:user:reset-password | 用户 ID → 一次性临时密码 |
+| PUT | /system/users/{id}/roles | system:user:assign-role | 完整 roles 集合 → null |
+| GET | /system/users/import-template | system:user:import | 无 → XLSX 模板文件 |
+| POST | /system/users/import | system:user:import | XLSX 文件 → 整批导入结果 |
+| GET | /system/roles | system:user:assign-role | 无 → 可分配角色集合 |
+| POST | /system/users/{id}/avatar | system:user:update | 图片文件 → `{"avatarUrl":"..."}` |
+
+查询支持 pageNo、pageSize、keyword（登录名或姓名）、userType、status、roleCode、college、grade、className。资料字段与[资料维护规则](auth-permission.md#资料维护)一致。普通编辑不能写入密码、身份、状态、角色或外部头像 URL。教师资料使用 teacherProfile.professionalTitle。创建学生示例及对应响应如下。
+
+```json
+{"username":"2023001001","realName":"张三","userType":"student","college":"计算机学院","studentProfile":{"major":"软件工程","grade":"2023","className":"一班"}}
+```
+
+```json
+{"code":0,"data":{"id":"10002","username":"2023001001","temporaryPassword":"<临时密码>"},"msg":"","success":true}
+```
+
+### 导入与头像
+
+Excel 与头像均使用 `multipart/form-data`，文件字段名为 `file`。
+
+同步导入仅接受 .xlsx，最多 500 行数据。模板列为登录名、姓名、用户类型、学院、专业、年级、行政班级、职称。仅导入普通师生。校验完成但行内容不合格时返回以下结构，客户端须检查 imported，整批零写入。
+
+```json
+{"code":0,"data":{"imported":false,"total":60,"successCount":0,"errors":[{"row":5,"field":"username","message":"登录名已存在"}]},"msg":"","success":true}
+```
+
+成功时 imported 为 true，successCount 等于 total，errors 为空数组。仅当次成功响应交付初始凭据，由 Web 在本地生成 XLSX 供一次性下载，服务端不留存明文文件。丢失后通过重置恢复。开户、导入或重置的凭据响应禁止缓存与日志记录。无法解析文件、权限不足和系统异常按失败处理。
+
+头像仅接受 JPG、PNG、WebP，最大 2 MB，校验实际图片内容。服务端生成文件标识，配置存储目录，数据库只保存受控引用。头像与课程资料的访问规则分开设计。
+
+## Web 会话与审计
+
+会话按用户、终端、登录时间范围筛选。审计按操作者、目标用户、事件类型、结果和时间范围筛选。先限定[可见范围](auth-security.md#查看范围)，再统计、排序和分页。
+
+| 方法 | 路径 | 权限 | 请求 → 成功结果 |
+| --- | --- | --- | --- |
+| GET | /system/sessions | system:session:list | 分页及用户筛选 → 有效会话分页 |
+| DELETE | /system/sessions/{id} | system:session:revoke | 会话 ID → null |
+| DELETE | /system/users/{id}/sessions | system:session:revoke | 用户 ID → null |
+| GET | /system/audit-logs | system:audit:list | 分页及事件筛选 → 审计摘要分页 |
+| GET | /system/audit-logs/{id} | system:audit:query | 事件 ID → 脱敏审计详情 |
+
+## 失败响应与客户端动作
+
+失败响应示例
+
+```json
+{"code":100001,"data":null,"msg":"访问令牌已过期","success":false}
+```
+
+| HTTP | code | 含义与处理 |
+| --- | --- | --- |
+| 401 | 401 | 未登录，进入登录页 |
+| 401 | 100001 | 访问令牌过期，仅此错误触发自动刷新 |
+| 401 | 100002 | 访问令牌无效，清除对应会话 |
+| 401 | 100003 | 会话已撤销，清除对应会话 |
+| 401 | 100004 | 刷新令牌失效，重新登录 |
+| 401 | 100005 | 受限凭据失效，返回登录 |
+| 403 | 403 | 无权限，保留会话 |
+| 429 | 429 | 请求受限，提示稍后重试，不自动重复提交 |
+| 503 | 503 | 服务暂不可用，保留当前会话 |
+| 200 | 100010 | 登录凭据错误，统一提示登录失败 |
+| 200 | 101001 | 登录名已存在，表单提示 |
+| 200 | 101002 | 原密码错误，表单提示 |
+
+两端须先识别业务码再处理 HTTP 401，旧响应不得清理新会话。并发刷新、写请求重试及断网处理遵循[会话规则](auth-permission.md#刷新与客户端)。Web 无数据响应使用允许 null 的请求封装，Mobile 响应类型须容纳 null。缺少 data 字段仍视为异常。

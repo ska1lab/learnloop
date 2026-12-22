@@ -25,6 +25,8 @@
 - **Redisson `4.8.0` Lua 脚本返回整数须使用 `RScript.ReturnType.LONG`**：`RScript.ReturnType.INTEGER` 在该版本不存在。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuthRateLimiter.java`，Seen: 1）
 - **PostgreSQL `TIMESTAMP` 为微秒精度，与 Windows JDK 21 `Instant.now()` 100ns 精度比较前须 `truncatedTo(ChronoUnit.MICROS)`**：避免 `sessionExpiresAt` 入库前后字符串小数位不一致。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuthServiceImpl.java`，Seen: 1）
 - **访问令牌缓存命中时也须按 `access_token_hash` 核对 PostgreSQL 的 `rotated_at IS NULL` 与会话/凭据版本**：仅检查 `sys_session.revoked_at` 会导致轮换后的旧代令牌因缓存未删或并发回写而短暂复活。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/DatabaseTokenAuthenticator.java`，Seen: 1）
+- **同一事务内持锁后重读行记录须使用独立 `@Options(flushCache = TRUE)` 查询**：复用相同 Mapper 方法与参数会命中 MyBatis `SESSION` 一级缓存，返回加锁前的旧状态（如并发刷新时误读 `rotated_at == null`）。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/mapper/SysSessionTokenMapper.java`、`TokenRotationPostgresTest.java`，Seen: 1）
+- **不要在持有外层 `@Transactional` 数据库连接的方法内调用 `REQUIRES_NEW` 独立审计事务**：小容量连接池（如 Hikari `maximum-pool-size=2`）下并发登录失败会因嵌套抢占双连接而死锁超时，且审计异常不得阻断失败限流计次；应缩小事务边界至成功建会话路径。（证据：`backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuthServiceImpl.java`、`LoginTransactionPoolPostgresTest.java`，Seen: 1）
 
 ## 已迁入 `docs/code-standards.md`
 
