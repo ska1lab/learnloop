@@ -8,7 +8,7 @@
 | M1 认证与权限数据模型 | [auth-database.md](auth-database.md) | M1.1 全部 11 张表与 V001–V005 迁移已实现 |
 | M1 认证与用户管理接口 | [auth-api.md](auth-api.md) | M1.1 双端认证接口已实现（个人中心与管理接口待实现） |
 | M1 安全与审计 | [auth-security.md](auth-security.md) | M1.1 密码策略、Lua 限流、CSRF、故障一致性与定时补偿已实现 |
-| M1 交付与验收 | [auth-acceptance.md](auth-acceptance.md) | M1.1 自动化回归已通过（浏览器 E2E 与 M1.2/M1.3 待执行） |
+| M1 交付与验收 | [auth-acceptance.md](auth-acceptance.md) | M1.1 自动化回归与隔离浏览器 E2E 冒烟已通过（M1.2/M1.3 待开发） |
 | 课程业务与知识点学习闭环 | [course-loop.md](course-loop.md) | 设计基线（待实现） |
 | 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现） |
 | 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |

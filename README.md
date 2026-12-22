@@ -33,14 +33,21 @@ learnloop/
 ├── AGENTS.md                 # AI 协作代理入口与红线索引
 ├── CLAUDE.md                 # 指向 AGENTS.md 与 LESSONS.md
 ├── LESSONS.md                # 开发踩坑与经验沉淀（动态错题本）
+├── GLOSSARY.md               # 领域术语表
 ├── sql/
 │   ├── 00_init_extensions.sql  # 启用 pgvector 扩展与审计字段约定
 │   └── migrations/             # Flyway 版本化迁移脚本（V001–V005）
 ├── docs/
 │   ├── code-standards.md     # 编码规范、提交规范与验收清单
+│   ├── adr/                  # 架构决策记录（ADR）
+│   ├── agents/               # 协作代理约定（Issue、标签与领域文档）
 │   └── subsystems/           # 子系统设计契约（单一事实来源）
 │       ├── README.md
 │       ├── auth-permission.md
+│       ├── auth-database.md
+│       ├── auth-api.md
+│       ├── auth-security.md
+│       ├── auth-acceptance.md
 │       ├── course-loop.md
 │       ├── rag-pipeline.md
 │       ├── agent-workflow.md
