@@ -1,11 +1,9 @@
 package cn.learnloop.web;
 
+import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.redisson.Redisson;
-import org.redisson.api.RedissonClient;
-import org.redisson.config.Config;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -242,14 +240,7 @@ class ConcurrentSessionLimitPostgresTest {
     }
 
     private static void clearScopedRedis() {
-        Config config = new Config();
-        config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
-        RedissonClient client = Redisson.create(config);
-        try {
-            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
-        } finally {
-            client.shutdown();
-        }
+        TestRedisClientFactory.clearPrefix(REDIS_PREFIX);
     }
 
     private static String extractJsonString(String json, String key) {

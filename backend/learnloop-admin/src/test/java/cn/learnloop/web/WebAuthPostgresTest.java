@@ -1,12 +1,11 @@
 package cn.learnloop.web;
 
+import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.redisson.Redisson;
 import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
-import org.redisson.config.Config;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -100,7 +99,7 @@ class WebAuthPostgresTest {
     @Test
     void fullAdminLoginMeLogoutSecurityAndAuditFlow() throws Exception {
         String sentinelKey = "learnloop:unrelated:sentinel:" + UUID.randomUUID();
-        RedissonClient sentinelClient = createRawRedis();
+        RedissonClient sentinelClient = TestRedisClientFactory.create();
         RBucket<String> sentinelBucket = sentinelClient.getBucket(sentinelKey);
         sentinelBucket.set("keep-me");
         try {
@@ -289,21 +288,8 @@ class WebAuthPostgresTest {
         return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static RedissonClient createRawRedis() {
-        Config config = new Config();
-        String host = envOrDefault("REDIS_HOST", "127.0.0.1");
-        String redisPort = envOrDefault("REDIS_PORT", "6379");
-        config.useSingleServer().setAddress("redis://" + host + ":" + redisPort);
-        return Redisson.create(config);
-    }
-
     private static void clearScopedRedis() {
-        RedissonClient client = createRawRedis();
-        try {
-            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
-        } finally {
-            client.shutdown();
-        }
+        TestRedisClientFactory.clearPrefix(REDIS_PREFIX);
     }
 
     private static String extractJsonString(String json, String key) {

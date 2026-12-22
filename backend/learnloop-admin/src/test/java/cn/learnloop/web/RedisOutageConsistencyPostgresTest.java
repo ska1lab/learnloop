@@ -3,12 +3,11 @@ package cn.learnloop.web;
 import cn.learnloop.system.system.mapper.SysSessionMapper;
 import cn.learnloop.system.system.mapper.SysSessionTokenMapper;
 import cn.learnloop.system.system.service.auth.OpaqueTokenService;
+import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
-import org.redisson.config.Config;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
@@ -42,6 +41,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * M1.1 T09 缓存故障期间的认证回源、503 降级与撤销一致性集成测试（覆盖 D02、D03、P0-04）。
  * <p>通过真实 HTTP 请求覆盖：1) 故障前缓存命中 -> 2) Redis 故障回源/503/撤销 -> 3) 恢复后旧缓存不可复活
  * -> 4) PG 不可用时全部三种组合（Redis hit/miss/down + PG down）均返回 HTTP 503。</p>
+ * <p><strong>故障注入边界说明</strong>：本测试使用 {@link BeanPostProcessor} 动态代理在
+ * {@link RedissonClient}、{@link SysSessionMapper} 与 {@link SysSessionTokenMapper} 上抛出运行时异常，
+ * 属于<strong>代理注入的 Redis/PostgreSQL 故障模拟</strong>，用于验证应用层的回源、503 降级与撤销一致性分支；
+ * 并<strong>不等同于</strong>真实 Redis 或 PostgreSQL 进程停机（后者还涉及 TCP 断连、连接池超时与重连退避行为）。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -159,12 +162,7 @@ class RedisOutageConsistencyPostgresTest {
     static void tearDownRedisPrefix() {
         SIMULATE_REDIS_DOWN.set(false);
         SIMULATE_DB_AUTH_DOWN.set(false);
-        RedissonClient client = createRawRedis();
-        try {
-            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
-        } finally {
-            client.shutdown();
-        }
+        TestRedisClientFactory.clearPrefix(REDIS_PREFIX);
     }
 
     @Test
@@ -172,9 +170,9 @@ class RedisOutageConsistencyPostgresTest {
         SIMULATE_REDIS_DOWN.set(false);
         SIMULATE_DB_AUTH_DOWN.set(false);
 
-        RedissonClient rawRedis = createRawRedis();
+        TestRedisClientFactory.clearPrefix(REDIS_PREFIX);
+        RedissonClient rawRedis = TestRedisClientFactory.create();
         try {
-            rawRedis.getKeys().deleteByPattern(REDIS_PREFIX + "*");
             seedTeacher("t09_teacher", false);
             seedTeacher("t09_mustchg", true);
 
@@ -323,12 +321,6 @@ class RedisOutageConsistencyPostgresTest {
                 .uri(URI.create("http://127.0.0.1:" + port + path))
                 .header("Authorization", "Bearer " + bearer)
                 .GET().build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private static RedissonClient createRawRedis() {
-        Config config = new Config();
-        config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
-        return Redisson.create(config);
     }
 
     private static String extractJsonString(String json, String key) {

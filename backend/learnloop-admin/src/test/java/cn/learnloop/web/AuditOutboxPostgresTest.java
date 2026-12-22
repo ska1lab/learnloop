@@ -5,12 +5,10 @@ import cn.learnloop.system.system.domain.enums.AuditEventType;
 import cn.learnloop.system.system.mapper.SysAuditMapper;
 import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.AuthServiceImpl;
+import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.redisson.Redisson;
-import org.redisson.api.RedissonClient;
-import org.redisson.config.Config;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
@@ -143,14 +141,7 @@ class AuditOutboxPostgresTest {
     static void tearDownRedisPrefix() {
         FAIL_OUTBOX_INSERT.set(false);
         FAIL_AUDIT_EVENT_ID = null;
-        Config config = new Config();
-        config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
-        RedissonClient client = Redisson.create(config);
-        try {
-            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
-        } finally {
-            client.shutdown();
-        }
+        TestRedisClientFactory.clearPrefix(REDIS_PREFIX);
     }
 
     @Test

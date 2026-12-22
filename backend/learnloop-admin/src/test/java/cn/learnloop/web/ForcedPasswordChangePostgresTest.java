@@ -1,13 +1,12 @@
 package cn.learnloop.web;
 
 import cn.learnloop.system.system.service.auth.OpaqueTokenService;
+import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.redisson.Redisson;
 import org.redisson.api.RBucket;
 import org.redisson.api.RedissonClient;
-import org.redisson.config.Config;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -164,7 +163,7 @@ class ForcedPasswordChangePostgresTest {
         assertEquals(200, loginExp.statusCode());
         String expiringToken = extractJsonString(loginExp.body(), "changePasswordToken");
         assertNotNull(expiringToken);
-        RedissonClient rawRedis = createRawRedis();
+        RedissonClient rawRedis = TestRedisClientFactory.create();
         try {
             RBucket<String> bucket = rawRedis.getBucket(REDIS_PREFIX + "auth:pwchg:" + opaqueTokenService.sha256Hex(expiringToken));
             assertTrue(bucket.isExists());
@@ -282,19 +281,8 @@ class ForcedPasswordChangePostgresTest {
         return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static RedissonClient createRawRedis() {
-        Config config = new Config();
-        config.useSingleServer().setAddress("redis://" + envOrDefault("REDIS_HOST", "127.0.0.1") + ":" + envOrDefault("REDIS_PORT", "6379"));
-        return Redisson.create(config);
-    }
-
     private static void clearScopedRedis() {
-        RedissonClient client = createRawRedis();
-        try {
-            client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
-        } finally {
-            client.shutdown();
-        }
+        TestRedisClientFactory.clearPrefix(REDIS_PREFIX);
     }
 
     private static String extractJsonString(String json, String key) {
