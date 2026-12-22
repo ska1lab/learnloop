@@ -11,7 +11,8 @@ import {
   Smartphone,
   WifiOff,
 } from 'lucide-vue-next'
-import { fetchHealth } from '@/api/health'
+import { fetchHealth, isValidHealthPayload } from '@/api/health'
+import { isApiError } from '@/utils/request'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -104,12 +105,26 @@ async function checkBackendHealth() {
   try {
     const res = await fetchHealth()
     healthLatency.value = Math.round(performance.now() - start)
+    if (!isValidHealthPayload(res.data)) {
+      healthState.value = 'error'
+      healthSummary.value = '健康检查响应数据格式异常'
+      healthPayload.value = ''
+      checkedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+      return
+    }
     healthState.value = 'ok'
     healthSummary.value = `code: ${res.code}，服务响应正常`
     healthPayload.value = JSON.stringify(res.data, null, 2)
     checkedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
   } catch (err) {
     healthLatency.value = Math.round(performance.now() - start)
+    if (isApiError(err) && err.kind === 'canceled') {
+      healthState.value = 'idle'
+      healthSummary.value = '健康检查请求已取消'
+      healthPayload.value = ''
+      checkedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+      return
+    }
     healthState.value = 'error'
     healthSummary.value = err instanceof Error ? err.message : '无法连接后端健康检查接口'
     healthPayload.value = ''
@@ -158,7 +173,8 @@ onMounted(() => {
               <WifiOff />
               未连接
             </Badge>
-            <Badge v-else variant="secondary">检测中</Badge>
+            <Badge v-else-if="healthState === 'loading'" variant="secondary">检测中</Badge>
+            <Badge v-else variant="secondary">待检测</Badge>
           </div>
           <CardDescription>
             通过 Vite 代理请求
