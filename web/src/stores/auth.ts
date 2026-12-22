@@ -1,14 +1,17 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { ACCESS_TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '@/utils/request'
+import {
+  clearStoredSession,
+  createDevPlaceholderToken,
+  isDevAuthEnabled as checkDevAuthEnabled,
+  readStoredSession,
+  writeStoredSession,
+  type AuthSessionKind,
+  type UserInfo,
+  type UserRole,
+} from '@/utils/session'
 
-export type UserRole = 'teacher' | 'admin'
-
-export interface UserInfo {
-  username: string
-  displayName: string
-  role: UserRole
-}
+export type { AuthSessionKind, UserInfo, UserRole }
 
 export interface LoginPayload {
   username: string
@@ -16,57 +19,56 @@ export interface LoginPayload {
   role: UserRole
 }
 
-function readStoredUser(): UserInfo | null {
-  const raw = localStorage.getItem(USER_STORAGE_KEY)
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as Partial<UserInfo>
-    if (
-      typeof parsed.username === 'string' &&
-      typeof parsed.displayName === 'string' &&
-      (parsed.role === 'teacher' || parsed.role === 'admin')
-    ) {
-      return {
-        username: parsed.username,
-        displayName: parsed.displayName,
-        role: parsed.role,
-      }
-    }
-  } catch {
-    localStorage.removeItem(USER_STORAGE_KEY)
-  }
-  return null
-}
-
 export const useAuthStore = defineStore('auth', () => {
-  const accessToken = ref<string>(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || '')
-  const user = ref<UserInfo | null>(readStoredUser())
+  const isDevAuthEnabled = computed(() => checkDevAuthEnabled())
+  const initialSession = readStoredSession({ allowDevPreview: isDevAuthEnabled.value })
+
+  const accessToken = ref<string>(initialSession?.accessToken ?? '')
+  const user = ref<UserInfo | null>(initialSession?.user ?? null)
+  const sessionKind = ref<AuthSessionKind | null>(initialSession?.kind ?? null)
+  const sessionVersion = ref<number>(initialSession ? 1 : 0)
+  let lastInvalidatedVersion = -1
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
-  const isDevAuthEnabled = computed(() => import.meta.env.VITE_ENABLE_DEV_AUTH !== 'false')
+  const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
 
-  function setSession(token: string, info: UserInfo) {
+  function setSession(token: string, info: UserInfo, kind: AuthSessionKind) {
     accessToken.value = token
     user.value = info
-    localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token)
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(info))
+    sessionKind.value = kind
+    sessionVersion.value += 1
+    writeStoredSession(token, info)
+  }
+
+  function resetMemoryState() {
+    accessToken.value = ''
+    user.value = null
+    sessionKind.value = null
+    sessionVersion.value += 1
+  }
+
+  function clearSession(expectedAccessToken?: string) {
+    resetMemoryState()
+    if (expectedAccessToken) {
+      clearStoredSession(expectedAccessToken)
+    }
   }
 
   /**
    * TODO: 对接 POST /api/web/auth/login
    * 当前后端仅完成工程化底座（无业务登录接口）。
-   * 开发态通过 VITE_ENABLE_DEV_AUTH 控制本地占位登录，用于预览完整登录 -> 工作台 -> 退出流程。
+   * 仅在开发环境（import.meta.env.DEV === true）且 VITE_ENABLE_DEV_AUTH === 'true' 时启用本地占位预览登录。
    */
   async function login(payload: LoginPayload): Promise<UserInfo> {
+    if (!import.meta.env.DEV || !isDevAuthEnabled.value) {
+      throw new Error('当前环境登录功能暂不可用（后端 POST /api/web/auth/login 尚未接入）')
+    }
+
     const username = payload.username.trim()
     const password = payload.password
 
     if (!username || !password) {
       throw new Error('请输入账号和密码')
-    }
-
-    if (!isDevAuthEnabled.value) {
-      throw new Error('当前环境已关闭本地占位登录，请先完成 POST /api/web/auth/login 对接')
     }
 
     await new Promise((resolve) => setTimeout(resolve, 260))
@@ -77,25 +79,47 @@ export const useAuthStore = defineStore('auth', () => {
       displayName: `${username}（${roleLabel}）`,
       role: payload.role,
     }
-    const devPlaceholderToken = `dev-local-${payload.role}-${Date.now()}`
+    const devPlaceholderToken = createDevPlaceholderToken(payload.role)
 
-    setSession(devPlaceholderToken, mockUser)
+    setSession(devPlaceholderToken, mockUser, 'dev-preview')
     return mockUser
   }
 
   function logout() {
-    accessToken.value = ''
-    user.value = null
-    localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY)
-    localStorage.removeItem(USER_STORAGE_KEY)
+    clearSession(accessToken.value)
+  }
+
+  /**
+   * 处理请求层上报的 401 会话失效通知。
+   * 返回 true 表示当前会话确因本次失效被清理，调用方应执行一次登录页跳转；
+   * 并发 401、已退出状态或来自旧会话请求的延迟 401 将返回 false。
+   * 清理持久化凭据前会校验 localStorage 中仍为待清理 Token，避免跨标签页误删新会话。
+   */
+  function invalidateSession(requestAccessToken?: string): boolean {
+    const activeToken = accessToken.value
+    if (!activeToken || !isAuthenticated.value) {
+      return false
+    }
+    if (requestAccessToken !== activeToken) {
+      return false
+    }
+    if (lastInvalidatedVersion === sessionVersion.value) {
+      return false
+    }
+    lastInvalidatedVersion = sessionVersion.value
+    clearSession(activeToken)
+    return true
   }
 
   return {
     accessToken,
     user,
+    sessionKind,
     isAuthenticated,
     isDevAuthEnabled,
+    isDevPreviewSession,
     login,
     logout,
+    invalidateSession,
   }
 })

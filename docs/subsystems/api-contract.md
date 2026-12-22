@@ -125,7 +125,7 @@
 - 未认证访问受保护路径返回 HTTP `401` 与 `{ "code": 401, "data": null, "msg": "账号未登录", "success": false }`。
 - 真实登录接口（预留 `/api/web/auth/login`、`/api/mobile/auth/login`）与 Token 刷新接口**尚未实现**；请求体与响应体字段待认证模块开发时确定。
 - 前端请求封装现状：
-  - Web 端 [web/src/utils/request.ts](../../web/src/utils/request.ts)：自动附加 Bearer Token；仅 `code === 0` 时返回数据（`request<T>` 解包 `data`，`requestRaw<T>` 保留完整 `CommonResult<T>`）；HTTP `401` 或业务 `code === 401` 时清理本地会话并触发未登录回调。
+  - Web 端 [web/src/utils/request.ts](../../web/src/utils/request.ts)：通过 [web/src/utils/session.ts](../../web/src/utils/session.ts) / `setAccessTokenProvider` 附加有效 Bearer Token；仅 `code === 0` 时返回数据（`request<T>` 解包 `data`，`requestRaw<T>` 保留完整 `CommonResult<T>`）；HTTP `401` 或业务 `code === 401` 时携带本次请求发送的 Token 通知未登录回调（由 `stores/auth.ts` 统一去重清理，旧请求延迟 `401` 不影响新会话，HTTP/业务 `403` 保留当前会话）。
   - 移动端 [mobile/src/http/interceptor.ts](../../mobile/src/http/interceptor.ts) 与 [mobile/src/http/http.ts](../../mobile/src/http/http.ts)：自动附加 Bearer Token；`http<T>` 解包 `data`，`httpRaw<T>` 保留完整 `CommonResult<T>`；HTTP `401` 或业务 `code === 401` 时清理本地会话并默认跳转登录页（可通过 `skipAuthRedirect` 跳过）。
 - 接口文档由 Springdoc OpenAPI `3.2.0` + Knife4j UI `4.5.0`（`knife4j-openapi3-ui`）自动生成：`/v3/api-docs`、`/swagger-ui.html`、`/doc.html`。
 

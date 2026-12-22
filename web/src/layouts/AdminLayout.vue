@@ -42,7 +42,10 @@ const meta = computed(() => (route.meta || {}) as RouteMetaInfo)
 const pageTitle = computed(() => meta.value.title || '工作台')
 const pageGroup = computed(() => meta.value.group)
 
-const roleLabel = computed(() => (authStore.user?.role === 'admin' ? '管理员' : '教师'))
+const roleLabel = computed(() => {
+  const base = authStore.user?.role === 'admin' ? '管理员' : '教师'
+  return authStore.isDevPreviewSession ? `${base} · 预览` : base
+})
 const avatarInitial = computed(() => {
   const name = authStore.user?.username?.trim() || 'U'
   return name.slice(0, 1).toUpperCase()

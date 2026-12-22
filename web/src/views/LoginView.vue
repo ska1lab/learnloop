@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AlertCircle, Eye, EyeOff, Info, Loader2, Moon, Sun } from 'lucide-vue-next'
 import BrandLogo from '@/components/BrandLogo.vue'
@@ -10,14 +10,16 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuthStore, type UserRole } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
+import { sanitizeRedirectPath } from '@/utils/session'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const themeStore = useThemeStore()
 
-const username = ref('teacher_demo')
-const password = ref('learnloop2025')
+const isDevAuthEnabled = computed(() => import.meta.env.DEV && authStore.isDevAuthEnabled)
+const username = ref(import.meta.env.DEV && authStore.isDevAuthEnabled ? 'teacher_demo' : '')
+const password = ref(import.meta.env.DEV && authStore.isDevAuthEnabled ? 'learnloop2025' : '')
 const role = ref<UserRole>('teacher')
 const showPassword = ref(false)
 const submitting = ref(false)
@@ -33,6 +35,7 @@ const loopStages = [
 ]
 
 function selectRole(nextRole: UserRole) {
+  if (!import.meta.env.DEV || !isDevAuthEnabled.value) return
   role.value = nextRole
   if (nextRole === 'teacher' && username.value === 'admin_demo') {
     username.value = 'teacher_demo'
@@ -59,6 +62,10 @@ function validate(): boolean {
 }
 
 async function handleSubmit() {
+  if (!isDevAuthEnabled.value) {
+    errorMessage.value = '当前环境登录功能暂不可用（后端 POST /api/web/auth/login 尚未接入）'
+    return
+  }
   if (!validate()) return
   submitting.value = true
   errorMessage.value = ''
@@ -69,8 +76,7 @@ async function handleSubmit() {
       password: password.value,
       role: role.value,
     })
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
-    router.replace(redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/dashboard')
+    router.replace(sanitizeRedirectPath(route.query.redirect))
   } catch (err) {
     errorMessage.value = err instanceof Error ? err.message : '登录失败，请稍后重试'
   } finally {
@@ -160,13 +166,23 @@ async function handleSubmit() {
           <p class="text-sm text-muted-foreground">使用教师或管理员账号进入课程智能教学辅助平台</p>
         </div>
 
-        <Alert v-if="authStore.isDevAuthEnabled" variant="accent">
+        <Alert v-if="isDevAuthEnabled" variant="accent">
           <Info />
           <AlertTitle>本地开发预览模式</AlertTitle>
           <AlertDescription>
             后端登录接口尚待开发，当前表单使用本地占位鉴权（<code class="font-mono text-xs"
-              >VITE_ENABLE_DEV_AUTH</code
-            >），输入任意非空账号即可预览后台布局。
+              >VITE_ENABLE_DEV_AUTH=true</code
+            >），仅用于开发环境预览后台布局。
+          </AlertDescription>
+        </Alert>
+
+        <Alert v-else variant="accent">
+          <AlertCircle />
+          <AlertTitle>登录接口暂不可用</AlertTitle>
+          <AlertDescription>
+            当前环境未启用本地开发预览，且后端真实登录接口尚未接入（<code class="font-mono text-xs"
+              >POST /api/web/auth/login</code
+            >），暂时无法登录工作台。
           </AlertDescription>
         </Alert>
 
@@ -178,7 +194,7 @@ async function handleSubmit() {
 
         <form class="flex flex-col gap-4" novalidate @submit.prevent="handleSubmit">
           <!-- Dev Role Switcher -->
-          <div class="flex flex-col gap-2">
+          <div v-if="isDevAuthEnabled" class="flex flex-col gap-2">
             <div class="flex items-center justify-between">
               <Label>预览角色</Label>
               <Badge variant="outline" class="text-[11px]">仅开发态生效</Badge>
@@ -219,6 +235,7 @@ async function handleSubmit() {
               type="text"
               autocomplete="username"
               placeholder="请输入工号或用户名"
+              :disabled="!isDevAuthEnabled || submitting"
               :aria-invalid="Boolean(usernameError)"
             />
             <p v-if="usernameError" class="text-xs text-destructive">{{ usernameError }}</p>
@@ -234,11 +251,13 @@ async function handleSubmit() {
                 autocomplete="current-password"
                 placeholder="请输入登录密码"
                 class="pr-10"
+                :disabled="!isDevAuthEnabled || submitting"
                 :aria-invalid="Boolean(passwordError)"
               />
               <button
                 type="button"
-                class="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                :disabled="!isDevAuthEnabled || submitting"
                 :aria-label="showPassword ? '隐藏密码' : '显示密码'"
                 @click="showPassword = !showPassword"
               >
@@ -249,9 +268,20 @@ async function handleSubmit() {
             <p v-if="passwordError" class="text-xs text-destructive">{{ passwordError }}</p>
           </div>
 
-          <Button type="submit" size="lg" class="mt-1 w-full" :disabled="submitting">
+          <Button
+            type="submit"
+            size="lg"
+            class="mt-1 w-full"
+            :disabled="!isDevAuthEnabled || submitting"
+          >
             <Loader2 v-if="submitting" class="animate-spin" />
-            <span>{{ submitting ? '正在进入工作台...' : '进入工作台' }}</span>
+            <span>{{
+              !isDevAuthEnabled
+                ? '登录功能暂不可用'
+                : submitting
+                  ? '正在进入工作台...'
+                  : '进入工作台'
+            }}</span>
           </Button>
         </form>
       </div>

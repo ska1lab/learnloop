@@ -1,14 +1,27 @@
-import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig } from 'axios'
+import axios, {
+  type AxiosError,
+  type AxiosInstance,
+  type AxiosRequestConfig,
+  type InternalAxiosRequestConfig,
+} from 'axios'
 import type { CommonResult } from '@/types/api'
+import { readStoredSession } from '@/utils/session'
 
-export const ACCESS_TOKEN_STORAGE_KEY = 'learnloop_web_access_token'
-export const USER_STORAGE_KEY = 'learnloop_web_user'
+export interface UnauthorizedContext {
+  accessToken?: string
+}
 
-type UnauthorizedHandler = () => void
+type AccessTokenProvider = () => string
+type UnauthorizedHandler = (context: UnauthorizedContext) => void
 
+let accessTokenProvider: AccessTokenProvider | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
 
-export function setUnauthorizedHandler(handler: UnauthorizedHandler) {
+export function setAccessTokenProvider(provider: AccessTokenProvider | null) {
+  accessTokenProvider = provider
+}
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   unauthorizedHandler = handler
 }
 
@@ -30,20 +43,37 @@ const rawClient: AxiosInstance = axios.create({
   },
 })
 
+function resolveAccessToken(): string {
+  if (accessTokenProvider) {
+    return accessTokenProvider().trim()
+  }
+  return readStoredSession()?.accessToken ?? ''
+}
+
+function extractBearerToken(config?: InternalAxiosRequestConfig): string | undefined {
+  const header = config?.headers?.Authorization
+  if (typeof header !== 'string') {
+    return undefined
+  }
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim())
+  return match?.[1]?.trim() || undefined
+}
+
 rawClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)
+  const token = resolveAccessToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
+  } else {
+    delete config.headers.Authorization
   }
   return config
 })
 
-function triggerUnauthorized() {
-  localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY)
-  localStorage.removeItem(USER_STORAGE_KEY)
-  if (unauthorizedHandler) {
-    unauthorizedHandler()
+function notifyUnauthorized(config?: InternalAxiosRequestConfig) {
+  if (!unauthorizedHandler) {
+    return
   }
+  unauthorizedHandler({ accessToken: extractBearerToken(config) })
 }
 
 rawClient.interceptors.response.use(
@@ -58,7 +88,7 @@ rawClient.interceptors.response.use(
     }
 
     if (payload.code === 401) {
-      triggerUnauthorized()
+      notifyUnauthorized(response.config)
     }
 
     throw new ApiError(payload.code, payload.msg || '请求失败，请稍后重试')
@@ -68,7 +98,7 @@ rawClient.interceptors.response.use(
     const body = error.response?.data
 
     if (status === 401 || body?.code === 401) {
-      triggerUnauthorized()
+      notifyUnauthorized(error.config)
       throw new ApiError(401, body?.msg || '账号未登录或登录已过期')
     }
 

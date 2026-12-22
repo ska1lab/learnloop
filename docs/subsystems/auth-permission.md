@@ -45,6 +45,8 @@
 
 ## 当前已落地底座路径
 
+### 后端底座
+
 - [SecurityConfig.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/config/SecurityConfig.java)
 - [SecurityExceptionHandler.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/SecurityExceptionHandler.java)
 - [LoginUser.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/LoginUser.java)
@@ -53,6 +55,17 @@
 - [SecurityFrameworkService.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/SecurityFrameworkService.java)
 - [SecurityFrameworkUtils.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/SecurityFrameworkUtils.java)
 - [SecurityFrameworkServiceTest.java](../../backend/learnloop-framework/src/test/java/cn/learnloop/framework/security/SecurityFrameworkServiceTest.java)
+
+### Web 端会话与开发预览隔离（已实现）
+
+- [session.ts](../../web/src/utils/session.ts)：会话存储单一事实来源（Key、读写、校验、按 Token 归属清理）、`dev-preview` 与 `standard` 会话类型区分、`isDevAuthEnabled()` 开关判定（委托 `resolveDevAuthEnabled` 并在生产态静态关闭）及 `sanitizeRedirectPath()` 站内重定向校验。
+- [auth.ts](../../web/src/stores/auth.ts)：Pinia Setup Store，负责响应式会话状态、`sessionVersion` 与 `invalidateSession(requestAccessToken)`；**仅在 `import.meta.env.DEV === true && VITE_ENABLE_DEV_AUTH === 'true'` 时允许本地占位预览登录**，禁用时清理历史 `dev-local-*` 会话；`logout()` 与 `invalidateSession()` 清理共享 `localStorage` 前会比对当前持久化 Token 是否仍属于待清理会话，避免跨标签页误删新会话。
+- [request.ts](../../web/src/utils/request.ts)：仅通过 `setAccessTokenProvider` 读取当前有效 Token 并随请求携带 Bearer；遇到 HTTP `401` 或业务 `code === 401` 时携带该次请求实际发送的 Token 通知 `unauthorizedHandler`，不直接清理存储；HTTP/业务 `403` 保留当前会话。
+- [main.ts](../../web/src/main.ts)：接线 Token 提供器与单次失效跳转（同一会话并发 401 只清理与跳转一次；旧请求延迟 401 不清理新会话；登录页不重复跳转）。
+- [LoginView.vue](../../web/src/views/LoginView.vue)：禁用预览时不展示演示账号、预填密码与预览角色选择器，明确提示后端登录接口暂不可用。
+- 测试：[auth.spec.ts](../../web/src/stores/__tests__/auth.spec.ts)、[request.spec.ts](../../web/src/utils/__tests__/request.spec.ts)。
+
+> 前端预览角色仅用于 UI 布局预览，**不得**作为正式授权依据；未来正式认证须接入 `POST /api/web/auth/login` 并严格执行后端 RBAC + 课程成员关系双重校验。
 
 ## 验证命令
 

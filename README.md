@@ -186,7 +186,7 @@ pnpm build
 pnpm build-only
 ```
 
-> **占位登录限制与风险**：后端 `POST /api/web/auth/login` 尚未实现。当前 `web/src/stores/auth.ts` 通过 `import.meta.env.VITE_ENABLE_DEV_AUTH !== 'false'` 控制占位登录——**未显式设置为 `'false'` 时（包括未配置或生产构建），本地占位登录默认启用**。该占位登录仅用于本地页面预览（登录、布局、主题切换与 `/api/health` 连通性检测），不代表后端真实认证或业务权限已生效。
+> **占位登录限制与风险**：后端 `POST /api/web/auth/login` 尚未实现。Web 端 `web/src/utils/session.ts` 与 `web/src/stores/auth.ts` 仅在开发环境（`import.meta.env.DEV === true`）且 `VITE_ENABLE_DEV_AUTH === 'true'` 时启用本地占位预览登录；未配置、非法值或生产构建（即使误设 `true`）均默认关闭且不会恢复历史 `dev-local-*` 占位会话。该占位登录仅用于本地页面预览（登录、布局、主题切换与 `/api/health` 连通性检测），不代表后端真实认证或业务权限已生效。
 
 ## 快速启动（学生端 `mobile/`）
 
@@ -227,7 +227,7 @@ pnpm type-check
 | 任务 | 优先处理 | 后续工作 |
 | --- | --- | --- |
 | [#20 类型检查与持续集成](https://github.com/ska1lab/learnloop/issues/20)（已完成） | 已将 `type-check` 改为 `vue-tsc -b` 覆盖应用与 Vite/Vitest 配置 | 已补齐 ESLint/Prettier、`pre-commit`、Vitest 和 Web CI |
-| [#21 预览登录与会话](https://github.com/ska1lab/learnloop/issues/21) | P0 限制预览环境并阻止恢复旧预览会话 | P1 统一会话存取和并发 401 处理 |
+| [#21 预览登录与会话](https://github.com/ska1lab/learnloop/issues/21) | 已限制仅开发环境显式 `true` 可预览，禁用时不恢复旧占位会话并隐藏演示账号/角色切换 | 已统一 `session.ts` 会话存取与基于令牌比对的并发 401 去重处理 |
 | [#22 API 契约与异常处理](https://github.com/ska1lab/learnloop/issues/22) | P0 校验响应结构、空值和健康检查数据 | P1 区分取消、超时、网络和业务错误 |
 | [#23 路由与导航](https://github.com/ska1lab/learnloop/issues/23) | P1 统一路由元数据类型和导航入口 | P2 补齐 404 与权限、页面加载失败提示 |
 

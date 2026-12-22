@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { router } from '@/router'
-import { ACCESS_TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '@/utils/request'
+import { ACCESS_TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '@/utils/session'
 
 function seedAuthenticatedSession() {
   localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, 'test-token')
