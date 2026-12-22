@@ -1,12 +1,20 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { fetchMobileMeApi, loginMobileApi, logoutMobileApi } from '@/api/auth'
 
 export type StudentRole = 'student'
+export type AuthSessionKind = 'dev-preview' | 'standard'
 
 export interface StudentUser {
+  id?: string
   username: string
+  realName?: string
   displayName: string
   role: StudentRole
+  userType?: 'student'
+  avatarUrl?: string | null
+  roles?: string[]
+  permissions?: string[]
 }
 
 export interface LoginPayload {
@@ -17,9 +25,14 @@ export interface LoginPayload {
 export const ACCESS_TOKEN_STORAGE_KEY = 'learnloop_mobile_access_token'
 export const USER_STORAGE_KEY = 'learnloop_mobile_user'
 
-function readStoredUser(): StudentUser | null {
+function readStoredPreviewSession(): { token: string, user: StudentUser } | null {
+  const token = uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY)
   const raw = uni.getStorageSync(USER_STORAGE_KEY)
-  if (!raw) {
+  if (typeof token !== 'string' || !token.startsWith('dev-mobile-') || !raw) {
+    if (token || raw) {
+      uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
+      uni.removeStorageSync(USER_STORAGE_KEY)
+    }
     return null
   }
   try {
@@ -30,9 +43,12 @@ function readStoredUser(): StudentUser | null {
       && parsed.role === 'student'
     ) {
       return {
-        username: parsed.username,
-        displayName: parsed.displayName,
-        role: parsed.role,
+        token,
+        user: {
+          username: parsed.username,
+          displayName: parsed.displayName,
+          role: parsed.role,
+        },
       }
     }
   }
@@ -43,31 +59,66 @@ function readStoredUser(): StudentUser | null {
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  const accessToken = ref<string>(uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY) || '')
-  const user = ref<StudentUser | null>(readStoredUser())
+  const isDevAuthEnabled = computed(
+    () => import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEV_AUTH === 'true',
+  )
+  // 真实会话仅存内存；仅开发预览模式允许读取本地占位会话
+  const initialPreview = isDevAuthEnabled.value ? readStoredPreviewSession() : null
+  if (!isDevAuthEnabled.value) {
+    const staleToken = uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY)
+    if (staleToken) {
+      uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
+      uni.removeStorageSync(USER_STORAGE_KEY)
+    }
+  }
+
+  const accessToken = ref<string>(initialPreview?.token ?? '')
+  const user = ref<StudentUser | null>(initialPreview?.user ?? null)
+  const sessionKind = ref<AuthSessionKind | null>(initialPreview ? 'dev-preview' : null)
+  const sessionVersion = ref<number>(initialPreview ? 1 : 0)
+  let lastInvalidatedVersion = -1
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
-  const isDevAuthEnabled = computed(() => import.meta.env.VITE_ENABLE_DEV_AUTH === 'true')
+  const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
 
-  function setSession(token: string, info: StudentUser) {
+  function setSession(token: string, info: StudentUser, kind: AuthSessionKind = 'standard') {
     accessToken.value = token
     user.value = info
-    uni.setStorageSync(ACCESS_TOKEN_STORAGE_KEY, token)
-    uni.setStorageSync(USER_STORAGE_KEY, JSON.stringify(info))
+    sessionKind.value = kind
+    sessionVersion.value += 1
+    if (kind === 'dev-preview') {
+      uni.setStorageSync(ACCESS_TOKEN_STORAGE_KEY, token)
+      uni.setStorageSync(USER_STORAGE_KEY, JSON.stringify(info))
+    }
   }
 
-  function clearSession() {
+  function clearSession(clearStorage = false) {
     accessToken.value = ''
     user.value = null
-    uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
-    uni.removeStorageSync(USER_STORAGE_KEY)
+    sessionKind.value = null
+    sessionVersion.value += 1
+    if (clearStorage) {
+      uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
+      uni.removeStorageSync(USER_STORAGE_KEY)
+    }
   }
 
-  /**
-   * TODO: 对接 POST /api/mobile/auth/login
-   * 当前后端仅完成工程化底座（尚无学生登录业务接口）。
-   * 开发态通过 VITE_ENABLE_DEV_AUTH 控制本地占位登录，用于预览登录 -> Tab -> 退出流程。
-   */
+  function invalidateSession(requestAccessToken?: string): boolean {
+    const activeToken = accessToken.value
+    if (!activeToken || !isAuthenticated.value) {
+      return false
+    }
+    if (requestAccessToken !== undefined && requestAccessToken !== activeToken) {
+      return false
+    }
+    if (lastInvalidatedVersion === sessionVersion.value) {
+      return false
+    }
+    lastInvalidatedVersion = sessionVersion.value
+    clearSession(sessionKind.value === 'dev-preview')
+    return true
+  }
+
   async function login(payload: LoginPayload): Promise<StudentUser> {
     const username = payload.username.trim()
     const password = payload.password
@@ -76,34 +127,75 @@ export const useAuthStore = defineStore('auth', () => {
       throw new Error('请输入学号/账号和密码')
     }
 
-    if (!isDevAuthEnabled.value) {
-      throw new Error('当前环境已关闭本地占位登录，请先完成 POST /api/mobile/auth/login 对接')
+    if (isDevAuthEnabled.value) {
+      await new Promise(resolve => setTimeout(resolve, 120))
+      const mockUser: StudentUser = {
+        username,
+        displayName: `${username}（学生预览）`,
+        role: 'student',
+        userType: 'student',
+        roles: ['student'],
+        permissions: [],
+      }
+      const devPlaceholderToken = `dev-mobile-student-${Date.now()}`
+      setSession(devPlaceholderToken, mockUser, 'dev-preview')
+      return mockUser
     }
 
-    await new Promise(resolve => setTimeout(resolve, 260))
+    const res = await loginMobileApi({ username, password })
+    if (res.loginState === 'PASSWORD_CHANGE_REQUIRED') {
+      throw new Error('首次登录或密码已重置，请先修改密码')
+    }
+    if (!res.accessToken) {
+      throw new Error('登录响应缺少访问令牌')
+    }
 
-    const mockUser: StudentUser = {
-      username,
-      displayName: `${username}（学生预览）`,
+    const token = res.accessToken
+    const me = await fetchMobileMeApi(token)
+    if (me.userType !== 'student') {
+      throw new Error('账号或密码错误')
+    }
+    const student: StudentUser = {
+      id: me.id,
+      username: me.username,
+      realName: me.realName,
+      displayName: me.realName,
       role: 'student',
+      userType: 'student',
+      avatarUrl: me.avatarUrl,
+      roles: me.roles,
+      permissions: me.permissions,
     }
-    const devPlaceholderToken = `dev-mobile-student-${Date.now()}`
-
-    setSession(devPlaceholderToken, mockUser)
-    return mockUser
+    setSession(token, student, 'standard')
+    return student
   }
 
-  function logout() {
-    clearSession()
+  async function logout(): Promise<void> {
+    const activeToken = accessToken.value
+    const wasPreview = sessionKind.value === 'dev-preview'
+    if (activeToken && !wasPreview) {
+      try {
+        await logoutMobileApi(activeToken)
+      }
+      catch {
+        // 忽略网络或已失效异常，仍清理发起时对应的本地内存会话
+      }
+    }
+    if (accessToken.value === activeToken) {
+      clearSession(wasPreview)
+    }
   }
 
   return {
     accessToken,
     user,
+    sessionKind,
     isAuthenticated,
     isDevAuthEnabled,
+    isDevPreviewSession,
     setSession,
     clearSession,
+    invalidateSession,
     login,
     logout,
   }

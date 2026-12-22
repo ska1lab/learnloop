@@ -7,10 +7,12 @@ export type CustomRequestOptions = UniApp.RequestOptions & {
   hideErrorToast?: boolean
   /** 跳过 401 自动清理登录态并跳转登录页（仅极少数特殊场景使用） */
   skipAuthRedirect?: boolean
+  /** H5 跨域/Cookie 会话请求携带凭据 */
+  withCredentials?: boolean
 }
 
 export interface HttpError<T = any> {
-  type: 'business' | 'auth' | 'http' | 'network'
+  type: 'business' | 'auth' | 'http' | 'network' | 'rate_limited' | 'service_unavailable'
   code?: number
   statusCode?: number
   message: string
@@ -24,7 +26,7 @@ export interface HttpError<T = any> {
  */
 export interface CommonResult<T = unknown> {
   code: number
-  data: T
+  data: T | null
   msg: string
   success: boolean
 }

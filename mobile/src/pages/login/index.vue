@@ -29,10 +29,6 @@ async function handleSubmit() {
     errorMessage.value = '请输入密码'
     return
   }
-  if (password.value.length < 4) {
-    errorMessage.value = '密码长度至少为 4 位'
-    return
-  }
 
   submitting.value = true
   try {
@@ -92,16 +88,7 @@ async function handleSubmit() {
       >
         <view class="i-carbon-warning-alt mt-0.5 shrink-0 text-16px text-[#1f5e5b]" />
         <view class="text-12px text-[#164442] leading-relaxed">
-          开发预览模式：后端 <text class="font-500">POST /api/mobile/auth/login</text> 尚待开发，当前启用本地占位登录以验证登录、导航与退出流程。
-        </view>
-      </view>
-      <view
-        v-else
-        class="mb-5 flex items-start gap-2.5 border border-[#eccdc9] rounded-12px bg-[#fdf2f0] px-3.5 py-3"
-      >
-        <view class="i-carbon-locked mt-0.5 shrink-0 text-16px text-[#b43e32]" />
-        <view class="text-12px text-[#8d2f25] leading-relaxed">
-          当前环境已关闭本地占位登录，请先完成后端登录接口对接。
+          开发预览模式：当前启用本地占位登录（<text class="font-500">VITE_ENABLE_DEV_AUTH=true</text>）以验证界面与导航流程。
         </view>
       </view>
 
@@ -133,7 +120,7 @@ async function handleSubmit() {
             <input
               v-model="password"
               :password="!showPassword"
-              placeholder="请输入密码（至少 4 位）"
+              placeholder="请输入登录密码"
               placeholder-class="text-[#8a9794]"
               class="flex-1 bg-transparent text-15px text-[#17211f]"
               confirm-type="done"

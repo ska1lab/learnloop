@@ -1,0 +1,67 @@
+import { http, httpRaw } from '@/http/http'
+
+export interface MobileLoginRequest {
+  username: string
+  password: string
+}
+
+export interface MobileLoginResponse {
+  loginState: 'AUTHENTICATED' | 'PASSWORD_CHANGE_REQUIRED'
+  accessToken?: string
+  changePasswordToken?: string
+  expiresIn: number
+  sessionExpiresAt?: string
+}
+
+export interface MobileAuthMeResponse {
+  id: string
+  username: string
+  realName: string
+  userType: 'student' | 'teacher' | 'admin'
+  avatarUrl: string | null
+  roles: string[]
+  permissions: string[]
+}
+
+const COOKIE_HEADERS = {
+  'X-LearnLoop-Request': '1',
+}
+
+export function loginMobileApi(payload: MobileLoginRequest): Promise<MobileLoginResponse> {
+  return http<MobileLoginResponse>({
+    url: '/api/mobile/auth/login',
+    method: 'POST',
+    data: {
+      username: payload.username,
+      password: payload.password,
+    },
+    withCredentials: true,
+    skipAuthRedirect: true,
+    hideErrorToast: true,
+    header: COOKIE_HEADERS,
+  })
+}
+
+export async function logoutMobileApi(accessToken?: string): Promise<void> {
+  await httpRaw<null>({
+    url: '/api/mobile/auth/logout',
+    method: 'POST',
+    withCredentials: true,
+    skipAuthRedirect: true,
+    hideErrorToast: true,
+    header: {
+      ...COOKIE_HEADERS,
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+  })
+}
+
+export function fetchMobileMeApi(accessToken?: string): Promise<MobileAuthMeResponse> {
+  return http<MobileAuthMeResponse>({
+    url: '/api/mobile/auth/me',
+    method: 'GET',
+    skipAuthRedirect: true,
+    hideErrorToast: true,
+    header: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+  })
+}

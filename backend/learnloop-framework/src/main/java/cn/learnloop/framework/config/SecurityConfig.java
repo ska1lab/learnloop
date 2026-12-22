@@ -3,6 +3,7 @@ package cn.learnloop.framework.config;
 import cn.learnloop.common.exception.ErrorCode;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.common.pojo.CommonResult;
+import cn.learnloop.framework.security.ClientTypeEnforcementFilter;
 import cn.learnloop.framework.security.SecurityFrameworkService;
 import cn.learnloop.framework.security.TokenAuthenticationFilter;
 import cn.learnloop.framework.security.TokenAuthenticator;
@@ -106,7 +107,8 @@ public class SecurityConfig {
                         .accessDeniedHandler((request, response, accessDeniedException) ->
                                 writeErrorJson(response, HttpServletResponse.SC_FORBIDDEN,
                                         CommonResult.error(GlobalErrorCodeConstants.FORBIDDEN))))
-                .addFilterBefore(tokenAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(tokenAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(new ClientTypeEnforcementFilter(), TokenAuthenticationFilter.class);
 
         return http.build();
     }

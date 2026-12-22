@@ -41,7 +41,7 @@ const httpInterceptor = {
     }
 
     const authStore = useAuthStore()
-    if (authStore.accessToken) {
+    if (!options.header.Authorization && authStore.accessToken) {
       options.header.Authorization = `Bearer ${authStore.accessToken}`
     }
 

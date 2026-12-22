@@ -10,9 +10,18 @@ import {
   showHttpStatusMessage,
 } from './tools/enum'
 
+const AUTH_UNAUTHORIZED_CODES = new Set([401, 100001, 100002, 100003, 100004, 100005])
+
 function handleUnauthorized(options: CustomRequestOptions) {
   const authStore = useAuthStore()
-  authStore.clearSession()
+  const requestHeader = options.header as Record<string, string> | undefined
+  const rawAuth = requestHeader?.Authorization ?? requestHeader?.authorization
+  const requestToken = typeof rawAuth === 'string'
+    ? rawAuth.replace(/^Bearer\s+/i, '').trim()
+    : undefined
+  if (!authStore.invalidateSession(requestToken)) {
+    return
+  }
   if (!options.skipAuthRedirect) {
     toLoginPage({ mode: 'reLaunch' })
   }
@@ -30,14 +39,48 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
         const responseData = res.data as Partial<CommonResult<T>> | undefined
         const code = responseData?.code
 
-        // HTTP 401 或业务 code === 401 统一清理登录态并跳转登录页
-        if (res.statusCode === ResultEnum.Unauthorized || code === ResultEnum.Unauthorized) {
+        // HTTP 401 或认证类业务码（401 / 100001-100005）统一按会话归属清理登录态
+        if (
+          res.statusCode === ResultEnum.Unauthorized
+          || (typeof code === 'number' && AUTH_UNAUTHORIZED_CODES.has(code))
+        ) {
           handleUnauthorized(options)
           const httpError = createHttpError({
             type: HttpErrorType.Auth,
             code: code ?? ResultEnum.Unauthorized,
             statusCode: res.statusCode,
             message: getResponseMessage(responseData, '账号未登录或登录已过期'),
+            data: responseData?.data,
+            raw: res,
+          })
+          if (!options.hideErrorToast) {
+            uni.showToast({ icon: 'none', title: httpError.message })
+          }
+          return reject(httpError)
+        }
+
+        // 429 限流与 503 服务暂不可用均保留当前会话
+        if (res.statusCode === 429 || code === 429) {
+          const httpError = createHttpError({
+            type: 'rate_limited',
+            code: 429,
+            statusCode: res.statusCode,
+            message: getResponseMessage(responseData, '请求过于频繁，请稍后重试'),
+            data: responseData?.data,
+            raw: res,
+          })
+          if (!options.hideErrorToast) {
+            uni.showToast({ icon: 'none', title: httpError.message })
+          }
+          return reject(httpError)
+        }
+
+        if (res.statusCode === 503 || code === 503) {
+          const httpError = createHttpError({
+            type: 'service_unavailable',
+            code: 503,
+            statusCode: res.statusCode,
+            message: getResponseMessage(responseData, '服务暂不可用，请稍后重试'),
             data: responseData?.data,
             raw: res,
           })
@@ -117,6 +160,13 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
  */
 export async function http<T>(options: CustomRequestOptions): Promise<T> {
   const result = await sendRequest<T>(options)
+  if (result.data === null || result.data === undefined) {
+    throw createHttpError({
+      type: HttpErrorType.Business,
+      statusCode: 200,
+      message: '服务未返回预期的业务数据',
+    })
+  }
   return result.data
 }
 
