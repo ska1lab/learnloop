@@ -1,9 +1,5 @@
 <script setup lang="ts">
-import {
-  DropdownMenuItem as RekaItem,
-  type DropdownMenuItemProps,
-  useForwardProps,
-} from 'reka-ui'
+import { DropdownMenuItem as RekaItem, type DropdownMenuItemProps, useForwardProps } from 'reka-ui'
 import type { HTMLAttributes } from 'vue'
 import { cn } from '@/lib/utils'
 

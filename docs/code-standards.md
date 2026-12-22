@@ -45,11 +45,14 @@
 
 ### 本地启用校验 hook
 
-克隆仓库后执行一次即可启用 `.githooks/commit-msg` 自动校验：
+克隆仓库后执行一次即可启用 `.githooks/`（包含 `pre-commit` 与 `commit-msg`）：
 
 ```sh
 git config core.hooksPath .githooks
 ```
+
+- `pre-commit`：仅对暂存区中 `web/` 下的文件基于暂存内容（index blob）运行 ESLint 与 Prettier 检查，不触碰未暂存修改，也不影响 `backend/` 与 `mobile/` 的纯非 Web 提交。
+- `commit-msg`：强制校验 `magpie` 提交信息格式。
 
 ## 验收清单（Acceptance criteria）
 
@@ -57,8 +60,7 @@ git config core.hooksPath .githooks
 
 1. **构建与编译**：
    - 改动 `backend/`：执行 `.\backend\mvnw.cmd -f backend/pom.xml test package`（JDK 21；Linux/macOS 首次使用需先执行 `chmod +x backend/mvnw`，再运行 `./backend/mvnw -f backend/pom.xml test package`）。
-   - 改动 `web/`：在 `web/` 执行 `pnpm exec vue-tsc -b` 与 `pnpm build`。
-     - *当前限制*：`web/package.json` 中 `pnpm type-check` 运行的是 `vue-tsc --noEmit`，而 `web/tsconfig.json` 为 `"files": []` + `references` 结构，因此 `pnpm type-check` 不会实际检查 `tsconfig.app.json` 与 `tsconfig.node.json` 中的应用源码；验收时请使用 `pnpm exec vue-tsc -b`（`pnpm build` 内部亦先运行 `vue-tsc -b`）。
+   - 改动 `web/`：在 `web/` 执行 `pnpm lint`、`pnpm format:check`、`pnpm type-check`（`vue-tsc -b`，覆盖 `tsconfig.app.json` 与 `tsconfig.node.json`）、`pnpm test:unit` 与 `pnpm build`（CI 中在 `type-check` 之后执行 `pnpm build-only` 避免重复检查类型）。
    - 改动 `mobile/`：在 `mobile/` 执行 `pnpm build:h5` 与 `pnpm type-check`。
      - *首次检出顺序*：`src/types/*.d.ts`、`src/pages.json` 与 `src/manifest.json` 均未纳入 Git 跟踪（见 `mobile/.gitignore`）。首次检出代码并 `pnpm install` 后，须**先执行 `pnpm build:h5`**（触发 `prebuild:h5` -> `scripts/create-base-files.js` 及 Vite 插件生成类型声明），再执行 `pnpm type-check`。上述文件已生成后的日常改动可直接运行 `pnpm type-check`。
 2. **测试验证**：核心逻辑与权限/越权场景提供单元测试或集成测试；修复 bug 时说明测试在旧代码上为何失败。

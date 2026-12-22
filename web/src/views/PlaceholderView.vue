@@ -37,16 +37,24 @@ const meta = computed(() => (route.meta || {}) as RouteMetaInfo)
         </div>
         <CardTitle class="mt-2 text-base">模块尚未进入业务开发</CardTitle>
         <CardDescription>
-          {{ meta.summary || '该路由为后台导航占位视图，将在对应后端表结构与接口契约落地后逐步实现。' }}
+          {{
+            meta.summary || '该路由为后台导航占位视图，将在对应后端表结构与接口契约落地后逐步实现。'
+          }}
         </CardDescription>
       </CardHeader>
 
       <CardContent class="flex flex-col gap-3">
-        <div v-if="meta.apiPrefix" class="flex flex-col gap-1 rounded-lg border border-border bg-muted/40 p-3">
+        <div
+          v-if="meta.apiPrefix"
+          class="flex flex-col gap-1 rounded-lg border border-border bg-muted/40 p-3"
+        >
           <span class="text-xs font-medium text-muted-foreground">规划接口前缀</span>
           <code class="font-mono text-xs text-foreground">{{ meta.apiPrefix }}</code>
         </div>
-        <div v-if="meta.constraint" class="flex items-start gap-2.5 rounded-lg border border-primary/20 bg-accent/50 p-3">
+        <div
+          v-if="meta.constraint"
+          class="flex items-start gap-2.5 rounded-lg border border-primary/20 bg-accent/50 p-3"
+        >
           <ShieldAlert class="mt-0.5 size-4 shrink-0 text-primary" />
           <div class="flex flex-col gap-0.5">
             <span class="text-xs font-medium text-foreground">设计硬约束</span>

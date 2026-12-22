@@ -69,7 +69,10 @@ function handleLogout() {
           collapsed ? 'justify-center' : 'justify-between',
         ]"
       >
-        <RouterLink to="/dashboard" class="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md">
+        <RouterLink
+          to="/dashboard"
+          class="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+        >
           <BrandLogo :compact="collapsed" />
         </RouterLink>
       </div>
@@ -135,10 +138,17 @@ function handleLogout() {
           <Separator orientation="vertical" class="hidden h-5 sm:block" />
 
           <nav aria-label="面包屑" class="flex min-w-0 items-center gap-2 text-sm">
-            <span v-if="pageGroup && pageGroup !== pageTitle" class="hidden truncate text-muted-foreground sm:inline">
+            <span
+              v-if="pageGroup && pageGroup !== pageTitle"
+              class="hidden truncate text-muted-foreground sm:inline"
+            >
               {{ pageGroup }}
             </span>
-            <span v-if="pageGroup && pageGroup !== pageTitle" class="hidden text-muted-foreground/60 sm:inline">/</span>
+            <span
+              v-if="pageGroup && pageGroup !== pageTitle"
+              class="hidden text-muted-foreground/60 sm:inline"
+              >/</span
+            >
             <span class="truncate font-medium text-foreground">{{ pageTitle }}</span>
           </nav>
         </div>
@@ -182,7 +192,9 @@ function handleLogout() {
                 <DropdownMenuItem @select="themeStore.toggleTheme()">
                   <Sun v-if="themeStore.mode === 'dark'" />
                   <Moon v-else />
-                  <span>{{ themeStore.mode === 'dark' ? '切换至浅色模式' : '切换至深色模式' }}</span>
+                  <span>{{
+                    themeStore.mode === 'dark' ? '切换至浅色模式' : '切换至深色模式'
+                  }}</span>
                 </DropdownMenuItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
