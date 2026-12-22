@@ -213,6 +213,7 @@ public class AuthServiceImpl implements IAuthService {
                 .accessToken(rawAccessToken)
                 .expiresIn(cacheTtl.getSeconds())
                 .sessionExpiresAt(sessionExpiresInstant.toString())
+                .sessionId(String.valueOf(session.getId()))
                 .build();
         return new LoginOutcome(vo, rawRefreshToken, refreshTtl.getSeconds());
     }
@@ -342,6 +343,7 @@ public class AuthServiceImpl implements IAuthService {
                 .accessToken(newRawAccessToken)
                 .expiresIn(Math.max(0L, accessTtl.getSeconds()))
                 .sessionExpiresAt(sessionExpiresInstant.toString())
+                .sessionId(String.valueOf(session.getId()))
                 .build();
         return new LoginOutcome(vo, newRawRefreshToken, Math.max(0L, remainingSessionTtl.getSeconds()));
     }

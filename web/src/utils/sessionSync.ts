@@ -7,6 +7,7 @@ export type AuthSyncMessage =
       user: UserInfo
       expiresIn: number
       sessionExpiresAt?: string
+      sessionId?: string
       syncOrder?: number
       senderId?: string
     }
@@ -16,6 +17,7 @@ export type AuthSyncMessage =
       user: UserInfo
       expiresIn: number
       sessionExpiresAt?: string
+      sessionId?: string
       syncOrder?: number
       senderId?: string
     }
@@ -23,6 +25,7 @@ export type AuthSyncMessage =
       type: 'SESSION_LOGGED_OUT'
       accessToken?: string
       userId?: string
+      sessionId?: string
       syncOrder?: number
       senderId?: string
     }
@@ -75,6 +78,9 @@ function isValidOrderingMetadata(msg: Record<string, unknown>): boolean {
     return false
   }
   if (msg.senderId !== undefined && typeof msg.senderId !== 'string') {
+    return false
+  }
+  if (msg.sessionId !== undefined && typeof msg.sessionId !== 'string') {
     return false
   }
   return true

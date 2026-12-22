@@ -11,6 +11,7 @@ export interface LoginResponsePayload {
   changePasswordToken?: string
   expiresIn: number
   sessionExpiresAt?: string
+  sessionId?: string
 }
 
 export interface AuthMePayload {

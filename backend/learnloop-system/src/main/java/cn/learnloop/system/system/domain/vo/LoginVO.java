@@ -25,4 +25,10 @@ public class LoginVO {
 
     /** 会话绝对到期时间（UTC ISO 8601） */
     private String sessionExpiresAt;
+
+    /**
+     * 服务端会话标识（十进制字符串，来自 sys_session.id，仅 AUTHENTICATED 返回）。
+     * <p>同一次登录轮换令牌期间保持不变，新登录/同账号重新登录必变更；不具备独立认证能力。</p>
+     */
+    private String sessionId;
 }

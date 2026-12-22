@@ -7,6 +7,7 @@ export type MobileAuthSyncMessage
     user: StudentUser
     expiresIn: number
     sessionExpiresAt?: string
+    sessionId?: string
     syncOrder?: number
     senderId?: string
   }
@@ -16,12 +17,14 @@ export type MobileAuthSyncMessage
     user: StudentUser
     expiresIn: number
     sessionExpiresAt?: string
+    sessionId?: string
     syncOrder?: number
     senderId?: string
   }
   | {
     type: 'SESSION_LOGGED_OUT'
     accessToken?: string
+    sessionId?: string
     syncOrder?: number
     senderId?: string
   }
@@ -73,6 +76,9 @@ function isValidOrderingMetadata(msg: Record<string, unknown>): boolean {
     return false
   }
   if (msg.senderId !== undefined && typeof msg.senderId !== 'string') {
+    return false
+  }
+  if (msg.sessionId !== undefined && typeof msg.sessionId !== 'string') {
     return false
   }
   return true

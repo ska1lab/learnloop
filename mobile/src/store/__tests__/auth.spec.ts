@@ -985,4 +985,164 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     expect(runs).toBe(1)
     expect(reqSpy).toHaveBeenCalledWith('learnloop_mobile_auth_session', expect.any(Function))
   })
+
+  it('r10-T01: local refresh switching student A -> B cancels queued logout from A', async () => {
+    const { lockApi } = createSerializingLock()
+    vi.stubGlobal('navigator', { locks: lockApi })
+    const refreshDeferred = createDeferred<authApi.MobileLoginResponse>()
+    vi.spyOn(authApi, 'refreshMobileApi').mockImplementationOnce(() => refreshDeferred.promise)
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValueOnce({
+      id: '2002',
+      username: '002023001002',
+      realName: '乙同学',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      'm-a1',
+      { id: '2001', username: '002023001001', displayName: '甲同学', role: 'student' },
+      'standard',
+      null,
+      '101',
+    )
+    const epochBefore = store.loginEpoch
+    const ch = FakeBroadcastChannel.instances.find(i => i.name === 'learnloop_mobile_auth')!
+
+    const rp = store.refreshSession()
+    const lp = store.logout()
+    refreshDeferred.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'm-b1',
+      expiresIn: 1800,
+      sessionId: '202',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(false)
+    expect(store.loginEpoch).toBeGreaterThan(epochBefore)
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('m-b1')
+    expect(store.user?.id).toBe('2002')
+    expect(store.sessionId).toBe('202')
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(ch.posted.some((m: any) => m.type === 'SESSION_LOGGED_OUT')).toBe(false)
+  })
+
+  it('r10-T02..T06: handles peer cross-account refresh, same-session rotation, and same-user re-login without broadcast', async () => {
+    const logoutSpy = vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+
+    // T02: peer SESSION_REFRESHED switching A -> B cancels queued logout
+    const gate1 = createDeferred<void>()
+    vi.stubGlobal('navigator', {
+      locks: {
+        async request<T>(_name: string, task: () => Promise<T>): Promise<T> {
+          await gate1.promise
+          return task()
+        },
+      },
+    })
+    const s1 = useAuthStore(createPinia())
+    s1.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    const lp1 = s1.logout()
+    const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
+    peer.postMessage({
+      type: 'SESSION_REFRESHED',
+      accessToken: 'm-b1',
+      expiresIn: 1800,
+      sessionId: '202',
+      user: { id: '2002', username: 's2', displayName: '乙', role: 'student' },
+      syncOrder: Date.now() * 1000 + 100,
+      senderId: 'mobile-peer-b',
+    })
+    gate1.resolve()
+    expect(await lp1).toBe(false)
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(s1.accessToken).toBe('m-b1')
+    expect(s1.user?.id).toBe('2002')
+    expect(s1.sessionId).toBe('202')
+
+    // T03: same sessionId rotation preserves logout intent with m-a2
+    const { lockApi } = createSerializingLock()
+    vi.stubGlobal('navigator', { locks: lockApi })
+    const dSame = createDeferred<authApi.MobileLoginResponse>()
+    vi.spyOn(authApi, 'refreshMobileApi').mockImplementationOnce(() => dSame.promise)
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValueOnce({
+      id: '2001',
+      username: 's1',
+      realName: '甲',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    const sSame = useAuthStore(createPinia())
+    sSame.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    const epochSame = sSame.loginEpoch
+    const rpSame = sSame.refreshSession()
+    const lpSame = sSame.logout()
+    dSame.resolve({ loginState: 'AUTHENTICATED', accessToken: 'm-a2', expiresIn: 1800, sessionId: '101' })
+    expect(await rpSame).toEqual({ status: 'ok', accessToken: 'm-a2' })
+    expect(await lpSame).toBe(true)
+    expect(sSame.loginEpoch).toBe(epochSame)
+    expect(logoutSpy).toHaveBeenCalledWith('m-a2')
+
+    // T06: same-user re-login with lost login broadcast detected by sessionId 101 -> 102
+    logoutSpy.mockClear()
+    const dRelogin = createDeferred<authApi.MobileLoginResponse>()
+    vi.spyOn(authApi, 'refreshMobileApi').mockImplementationOnce(() => dRelogin.promise)
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValueOnce({
+      id: '2001',
+      username: 's1',
+      realName: '甲',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    const sRel = useAuthStore(createPinia())
+    sRel.setSession('m-s1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    const rpRel = sRel.refreshSession()
+    const lpRel = sRel.logout()
+    dRelogin.resolve({ loginState: 'AUTHENTICATED', accessToken: 'm-s2', expiresIn: 1800, sessionId: '102' })
+    expect(await rpRel).toEqual({ status: 'invalid' })
+    expect(await lpRel).toBe(false)
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(sRel.accessToken).toBe('m-s2')
+    expect(sRel.sessionId).toBe('102')
+    peer.close()
+  })
+
+  it('r10-T08 & T11: restores sessionId on cold start and protects new session without Web Locks', async () => {
+    vi.stubGlobal('navigator', {})
+    vi.spyOn(authApi, 'refreshMobileApi')
+      .mockResolvedValueOnce({ loginState: 'AUTHENTICATED', accessToken: 'm-r1', expiresIn: 1800, sessionId: '501' })
+      .mockResolvedValueOnce({ loginState: 'AUTHENTICATED', accessToken: 'm-r2', expiresIn: 1800, sessionId: '502' })
+    vi.spyOn(authApi, 'fetchMobileMeApi').mockResolvedValue({
+      id: '2001',
+      username: 's1',
+      realName: '甲',
+      userType: 'student',
+      avatarUrl: null,
+      roles: ['student'],
+      permissions: [],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    expect(await store.restoreSession()).toBe('authenticated')
+    expect(store.sessionId).toBe('501')
+
+    const rp = store.refreshSession()
+    const lp = store.logout()
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(false)
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(store.accessToken).toBe('m-r2')
+    expect(store.sessionId).toBe('502')
+  })
 })

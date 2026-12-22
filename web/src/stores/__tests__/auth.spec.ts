@@ -1892,3 +1892,412 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
     expect(reqSpy).toHaveBeenCalledWith('learnloop_web_auth_session', expect.any(Function))
   })
 })
+
+describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () => {
+  const originalBroadcastChannel = globalThis.BroadcastChannel
+  const originalLocks = navigator.locks
+
+  function createSerializingLock() {
+    let busy = false
+    const waiters: Array<() => void> = []
+    return {
+      request<T>(_name: string, task: () => Promise<T>): Promise<T> {
+        const run = (): Promise<T> => {
+          busy = true
+          let p: Promise<T>
+          try {
+            p = Promise.resolve(task())
+          } catch (err) {
+            p = Promise.reject(err)
+          }
+          return p.finally(() => {
+            const next = waiters.shift()
+            if (next) next()
+            else busy = false
+          })
+        }
+        if (!busy) return run()
+        return new Promise<T>((res, rej) => {
+          waiters.push(() => run().then(res, rej))
+        })
+      },
+    }
+  }
+
+  function createDeferred<T>() {
+    let resolve!: (val: T) => void
+    let reject!: (err: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  class FakeBroadcastChannel {
+    static instances: FakeBroadcastChannel[] = []
+    static posted: unknown[] = []
+    name: string
+    listeners: Array<(event: MessageEvent) => void> = []
+    constructor(name: string) {
+      this.name = name
+      FakeBroadcastChannel.instances.push(this)
+    }
+    addEventListener(type: string, listener: (event: MessageEvent) => void) {
+      if (type === 'message') this.listeners.push(listener)
+    }
+    postMessage(data: unknown) {
+      FakeBroadcastChannel.posted.push(data)
+      for (const inst of FakeBroadcastChannel.instances) {
+        if (inst !== this && inst.name === this.name) {
+          for (const listener of inst.listeners) {
+            listener({ data } as MessageEvent)
+          }
+        }
+      }
+    }
+    close() {
+      FakeBroadcastChannel.instances = FakeBroadcastChannel.instances.filter((i) => i !== this)
+    }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    FakeBroadcastChannel.instances = []
+    FakeBroadcastChannel.posted = []
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: FakeBroadcastChannel,
+    })
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: createSerializingLock(),
+    })
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: originalBroadcastChannel,
+    })
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: originalLocks,
+    })
+  })
+
+  it('R10-T01: local refresh switching account A -> B cancels queued logout from A', async () => {
+    const refreshDeferred = createDeferred<authApi.LoginResponsePayload>()
+    vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => refreshDeferred.promise)
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValueOnce({
+      id: 'u-b',
+      username: 'T10002',
+      realName: '教师乙',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list'],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      'tok-a1',
+      { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    const epochBefore = store.loginEpoch
+
+    const rp = store.refreshSession()
+    const lp = store.logout()
+
+    refreshDeferred.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'tok-b1',
+      expiresIn: 1800,
+      sessionId: '202',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(false)
+    expect(store.loginEpoch).toBeGreaterThan(epochBefore)
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('tok-b1')
+    expect(store.user?.id).toBe('u-b')
+    expect(store.user?.permissions).toEqual(['system:user:list'])
+    expect(store.sessionId).toBe('202')
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(
+      FakeBroadcastChannel.posted.some(
+        (m) => (m as { type?: string }).type === 'SESSION_LOGGED_OUT',
+      ),
+    ).toBe(false)
+  })
+
+  it('R10-T02: peer SESSION_REFRESHED switching account A -> B cancels queued logout from A', async () => {
+    const gate = createDeferred<void>()
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: {
+        async request<T>(_name: string, task: () => Promise<T>): Promise<T> {
+          await gate.promise
+          return task()
+        },
+      },
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      'tok-a1',
+      { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    const epochBefore = store.loginEpoch
+    const lp = store.logout()
+
+    const peer = new FakeBroadcastChannel('learnloop_web_auth')
+    peer.postMessage({
+      type: 'SESSION_REFRESHED',
+      accessToken: 'tok-b1',
+      expiresIn: 1800,
+      sessionId: '202',
+      user: {
+        id: 'u-b',
+        username: 'T10002',
+        displayName: '教师乙',
+        role: 'admin',
+        roles: ['teacher', 'admin'],
+        permissions: ['system:user:list'],
+      },
+      syncOrder: Date.now() * 1000 + 100,
+      senderId: 'web-peer-b',
+    })
+    gate.resolve()
+
+    expect(await lp).toBe(false)
+    expect(store.loginEpoch).toBeGreaterThan(epochBefore)
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('tok-b1')
+    expect(store.user?.id).toBe('u-b')
+    expect(store.user?.permissions).toEqual(['system:user:list'])
+    expect(store.sessionId).toBe('202')
+    peer.close()
+  })
+
+  it('R10-T03 & T04: same sessionId rotation (local or peer) keeps logout intent and uses Token A2', async () => {
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    // Local rotation (same sessionId=101)
+    const d = createDeferred<authApi.LoginResponsePayload>()
+    vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => d.promise)
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValueOnce({
+      id: 'u-a',
+      username: 'T10001',
+      realName: '教师甲',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: [],
+    })
+    const s1 = useAuthStore(createPinia())
+    s1.setSession(
+      'tok-a1',
+      { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    const epoch1 = s1.loginEpoch
+    const rp = s1.refreshSession()
+    const lp = s1.logout()
+    d.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'tok-a2',
+      expiresIn: 1800,
+      sessionId: '101',
+    })
+    expect(await rp).toEqual({ status: 'ok', accessToken: 'tok-a2' })
+    expect(await lp).toBe(true)
+    expect(s1.loginEpoch).toBe(epoch1)
+    expect(logoutSpy).toHaveBeenCalledWith('tok-a2')
+    expect(s1.isAuthenticated).toBe(false)
+    expect(s1.sessionId).toBeUndefined()
+
+    // Peer rotation (same sessionId=101)
+    logoutSpy.mockClear()
+    const gate = createDeferred<void>()
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: {
+        async request<T>(_name: string, task: () => Promise<T>): Promise<T> {
+          await gate.promise
+          return task()
+        },
+      },
+    })
+    const s2 = useAuthStore(createPinia())
+    s2.setSession(
+      'tok-a1',
+      { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    const lp2 = s2.logout()
+    const peer = new FakeBroadcastChannel('learnloop_web_auth')
+    peer.postMessage({
+      type: 'SESSION_REFRESHED',
+      accessToken: 'tok-a2',
+      expiresIn: 1800,
+      sessionId: '101',
+      user: { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      syncOrder: Date.now() * 1000 + 200,
+      senderId: 'web-peer-a',
+    })
+    gate.resolve()
+    expect(await lp2).toBe(true)
+    expect(logoutSpy).toHaveBeenCalledWith('tok-a2')
+    expect(s2.isAuthenticated).toBe(false)
+    peer.close()
+  })
+
+  it('R10-T05 & T06 & T07: same-user re-login (lost login broadcast / /me failure) protects S2 via sessionId', async () => {
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+    const d = createDeferred<authApi.LoginResponsePayload>()
+    vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => d.promise)
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValueOnce({
+      id: 'u-a',
+      username: 'T10001',
+      realName: '教师甲',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: ['course:view'],
+    })
+
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      'tok-s1',
+      { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '101',
+    )
+    const epochBefore = store.loginEpoch
+
+    // No SESSION_LOGGED_IN broadcast delivered; refresh discovers new sessionId=102 for SAME user u-a
+    const rp = store.refreshSession()
+    const lp = store.logout()
+    d.resolve({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'tok-s2',
+      expiresIn: 1800,
+      sessionId: '102',
+    })
+
+    expect(await rp).toEqual({ status: 'invalid' })
+    expect(await lp).toBe(false)
+    expect(store.loginEpoch).toBeGreaterThan(epochBefore)
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('tok-s2')
+    expect(store.sessionId).toBe('102')
+    expect(logoutSpy).not.toHaveBeenCalled()
+  })
+
+  it('R10-T08 & T10 & T11: cold-start restore sets sessionId, ignores delayed logout responses, and works without Web Locks', async () => {
+    // T08: Cold-start restore establishes ownership for subsequent same-session refresh + logout
+    vi.spyOn(authApi, 'refreshWebApi')
+      .mockResolvedValueOnce({
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-r1',
+        expiresIn: 1800,
+        sessionId: '501',
+      })
+      .mockResolvedValueOnce({
+        loginState: 'AUTHENTICATED',
+        accessToken: 'tok-r2',
+        expiresIn: 1800,
+        sessionId: '501',
+      })
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValue({
+      id: 'u-a',
+      username: 'T10001',
+      realName: '教师甲',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: [],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    expect(await store.restoreSession()).toBe(true)
+    expect(store.sessionId).toBe('501')
+
+    // T11: Without Web Locks, FIFO queue still keeps refresh -> logout serialized and rotates cleanly
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    })
+    const rp = store.refreshSession()
+    const lp = store.logout()
+    expect(await rp).toEqual({ status: 'ok', accessToken: 'tok-r2' })
+    expect(await lp).toBe(true)
+    expect(logoutSpy).toHaveBeenCalledWith('tok-r2')
+
+    // T10: Delayed logout 401/200 after new login S601 must not clear S601
+    for (const reject401 of [false, true]) {
+      const ld = createDeferred<void>()
+      logoutSpy.mockImplementationOnce(() => ld.promise)
+      const s = useAuthStore(createPinia())
+      s.setSession(
+        'tok-old-600',
+        { id: 'u-a', username: 'T1', displayName: 'A', role: 'teacher' },
+        'standard',
+        undefined,
+        '600',
+      )
+      const oldLogout = s.logout()
+      await Promise.resolve()
+      const peer = new FakeBroadcastChannel('learnloop_web_auth')
+      peer.postMessage({
+        type: 'SESSION_LOGGED_IN',
+        accessToken: 'tok-new-601',
+        expiresIn: 1800,
+        sessionId: '601',
+        user: { id: 'u-a', username: 'T1', displayName: 'A', role: 'teacher' },
+        syncOrder: Date.now() * 1000 + 800,
+        senderId: 'web-peer-601',
+      })
+      if (reject401) {
+        ld.reject(
+          new ApiError({ kind: 'unauthorized', code: 100003, httpStatus: 401, message: '已撤销' }),
+        )
+      } else {
+        ld.resolve()
+      }
+      expect(await oldLogout).toBe(false)
+      expect(s.isAuthenticated).toBe(true)
+      expect(s.accessToken).toBe('tok-new-601')
+      expect(s.sessionId).toBe('601')
+      peer.close()
+    }
+  })
+})

@@ -133,19 +133,34 @@ class TokenRotationPostgresTest {
         assertEquals(200, login.statusCode());
         String at1 = extractJsonString(login.body(), "accessToken");
         String exp1 = extractJsonString(login.body(), "sessionExpiresAt");
+        String sessionId1 = extractJsonString(login.body(), "sessionId");
         String cookie1 = login.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
         assertNotNull(at1);
+        assertNotNull(sessionId1, "LoginVO must include non-secret sessionId");
+        assertTrue(sessionId1.matches("\\d+"), "sessionId must be a decimal string: " + sessionId1);
+        // R10-T12: sessionId alone must never grant authentication
+        assertEquals(401, get(client, "/api/web/auth/me", sessionId1).statusCode());
 
-        // C01: Refresh -> gen 2, absolute expiry NOT extended, old access token invalid
+        // C01: Refresh -> gen 2, absolute expiry NOT extended, sessionId STABLE, old access token invalid
         HttpResponse<String> ref1 = postJson(client, "/api/web/auth/refresh", "", cookie1);
         assertEquals(200, ref1.statusCode());
         assertEquals("no-store", ref1.headers().firstValue("Cache-Control").orElse(""));
         String at2 = extractJsonString(ref1.body(), "accessToken");
         String exp2 = extractJsonString(ref1.body(), "sessionExpiresAt");
+        String sessionId2 = extractJsonString(ref1.body(), "sessionId");
         String cookie2 = ref1.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
         assertNotEquals(at1, at2);
         assertNotEquals(cookie1, cookie2);
         assertEquals(exp1, exp2, "Token rotation must NOT extend absolute session expiration");
+        assertEquals(sessionId1, sessionId2, "Token rotation must preserve sessionId");
+
+        // R10-T12: Same user logging in again must produce a DISTINCT sessionId
+        HttpResponse<String> relogin = postJson(client, "/api/web/auth/login",
+                "{\"username\":\"t06_teacher\",\"password\":\"" + PASS + "\"}", null);
+        assertEquals(200, relogin.statusCode());
+        String reloginSessionId = extractJsonString(relogin.body(), "sessionId");
+        assertNotNull(reloginSessionId);
+        assertNotEquals(sessionId1, reloginSessionId, "Same-user re-login must produce a new sessionId");
 
         HttpResponse<String> me1Hit = get(client, "/api/web/auth/me", at1);
         assertEquals(401, me1Hit.statusCode());

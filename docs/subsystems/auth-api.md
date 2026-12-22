@@ -29,10 +29,10 @@ Web 与 Mobile 使用独立 Controller，共享业务服务。下表相对路径
 {"username":"T10086","password":"<用户输入>"}
 ```
 
-正常登录示例。刷新令牌只通过 Set-Cookie 下发。
+正常登录示例。刷新令牌只通过 Set-Cookie 下发；`sessionId` 为来自 `sys_session.id` 的可选十进制字符串（向后兼容，同一次登录轮换期间保持不变，新登录或同账号重登必变更，不具备独立认证能力）。
 
 ```json
-{"code":0,"data":{"loginState":"AUTHENTICATED","accessToken":"<访问令牌>","expiresIn":1800,"sessionExpiresAt":"2026-12-29T08:00:00Z"},"msg":"","success":true}
+{"code":0,"data":{"loginState":"AUTHENTICATED","accessToken":"<访问令牌>","expiresIn":1800,"sessionExpiresAt":"2026-12-29T08:00:00Z","sessionId":"1001"},"msg":"","success":true}
 ```
 
 强制改密示例。受限凭据不能调用普通接口或刷新。
@@ -54,7 +54,7 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | Web | ll_web_refresh | /api/web/auth |
 | Mobile H5 | ll_mobile_refresh | /api/mobile/auth |
 
-两端各自通过统一的终端级跨标签页锁（Web Locks API）串行协调登录、刷新和退出，并通过 `BroadcastChannel` 附带单调 `syncOrder` 同步完整身份状态，防止旧请求/旧响应或延迟广播覆盖新会话。同一次登录内的正常刷新不推进登录代际，排队中的主动退出在持锁后读取最新有效访问令牌继续执行；新登录或账号切换（含同账号重登）推进登录代际，旧退出不得撤销或跳转覆盖新会话。缺乏 Web Locks 时显式告警并降级为页内 Promise 串行队列（详见[认证与双重权限](auth-permission.md#web-端会话与开发预览隔离已实现)），缺乏 BroadcastChannel 时退化为单标签页模式。使用 HttpOnly、默认 SameSite=Lax、生产 Secure，按部署域名复核，Cookie 认证接口须防 CSRF。退出按对应名称及路径清除。访问令牌和身份信息只存内存。页面重载主动刷新恢复，正常登录或恢复后通过 /auth/me 获取最新身份。
+两端各自通过统一的终端级跨标签页锁（Web Locks API）串行协调登录、刷新和退出，并通过 `BroadcastChannel` 附带单调 `syncOrder` 与 `sessionId` 同步完整身份状态，防止旧请求/旧响应或延迟广播覆盖新会话。前端通过服务端返回的 `sessionId` 区分“同一次登录内的正常轮换”与“新登录/账号切换/同账号重登（含登录广播丢失场景）”：同会话轮换不推进登录代际，排队中的主动退出继续读取最新有效访问令牌执行；跨账号或新 `sessionId` 会立即推进登录代际并更新归属，使旧退出和旧业务请求重试全部失效（旧退出返回 `false`，UI 不误跳登录页）。缺乏 Web Locks 时显式告警并降级为页内 Promise 串行队列（详见[认证与双重权限](auth-permission.md#web-端会话与开发预览隔离已实现)），缺乏 BroadcastChannel 时退化为单标签页模式。使用 HttpOnly、默认 SameSite=Lax、生产 Secure，按部署域名复核，Cookie 认证接口须防 CSRF。退出按对应名称及路径清除。访问令牌、身份信息与 `sessionId` 只存内存。页面重载主动刷新恢复，正常登录或恢复后通过 /auth/me 获取最新身份。
 
 刷新请求禁止自动重试。响应丢失后无法安全恢复则提示重新登录。服务端按 `sys_session -> sys_session_token` 顺序加行锁并在加锁后绕过 MyBatis 一级缓存重读权威令牌状态；重复提交已使用的刷新令牌在普通刷新限流前即触发会话撤销与 `TOKEN_REUSE_DETECTED` 审计。来源校验、限流及审计可见范围见[安全与审计](auth-security.md)。
 

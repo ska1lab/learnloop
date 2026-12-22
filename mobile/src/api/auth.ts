@@ -11,6 +11,7 @@ export interface MobileLoginResponse {
   changePasswordToken?: string
   expiresIn: number
   sessionExpiresAt?: string
+  sessionId?: string
 }
 
 export interface MobileAuthMeResponse {
