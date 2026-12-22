@@ -1,5 +1,6 @@
 package cn.learnloop.framework.config;
 
+import cn.learnloop.common.exception.ErrorCode;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.common.pojo.CommonResult;
 import cn.learnloop.framework.security.SecurityFrameworkService;
@@ -91,9 +92,17 @@ public class SecurityConfig {
                         .requestMatchers(permitAll.toArray(String[]::new)).permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
-                        .authenticationEntryPoint((request, response, authException) ->
-                                writeErrorJson(response, HttpServletResponse.SC_UNAUTHORIZED,
-                                        CommonResult.error(GlobalErrorCodeConstants.UNAUTHORIZED)))
+                        .authenticationEntryPoint((request, response, authException) -> {
+                            Object errorAttr = request.getAttribute(TokenAuthenticationFilter.AUTH_ERROR_CODE_ATTR);
+                            Object statusAttr = request.getAttribute(TokenAuthenticationFilter.AUTH_ERROR_HTTP_STATUS_ATTR);
+                            ErrorCode errorCode = errorAttr instanceof ErrorCode ec
+                                    ? ec
+                                    : GlobalErrorCodeConstants.UNAUTHORIZED;
+                            int httpStatus = statusAttr instanceof Integer s
+                                    ? s
+                                    : HttpServletResponse.SC_UNAUTHORIZED;
+                            writeErrorJson(response, httpStatus, CommonResult.error(errorCode));
+                        })
                         .accessDeniedHandler((request, response, accessDeniedException) ->
                                 writeErrorJson(response, HttpServletResponse.SC_FORBIDDEN,
                                         CommonResult.error(GlobalErrorCodeConstants.FORBIDDEN))))

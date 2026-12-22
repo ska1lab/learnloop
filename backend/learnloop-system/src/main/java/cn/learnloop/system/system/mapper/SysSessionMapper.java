@@ -1,0 +1,47 @@
+package cn.learnloop.system.system.mapper;
+
+import cn.learnloop.system.system.domain.entity.SysSession;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDateTime;
+
+/**
+ * 登录会话 Mapper（处理 PostgreSQL INET 与 UTC 时间戳）。
+ */
+@Mapper
+public interface SysSessionMapper {
+
+    @Insert("""
+            INSERT INTO sys_session (
+                user_id, client_type, device_info, login_ip, user_agent,
+                login_at, last_active_at, expires_at
+            ) VALUES (
+                #{userId}, #{clientType}, #{deviceInfo}, CAST(#{loginIp} AS inet), #{userAgent},
+                #{loginAt}, #{lastActiveAt}, #{expiresAt}
+            )
+            """)
+    @Options(useGeneratedKeys = true, keyProperty = "id")
+    int insertSession(SysSession session);
+
+    @Select("SELECT id, user_id, client_type, device_info, host(login_ip) AS login_ip, user_agent, " +
+            "login_at, last_active_at, expires_at, revoked_at, revoke_reason " +
+            "FROM sys_session WHERE id = #{id}")
+    SysSession selectById(@Param("id") Long id);
+
+    @Update("""
+            UPDATE sys_session
+            SET revoked_at = #{revokedAt}, revoke_reason = #{reason}
+            WHERE id = #{id} AND revoked_at IS NULL
+            """)
+    int revokeIfActive(@Param("id") Long id,
+                       @Param("revokedAt") LocalDateTime revokedAt,
+                       @Param("reason") String reason);
+
+    @Update("UPDATE sys_session SET last_active_at = #{activeAt} WHERE id = #{id} AND revoked_at IS NULL")
+    int touchLastActive(@Param("id") Long id, @Param("activeAt") LocalDateTime activeAt);
+}

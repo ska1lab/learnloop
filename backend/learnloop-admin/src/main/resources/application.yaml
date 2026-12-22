@@ -38,14 +38,39 @@ learnloop:
   web:
     cors:
       enabled: true
+      allow-credentials: true
       allowed-origin-patterns:
-        - "*"
+        - "http://localhost:5173"
+        - "http://127.0.0.1:5173"
+        - "http://localhost:9000"
+        - "http://127.0.0.1:9000"
   redis:
     key-prefix: "learnloop:"
     default-ttl: PT1H
+  auth:
+    access-token-ttl: PT30M
+    web-refresh-token-ttl: P7D
+    mobile-refresh-token-ttl: P14D
+    password-change-token-ttl: PT10M
+    cookie-secure: ${LEARNLOOP_AUTH_COOKIE_SECURE:false}
+    cookie-same-site: ${LEARNLOOP_AUTH_COOKIE_SAME_SITE:Lax}
+    trusted-origins:
+      - "http://localhost:5173"
+      - "http://127.0.0.1:5173"
+      - "http://localhost:9000"
+      - "http://127.0.0.1:9000"
+    login-account-max-failures: 5
+    login-account-window: PT10M
+    login-account-block: PT15M
+    login-ip-max-failures: 30
+    login-ip-window: PT1M
+    login-ip-block: PT5M
   security:
     permit-all-urls:
       - "/api/health"
+      - "/api/web/auth/login"
+      - "/api/web/auth/logout"
+      - "/api/web/auth/refresh"
       - "/v3/api-docs/**"
       - "/swagger-ui/**"
       - "/doc.html"

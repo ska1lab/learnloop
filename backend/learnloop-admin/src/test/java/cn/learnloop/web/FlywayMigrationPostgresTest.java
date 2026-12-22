@@ -46,7 +46,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(3, first.migrationsExecuted);
+            assertEquals(5, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -57,7 +57,8 @@ class FlywayMigrationPostgresTest {
                         "SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
                 assertTrue(tables.containsAll(Set.of(
                         "sys_user", "sys_student_profile", "sys_teacher_profile",
-                        "sys_role", "sys_permission", "sys_user_role", "sys_role_permission"
+                        "sys_role", "sys_permission", "sys_user_role", "sys_role_permission",
+                        "sys_session", "sys_session_token", "sys_audit_log", "sys_audit_outbox"
                 )));
 
                 assertEquals(3, queryInt(stmt, "SELECT COUNT(*) FROM sys_role"));
@@ -147,7 +148,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(2, upgrade.migrationsExecuted);
+            assertEquals(4, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {

@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { fetchMeApi, loginWebApi, logoutWebApi } from '@/api/auth'
 import {
   clearStoredSession,
   createDevPlaceholderToken,
@@ -16,12 +17,14 @@ export type { AuthSessionKind, UserInfo, UserRole }
 export interface LoginPayload {
   username: string
   password: string
-  role: UserRole
+  role?: UserRole
 }
 
 export const useAuthStore = defineStore('auth', () => {
   const isDevAuthEnabled = computed(() => checkDevAuthEnabled())
-  const initialSession = readStoredSession({ allowDevPreview: isDevAuthEnabled.value })
+  // 真实会话仅存内存；仅开发预览模式读取本地占位会话，禁用时顺带清理历史 dev-local-* 残留
+  const storedSession = readStoredSession({ allowDevPreview: isDevAuthEnabled.value })
+  const initialSession = isDevAuthEnabled.value ? storedSession : null
 
   const accessToken = ref<string>(initialSession?.accessToken ?? '')
   const user = ref<UserInfo | null>(initialSession?.user ?? null)
@@ -37,7 +40,9 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = info
     sessionKind.value = kind
     sessionVersion.value += 1
-    writeStoredSession(token, info)
+    if (kind === 'dev-preview') {
+      writeStoredSession(token, info)
+    }
   }
 
   function resetMemoryState() {
@@ -47,23 +52,14 @@ export const useAuthStore = defineStore('auth', () => {
     sessionVersion.value += 1
   }
 
-  function clearSession(expectedAccessToken?: string) {
+  function clearSession(expectedAccessToken?: string, clearStorage = false) {
     resetMemoryState()
-    if (expectedAccessToken) {
+    if (clearStorage && expectedAccessToken) {
       clearStoredSession(expectedAccessToken)
     }
   }
 
-  /**
-   * TODO: 对接 POST /api/web/auth/login
-   * 当前后端仅完成工程化底座（无业务登录接口）。
-   * 仅在开发环境（import.meta.env.DEV === true）且 VITE_ENABLE_DEV_AUTH === 'true' 时启用本地占位预览登录。
-   */
   async function login(payload: LoginPayload): Promise<UserInfo> {
-    if (!import.meta.env.DEV || !isDevAuthEnabled.value) {
-      throw new Error('当前环境登录功能暂不可用（后端 POST /api/web/auth/login 尚未接入）')
-    }
-
     const username = payload.username.trim()
     const password = payload.password
 
@@ -71,30 +67,64 @@ export const useAuthStore = defineStore('auth', () => {
       throw new Error('请输入账号和密码')
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 260))
-
-    const roleLabel = payload.role === 'admin' ? '管理员预览' : '教师预览'
-    const mockUser: UserInfo = {
-      username,
-      displayName: `${username}（${roleLabel}）`,
-      role: payload.role,
+    if (import.meta.env.DEV && isDevAuthEnabled.value && payload.role) {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      const roleLabel = payload.role === 'admin' ? '管理员预览' : '教师预览'
+      const mockUser: UserInfo = {
+        username,
+        displayName: `${username}（${roleLabel}）`,
+        role: payload.role,
+        userType: payload.role,
+        roles: [payload.role],
+        permissions: [],
+      }
+      const devPlaceholderToken = createDevPlaceholderToken(payload.role)
+      setSession(devPlaceholderToken, mockUser, 'dev-preview')
+      return mockUser
     }
-    const devPlaceholderToken = createDevPlaceholderToken(payload.role)
 
-    setSession(devPlaceholderToken, mockUser, 'dev-preview')
-    return mockUser
+    const result = await loginWebApi({ username, password })
+    if (result.loginState === 'PASSWORD_CHANGE_REQUIRED') {
+      throw new Error('首次登录或密码已重置，请先修改密码')
+    }
+    if (!result.accessToken) {
+      throw new Error('登录响应缺少访问令牌')
+    }
+
+    const token = result.accessToken
+    const me = await fetchMeApi(token)
+    const primaryRole: UserRole =
+      me.userType === 'admin' || me.roles.includes('admin') ? 'admin' : 'teacher'
+    const resolvedUser: UserInfo = {
+      id: me.id,
+      username: me.username,
+      displayName: me.realName,
+      realName: me.realName,
+      role: primaryRole,
+      userType: me.userType,
+      avatarUrl: me.avatarUrl,
+      roles: me.roles,
+      permissions: me.permissions,
+    }
+    setSession(token, resolvedUser, 'standard')
+    return resolvedUser
   }
 
-  function logout() {
-    clearSession(accessToken.value)
+  async function logout(): Promise<void> {
+    const activeToken = accessToken.value
+    const wasPreview = sessionKind.value === 'dev-preview'
+    if (activeToken && !wasPreview) {
+      try {
+        await logoutWebApi(activeToken)
+      } catch {
+        // 即使后端会话已失效，仍继续清理绑定于本次发起会话的本地内存状态
+      }
+    }
+    if (accessToken.value === activeToken) {
+      clearSession(activeToken, wasPreview)
+    }
   }
 
-  /**
-   * 处理请求层上报的 401 会话失效通知。
-   * 返回 true 表示当前会话确因本次失效被清理，调用方应执行一次登录页跳转；
-   * 并发 401、已退出状态或来自旧会话请求的延迟 401 将返回 false。
-   * 清理持久化凭据前会校验 localStorage 中仍为待清理 Token，避免跨标签页误删新会话。
-   */
   function invalidateSession(requestAccessToken?: string): boolean {
     const activeToken = accessToken.value
     if (!activeToken || !isAuthenticated.value) {
@@ -107,7 +137,7 @@ export const useAuthStore = defineStore('auth', () => {
       return false
     }
     lastInvalidatedVersion = sessionVersion.value
-    clearSession(activeToken)
+    clearSession(activeToken, sessionKind.value === 'dev-preview')
     return true
   }
 
@@ -121,5 +151,6 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     logout,
     invalidateSession,
+    setSession,
   }
 })

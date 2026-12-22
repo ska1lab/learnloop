@@ -29,6 +29,9 @@ public class WebConfig {
         WebProperties.CorsProperties cors = properties.getCors();
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowCredentials(cors.isAllowCredentials());
+        if (cors.isAllowCredentials() && cors.getAllowedOriginPatterns().contains("*")) {
+            throw new IllegalStateException("CORS wildcard origin '*' is forbidden when allowCredentials=true");
+        }
         cors.getAllowedOriginPatterns().forEach(config::addAllowedOriginPattern);
         cors.getAllowedMethods().forEach(config::addAllowedMethod);
         cors.getAllowedHeaders().forEach(config::addAllowedHeader);
@@ -48,9 +51,14 @@ public class WebConfig {
         @Data
         public static class CorsProperties {
             private boolean enabled = true;
-            private List<String> allowedOriginPatterns = List.of("*");
+            private List<String> allowedOriginPatterns = List.of(
+                    "http://localhost:5173",
+                    "http://127.0.0.1:5173",
+                    "http://localhost:9000",
+                    "http://127.0.0.1:9000"
+            );
             private List<String> allowedMethods = List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
-            private List<String> allowedHeaders = List.of("*");
+            private List<String> allowedHeaders = List.of("Authorization", "Content-Type", "X-LearnLoop-Request", "X-Password-Change-Token");
             private boolean allowCredentials = true;
             private long maxAge = 3600L;
         }

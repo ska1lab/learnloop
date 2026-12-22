@@ -13,6 +13,9 @@ import java.util.Set;
 public class LoginUser implements Serializable {
 
     private Long userId;
+    private Long sessionId;
+    /** 终端类型：Web / Mobile */
+    private String clientType;
     /** 用户类型：student / teacher / admin */
     private String userType;
     private Long deptId;

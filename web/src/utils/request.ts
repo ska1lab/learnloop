@@ -15,11 +15,15 @@ export type ApiErrorKind =
   | 'business'
   | 'unauthorized'
   | 'forbidden'
+  | 'rate_limited'
+  | 'service_unavailable'
   | 'network'
   | 'timeout'
   | 'canceled'
   | 'invalid_response'
   | 'http'
+
+const AUTH_UNAUTHORIZED_CODES = new Set([401, 100001, 100002, 100003, 100004, 100005])
 
 export interface ApiErrorOptions {
   kind: ApiErrorKind
@@ -120,6 +124,10 @@ function extractBearerToken(config?: InternalAxiosRequestConfig): string | undef
 }
 
 rawClient.interceptors.request.use((config) => {
+  // 调用方显式指定 Authorization 时（如绑定旧会话的 logout）保持不覆盖
+  if (config.headers.Authorization) {
+    return config
+  }
   const token = resolveAccessToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
@@ -156,11 +164,11 @@ rawClient.interceptors.response.use(
       }
     }
 
-    if (payload.code === 401) {
+    if (AUTH_UNAUTHORIZED_CODES.has(payload.code)) {
       notifyUnauthorized(response.config)
       throw new ApiError({
         kind: 'unauthorized',
-        code: 401,
+        code: payload.code,
         httpStatus,
         businessCode: payload.code,
         message: payload.msg || '账号未登录或登录已过期',
@@ -174,6 +182,26 @@ rawClient.interceptors.response.use(
         httpStatus,
         businessCode: payload.code,
         message: payload.msg || '没有该操作权限',
+      })
+    }
+
+    if (payload.code === 429) {
+      throw new ApiError({
+        kind: 'rate_limited',
+        code: 429,
+        httpStatus,
+        businessCode: payload.code,
+        message: payload.msg || '请求过于频繁，请稍后重试',
+      })
+    }
+
+    if (payload.code === 503) {
+      throw new ApiError({
+        kind: 'service_unavailable',
+        code: 503,
+        httpStatus,
+        businessCode: payload.code,
+        message: payload.msg || '服务暂不可用，请稍后重试',
       })
     }
 
@@ -208,11 +236,11 @@ rawClient.interceptors.response.use(
       const status = response.status
       const parsedBody = parseCommonResult(response.data)
 
-      if (status === 401 || parsedBody?.code === 401) {
+      if (status === 401 || (parsedBody && AUTH_UNAUTHORIZED_CODES.has(parsedBody.code))) {
         notifyUnauthorized(axiosError.config)
         throw new ApiError({
           kind: 'unauthorized',
-          code: 401,
+          code: parsedBody?.code ?? 401,
           httpStatus: status,
           businessCode: parsedBody?.code,
           message: parsedBody?.msg || '账号未登录或登录已过期',
@@ -226,6 +254,26 @@ rawClient.interceptors.response.use(
           httpStatus: status,
           businessCode: parsedBody?.code,
           message: parsedBody?.msg || '没有该操作权限',
+        })
+      }
+
+      if (status === 429 || parsedBody?.code === 429) {
+        throw new ApiError({
+          kind: 'rate_limited',
+          code: 429,
+          httpStatus: status,
+          businessCode: parsedBody?.code,
+          message: parsedBody?.msg || '请求过于频繁，请稍后重试',
+        })
+      }
+
+      if (status === 503 || parsedBody?.code === 503) {
+        throw new ApiError({
+          kind: 'service_unavailable',
+          code: 503,
+          httpStatus: status,
+          businessCode: parsedBody?.code,
+          message: parsedBody?.msg || '服务暂不可用，请稍后重试',
         })
       }
 

@@ -1,0 +1,240 @@
+package cn.learnloop.system.system.service.auth;
+
+import cn.learnloop.system.system.domain.enums.AuditEventType;
+import cn.learnloop.system.system.mapper.SysAuditMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+import java.net.InetAddress;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * 安全审计日志与可靠补偿表服务。
+ * <p>严格白名单脱敏，禁止记录密码、令牌、受限凭据及其摘要。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AuditLogService {
+
+    private static final Set<String> ALLOWED_DETAIL_KEYS = Set.of(
+            "username", "reason", "clientType", "path", "origin", "evictedSessionId",
+            "revokedSessionId", "roleCode", "oldUsername", "newUsername", "count"
+    );
+
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
+    };
+
+    private final SysAuditMapper sysAuditMapper;
+    private final ObjectMapper objectMapper;
+
+    /**
+     * 与当前业务事务同提交（写入失败则回滚业务操作）。
+     */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public String recordInCurrentTx(AuditEventType eventType,
+                                    Long actorUserId,
+                                    Long targetUserId,
+                                    Long sessionId,
+                                    String clientType,
+                                    String ipAddress,
+                                    boolean success,
+                                    String reasonCode,
+                                    Map<String, Object> detail) {
+        String eventId = UUID.randomUUID().toString();
+        LocalDateTime occurredAt = LocalDateTime.now(ZoneOffset.UTC);
+        String detailJson = serializeSanitizedDetail(detail);
+        String safeIp = sanitizeIp(ipAddress);
+        sysAuditMapper.insertAuditLogIgnoreDuplicate(
+                eventId,
+                eventType.name(),
+                actorUserId,
+                targetUserId,
+                sessionId,
+                clientType,
+                safeIp,
+                success ? "SUCCESS" : "FAILURE",
+                reasonCode,
+                detailJson,
+                occurredAt
+        );
+        return eventId;
+    }
+
+    /**
+     * 独立事务记录（登录失败、限流、拒绝访问等）；审计失败不阻断拒绝结果。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void recordIndependent(AuditEventType eventType,
+                                  Long actorUserId,
+                                  Long targetUserId,
+                                  Long sessionId,
+                                  String clientType,
+                                  String ipAddress,
+                                  boolean success,
+                                  String reasonCode,
+                                  Map<String, Object> detail) {
+        try {
+            String eventId = UUID.randomUUID().toString();
+            LocalDateTime occurredAt = LocalDateTime.now(ZoneOffset.UTC);
+            sysAuditMapper.insertAuditLogIgnoreDuplicate(
+                    eventId,
+                    eventType.name(),
+                    actorUserId,
+                    targetUserId,
+                    sessionId,
+                    clientType,
+                    sanitizeIp(ipAddress),
+                    success ? "SUCCESS" : "FAILURE",
+                    reasonCode,
+                    serializeSanitizedDetail(detail),
+                    occurredAt
+            );
+        } catch (Exception ex) {
+            log.warn("[audit][independent write failed eventType={} err={}]", eventType, ex.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * 紧急收权/撤销类事件与待补偿表同事务提交；补偿写入失败则整个撤销事务回滚。
+     */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public String enqueueOutboxInCurrentTx(AuditEventType eventType,
+                                           Long actorUserId,
+                                           Long targetUserId,
+                                           Long sessionId,
+                                           String clientType,
+                                           String ipAddress,
+                                           boolean success,
+                                           String reasonCode,
+                                           Map<String, Object> detail) {
+        String eventId = UUID.randomUUID().toString();
+        Instant now = Instant.now();
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("eventId", eventId);
+        payload.put("eventType", eventType.name());
+        payload.put("actorUserId", actorUserId);
+        payload.put("targetUserId", targetUserId);
+        payload.put("sessionId", sessionId);
+        payload.put("clientType", clientType);
+        payload.put("ipAddress", sanitizeIp(ipAddress));
+        payload.put("result", success ? "SUCCESS" : "FAILURE");
+        payload.put("reasonCode", reasonCode);
+        payload.put("detail", sanitizeDetail(detail));
+        payload.put("occurredAt", now.toString());
+
+        String payloadJson = objectMapper.writeValueAsString(payload);
+        sysAuditMapper.insertOutbox(eventId, eventType.name(), payloadJson, nowUtc, nowUtc);
+        return eventId;
+    }
+
+    /**
+     * 按 event_id 幂等补写待补偿审计事件。
+     */
+    public int flushOutboxBatch(int limit) {
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+        List<Map<String, Object>> due = sysAuditMapper.selectDueOutbox(nowUtc, limit);
+        int flushed = 0;
+        for (Map<String, Object> row : due) {
+            Long id = ((Number) row.get("id")).longValue();
+            int retryCount = row.get("retry_count") instanceof Number n ? n.intValue() : 0;
+            String payloadJson = String.valueOf(row.get("payload_json"));
+            try {
+                Map<String, Object> payload = objectMapper.readValue(payloadJson, MAP_TYPE);
+                String eventId = String.valueOf(payload.get("eventId"));
+                String eventType = String.valueOf(payload.get("eventType"));
+                Long actorUserId = asLong(payload.get("actorUserId"));
+                Long targetUserId = asLong(payload.get("targetUserId"));
+                Long sessionId = asLong(payload.get("sessionId"));
+                String clientType = asString(payload.get("clientType"));
+                String ipAddress = sanitizeIp(asString(payload.get("ipAddress")));
+                String result = asString(payload.get("result"));
+                String reasonCode = asString(payload.get("reasonCode"));
+                @SuppressWarnings("unchecked")
+                Map<String, Object> detail = payload.get("detail") instanceof Map<?, ?> m
+                        ? (Map<String, Object>) m
+                        : Map.of();
+                LocalDateTime occurredAt = LocalDateTime.ofInstant(
+                        Instant.parse(String.valueOf(payload.get("occurredAt"))),
+                        ZoneOffset.UTC
+                );
+                sysAuditMapper.insertAuditLogIgnoreDuplicate(
+                        eventId, eventType, actorUserId, targetUserId, sessionId,
+                        clientType, ipAddress, result == null ? "SUCCESS" : result,
+                        reasonCode, serializeSanitizedDetail(detail), occurredAt
+                );
+                sysAuditMapper.deleteOutbox(id);
+                flushed++;
+            } catch (Exception ex) {
+                long backoffSeconds = Math.min(300L, 5L * (1L << Math.min(retryCount, 6)));
+                sysAuditMapper.markOutboxRetry(id, LocalDateTime.now(ZoneOffset.UTC).plusSeconds(backoffSeconds));
+                log.warn("[audit][outbox replay failed id={} err={}]", id, ex.getClass().getSimpleName());
+            }
+        }
+        return flushed;
+    }
+
+    public Map<String, Object> sanitizeDetail(Map<String, Object> raw) {
+        Map<String, Object> safe = new LinkedHashMap<>();
+        if (raw == null || raw.isEmpty()) {
+            return safe;
+        }
+        for (Map.Entry<String, Object> entry : raw.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || !ALLOWED_DETAIL_KEYS.contains(key)) {
+                continue;
+            }
+            String lower = key.toLowerCase(Locale.ROOT);
+            if (lower.contains("password") || lower.contains("token") || lower.contains("secret") || lower.contains("hash")) {
+                continue;
+            }
+            Object val = entry.getValue();
+            if (val == null || val instanceof Number || val instanceof Boolean || val instanceof String) {
+                safe.put(key, val);
+            }
+        }
+        return safe;
+    }
+
+    private String serializeSanitizedDetail(Map<String, Object> detail) {
+        return objectMapper.writeValueAsString(sanitizeDetail(detail));
+    }
+
+    public static String sanitizeIp(String rawIp) {
+        if (rawIp == null || rawIp.isBlank()) {
+            return null;
+        }
+        String candidate = rawIp.strip();
+        if (candidate.length() > 45 || !candidate.matches("[0-9a-fA-F:.]+")) {
+            return null;
+        }
+        try {
+            return InetAddress.getByName(candidate).getHostAddress();
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static Long asLong(Object val) {
+        return val instanceof Number n ? n.longValue() : null;
+    }
+
+    private static String asString(Object val) {
+        return val == null ? null : String.valueOf(val);
+    }
+}

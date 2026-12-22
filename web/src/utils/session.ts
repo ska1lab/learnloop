@@ -6,9 +6,15 @@ export type UserRole = 'teacher' | 'admin'
 export type AuthSessionKind = 'dev-preview' | 'standard'
 
 export interface UserInfo {
+  id?: string
   username: string
   displayName: string
+  realName?: string
   role: UserRole
+  userType?: 'teacher' | 'admin' | 'student'
+  avatarUrl?: string | null
+  roles?: string[]
+  permissions?: string[]
 }
 
 export interface StoredSession {

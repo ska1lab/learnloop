@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as authApi from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import {
   ACCESS_TOKEN_STORAGE_KEY,
@@ -159,7 +160,7 @@ describe('session persistence and recovery', () => {
     expect(reloaded.user?.username).toBe('teacher_demo')
 
     // Manual logout cannot be restored on reload
-    reloaded.logout()
+    await reloaded.logout()
     expect(reloaded.isAuthenticated).toBe(false)
     expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
     expect(localStorage.getItem(USER_STORAGE_KEY)).toBeNull()
@@ -170,18 +171,91 @@ describe('session persistence and recovery', () => {
     expect(afterLogout.accessToken).toBe('')
   })
 
-  it('rejects login when preview is disabled', async () => {
+  it('performs real login into memory only, fetches /auth/me, and logs out bound session', async () => {
     vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
-    const authStore = useAuthStore()
+    const loginSpy = vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'real-opaque-token-xyz',
+      expiresIn: 1800,
+      sessionExpiresAt: '2026-12-29T08:00:00Z',
+    })
+    const meSpy = vi.spyOn(authApi, 'fetchMeApi').mockResolvedValue({
+      id: '10001',
+      username: '00admin',
+      realName: '平台管理员',
+      userType: 'admin',
+      avatarUrl: null,
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:audit:list'],
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
 
+    const authStore = useAuthStore()
+    const info = await authStore.login({
+      username: ' 00admin ',
+      password: 'ValidPassphrase-2026!',
+    })
+
+    expect(loginSpy).toHaveBeenCalledWith({
+      username: '00admin',
+      password: 'ValidPassphrase-2026!',
+    })
+    expect(meSpy).toHaveBeenCalledWith('real-opaque-token-xyz')
+    expect(info.role).toBe('admin')
+    expect(info.permissions).toEqual(['system:user:list', 'system:audit:list'])
+    expect(authStore.isAuthenticated).toBe(true)
+    expect(authStore.isDevPreviewSession).toBe(false)
+    // 真实访问令牌与用户信息仅存内存，绝不写入 localStorage
+    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(USER_STORAGE_KEY)).toBeNull()
+
+    await authStore.logout()
+    expect(logoutSpy).toHaveBeenCalledWith('real-opaque-token-xyz')
+    expect(authStore.isAuthenticated).toBe(false)
+    expect(authStore.accessToken).toBe('')
+    expect(authStore.user).toBeNull()
+
+    loginSpy.mockRestore()
+    meSpy.mockRestore()
+    logoutSpy.mockRestore()
+  })
+
+  it('keeps unauthenticated state when real login fails with unified credential error', async () => {
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    const loginSpy = vi.spyOn(authApi, 'loginWebApi').mockRejectedValue(new Error('账号或密码错误'))
+
+    const authStore = useAuthStore()
     await expect(
       authStore.login({
-        username: 'teacher_demo',
-        password: 'password123',
-        role: 'teacher',
+        username: 'unknown',
+        password: 'wrong',
       }),
-    ).rejects.toThrow()
+    ).rejects.toThrow('账号或密码错误')
     expect(authStore.isAuthenticated).toBe(false)
+    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+
+    loginSpy.mockRestore()
+  })
+
+  it('refuses normal session when backend reports PASSWORD_CHANGE_REQUIRED', async () => {
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    const loginSpy = vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
+      loginState: 'PASSWORD_CHANGE_REQUIRED',
+      changePasswordToken: 'restricted-token',
+      expiresIn: 600,
+    })
+
+    const authStore = useAuthStore()
+    await expect(
+      authStore.login({
+        username: 'new_admin',
+        password: 'temp-password',
+      }),
+    ).rejects.toThrow('修改密码')
+    expect(authStore.isAuthenticated).toBe(false)
+    expect(authStore.accessToken).toBe('')
+
+    loginSpy.mockRestore()
   })
 
   it('does not delete a newer session saved by another tab on delayed 401 invalidation', () => {
@@ -217,7 +291,7 @@ describe('session persistence and recovery', () => {
     expect(localStorage.getItem(USER_STORAGE_KEY)).toContain('teacher_b')
   })
 
-  it('does not delete a newer session saved by another tab on manual logout', () => {
+  it('does not delete a newer session saved by another tab on manual logout', async () => {
     seedSession('token-tab-a', {
       username: 'teacher_a',
       displayName: '教师A',
@@ -234,7 +308,7 @@ describe('session persistence and recovery', () => {
     })
 
     // Tab A clicks manual logout
-    authTabA.logout()
+    await authTabA.logout()
     expect(authTabA.isAuthenticated).toBe(false)
 
     // Shared localStorage must still hold Tab B's session

@@ -50,8 +50,8 @@ const avatarInitial = computed(() => {
   return name.slice(0, 1).toUpperCase()
 })
 
-function handleLogout() {
-  authStore.logout()
+async function handleLogout() {
+  await authStore.logout()
   router.replace({ name: ROUTE_NAMES.login })
 }
 </script>

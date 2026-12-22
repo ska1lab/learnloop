@@ -54,18 +54,12 @@ function validate(): boolean {
   }
   if (!password.value) {
     passwordError.value = '请输入登录密码'
-  } else if (password.value.length < 4) {
-    passwordError.value = '密码长度至少为 4 位'
   }
 
   return !usernameError.value && !passwordError.value
 }
 
 async function handleSubmit() {
-  if (!isDevAuthEnabled.value) {
-    errorMessage.value = '当前环境登录功能暂不可用（后端 POST /api/web/auth/login 尚未接入）'
-    return
-  }
   if (!validate()) return
   submitting.value = true
   errorMessage.value = ''
@@ -74,7 +68,7 @@ async function handleSubmit() {
     await authStore.login({
       username: username.value,
       password: password.value,
-      role: role.value,
+      ...(isDevAuthEnabled.value ? { role: role.value } : {}),
     })
     router.replace(sanitizeRedirectPath(route.query.redirect))
   } catch (err) {
@@ -140,7 +134,7 @@ async function handleSubmit() {
         class="relative z-10 flex items-center justify-between border-t border-white/12 pt-5 text-xs text-white/60"
       >
         <span>RAG 课程级隔离 · 师生 Agent 人工确认</span>
-        <span class="font-mono">POST /api/web/auth/login (TODO)</span>
+        <span class="font-mono">POST /api/web/auth/login</span>
       </div>
     </section>
 
@@ -170,19 +164,8 @@ async function handleSubmit() {
           <Info />
           <AlertTitle>本地开发预览模式</AlertTitle>
           <AlertDescription>
-            后端登录接口尚待开发，当前表单使用本地占位鉴权（<code class="font-mono text-xs"
-              >VITE_ENABLE_DEV_AUTH=true</code
+            当前启用了本地占位鉴权（<code class="font-mono text-xs">VITE_ENABLE_DEV_AUTH=true</code
             >），仅用于开发环境预览后台布局。
-          </AlertDescription>
-        </Alert>
-
-        <Alert v-else variant="accent">
-          <AlertCircle />
-          <AlertTitle>登录接口暂不可用</AlertTitle>
-          <AlertDescription>
-            当前环境未启用本地开发预览，且后端真实登录接口尚未接入（<code class="font-mono text-xs"
-              >POST /api/web/auth/login</code
-            >），暂时无法登录工作台。
           </AlertDescription>
         </Alert>
 
@@ -235,7 +218,7 @@ async function handleSubmit() {
               type="text"
               autocomplete="username"
               placeholder="请输入工号或用户名"
-              :disabled="!isDevAuthEnabled || submitting"
+              :disabled="submitting"
               :aria-invalid="Boolean(usernameError)"
             />
             <p v-if="usernameError" class="text-xs text-destructive">{{ usernameError }}</p>
@@ -251,13 +234,13 @@ async function handleSubmit() {
                 autocomplete="current-password"
                 placeholder="请输入登录密码"
                 class="pr-10"
-                :disabled="!isDevAuthEnabled || submitting"
+                :disabled="submitting"
                 :aria-invalid="Boolean(passwordError)"
               />
               <button
                 type="button"
                 class="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                :disabled="!isDevAuthEnabled || submitting"
+                :disabled="submitting"
                 :aria-label="showPassword ? '隐藏密码' : '显示密码'"
                 @click="showPassword = !showPassword"
               >
@@ -268,20 +251,9 @@ async function handleSubmit() {
             <p v-if="passwordError" class="text-xs text-destructive">{{ passwordError }}</p>
           </div>
 
-          <Button
-            type="submit"
-            size="lg"
-            class="mt-1 w-full"
-            :disabled="!isDevAuthEnabled || submitting"
-          >
+          <Button type="submit" size="lg" class="mt-1 w-full" :disabled="submitting">
             <Loader2 v-if="submitting" class="animate-spin" />
-            <span>{{
-              !isDevAuthEnabled
-                ? '登录功能暂不可用'
-                : submitting
-                  ? '正在进入工作台...'
-                  : '进入工作台'
-            }}</span>
+            <span>{{ submitting ? '正在进入工作台...' : '进入工作台' }}</span>
           </Button>
         </form>
       </div>

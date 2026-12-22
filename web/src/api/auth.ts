@@ -1,0 +1,61 @@
+import { request, requestRaw } from '@/utils/request'
+
+export interface LoginRequestPayload {
+  username: string
+  password: string
+}
+
+export interface LoginResponsePayload {
+  loginState: 'AUTHENTICATED' | 'PASSWORD_CHANGE_REQUIRED'
+  accessToken?: string
+  changePasswordToken?: string
+  expiresIn: number
+  sessionExpiresAt?: string
+}
+
+export interface AuthMePayload {
+  id: string
+  username: string
+  realName: string
+  userType: 'teacher' | 'admin' | 'student'
+  avatarUrl: string | null
+  roles: string[]
+  permissions: string[]
+}
+
+const COOKIE_REQUEST_HEADERS = {
+  'X-LearnLoop-Request': '1',
+}
+
+export function loginWebApi(payload: LoginRequestPayload): Promise<LoginResponsePayload> {
+  return request<LoginResponsePayload>({
+    url: '/api/web/auth/login',
+    method: 'POST',
+    data: {
+      username: payload.username,
+      password: payload.password,
+    },
+    withCredentials: true,
+    headers: COOKIE_REQUEST_HEADERS,
+  })
+}
+
+export async function logoutWebApi(accessToken?: string): Promise<void> {
+  await requestRaw<null>({
+    url: '/api/web/auth/logout',
+    method: 'POST',
+    withCredentials: true,
+    headers: {
+      ...COOKIE_REQUEST_HEADERS,
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+  })
+}
+
+export function fetchMeApi(accessToken?: string): Promise<AuthMePayload> {
+  return request<AuthMePayload>({
+    url: '/api/web/auth/me',
+    method: 'GET',
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+  })
+}

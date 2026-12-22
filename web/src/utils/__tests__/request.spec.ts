@@ -18,18 +18,6 @@ import {
   setUnauthorizedHandler,
 } from '@/utils/request'
 
-function seedStandardSession(token: string, username = 'teacher_real') {
-  localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token)
-  localStorage.setItem(
-    USER_STORAGE_KEY,
-    JSON.stringify({
-      username,
-      displayName: `${username}（测试）`,
-      role: 'teacher',
-    }),
-  )
-}
-
 function createDeferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason?: unknown) => void
@@ -361,9 +349,13 @@ describe('request authentication invalidation lifecycle', () => {
 
   beforeEach(async () => {
     localStorage.clear()
-    seedStandardSession('token-session-1')
     setActivePinia(createPinia())
     authStore = useAuthStore()
+    authStore.setSession(
+      'token-session-1',
+      { username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
 
     await router.replace('/courses?tab=members')
     replaceSpy = vi.spyOn(router, 'replace')
@@ -468,6 +460,11 @@ describe('request authentication invalidation lifecycle', () => {
     vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'true')
     setActivePinia(createPinia())
     authStore = useAuthStore()
+    authStore.setSession(
+      'token-session-1',
+      { username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
 
     const requestDispatched = createDeferred<void>()
     const delayed = createDeferred<void>()
@@ -490,7 +487,7 @@ describe('request authentication invalidation lifecycle', () => {
     await requestDispatched.promise
     expect(seenAuthHeader).toBe('Bearer token-session-1')
 
-    authStore.logout()
+    await authStore.logout()
     await authStore.login({
       username: 'teacher_new',
       password: 'password123',
@@ -544,8 +541,38 @@ describe('request authentication invalidation lifecycle', () => {
     expect(replaceSpy).not.toHaveBeenCalled()
   })
 
+  it('preserves session on HTTP 429 rate_limited and HTTP 503 service_unavailable', async () => {
+    const adapter: AxiosAdapter = async (config) => {
+      if (config.url === '/rl') {
+        throw makeHttpError(config, 429, {
+          code: 429,
+          data: null,
+          msg: '尝试次数过多',
+          success: false,
+        })
+      }
+      throw makeHttpError(config, 503, {
+        code: 503,
+        data: null,
+        msg: '服务暂不可用',
+        success: false,
+      })
+    }
+
+    const err429 = await expectApiError(request({ url: '/rl', method: 'post', adapter }))
+    expect(err429.kind).toBe('rate_limited')
+    expect(err429.code).toBe(429)
+
+    const err503 = await expectApiError(request({ url: '/down', method: 'get', adapter }))
+    expect(err503.kind).toBe('service_unavailable')
+    expect(err503.code).toBe(503)
+
+    expect(authStore.isAuthenticated).toBe(true)
+    expect(replaceSpy).not.toHaveBeenCalled()
+  })
+
   it('does not redirect repeatedly when already on login page', async () => {
-    authStore.logout()
+    await authStore.logout()
     await router.replace('/login')
     expect(router.currentRoute.value.name).toBe('login')
     replaceSpy.mockClear()
@@ -568,7 +595,7 @@ describe('request authentication invalidation lifecycle', () => {
   })
 
   it('does not attach Authorization header when session is invalid or cleared', async () => {
-    authStore.logout()
+    await authStore.logout()
     let seenAuthHeader: unknown = 'unset'
 
     const adapter: AxiosAdapter = async (config) => {
