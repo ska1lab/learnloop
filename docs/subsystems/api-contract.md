@@ -125,7 +125,12 @@
 - 未认证访问受保护路径返回 HTTP `401` 与 `{ "code": 401, "data": null, "msg": "账号未登录", "success": false }`。
 - 真实登录接口（预留 `/api/web/auth/login`、`/api/mobile/auth/login`）与 Token 刷新接口**尚未实现**；请求体与响应体字段待认证模块开发时确定。
 - 前端请求封装现状：
-  - Web 端 [web/src/utils/request.ts](../../web/src/utils/request.ts)：通过 [web/src/utils/session.ts](../../web/src/utils/session.ts) / `setAccessTokenProvider` 附加有效 Bearer Token；仅 `code === 0` 时返回数据（`request<T>` 解包 `data`，`requestRaw<T>` 保留完整 `CommonResult<T>`）；HTTP `401` 或业务 `code === 401` 时携带本次请求发送的 Token 通知未登录回调（由 `stores/auth.ts` 统一去重清理，旧请求延迟 `401` 不影响新会话，HTTP/业务 `403` 保留当前会话）。
+  - Web 端 [web/src/utils/request.ts](../../web/src/utils/request.ts) 与 [web/src/types/api.ts](../../web/src/types/api.ts)：
+    - **类型与空值语义**：`CommonResult<T>.data` 为 `T | null`；`HealthPayload` 精确约束为 `{ status: 'UP', service: 'learnloop-admin', timestamp: string }`（无任意索引签名或宽泛 `string` 兼容）。
+    - **运行时校验**：将响应体视为未经验证的数据，严格校验普通对象结构、`data` 属性存在性（区分缺失 `data` 与合法 `data: null`）、`code`（整数）、`msg`（字符串）、`success`（布尔值）以及 `success === (code === 0)` 一致性；`GET /api/health` 在 [web/src/api/health.ts](../../web/src/api/health.ts) 边界通过 `isValidHealthPayload` 校验业务载荷，异常数据不会在工作台展示为“已连接”。
+    - **返回语义**：`request<T>` 解包必需的业务数据，若 `data` 为 `null` 或 `undefined` 抛出 `invalid_response`；`requestRaw<T>` 保留完整 `CommonResult<T>`，允许合法 `data: null` 成功响应。原始 Axios 实例不再对外默认导出。
+    - **异常分类（`ApiError`）**：通过 `kind` 区分 `business`、`unauthorized`、`forbidden`、`network`、`timeout`、`canceled`、`invalid_response`、`http`，并保留 `httpStatus` / `businessCode`；无后端状态或业务码的错误（`network` / `timeout` / `canceled` / `invalid_response`）的 `code` 设为 `null`（不使用与业务成功冲突的 `0`）。异常信息不包含 Token、密码或敏感请求数据。
+    - **认证联动**：通过 [web/src/utils/session.ts](../../web/src/utils/session.ts) / `setAccessTokenProvider` 附加有效 Bearer Token；HTTP `401` 或业务 `code === 401` 时携带本次请求发送的 Token 通知未登录回调（由 `stores/auth.ts` 统一去重清理，旧请求延迟 `401` 不影响新会话）；HTTP/业务 `403` 保留当前会话；主动取消（`AbortController`）归类为 `canceled`，不误报断网。
   - 移动端 [mobile/src/http/interceptor.ts](../../mobile/src/http/interceptor.ts) 与 [mobile/src/http/http.ts](../../mobile/src/http/http.ts)：自动附加 Bearer Token；`http<T>` 解包 `data`，`httpRaw<T>` 保留完整 `CommonResult<T>`；HTTP `401` 或业务 `code === 401` 时清理本地会话并默认跳转登录页（可通过 `skipAuthRedirect` 跳过）。
 - 接口文档由 Springdoc OpenAPI `3.2.0` + Knife4j UI `4.5.0`（`knife4j-openapi3-ui`）自动生成：`/v3/api-docs`、`/swagger-ui.html`、`/doc.html`。
 

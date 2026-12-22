@@ -1,10 +1,22 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios'
+import {
+  AxiosError,
+  CanceledError,
+  type AxiosAdapter,
+  type InternalAxiosRequestConfig,
+} from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { router } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { ACCESS_TOKEN_STORAGE_KEY, USER_STORAGE_KEY, sanitizeRedirectPath } from '@/utils/session'
-import rawClient, { request, setAccessTokenProvider, setUnauthorizedHandler } from '@/utils/request'
+import {
+  ApiError,
+  isApiError,
+  request,
+  requestRaw,
+  setAccessTokenProvider,
+  setUnauthorizedHandler,
+} from '@/utils/request'
 
 function seedStandardSession(token: string, username = 'teacher_real') {
   localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token)
@@ -28,24 +40,322 @@ function createDeferred<T>() {
   return { promise, resolve, reject }
 }
 
+function makeResponse(config: InternalAxiosRequestConfig, data: unknown, status = 200) {
+  return {
+    data,
+    status,
+    statusText: status === 200 ? 'OK' : String(status),
+    headers: {},
+    config,
+  }
+}
+
 function makeHttpError(config: InternalAxiosRequestConfig, status: number, data: unknown) {
   return new AxiosError(
     `Request failed with status code ${status}`,
     AxiosError.ERR_BAD_RESPONSE,
     config,
     undefined,
-    {
-      data,
-      status,
-      statusText: String(status),
-      headers: {},
-      config,
-    },
+    makeResponse(config, data, status),
   )
 }
 
+async function expectApiError(promise: Promise<unknown>): Promise<ApiError> {
+  try {
+    await promise
+  } catch (err) {
+    expect(isApiError(err)).toBe(true)
+    if (isApiError(err)) {
+      return err
+    }
+  }
+  throw new Error('Expected promise to reject with ApiError')
+}
+
+describe('request API contract validation', () => {
+  afterEach(() => {
+    setAccessTokenProvider(null)
+    setUnauthorizedHandler(null)
+  })
+
+  it('unwraps valid CommonResult data in request<T>', async () => {
+    const adapter: AxiosAdapter = async (config) =>
+      makeResponse(config, {
+        code: 0,
+        data: { id: 1, name: 'LearnLoop' },
+        msg: '',
+        success: true,
+      })
+
+    const data = await request<{ id: number; name: string }>({
+      url: '/api/web/demo',
+      method: 'GET',
+      adapter,
+    })
+
+    expect(data).toEqual({ id: 1, name: 'LearnLoop' })
+  })
+
+  it('preserves full CommonResult envelope in requestRaw<T>', async () => {
+    const envelope = {
+      code: 0,
+      data: { status: 'UP', service: 'learnloop-admin', timestamp: '2026-12-22T00:00:00Z' },
+      msg: '',
+      success: true,
+    }
+    const adapter: AxiosAdapter = async (config) => makeResponse(config, envelope)
+
+    const result = await requestRaw<typeof envelope.data>({
+      url: '/api/health',
+      method: 'GET',
+      adapter,
+    })
+
+    expect(result).toEqual(envelope)
+  })
+
+  it('allows legal data: null in requestRaw<T>', async () => {
+    const adapter: AxiosAdapter = async (config) =>
+      makeResponse(config, {
+        code: 0,
+        data: null,
+        msg: '',
+        success: true,
+      })
+
+    const result = await requestRaw<null>({
+      url: '/api/web/empty',
+      method: 'POST',
+      adapter,
+    })
+
+    expect(result).toEqual({
+      code: 0,
+      data: null,
+      msg: '',
+      success: true,
+    })
+  })
+
+  it('rejects missing required data (null) in request<T>', async () => {
+    const adapter: AxiosAdapter = async (config) =>
+      makeResponse(config, {
+        code: 0,
+        data: null,
+        msg: '',
+        success: true,
+      })
+
+    const error = await expectApiError(
+      request<{ id: number }>({
+        url: '/api/web/item',
+        method: 'GET',
+        adapter,
+      }),
+    )
+
+    expect(error.kind).toBe('invalid_response')
+    expect(error.code).toBeNull()
+    expect(error.httpStatus).toBe(200)
+  })
+
+  it('rejects responses missing the data property', async () => {
+    const adapter: AxiosAdapter = async (config) =>
+      makeResponse(config, {
+        code: 0,
+        msg: '',
+        success: true,
+      })
+
+    const error = await expectApiError(
+      requestRaw({
+        url: '/api/web/missing-data',
+        method: 'GET',
+        adapter,
+      }),
+    )
+
+    expect(error.kind).toBe('invalid_response')
+    expect(error.code).toBeNull()
+  })
+
+  it.each([
+    ['null body', null],
+    ['string body', 'ok'],
+    ['array body', []],
+    ['missing code', { data: null, msg: '', success: true }],
+    ['string code', { code: '0', data: null, msg: '', success: true }],
+    ['float code', { code: 0.5, data: null, msg: '', success: true }],
+    ['missing msg', { code: 0, data: null, success: true }],
+    ['non-string msg', { code: 0, data: null, msg: 123, success: true }],
+    ['missing success', { code: 0, data: null, msg: '' }],
+    ['non-boolean success', { code: 0, data: null, msg: '', success: 'true' }],
+  ])('rejects invalid CommonResult envelope: %s', async (_label, body) => {
+    const adapter: AxiosAdapter = async (config) => makeResponse(config, body)
+
+    const error = await expectApiError(
+      requestRaw({
+        url: '/api/web/bad-envelope',
+        method: 'GET',
+        adapter,
+      }),
+    )
+
+    expect(error.kind).toBe('invalid_response')
+    expect(error.code).toBeNull()
+  })
+
+  it.each([
+    ['code 0 with success false', { code: 0, data: null, msg: '', success: false }],
+    ['non-zero code with success true', { code: 400, data: null, msg: '参数错误', success: true }],
+  ])('rejects contradictory code and success: %s', async (_label, body) => {
+    const adapter: AxiosAdapter = async (config) => makeResponse(config, body)
+
+    const error = await expectApiError(
+      requestRaw({
+        url: '/api/web/contradictory',
+        method: 'GET',
+        adapter,
+      }),
+    )
+
+    expect(error.kind).toBe('invalid_response')
+    expect(error.code).toBeNull()
+  })
+
+  it('classifies HTTP 200 with non-zero business code as business error and preserves msg', async () => {
+    const adapter: AxiosAdapter = async (config) =>
+      makeResponse(config, {
+        code: 400,
+        data: null,
+        msg: '请求参数不正确',
+        success: false,
+      })
+
+    const error = await expectApiError(
+      request({
+        url: '/api/web/courses',
+        method: 'POST',
+        adapter,
+      }),
+    )
+
+    expect(error.kind).toBe('business')
+    expect(error.code).toBe(400)
+    expect(error.businessCode).toBe(400)
+    expect(error.httpStatus).toBe(200)
+    expect(error.message).toBe('请求参数不正确')
+  })
+
+  it('classifies HTTP 5xx without valid CommonResult body as http error', async () => {
+    const adapter: AxiosAdapter = async (config) => {
+      throw makeHttpError(config, 502, '<html>Bad Gateway</html>')
+    }
+
+    const error = await expectApiError(
+      request({
+        url: '/api/web/courses',
+        method: 'GET',
+        adapter,
+      }),
+    )
+
+    expect(error.kind).toBe('http')
+    expect(error.code).toBe(502)
+    expect(error.httpStatus).toBe(502)
+    expect(error.businessCode).toBeUndefined()
+    expect(error.message).toContain('HTTP 502')
+  })
+
+  it('classifies HTTP 500 with empty body as http error', async () => {
+    const adapter: AxiosAdapter = async (config) => {
+      throw makeHttpError(config, 500, undefined)
+    }
+
+    const error = await expectApiError(
+      request({
+        url: '/api/web/courses',
+        method: 'GET',
+        adapter,
+      }),
+    )
+
+    expect(error.kind).toBe('http')
+    expect(error.code).toBe(500)
+    expect(error.httpStatus).toBe(500)
+  })
+
+  it('distinguishes timeout, network failure, and AbortController cancellation without code 0', async () => {
+    const timeoutAdapter: AxiosAdapter = async (config) => {
+      throw new AxiosError('timeout of 15000ms exceeded', 'ECONNABORTED', config)
+    }
+    const timeoutErr = await expectApiError(
+      request({ url: '/timeout', method: 'GET', adapter: timeoutAdapter }),
+    )
+    expect(timeoutErr.kind).toBe('timeout')
+    expect(timeoutErr.code).toBeNull()
+    expect(timeoutErr.code).not.toBe(0)
+
+    const networkAdapter: AxiosAdapter = async (config) => {
+      throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
+    }
+    const networkErr = await expectApiError(
+      request({ url: '/network', method: 'GET', adapter: networkAdapter }),
+    )
+    expect(networkErr.kind).toBe('network')
+    expect(networkErr.code).toBeNull()
+    expect(networkErr.code).not.toBe(0)
+
+    const controller = new AbortController()
+    const cancelAdapter: AxiosAdapter = async (config) => {
+      controller.abort()
+      throw new CanceledError('canceled', config)
+    }
+    const cancelErr = await expectApiError(
+      request({
+        url: '/cancel',
+        method: 'GET',
+        signal: controller.signal,
+        adapter: cancelAdapter,
+      }),
+    )
+    expect(cancelErr.kind).toBe('canceled')
+    expect(cancelErr.code).toBeNull()
+    expect(cancelErr.message).not.toContain('无法连接后端')
+  })
+
+  it('does not leak Authorization token or request password in ApiError', async () => {
+    const secretToken = 'super-secret-bearer-token-xyz'
+    const secretPassword = 'my-secret-password-999'
+    setAccessTokenProvider(() => secretToken)
+
+    const adapter: AxiosAdapter = async (config) => {
+      throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
+    }
+
+    const error = await expectApiError(
+      request({
+        url: '/api/web/auth/login',
+        method: 'POST',
+        data: { username: 'teacher', password: secretPassword },
+        adapter,
+      }),
+    )
+
+    const serialized = JSON.stringify({
+      name: error.name,
+      message: error.message,
+      kind: error.kind,
+      code: error.code,
+      httpStatus: error.httpStatus,
+      businessCode: error.businessCode,
+    })
+    expect(serialized).not.toContain(secretToken)
+    expect(serialized).not.toContain(secretPassword)
+  })
+})
+
 describe('request authentication invalidation lifecycle', () => {
-  const originalAdapter = rawClient.defaults.adapter
   let authStore: ReturnType<typeof useAuthStore>
   let replaceSpy: ReturnType<typeof vi.spyOn>
 
@@ -72,7 +382,6 @@ describe('request authentication invalidation lifecycle', () => {
   })
 
   afterEach(() => {
-    rawClient.defaults.adapter = originalAdapter
     setAccessTokenProvider(null)
     setUnauthorizedHandler(null)
     replaceSpy.mockRestore()
@@ -89,11 +398,11 @@ describe('request authentication invalidation lifecycle', () => {
         success: false,
       })
     }
-    rawClient.defaults.adapter = adapter
 
-    await expect(request({ url: '/api/web/courses', method: 'get' })).rejects.toMatchObject({
-      code: 401,
-    })
+    const error = await expectApiError(request({ url: '/api/web/courses', method: 'get', adapter }))
+    expect(error.kind).toBe('unauthorized')
+    expect(error.code).toBe(401)
+    expect(error.httpStatus).toBe(401)
 
     expect(authStore.isAuthenticated).toBe(false)
     expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
@@ -105,23 +414,19 @@ describe('request authentication invalidation lifecycle', () => {
   })
 
   it('invalidates session on HTTP 200 with business code 401', async () => {
-    const adapter: AxiosAdapter = async (config) => ({
-      data: {
+    const adapter: AxiosAdapter = async (config) =>
+      makeResponse(config, {
         code: 401,
         data: null,
         msg: '登录已过期',
         success: false,
-      },
-      status: 200,
-      statusText: 'OK',
-      headers: {},
-      config,
-    })
-    rawClient.defaults.adapter = adapter
+      })
 
-    await expect(request({ url: '/api/web/courses', method: 'get' })).rejects.toMatchObject({
-      code: 401,
-    })
+    const error = await expectApiError(request({ url: '/api/web/courses', method: 'get', adapter }))
+    expect(error.kind).toBe('unauthorized')
+    expect(error.code).toBe(401)
+    expect(error.businessCode).toBe(401)
+    expect(error.httpStatus).toBe(200)
 
     expect(authStore.isAuthenticated).toBe(false)
     expect(replaceSpy).toHaveBeenCalledTimes(1)
@@ -139,22 +444,15 @@ describe('request authentication invalidation lifecycle', () => {
       }
       if (config.url === '/r2') {
         await d2.promise
-        return {
-          data: { code: 401, data: null, msg: '过期', success: false },
-          status: 200,
-          statusText: 'OK',
-          headers: {},
-          config,
-        }
+        return makeResponse(config, { code: 401, data: null, msg: '过期', success: false })
       }
       await d3.promise
       throw makeHttpError(config, 401, { code: 401, data: null, msg: '未登录', success: false })
     }
-    rawClient.defaults.adapter = adapter
 
-    const p1 = request({ url: '/r1', method: 'get' })
-    const p2 = request({ url: '/r2', method: 'get' })
-    const p3 = request({ url: '/r3', method: 'get' })
+    const p1 = request({ url: '/r1', method: 'get', adapter })
+    const p2 = request({ url: '/r2', method: 'get', adapter })
+    const p3 = request({ url: '/r3', method: 'get', adapter })
 
     d1.resolve()
     d2.resolve()
@@ -186,15 +484,12 @@ describe('request authentication invalidation lifecycle', () => {
         success: false,
       })
     }
-    rawClient.defaults.adapter = adapter
 
-    const oldRequest = request({ url: '/api/web/old', method: 'get' })
+    const oldRequest = request({ url: '/api/web/old', method: 'get', adapter })
 
-    // Wait until Axios request interceptor has actually attached the old Bearer token
     await requestDispatched.promise
     expect(seenAuthHeader).toBe('Bearer token-session-1')
 
-    // User logs out and signs in again with a brand-new session
     authStore.logout()
     await authStore.login({
       username: 'teacher_new',
@@ -204,7 +499,9 @@ describe('request authentication invalidation lifecycle', () => {
     const newToken = authStore.accessToken
 
     delayed.resolve()
-    await expect(oldRequest).rejects.toMatchObject({ code: 401 })
+    const error = await expectApiError(oldRequest)
+    expect(error.kind).toBe('unauthorized')
+    expect(error.code).toBe(401)
 
     expect(authStore.isAuthenticated).toBe(true)
     expect(authStore.accessToken).toBe(newToken)
@@ -223,23 +520,24 @@ describe('request authentication invalidation lifecycle', () => {
           success: false,
         })
       }
-      return {
-        data: {
-          code: 403,
-          data: null,
-          msg: '无权访问该课程',
-          success: false,
-        },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-      }
+      return makeResponse(config, {
+        code: 403,
+        data: null,
+        msg: '无权访问该课程',
+        success: false,
+      })
     }
-    rawClient.defaults.adapter = adapter
 
-    await expect(request({ url: '/http-403', method: 'get' })).rejects.toMatchObject({ code: 403 })
-    await expect(request({ url: '/biz-403', method: 'get' })).rejects.toMatchObject({ code: 403 })
+    const err1 = await expectApiError(request({ url: '/http-403', method: 'get', adapter }))
+    expect(err1.kind).toBe('forbidden')
+    expect(err1.code).toBe(403)
+    expect(err1.httpStatus).toBe(403)
+
+    const err2 = await expectApiError(request({ url: '/biz-403', method: 'get', adapter }))
+    expect(err2.kind).toBe('forbidden')
+    expect(err2.code).toBe(403)
+    expect(err2.businessCode).toBe(403)
+    expect(err2.httpStatus).toBe(200)
 
     expect(authStore.isAuthenticated).toBe(true)
     expect(authStore.accessToken).toBe('token-session-1')
@@ -247,7 +545,6 @@ describe('request authentication invalidation lifecycle', () => {
   })
 
   it('does not redirect repeatedly when already on login page', async () => {
-    // Navigate to login while unauthenticated so the guard keeps the user on /login
     authStore.logout()
     await router.replace('/login')
     expect(router.currentRoute.value.name).toBe('login')
@@ -261,11 +558,10 @@ describe('request authentication invalidation lifecycle', () => {
         success: false,
       })
     }
-    rawClient.defaults.adapter = adapter
 
-    await expect(request({ url: '/api/web/courses', method: 'get' })).rejects.toMatchObject({
-      code: 401,
-    })
+    const error = await expectApiError(request({ url: '/api/web/courses', method: 'get', adapter }))
+    expect(error.kind).toBe('unauthorized')
+    expect(error.code).toBe(401)
 
     expect(authStore.isAuthenticated).toBe(false)
     expect(replaceSpy).not.toHaveBeenCalled()
@@ -277,17 +573,15 @@ describe('request authentication invalidation lifecycle', () => {
 
     const adapter: AxiosAdapter = async (config) => {
       seenAuthHeader = config.headers.Authorization
-      return {
-        data: { code: 0, data: { status: 'UP' }, msg: '', success: true },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-      }
+      return makeResponse(config, {
+        code: 0,
+        data: { status: 'UP', service: 'learnloop-admin', timestamp: '2026-12-22T00:00:00Z' },
+        msg: '',
+        success: true,
+      })
     }
-    rawClient.defaults.adapter = adapter
 
-    await request({ url: '/api/health', method: 'get' })
+    await request({ url: '/api/health', method: 'get', adapter })
     expect(seenAuthHeader).toBeUndefined()
   })
 })
