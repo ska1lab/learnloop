@@ -56,9 +56,11 @@ git config core.hooksPath .githooks
 每次完成功能或修复后，明确说明以下哪些已执行及结果，未执行的必须如实标注“未运行”：
 
 1. **构建与编译**：
-   - 改动 `backend/`：执行 `.\backend\mvnw.cmd -f backend/pom.xml test package`（JDK 21；Linux/macOS 使用 `./backend/mvnw`）。
-   - 改动 `web/`：在 `web/` 执行 `pnpm type-check` 与 `pnpm build`。
-   - 改动 `mobile/`：在 `mobile/` 执行 `pnpm type-check` 与 `pnpm build:h5`。
+   - 改动 `backend/`：执行 `.\backend\mvnw.cmd -f backend/pom.xml test package`（JDK 21；Linux/macOS 首次使用需先执行 `chmod +x backend/mvnw`，再运行 `./backend/mvnw -f backend/pom.xml test package`）。
+   - 改动 `web/`：在 `web/` 执行 `pnpm exec vue-tsc -b` 与 `pnpm build`。
+     - *当前限制*：`web/package.json` 中 `pnpm type-check` 运行的是 `vue-tsc --noEmit`，而 `web/tsconfig.json` 为 `"files": []` + `references` 结构，因此 `pnpm type-check` 不会实际检查 `tsconfig.app.json` 与 `tsconfig.node.json` 中的应用源码；验收时请使用 `pnpm exec vue-tsc -b`（`pnpm build` 内部亦先运行 `vue-tsc -b`）。
+   - 改动 `mobile/`：在 `mobile/` 执行 `pnpm build:h5` 与 `pnpm type-check`。
+     - *首次检出顺序*：`src/types/*.d.ts`、`src/pages.json` 与 `src/manifest.json` 均未纳入 Git 跟踪（见 `mobile/.gitignore`）。首次检出代码并 `pnpm install` 后，须**先执行 `pnpm build:h5`**（触发 `prebuild:h5` -> `scripts/create-base-files.js` 及 Vite 插件生成类型声明），再执行 `pnpm type-check`。上述文件已生成后的日常改动可直接运行 `pnpm type-check`。
 2. **测试验证**：核心逻辑与权限/越权场景提供单元测试或集成测试；修复 bug 时说明测试在旧代码上为何失败。
 3. **契约同步**：若接口、状态流转、权限边界或表结构变化，已同步更新 `docs/subsystems/` 中对应文档。
 4. **安全自查**：无硬编码密钥、无跨课程越权路径。

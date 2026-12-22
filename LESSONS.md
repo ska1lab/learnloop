@@ -16,6 +16,8 @@
 - **安全配置类需显式加 `@EnableWebSecurity`**：否则在 `@WebMvcTest` 等切片测试中不会自动注入 `HttpSecurity` Bean。（Seen: 1）
 - **Redisson `4.8.0` 不要在 YAML 中写 `password: ${REDIS_PASSWORD:}` 或 `#{null}`**：空串和字面量 `#{null}` 都会触发 `AUTH` 命令，无密码 Redis 直接启动失败；默认 YAML 应省略 `password`，有密码时通过 `SPRING_DATA_REDIS_PASSWORD` 环境变量传入。（Seen: 1）
 - **PostgreSQL `pgjdbc` 拒绝将 `TIMESTAMPTZ` 映射为 `java.time.LocalDateTime`**：所有与 `BaseEntity` / `LocalDateTime` 对应的 SQL 时间列应使用 `TIMESTAMP`（不带时区），否则查询时抛出 `PSQLException: Cannot convert the column of type TIMESTAMPTZ to requested type java.time.LocalDateTime`。（Seen: 1）
+- **Web 端 `pnpm type-check`（`vue-tsc --noEmit`）未覆盖引用子项目源码**：`web/tsconfig.json` 采用 `"files": []` + `references` 结构，直接运行 `vue-tsc --noEmit` 不会检查 `tsconfig.app.json` 与 `tsconfig.node.json`；需执行 `pnpm exec vue-tsc -b` 或 `pnpm build`。（证据：`web/package.json`、`web/tsconfig.json`，Seen: 1）
+- **移动端首次检出后直接执行 `pnpm type-check` 缺少生成文件**：`src/types/*.d.ts`（自动导入、页面、布局、组件与 Vite 宏类型）以及 `src/pages.json`、`src/manifest.json` 均被 `.gitignore` 忽略且未入库；首次验收须先执行 `pnpm build:h5`（触发基础文件与构建期类型生成），再执行 `pnpm type-check`。注意 `vite-plugin-define-types-dts` 默认仅在 `serve` 模式执行，因此 `pnpm build:h5` 不会生成全部类型声明文件。（证据：`mobile/.gitignore`、`mobile/package.json`、`mobile/vite.config.ts`、`mobile/scripts/create-base-files.js`，Seen: 1）
 
 ## 已迁入 `docs/code-standards.md`
 

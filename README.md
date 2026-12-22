@@ -8,7 +8,10 @@
 - **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
-> **当前阶段**：三端（`backend/`、`web/`、`mobile/`）均已完成工程化底座搭建（尚无业务表 DDL、无业务接口实现）。
+> **当前阶段**：三端（`backend/`、`web/`、`mobile/`）均已完成**工程化底座**搭建，**尚未进入业务表结构、业务接口及核心业务功能开发**。
+> - **后端**：已提供统一响应（`CommonResult`）、异常处理、无状态安全骨架（默认 fail-closed）、数据访问/缓存基础配置与 `GET /api/health` 健康检查。
+> - **Web 端与学生端**：已具备基础页面、本地占位登录、请求封装、导航布局与健康检查连通性检测。
+> - **待开发**：课程、任务、作业、评价、RAG、Agent、学习计划、真实登录认证及业务数据库表。
 
 ## 技术栈
 
@@ -58,18 +61,98 @@ learnloop/
 - AI 协作入口：[AGENTS.md](AGENTS.md)
 - 踩坑记录：[LESSONS.md](LESSONS.md)
 
-## 快速启动（后端）
+## 开发环境要求
+
+| 工具 / 组件 | 要求说明 | 依据 |
+| --- | --- | --- |
+| JDK | `21`（强制目标版本，`maven.compiler` `source`/`target`/`release` 均为 `21`） | `backend/pom.xml` |
+| Maven | 使用仓库内置 Maven Wrapper（`backend/mvnw.cmd` / `backend/mvnw`，自动下载 Maven `3.10.2`），无需全局预装 | `backend/.mvn/wrapper/maven-wrapper.properties` |
+| Node.js | `>=20`（学生端声明的最低版本要求；建议 Web 端也使用 `>=20`） | `mobile/package.json`（`engines.node`） |
+| pnpm | `>=9`（学生端 `preinstall` 强制使用 pnpm） | `mobile/package.json`（`engines.pnpm`） |
+| PostgreSQL + `pgvector` | 仓库 `docker-compose.yml` 与 CI 使用 `pgvector/pgvector:pg17`；需启用 `vector` 扩展 | `docker-compose.yml`、`sql/00_init_extensions.sql` |
+| Redis | 仓库 `docker-compose.yml` 与 CI 使用 `redis:7-alpine` | `docker-compose.yml`、`.github/workflows/backend-ci.yml` |
+| Docker Compose | 可选，用于一键启动本地 PostgreSQL + `pgvector` 与 Redis | `docker-compose.yml` |
+
+## 本地基础设施启动
+
+### 方式一：使用 Docker Compose（推荐）
+
+仓库根目录的 [docker-compose.yml](docker-compose.yml) 提供两个服务：
+
+| 服务名 | 容器名 | 镜像 | 默认宿主端口 | 数据卷 |
+| --- | --- | --- | --- | --- |
+| `postgres` | `learnloop-postgres` | `pgvector/pgvector:pg17` | `5434`（映射容器 `5432`） | `learnloop-pgdata` |
+| `redis` | `learnloop-redis` | `redis:7-alpine` | `6379`（映射容器 `6379`） | `learnloop-redisdata` |
 
 ```powershell
-# 1. 准备 PostgreSQL (含 pgvector，默认端口 5434) 与 Redis (6379)，执行 sql/00_init_extensions.sql
-#    可通过环境变量 DB_URL / DB_USERNAME / DB_PASSWORD / REDIS_HOST / REDIS_PORT 覆盖
+# 方式 A：默认配置启动（不创建 .env，docker-compose.yml 默认 POSTGRES_PASSWORD=learnloop_dev_only）
+docker compose up -d
 
-# 2. 编译、测试与打包
+# 方式 B：自定义配置启动（先确认根目录尚无 .env，避免覆盖已有配置；修改其中的 POSTGRES_PASSWORD 等值后再启动）
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up -d
+```
+
+- `sql/00_init_extensions.sql` 以只读方式挂载至 `/docker-entrypoint-initdb.d/00_init_extensions.sql:ro`，**仅在首次创建数据库数据卷时自动执行**（启用 `pgvector` 扩展）。
+- 若数据库数据卷已存在或升级后需补执行扩展脚本，可手动运行：`psql -h 127.0.0.1 -p 5434 -U learnloop -d learnloop -f sql/00_init_extensions.sql`。
+
+### 方式二：自备 PostgreSQL 与 Redis
+
+若不使用 Docker Compose，请确保本地 PostgreSQL 已安装 `pgvector` 扩展并手动执行 `sql/00_init_extensions.sql`，同时启动 Redis，再通过下方环境变量覆盖连接地址与端口。
+
+## 环境变量说明
+
+根目录 `.env` 文件供 **Docker Compose** 自动读取；**Spring Boot 不会自动读取根目录 `.env`**，启动后端 JAR 时需通过 shell 环境变量或命令行参数传入。
+
+### 基础设施与后端变量
+
+| 变量名 | 读取方 | 默认值（实际来源） | 说明 |
+| --- | --- | --- | --- |
+| `POSTGRES_DB` | Docker Compose | `learnloop` | 容器首次初始化数据库名 |
+| `POSTGRES_USER` | Docker Compose | `learnloop` | 容器首次初始化用户名 |
+| `POSTGRES_PASSWORD` | Docker Compose | `learnloop_dev_only`（`docker-compose.yml`）；`change_me_local_dev_only`（`.env.example`） | 容器首次初始化密码；需与后端 `DB_PASSWORD` 保持一致 |
+| `POSTGRES_PORT` | Docker Compose | `5434` | 宿主机映射 PostgreSQL 端口 |
+| `DB_URL` | Spring Boot | `jdbc:postgresql://127.0.0.1:5434/learnloop` | JDBC 连接串 |
+| `DB_USERNAME` | Spring Boot | `learnloop` | 数据库用户名 |
+| `DB_PASSWORD` | Spring Boot | 空串（`application.yaml`）；`change_me_local_dev_only`（`.env.example`） | 数据库密码，无硬编码默认密码 |
+| `REDIS_HOST` | Spring Boot | `127.0.0.1` | Redis 主机 |
+| `REDIS_PORT` | Docker Compose / Spring Boot | `6379` | Redis 端口 |
+| `REDIS_DATABASE` | Spring Boot | `0` | Redis 逻辑库编号 |
+| `SPRING_DATA_REDIS_PASSWORD` | Spring Boot | 未配置（省略） | Redis 有密码时通过该环境变量传入（避免在 YAML 写空串触发 Redisson `AUTH`） |
+| `SERVER_PORT` | Spring Boot | `8080` | 后端 HTTP 服务端口 |
+
+> **配置差异提示**：`.env.example` 中列出了 `REDIS_PASSWORD=`，但当前 `docker-compose.yml`（Redis 容器无密码配置）和 `application.yaml` **均未读取**该变量，不会生效。如需为后端配置 Redis 密码，请使用 `SPRING_DATA_REDIS_PASSWORD`；同时注意 `.env.example` 中的密码占位值与 `docker-compose.yml` 的回退默认值不同，本地启用 `.env` 时请确保 `POSTGRES_PASSWORD` 与 `DB_PASSWORD` 一致。
+
+### 前端变量
+
+| 变量名 | 适用端 | 说明 |
+| --- | --- | --- |
+| `VITE_ENABLE_DEV_AUTH` | `web/`、`mobile/` | 本地占位登录开关（两端判断逻辑不同，详见下方“快速启动”说明） |
+| `VITE_API_BASE_URL` | `web/` | Axios 请求基础地址；留空时默认走 Vite 开发代理 `/api -> http://127.0.0.1:8080` |
+| `VITE_SERVER_BASEURL` | `mobile/` | 非 H5 端或关闭代理时的后端基础地址；H5 开发态默认开启代理（`VITE_APP_PROXY_ENABLE=true`） |
+
+## 快速启动（后端）
+
+Windows PowerShell：
+
+```powershell
+# 1. 编译、测试与打包
 .\backend\mvnw.cmd -f backend/pom.xml test package
 
-# 3. 通过环境变量启动服务（默认端口 8080，无硬编码密码）
+# 2. 传入数据库密码并启动服务（默认端口 8080）
+#    - 若使用方式 A 默认配置启动：填写 learnloop_dev_only
+#    - 若使用方式 B 自定义 .env 启动：填写 .env 中的 POSTGRES_PASSWORD（注意不要直接照抄占位值）
 $env:DB_PASSWORD="learnloop_dev_only"
 java -jar backend\learnloop-admin\target\learnloop-admin-1.0.0-SNAPSHOT.jar
+```
+
+Linux / macOS（`backend/mvnw` 在 Git 中权限为 `100644`，首次使用需添加执行权限）：
+
+```sh
+chmod +x backend/mvnw
+./backend/mvnw -f backend/pom.xml test package
+# 默认配置用 learnloop_dev_only；若使用自定义 .env，请替换为其中的 POSTGRES_PASSWORD
+DB_PASSWORD="learnloop_dev_only" java -jar backend/learnloop-admin/target/learnloop-admin-1.0.0-SNAPSHOT.jar
 ```
 
 启动后可访问：
@@ -78,29 +161,49 @@ java -jar backend\learnloop-admin\target\learnloop-admin-1.0.0-SNAPSHOT.jar
 - Swagger UI：`http://localhost:8080/swagger-ui.html`
 - Knife4j UI：`http://localhost:8080/doc.html`
 
-## 快速启动（前端 `web/`）
+> **健康检查边界**：当前 `GET /api/health` 仅返回静态应用状态（`status: "UP"`、`service`、`timestamp`），只能证明 HTTP 服务可达，**不能**直接证明 PostgreSQL、`pgvector` 或 Redis 均工作正常。
+
+## 快速启动（教师与管理员端 `web/`）
+
+在 `web/` 目录下分别执行（`pnpm dev` 为常驻开发服务，请在独立终端运行）：
 
 ```powershell
+# 1. 首次安装依赖
 cd web
 pnpm install
-pnpm dev          # 默认 http://localhost:5173，代理 /api -> http://127.0.0.1:8080
-pnpm type-check   # TypeScript 类型检查
-pnpm build        # 生产构建
+
+# 2. 启动开发服务（独立终端；默认 http://localhost:5173，代理 /api -> http://127.0.0.1:8080）
+pnpm dev
+
+# 3. 类型检查（注意：详见下方说明与 docs/code-standards.md）
+pnpm exec vue-tsc -b
+
+# 4. 生产构建（内部先执行 vue-tsc -b 再执行 vite build）
+pnpm build
 ```
 
-> 后端登录接口（`POST /api/web/auth/login`）尚待开发；开发态默认启用 `VITE_ENABLE_DEV_AUTH=true` 本地占位登录（见 `web/.env.example`），可预览登录、布局、明暗主题切换与 `/api/health` 连通性检测。
+> **占位登录限制与风险**：后端 `POST /api/web/auth/login` 尚未实现。当前 `web/src/stores/auth.ts` 通过 `import.meta.env.VITE_ENABLE_DEV_AUTH !== 'false'` 控制占位登录——**未显式设置为 `'false'` 时（包括未配置或生产构建），本地占位登录默认启用**。该占位登录仅用于本地页面预览（登录、布局、主题切换与 `/api/health` 连通性检测），不代表后端真实认证或业务权限已生效。
 
 ## 快速启动（学生端 `mobile/`）
 
+在 `mobile/` 目录下分别执行（`pnpm dev:h5` 为常驻开发服务，请在独立终端运行）：
+
 ```powershell
+# 1. 首次安装依赖
 cd mobile
 pnpm install
-pnpm dev:h5       # 默认 http://localhost:9000，代理 /api -> http://127.0.0.1:8080
-pnpm type-check   # TypeScript 类型检查
-pnpm build:h5     # H5 生产构建
+
+# 2. 启动 H5 开发服务（独立终端；默认 http://localhost:9000，代理 /api -> http://127.0.0.1:8080）
+pnpm dev:h5
+
+# 3. H5 生产构建（首次检出代码后须先执行一次以生成 src/types/*.d.ts、src/pages.json 与 src/manifest.json）
+pnpm build:h5
+
+# 4. 类型检查
+pnpm type-check
 ```
 
-> 后端学生登录接口（`POST /api/mobile/auth/login`）尚待开发；开发态默认启用 `VITE_ENABLE_DEV_AUTH=true` 本地占位登录（见 `mobile/env/.env.example`），可预览登录、底部 4 Tab 布局与 `/api/health` 连通性检测。
+> **占位登录与环境变量**：后端 `POST /api/mobile/auth/login` 尚未实现。与 Web 端不同，`mobile/src/store/auth.ts` 使用 `import.meta.env.VITE_ENABLE_DEV_AUTH === 'true'` 判定——仅显式为 `'true'` 时启用。仓库受控配置中 `mobile/env/.env.development` 为 `true`（可预览登录、底部 4 Tab 布局与 `/api/health` 连通性检测），`mobile/env/.env.production` 为 `false`。占位登录同样不代表真实认证或业务权限已生效。
 
 ## 当前状态
 

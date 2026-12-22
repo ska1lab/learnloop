@@ -13,7 +13,7 @@
 ## 架构与命名铁律
 
 1. **版本锁定**
-   - JDK：`21`（本地为 `21.0.12.1 LTS`，`maven.compiler` 目标必须为 `21`）。
+   - JDK：`21`（`maven.compiler` `source`/`target`/`release` 必须为 `21`）。
    - Spring Boot：`4.1.2`。
    - ORM：MyBatis-Plus `3.5.18.1`，数据库只用 **PostgreSQL + pgvector**（不引入 MySQL/Oracle/国产库驱动或多数据源）。
    - AI：后续统一接入官方 `org.springframework.ai`。
@@ -44,10 +44,10 @@
 
 ## 常用命令与仓库约定
 
-- 后端构建与测试：`.\backend\mvnw.cmd -f backend/pom.xml test package`（Linux/macOS 使用 `./backend/mvnw`）。
-- Web 端（`web/`）：`pnpm install`、`pnpm dev`（`5173`，代理 `/api -> 127.0.0.1:8080`）、`pnpm type-check`、`pnpm build`。
-- 移动端（`mobile/`）：`pnpm install`、`pnpm dev:h5`（`9000`，代理 `/api -> 127.0.0.1:8080`）、`pnpm type-check`、`pnpm build:h5`。
-- 后端环境变量：`DB_URL`（默认 `jdbc:postgresql://127.0.0.1:5434/learnloop`）、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`。
+- 后端构建与测试：`.\backend\mvnw.cmd -f backend/pom.xml test package`（Linux/macOS 首次执行前需 `chmod +x backend/mvnw`，再运行 `./backend/mvnw -f backend/pom.xml test package`）。
+- Web 端（`web/`）：`pnpm install`、`pnpm dev`（`5173`，代理 `/api -> 127.0.0.1:8080`）、`pnpm exec vue-tsc -b`、`pnpm build`（当前 `pnpm type-check` 限制见 [docs/code-standards.md](docs/code-standards.md)）。
+- 移动端（`mobile/`）：`pnpm install`、`pnpm dev:h5`（`9000`，代理 `/api -> 127.0.0.1:8080`）、首次先 `pnpm build:h5` 生成类型与页面配置再 `pnpm type-check`（详见 [docs/code-standards.md](docs/code-standards.md)）。
+- 后端环境变量：`DB_URL`（默认 `jdbc:postgresql://127.0.0.1:5434/learnloop`）、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_DATABASE`、`SPRING_DATA_REDIS_PASSWORD`、`SERVER_PORT`（完整说明见 [README.md](README.md)）。
 - CI 入口：[.github/workflows/backend-ci.yml](.github/workflows/backend-ci.yml)（护栏检查、PG/`pgvector` + Redis 初始化、单测打包与 JAR 冒烟测试）。
 - 本地 `paper/` 目录存放开题报告与文献综述，已被 `.gitignore` 忽略，不要提交。
 
