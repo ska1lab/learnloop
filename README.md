@@ -67,7 +67,7 @@ learnloop/
 | --- | --- | --- |
 | JDK | `21`（强制目标版本，`maven.compiler` `source`/`target`/`release` 均为 `21`） | `backend/pom.xml` |
 | Maven | 使用仓库内置 Maven Wrapper（`backend/mvnw.cmd` / `backend/mvnw`，自动下载 Maven `3.10.2`），无需全局预装 | `backend/.mvn/wrapper/maven-wrapper.properties` |
-| Node.js | 后端独立运行不需要 Node；Web 端 `>=22.22.2`（CI 使用 `24`），学生端 `>=20` | `web/package.json`、`mobile/package.json`、`.github/workflows/web-ci.yml` |
+| Node.js | 后端独立运行不需要 Node；Web 端支持 `^22.22.2 || ^24.15.0 || >=26.0.0`（推荐与 CI 一致使用 `24`），学生端 `>=20` | `web/package.json`、`mobile/package.json`、`.github/workflows/web-ci.yml` |
 | pnpm | `>=9`（Web 端锁定 `packageManager: pnpm@12.14.0`；学生端 `preinstall` 强制使用 pnpm） | `web/package.json`、`mobile/package.json` |
 | PostgreSQL + `pgvector` | 仓库 `docker-compose.yml` 与 CI 使用 `pgvector/pgvector:pg17`；需启用 `vector` 扩展 | `docker-compose.yml`、`sql/00_init_extensions.sql` |
 | Redis | 仓库 `docker-compose.yml` 与 CI 使用 `redis:7-alpine` | `docker-compose.yml`、`.github/workflows/backend-ci.yml` |
@@ -226,7 +226,7 @@ pnpm type-check
 
 | 任务 | 优先处理 | 后续工作 |
 | --- | --- | --- |
-| [#20 类型检查与持续集成](https://github.com/ska1lab/learnloop/issues/20) | P0 让类型检查覆盖应用和 Vite 配置 | P1 统一 pnpm 版本、代码检查、提交钩子、Vitest 和 Web CI |
+| [#20 类型检查与持续集成](https://github.com/ska1lab/learnloop/issues/20)（已完成） | 已将 `type-check` 改为 `vue-tsc -b` 覆盖应用与 Vite/Vitest 配置 | 已补齐 ESLint/Prettier、`pre-commit`、Vitest 和 Web CI |
 | [#21 预览登录与会话](https://github.com/ska1lab/learnloop/issues/21) | P0 限制预览环境并阻止恢复旧预览会话 | P1 统一会话存取和并发 401 处理 |
 | [#22 API 契约与异常处理](https://github.com/ska1lab/learnloop/issues/22) | P0 校验响应结构、空值和健康检查数据 | P1 区分取消、超时、网络和业务错误 |
 | [#23 路由与导航](https://github.com/ska1lab/learnloop/issues/23) | P1 统一路由元数据类型和导航入口 | P2 补齐 404 与权限、页面加载失败提示 |

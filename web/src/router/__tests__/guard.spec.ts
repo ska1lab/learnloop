@@ -23,36 +23,45 @@ describe('router navigation guard', () => {
   })
 
   it('allows unauthenticated access to public login route', async () => {
-    await router.push('/login')
+    // Use a distinct fullPath so Vue Router runs beforeEach instead of short-circuiting as a duplicate navigation.
+    const failure = await router.push('/login?from=public-test')
 
+    expect(failure).toBeUndefined()
     expect(router.currentRoute.value.name).toBe('login')
-    expect(router.currentRoute.value.fullPath).toBe('/login')
+    expect(router.currentRoute.value.fullPath).toBe('/login?from=public-test')
+    expect(router.currentRoute.value.query.from).toBe('public-test')
   })
 
   it('redirects unauthenticated access to protected route with redirect query', async () => {
-    await router.push('/courses?tab=members')
+    const failure = await router.push('/courses?tab=members')
 
+    expect(failure).toBeUndefined()
     expect(router.currentRoute.value.name).toBe('login')
+    expect(router.currentRoute.value.path).toBe('/login')
     expect(router.currentRoute.value.query.redirect).toBe('/courses?tab=members')
+    expect(router.currentRoute.value.redirectedFrom?.fullPath).toBe('/courses?tab=members')
   })
 
   it('allows authenticated access to protected route', async () => {
     seedAuthenticatedSession()
     setActivePinia(createPinia())
 
-    await router.push('/dashboard')
+    const failure = await router.push('/dashboard')
 
+    expect(failure).toBeUndefined()
     expect(router.currentRoute.value.name).toBe('dashboard')
-    expect(router.currentRoute.value.path).toBe('/dashboard')
+    expect(router.currentRoute.value.fullPath).toBe('/dashboard')
   })
 
   it('redirects authenticated user away from login to dashboard', async () => {
     seedAuthenticatedSession()
     setActivePinia(createPinia())
 
-    await router.push('/login?from=guard-test')
+    const failure = await router.push('/login?from=guard-test')
 
+    expect(failure).toBeUndefined()
     expect(router.currentRoute.value.name).toBe('dashboard')
-    expect(router.currentRoute.value.path).toBe('/dashboard')
+    expect(router.currentRoute.value.fullPath).toBe('/dashboard')
+    expect(router.currentRoute.value.redirectedFrom?.fullPath).toBe('/login?from=guard-test')
   })
 })
