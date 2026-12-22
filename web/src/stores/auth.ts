@@ -1,6 +1,12 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { fetchMeApi, loginWebApi, logoutWebApi } from '@/api/auth'
+import {
+  cancelPasswordChangeWebApi,
+  changeRequiredPasswordWebApi,
+  fetchMeApi,
+  loginWebApi,
+  logoutWebApi,
+} from '@/api/auth'
 import {
   clearStoredSession,
   createDevPlaceholderToken,
@@ -30,10 +36,13 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<UserInfo | null>(initialSession?.user ?? null)
   const sessionKind = ref<AuthSessionKind | null>(initialSession?.kind ?? null)
   const sessionVersion = ref<number>(initialSession ? 1 : 0)
+  const pendingPasswordChangeToken = ref<string>('')
+  const pendingPasswordChangeExpiresIn = ref<number>(0)
   let lastInvalidatedVersion = -1
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
   const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
+  const requiresPasswordChange = computed(() => Boolean(pendingPasswordChangeToken.value))
 
   function setSession(token: string, info: UserInfo, kind: AuthSessionKind) {
     accessToken.value = token
@@ -85,8 +94,15 @@ export const useAuthStore = defineStore('auth', () => {
 
     const result = await loginWebApi({ username, password })
     if (result.loginState === 'PASSWORD_CHANGE_REQUIRED') {
+      if (!result.changePasswordToken) {
+        throw new Error('响应缺少受限改密凭据')
+      }
+      pendingPasswordChangeToken.value = result.changePasswordToken
+      pendingPasswordChangeExpiresIn.value = result.expiresIn
       throw new Error('首次登录或密码已重置，请先修改密码')
     }
+    pendingPasswordChangeToken.value = ''
+    pendingPasswordChangeExpiresIn.value = 0
     if (!result.accessToken) {
       throw new Error('登录响应缺少访问令牌')
     }
@@ -108,6 +124,29 @@ export const useAuthStore = defineStore('auth', () => {
     }
     setSession(token, resolvedUser, 'standard')
     return resolvedUser
+  }
+
+  async function completeRequiredPasswordChange(newPassword: string): Promise<void> {
+    const token = pendingPasswordChangeToken.value
+    if (!token) {
+      throw new Error('受限凭据已失效，请重新登录')
+    }
+    await changeRequiredPasswordWebApi(token, newPassword)
+    pendingPasswordChangeToken.value = ''
+    pendingPasswordChangeExpiresIn.value = 0
+  }
+
+  async function cancelRequiredPasswordChange(): Promise<void> {
+    const token = pendingPasswordChangeToken.value
+    pendingPasswordChangeToken.value = ''
+    pendingPasswordChangeExpiresIn.value = 0
+    if (token) {
+      try {
+        await cancelPasswordChangeWebApi(token)
+      } catch {
+        // 凭据已过期或失效时直接回到登录态
+      }
+    }
   }
 
   async function logout(): Promise<void> {
@@ -148,9 +187,14 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     isDevAuthEnabled,
     isDevPreviewSession,
+    pendingPasswordChangeToken,
+    pendingPasswordChangeExpiresIn,
+    requiresPasswordChange,
     login,
     logout,
     invalidateSession,
     setSession,
+    completeRequiredPasswordChange,
+    cancelRequiredPasswordChange,
   }
 })

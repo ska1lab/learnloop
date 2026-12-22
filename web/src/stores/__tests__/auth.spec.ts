@@ -237,13 +237,15 @@ describe('session persistence and recovery', () => {
     loginSpy.mockRestore()
   })
 
-  it('refuses normal session when backend reports PASSWORD_CHANGE_REQUIRED', async () => {
+  it('refuses normal session when backend reports PASSWORD_CHANGE_REQUIRED and supports complete/cancel', async () => {
     vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     const loginSpy = vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
       loginState: 'PASSWORD_CHANGE_REQUIRED',
       changePasswordToken: 'restricted-token',
       expiresIn: 600,
     })
+    const changeSpy = vi.spyOn(authApi, 'changeRequiredPasswordWebApi').mockResolvedValue()
+    const cancelSpy = vi.spyOn(authApi, 'cancelPasswordChangeWebApi').mockResolvedValue()
 
     const authStore = useAuthStore()
     await expect(
@@ -254,8 +256,23 @@ describe('session persistence and recovery', () => {
     ).rejects.toThrow('修改密码')
     expect(authStore.isAuthenticated).toBe(false)
     expect(authStore.accessToken).toBe('')
+    expect(authStore.requiresPasswordChange).toBe(true)
+    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+
+    await authStore.completeRequiredPasswordChange('safe new chinese passphrase 2026')
+    expect(changeSpy).toHaveBeenCalledWith('restricted-token', 'safe new chinese passphrase 2026')
+    expect(authStore.requiresPasswordChange).toBe(false)
+
+    await expect(
+      authStore.login({ username: 'new_admin', password: 'temp-password' }),
+    ).rejects.toThrow('修改密码')
+    await authStore.cancelRequiredPasswordChange()
+    expect(cancelSpy).toHaveBeenCalledWith('restricted-token')
+    expect(authStore.requiresPasswordChange).toBe(false)
 
     loginSpy.mockRestore()
+    changeSpy.mockRestore()
+    cancelSpy.mockRestore()
   })
 
   it('does not delete a newer session saved by another tab on delayed 401 invalidation', () => {

@@ -65,3 +65,33 @@ export function fetchMobileMeApi(accessToken?: string): Promise<MobileAuthMeResp
     header: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
   })
 }
+
+export async function changeRequiredPasswordMobileApi(
+  changePasswordToken: string,
+  newPassword: string,
+): Promise<void> {
+  await httpRaw<null>({
+    url: '/api/mobile/auth/change-required-password',
+    method: 'POST',
+    data: { newPassword },
+    skipAuthRedirect: true,
+    hideErrorToast: true,
+    header: {
+      ...COOKIE_HEADERS,
+      'X-Password-Change-Token': changePasswordToken,
+    },
+  })
+}
+
+export async function cancelPasswordChangeMobileApi(changePasswordToken: string): Promise<void> {
+  await httpRaw<null>({
+    url: '/api/mobile/auth/cancel-password-change',
+    method: 'POST',
+    skipAuthRedirect: true,
+    hideErrorToast: true,
+    header: {
+      ...COOKIE_HEADERS,
+      'X-Password-Change-Token': changePasswordToken,
+    },
+  })
+}

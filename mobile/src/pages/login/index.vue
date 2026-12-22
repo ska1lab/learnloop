@@ -16,6 +16,54 @@ const password = ref('')
 const showPassword = ref(false)
 const submitting = ref(false)
 const errorMessage = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const passwordChangeError = ref('')
+
+const utf8Encoder = new TextEncoder()
+
+async function handleRequiredPasswordSubmit() {
+  passwordChangeError.value = ''
+  const value = newPassword.value
+  const codePoints = Array.from(value).length
+  const byteLen = utf8Encoder.encode(value).length
+  if (codePoints < 15) {
+    passwordChangeError.value = '新密码至少需要 15 个字符'
+    return
+  }
+  if (byteLen > 72) {
+    passwordChangeError.value = '新密码 UTF-8 编码不能超过 72 字节'
+    return
+  }
+  if (value !== confirmPassword.value) {
+    passwordChangeError.value = '两次输入的新密码不一致'
+    return
+  }
+
+  submitting.value = true
+  try {
+    await authStore.completeRequiredPasswordChange(value)
+    newPassword.value = ''
+    confirmPassword.value = ''
+    password.value = ''
+    errorMessage.value = ''
+    uni.showToast({ title: '密码已更新，请重新登录', icon: 'success' })
+  }
+  catch (err) {
+    passwordChangeError.value = err instanceof Error ? err.message : '修改密码失败，请重试'
+  }
+  finally {
+    submitting.value = false
+  }
+}
+
+async function handleCancelPasswordChange() {
+  await authStore.cancelRequiredPasswordChange()
+  newPassword.value = ''
+  confirmPassword.value = ''
+  passwordChangeError.value = ''
+  errorMessage.value = ''
+}
 
 async function handleSubmit() {
   errorMessage.value = ''
@@ -92,8 +140,63 @@ async function handleSubmit() {
         </view>
       </view>
 
+      <!-- 强制改密表单 -->
+      <view v-if="authStore.requiresPasswordChange" class="ll-card p-5">
+        <view class="mb-3 text-16px text-[#17211f] font-600">
+          请先设置新密码
+        </view>
+        <view class="mb-4 text-12px text-[#5a6663] leading-relaxed">
+          首次登录或密码已重置，须先修改密码后重新登录。至少 15 个字符，UTF-8 编码不超过 72 字节（允许中文与空格）。
+        </view>
+        <view class="mb-3">
+          <view class="mb-2 text-13px text-[#17211f] font-500">
+            新密码
+          </view>
+          <view class="flex items-center border border-[#cfd8d4] rounded-10px bg-[#f7f8f6] px-3.5 py-2.5">
+            <input
+              v-model="newPassword"
+              password
+              placeholder="至少 15 个字符，最多 72 UTF-8 字节"
+              placeholder-class="text-[#8a9794]"
+              class="flex-1 bg-transparent text-15px text-[#17211f]"
+            >
+          </view>
+        </view>
+        <view class="mb-3">
+          <view class="mb-2 text-13px text-[#17211f] font-500">
+            确认新密码
+          </view>
+          <view class="flex items-center border border-[#cfd8d4] rounded-10px bg-[#f7f8f6] px-3.5 py-2.5">
+            <input
+              v-model="confirmPassword"
+              password
+              placeholder="请再次输入新密码"
+              placeholder-class="text-[#8a9794]"
+              class="flex-1 bg-transparent text-15px text-[#17211f]"
+            >
+          </view>
+        </view>
+        <view v-if="passwordChangeError" class="mb-3 text-12px text-[#b43e32] leading-relaxed">
+          {{ passwordChangeError }}
+        </view>
+        <button
+          class="mt-3 h-44px w-full center border-none rounded-10px bg-[#1f5e5b] text-15px text-[#f7fbf9] font-500"
+          :disabled="submitting"
+          @click="handleRequiredPasswordSubmit"
+        >
+          {{ submitting ? '正在保存…' : '确认修改密码' }}
+        </button>
+        <button
+          class="mt-2.5 h-42px w-full center border border-[#cfd8d4] rounded-10px bg-transparent text-14px text-[#5a6663] font-500"
+          :disabled="submitting"
+          @click="handleCancelPasswordChange"
+        >
+          取消并返回登录
+        </button>
+      </view>
+
       <!-- 登录表单 -->
-      <view class="ll-card p-5">
+      <view v-else class="ll-card p-5">
         <view class="mb-4">
           <view class="mb-2 text-13px text-[#17211f] font-500">
             学号 / 账号

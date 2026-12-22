@@ -130,9 +130,10 @@ class WebAuthPostgresTest {
             assertFalse(resp.headers().firstValue("Set-Cookie").isPresent());
         }
 
-        // must_change_password account must NOT receive normal session or cookie
+        // must_change_password account receives restricted token ONLY (no normal session or cookie)
         HttpResponse<String> mustChange = loginWeb(client, "t02_mustchange", ADMIN_PASSWORD);
-        assertTrue(mustChange.body().contains("\"code\":100011"), mustChange.body());
+        assertTrue(mustChange.body().contains("\"loginState\":\"PASSWORD_CHANGE_REQUIRED\""), mustChange.body());
+        assertTrue(mustChange.body().contains("\"changePasswordToken\""), mustChange.body());
         assertFalse(mustChange.body().contains("accessToken"));
         assertFalse(mustChange.headers().firstValue("Set-Cookie").isPresent());
 

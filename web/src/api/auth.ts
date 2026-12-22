@@ -59,3 +59,29 @@ export function fetchMeApi(accessToken?: string): Promise<AuthMePayload> {
     headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
   })
 }
+
+export async function changeRequiredPasswordWebApi(
+  changePasswordToken: string,
+  newPassword: string,
+): Promise<void> {
+  await requestRaw<null>({
+    url: '/api/web/auth/change-required-password',
+    method: 'POST',
+    data: { newPassword },
+    headers: {
+      ...COOKIE_REQUEST_HEADERS,
+      'X-Password-Change-Token': changePasswordToken,
+    },
+  })
+}
+
+export async function cancelPasswordChangeWebApi(changePasswordToken: string): Promise<void> {
+  await requestRaw<null>({
+    url: '/api/web/auth/cancel-password-change',
+    method: 'POST',
+    headers: {
+      ...COOKIE_REQUEST_HEADERS,
+      'X-Password-Change-Token': changePasswordToken,
+    },
+  })
+}

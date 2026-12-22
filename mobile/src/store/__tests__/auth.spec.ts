@@ -103,4 +103,33 @@ describe('mobile student auth store', () => {
     expect(authStore.invalidateSession('new-mob-token')).toBe(true)
     expect(authStore.isAuthenticated).toBe(false)
   })
+
+  it('tracks restricted password-change token in memory and supports change/cancel', async () => {
+    vi.spyOn(authApi, 'loginMobileApi').mockResolvedValue({
+      loginState: 'PASSWORD_CHANGE_REQUIRED',
+      changePasswordToken: 'mob-pwchg-token',
+      expiresIn: 600,
+    })
+    const changeSpy = vi.spyOn(authApi, 'changeRequiredPasswordMobileApi').mockResolvedValue()
+    const cancelSpy = vi.spyOn(authApi, 'cancelPasswordChangeMobileApi').mockResolvedValue()
+
+    const authStore = useAuthStore()
+    await expect(
+      authStore.login({ username: '002023001001', password: 'temp-password' }),
+    ).rejects.toThrow('修改密码')
+    expect(authStore.isAuthenticated).toBe(false)
+    expect(authStore.requiresPasswordChange).toBe(true)
+    expect(uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY)).toBe('')
+
+    await authStore.completeRequiredPasswordChange('my new student passphrase 2026')
+    expect(changeSpy).toHaveBeenCalledWith('mob-pwchg-token', 'my new student passphrase 2026')
+    expect(authStore.requiresPasswordChange).toBe(false)
+
+    await expect(
+      authStore.login({ username: '002023001001', password: 'temp-password' }),
+    ).rejects.toThrow('修改密码')
+    await authStore.cancelRequiredPasswordChange()
+    expect(cancelSpy).toHaveBeenCalledWith('mob-pwchg-token')
+    expect(authStore.requiresPasswordChange).toBe(false)
+  })
 })

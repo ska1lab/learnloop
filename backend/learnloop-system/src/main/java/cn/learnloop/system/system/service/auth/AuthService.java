@@ -56,6 +56,8 @@ public class AuthService {
     private final AuthRateLimiter rateLimiter;
     private final AuditLogService auditLogService;
     private final AuthProperties properties;
+    private final PasswordChangeTokenStore passwordChangeTokenStore;
+    private final PasswordPolicyValidator passwordPolicyValidator;
 
     @Transactional(rollbackFor = Exception.class)
     public LoginOutcome login(ClientType clientType, LoginBO bo, HttpRequestMeta meta) {
@@ -98,8 +100,15 @@ public class AuthService {
         rateLimiter.clearAccountLoginFailures(normalizedUsername);
 
         if (Boolean.TRUE.equals(user.getMustChangePassword())) {
-            // 需改密账号不得签发正常会话或刷新 Cookie；完整受限凭据流程在 T05 实现
-            throw new ServiceException(AuthErrorCodeConstants.PASSWORD_CHANGE_REQUIRED);
+            // 需改密账号仅获得 10 分钟有效的 Redis 受限凭据，绝不创建正常会话或刷新 Cookie
+            PasswordChangeTokenStore.IssuedToken issued = passwordChangeTokenStore.issue(
+                    user.getId(), clientType, user.getCredentialVersion());
+            LoginVO vo = LoginVO.builder()
+                    .loginState("PASSWORD_CHANGE_REQUIRED")
+                    .changePasswordToken(issued.rawToken())
+                    .expiresIn(issued.expiresInSeconds())
+                    .build();
+            return new LoginOutcome(vo, null, 0L);
         }
 
         Instant now = Instant.now();
@@ -230,6 +239,58 @@ public class AuthService {
         }
         SysSessionToken cookieToken = sessionTokenMapper.selectByRefreshTokenHash(tokenService.sha256(refreshCookieToken));
         return cookieToken != null && session.getId().equals(cookieToken.getSessionId());
+    }
+
+    /**
+     * 使用受限凭据完成强制改密。成功后原子撤销旧凭据并递增 credential_version，用户需重新登录。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void changeRequiredPassword(ClientType clientType,
+                                       String rawChangeToken,
+                                       String newPassword,
+                                       HttpRequestMeta meta) {
+        PasswordChangeTokenStore.Record record = passwordChangeTokenStore.peek(rawChangeToken, clientType);
+        SysUser user = userMapper.selectById(record.getUserId());
+        if (user == null
+                || Boolean.TRUE.equals(user.getDeleted())
+                || !UserStatus.ENABLED.getCode().equals(user.getStatus())
+                || !Boolean.TRUE.equals(user.getMustChangePassword())
+                || !record.getCredentialVersion().equals(user.getCredentialVersion())) {
+            throw new ServiceException(AuthErrorCodeConstants.PASSWORD_CHANGE_TOKEN_INVALID);
+        }
+
+        // 先校验新密码策略（策略不合格时不消耗受限凭据，便于用户直接修正重提）
+        passwordPolicyValidator.validate(newPassword, user.getUsername(), user.getPasswordHash(), passwordEncoder);
+
+        // 原子消费受限凭据，并发重复提交仅一次成功
+        PasswordChangeTokenStore.Record consumed = passwordChangeTokenStore.consumeAtomic(rawChangeToken, clientType);
+        if (!consumed.getUserId().equals(user.getId())
+                || !consumed.getCredentialVersion().equals(user.getCredentialVersion())) {
+            throw new ServiceException(AuthErrorCodeConstants.PASSWORD_CHANGE_TOKEN_INVALID);
+        }
+
+        String newHash = passwordEncoder.encode(newPassword);
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+        int updated = userMapper.completeRequiredPasswordChange(
+                user.getId(), user.getCredentialVersion(), newHash, nowUtc);
+        if (updated != 1) {
+            throw new ServiceException(AuthErrorCodeConstants.PASSWORD_CHANGE_TOKEN_INVALID);
+        }
+
+        auditLogService.recordInCurrentTx(
+                AuditEventType.PASSWORD_CHANGED,
+                user.getId(), user.getId(), null,
+                clientType.getCode(), AuditLogService.sanitizeIp(meta.clientIp()),
+                true, "REQUIRED_PASSWORD_CHANGE",
+                Map.of("reason", "REQUIRED_PASSWORD_CHANGE", "clientType", clientType.getCode())
+        );
+    }
+
+    /**
+     * 取消强制改密流程：撤销当前受限凭据，但账号仍保持 must_change_password=true。
+     */
+    public void cancelPasswordChange(ClientType clientType, String rawChangeToken) {
+        passwordChangeTokenStore.consumeAtomic(rawChangeToken, clientType);
     }
 
     @Transactional(rollbackFor = Exception.class)

@@ -3,6 +3,7 @@ package cn.learnloop.web.controller.web;
 import cn.learnloop.common.pojo.CommonResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
+import cn.learnloop.system.system.domain.bo.ChangeRequiredPasswordBO;
 import cn.learnloop.system.system.domain.bo.LoginBO;
 import cn.learnloop.system.system.domain.enums.ClientType;
 import cn.learnloop.system.system.domain.vo.AuthMeVO;
@@ -20,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -77,5 +79,26 @@ public class WebAuthController {
         LoginUser loginUser = SecurityFrameworkUtils.getLoginUser()
                 .orElse(null);
         return CommonResult.success(authService.getCurrentUser(loginUser));
+    }
+
+    @PostMapping("/change-required-password")
+    public CommonResult<Void> changeRequiredPassword(
+            @RequestHeader(value = "X-Password-Change-Token", required = false) String changeToken,
+            @Valid @RequestBody ChangeRequiredPasswordBO bo,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        HttpRequestMeta meta = AuthControllerSupport.extractMeta(request);
+        authService.changeRequiredPassword(ClientType.WEB, changeToken, bo.getNewPassword(), meta);
+        return CommonResult.success();
+    }
+
+    @PostMapping("/cancel-password-change")
+    public CommonResult<Void> cancelPasswordChange(
+            @RequestHeader(value = "X-Password-Change-Token", required = false) String changeToken,
+            HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        authService.cancelPasswordChange(ClientType.WEB, changeToken);
+        return CommonResult.success();
     }
 }

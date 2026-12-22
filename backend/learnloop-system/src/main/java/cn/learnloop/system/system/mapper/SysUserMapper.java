@@ -20,4 +20,22 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
 
     @Select("SELECT COUNT(*) FROM sys_user WHERE user_type = 'admin' AND deleted = FALSE")
     long countIndependentAdmins();
+
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE sys_user
+            SET password_hash = #{passwordHash},
+                must_change_password = FALSE,
+                credential_version = credential_version + 1,
+                password_changed_at = #{changedAt},
+                update_time = #{changedAt}
+            WHERE id = #{userId}
+              AND credential_version = #{expectedCredentialVersion}
+              AND status = 'ENABLED'
+              AND must_change_password = TRUE
+              AND deleted = FALSE
+            """)
+    int completeRequiredPasswordChange(@Param("userId") Long userId,
+                                       @Param("expectedCredentialVersion") Long expectedCredentialVersion,
+                                       @Param("passwordHash") String passwordHash,
+                                       @Param("changedAt") java.time.LocalDateTime changedAt);
 }

@@ -26,6 +26,56 @@ const submitting = ref(false)
 const errorMessage = ref('')
 const usernameError = ref('')
 const passwordError = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const passwordChangeError = ref('')
+
+const utf8Encoder = new TextEncoder()
+
+function validateNewPasswordPolicy(): boolean {
+  passwordChangeError.value = ''
+  const value = newPassword.value
+  const codePoints = Array.from(value).length
+  const byteLen = utf8Encoder.encode(value).length
+  if (codePoints < 15) {
+    passwordChangeError.value = '新密码至少需要 15 个字符'
+    return false
+  }
+  if (byteLen > 72) {
+    passwordChangeError.value = '新密码 UTF-8 编码不能超过 72 字节'
+    return false
+  }
+  if (value !== confirmPassword.value) {
+    passwordChangeError.value = '两次输入的新密码不一致'
+    return false
+  }
+  return true
+}
+
+async function handleRequiredPasswordSubmit() {
+  if (!validateNewPasswordPolicy()) return
+  submitting.value = true
+  passwordChangeError.value = ''
+  try {
+    await authStore.completeRequiredPasswordChange(newPassword.value)
+    newPassword.value = ''
+    confirmPassword.value = ''
+    password.value = ''
+    errorMessage.value = ''
+  } catch (err) {
+    passwordChangeError.value = err instanceof Error ? err.message : '修改密码失败，请重试'
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function handleCancelPasswordChange() {
+  await authStore.cancelRequiredPasswordChange()
+  newPassword.value = ''
+  confirmPassword.value = ''
+  passwordChangeError.value = ''
+  errorMessage.value = ''
+}
 
 const loopStages = [
   { step: '任务发布', note: '按课程目标与知识点组织学习任务' },
@@ -175,7 +225,67 @@ async function handleSubmit() {
           <AlertDescription>{{ errorMessage }}</AlertDescription>
         </Alert>
 
-        <form class="flex flex-col gap-4" novalidate @submit.prevent="handleSubmit">
+        <form
+          v-if="authStore.requiresPasswordChange"
+          class="flex flex-col gap-4"
+          novalidate
+          @submit.prevent="handleRequiredPasswordSubmit"
+        >
+          <Alert variant="accent">
+            <Info />
+            <AlertTitle>请先设置新密码</AlertTitle>
+            <AlertDescription>
+              首次登录或密码已重置，须完成改密后重新登录。至少 15 个字符，UTF-8 编码不超过 72
+              字节（允许中文与空格）。
+            </AlertDescription>
+          </Alert>
+
+          <Alert v-if="passwordChangeError" variant="destructive">
+            <AlertCircle />
+            <AlertTitle>无法修改密码</AlertTitle>
+            <AlertDescription>{{ passwordChangeError }}</AlertDescription>
+          </Alert>
+
+          <div class="flex flex-col gap-2">
+            <Label for="new-password">新密码</Label>
+            <Input
+              id="new-password"
+              v-model="newPassword"
+              type="password"
+              autocomplete="new-password"
+              placeholder="至少 15 个字符，最多 72 UTF-8 字节"
+              :disabled="submitting"
+            />
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <Label for="confirm-new-password">确认新密码</Label>
+            <Input
+              id="confirm-new-password"
+              v-model="confirmPassword"
+              type="password"
+              autocomplete="new-password"
+              placeholder="请再次输入新密码"
+              :disabled="submitting"
+            />
+          </div>
+
+          <Button type="submit" size="lg" class="mt-1 w-full" :disabled="submitting">
+            <Loader2 v-if="submitting" class="animate-spin" />
+            <span>{{ submitting ? '正在保存...' : '确认修改密码' }}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            class="w-full"
+            :disabled="submitting"
+            @click="handleCancelPasswordChange"
+          >
+            取消并返回登录
+          </Button>
+        </form>
+
+        <form v-else class="flex flex-col gap-4" novalidate @submit.prevent="handleSubmit">
           <!-- Dev Role Switcher -->
           <div v-if="isDevAuthEnabled" class="flex flex-col gap-2">
             <div class="flex items-center justify-between">
