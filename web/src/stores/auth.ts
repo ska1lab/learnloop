@@ -6,7 +6,9 @@ import {
   fetchMeApi,
   loginWebApi,
   logoutWebApi,
+  refreshWebApi,
 } from '@/api/auth'
+import { createAuthSyncChannel, withCrossTabRefreshLock } from '@/utils/sessionSync'
 import {
   clearStoredSession,
   createDevPlaceholderToken,
@@ -39,10 +41,25 @@ export const useAuthStore = defineStore('auth', () => {
   const pendingPasswordChangeToken = ref<string>('')
   const pendingPasswordChangeExpiresIn = ref<number>(0)
   let lastInvalidatedVersion = -1
+  let refreshPromise: Promise<string | null> | null = null
+  let sessionRestoreAttempted = false
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
   const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
   const requiresPasswordChange = computed(() => Boolean(pendingPasswordChangeToken.value))
+
+  const syncChannel = createAuthSyncChannel((msg) => {
+    if (msg.type === 'SESSION_REFRESHED' && sessionKind.value === 'standard') {
+      if (msg.accessToken && accessToken.value !== msg.accessToken) {
+        accessToken.value = msg.accessToken
+        sessionVersion.value += 1
+      }
+    } else if (msg.type === 'SESSION_LOGGED_OUT') {
+      if (!msg.accessToken || accessToken.value === msg.accessToken) {
+        clearSession(accessToken.value, false)
+      }
+    }
+  })
 
   function setSession(token: string, info: UserInfo, kind: AuthSessionKind) {
     accessToken.value = token
@@ -149,6 +166,69 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function loadUserFromToken(token: string): Promise<UserInfo> {
+    const me = await fetchMeApi(token)
+    const primaryRole: UserRole =
+      me.userType === 'admin' || me.roles.includes('admin') ? 'admin' : 'teacher'
+    const resolvedUser: UserInfo = {
+      id: me.id,
+      username: me.username,
+      displayName: me.realName,
+      realName: me.realName,
+      role: primaryRole,
+      userType: me.userType,
+      avatarUrl: me.avatarUrl,
+      roles: me.roles,
+      permissions: me.permissions,
+    }
+    setSession(token, resolvedUser, 'standard')
+    return resolvedUser
+  }
+
+  async function refreshSession(): Promise<string | null> {
+    if (isDevPreviewSession.value) {
+      return null
+    }
+    if (!refreshPromise) {
+      const startToken = accessToken.value
+      const startVersion = sessionVersion.value
+      refreshPromise = withCrossTabRefreshLock(async () => {
+        try {
+          const result = await refreshWebApi()
+          if (!result.accessToken) {
+            return null
+          }
+          // 若刷新期间已发生新登录，旧刷新结果不得覆盖新会话
+          if (sessionVersion.value !== startVersion && accessToken.value !== startToken) {
+            return accessToken.value || null
+          }
+          await loadUserFromToken(result.accessToken)
+          syncChannel.post({
+            type: 'SESSION_REFRESHED',
+            accessToken: result.accessToken,
+            expiresIn: result.expiresIn,
+            sessionExpiresAt: result.sessionExpiresAt,
+          })
+          return result.accessToken
+        } catch {
+          return null
+        }
+      }).finally(() => {
+        refreshPromise = null
+      })
+    }
+    return refreshPromise
+  }
+
+  async function restoreSession(): Promise<boolean> {
+    if (sessionRestoreAttempted || isAuthenticated.value || isDevAuthEnabled.value) {
+      return isAuthenticated.value
+    }
+    sessionRestoreAttempted = true
+    const token = await refreshSession()
+    return Boolean(token && isAuthenticated.value)
+  }
+
   async function logout(): Promise<void> {
     const activeToken = accessToken.value
     const wasPreview = sessionKind.value === 'dev-preview'
@@ -161,6 +241,9 @@ export const useAuthStore = defineStore('auth', () => {
     }
     if (accessToken.value === activeToken) {
       clearSession(activeToken, wasPreview)
+      if (!wasPreview) {
+        syncChannel.post({ type: 'SESSION_LOGGED_OUT', accessToken: activeToken })
+      }
     }
   }
 
@@ -194,6 +277,8 @@ export const useAuthStore = defineStore('auth', () => {
     logout,
     invalidateSession,
     setSession,
+    refreshSession,
+    restoreSession,
     completeRequiredPasswordChange,
     cancelRequiredPasswordChange,
   }

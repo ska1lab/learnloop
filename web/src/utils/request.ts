@@ -33,11 +33,22 @@ export interface ApiErrorOptions {
   businessCode?: number
 }
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    skipAuthRefresh?: boolean
+    idempotentRetry?: boolean
+    _retried?: boolean
+  }
+}
+
 type AccessTokenProvider = () => string
 type UnauthorizedHandler = (context: UnauthorizedContext) => void
+type RefreshHandler = () => Promise<string | null>
 
 let accessTokenProvider: AccessTokenProvider | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
+let refreshHandler: RefreshHandler | null = null
+let inFlightRefresh: Promise<string | null> | null = null
 
 export function setAccessTokenProvider(provider: AccessTokenProvider | null) {
   accessTokenProvider = provider
@@ -45,6 +56,35 @@ export function setAccessTokenProvider(provider: AccessTokenProvider | null) {
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   unauthorizedHandler = handler
+}
+
+export function setRefreshHandler(handler: RefreshHandler | null) {
+  refreshHandler = handler
+  inFlightRefresh = null
+}
+
+function isSafeToRetry(config?: InternalAxiosRequestConfig): boolean {
+  if (!config) return false
+  const method = (config.method || 'get').toLowerCase()
+  if (method === 'get' || method === 'head' || method === 'options') {
+    return true
+  }
+  if (config.idempotentRetry === true) {
+    return true
+  }
+  return Boolean(config.headers?.['Idempotency-Key'])
+}
+
+async function runSingleFlightRefresh(): Promise<string | null> {
+  if (!refreshHandler) {
+    return null
+  }
+  if (!inFlightRefresh) {
+    inFlightRefresh = refreshHandler().finally(() => {
+      inFlightRefresh = null
+    })
+  }
+  return inFlightRefresh
 }
 
 export class ApiError extends Error {
@@ -213,7 +253,7 @@ rawClient.interceptors.response.use(
       message: payload.msg || '请求失败，请稍后重试',
     })
   },
-  (error: unknown) => {
+  async (error: unknown) => {
     if (axios.isCancel(error)) {
       throw new ApiError({
         kind: 'canceled',
@@ -237,7 +277,33 @@ rawClient.interceptors.response.use(
       const parsedBody = parseCommonResult(response.data)
 
       if (status === 401 || (parsedBody && AUTH_UNAUTHORIZED_CODES.has(parsedBody.code))) {
-        notifyUnauthorized(axiosError.config)
+        const isAccessTokenExpired = parsedBody?.code === 100001
+        const reqConfig = axiosError.config
+        if (
+          isAccessTokenExpired &&
+          refreshHandler &&
+          reqConfig &&
+          !reqConfig.skipAuthRefresh &&
+          !reqConfig._retried
+        ) {
+          const newToken = await runSingleFlightRefresh()
+          if (newToken && isSafeToRetry(reqConfig)) {
+            reqConfig._retried = true
+            reqConfig.headers.Authorization = `Bearer ${newToken}`
+            return rawClient.request(reqConfig)
+          }
+          if (!newToken) {
+            notifyUnauthorized(reqConfig)
+          }
+          throw new ApiError({
+            kind: 'unauthorized',
+            code: parsedBody?.code ?? 401,
+            httpStatus: status,
+            businessCode: parsedBody?.code,
+            message: newToken ? '登录已续期，请手动重新提交操作' : parsedBody?.msg || '登录已过期',
+          })
+        }
+        notifyUnauthorized(reqConfig)
         throw new ApiError({
           kind: 'unauthorized',
           code: parsedBody?.code ?? 401,

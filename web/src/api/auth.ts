@@ -36,6 +36,17 @@ export function loginWebApi(payload: LoginRequestPayload): Promise<LoginResponse
       password: payload.password,
     },
     withCredentials: true,
+    skipAuthRefresh: true,
+    headers: COOKIE_REQUEST_HEADERS,
+  })
+}
+
+export function refreshWebApi(): Promise<LoginResponsePayload> {
+  return request<LoginResponsePayload>({
+    url: '/api/web/auth/refresh',
+    method: 'POST',
+    withCredentials: true,
+    skipAuthRefresh: true,
     headers: COOKIE_REQUEST_HEADERS,
   })
 }
@@ -45,6 +56,7 @@ export async function logoutWebApi(accessToken?: string): Promise<void> {
     url: '/api/web/auth/logout',
     method: 'POST',
     withCredentials: true,
+    skipAuthRefresh: true,
     headers: {
       ...COOKIE_REQUEST_HEADERS,
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),

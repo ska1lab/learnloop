@@ -1,5 +1,6 @@
 package cn.learnloop.web.controller.mobile;
 
+import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.pojo.CommonResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
@@ -56,6 +57,31 @@ public class MobileAuthController {
             );
         }
         return CommonResult.success(outcome.body());
+    }
+
+    @PostMapping("/refresh")
+    public CommonResult<LoginVO> refresh(HttpServletRequest request, HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        HttpRequestMeta meta = AuthControllerSupport.extractMeta(request);
+        cookieRequestGuard.verify(request, ClientType.MOBILE, meta.clientIp());
+
+        String refreshCookie = AuthControllerSupport.readCookie(request, ClientType.MOBILE.getRefreshCookieName());
+        try {
+            LoginOutcome outcome = authService.refresh(ClientType.MOBILE, refreshCookie, meta);
+            AuthControllerSupport.writeRefreshCookie(
+                    response,
+                    ClientType.MOBILE,
+                    outcome.rawRefreshToken(),
+                    outcome.refreshMaxAgeSeconds(),
+                    authProperties
+            );
+            return CommonResult.success(outcome.body());
+        } catch (ServiceException ex) {
+            if (ex.getCode() != null && (ex.getCode() == 100003 || ex.getCode() == 100004)) {
+                AuthControllerSupport.clearRefreshCookie(response, ClientType.MOBILE, authProperties);
+            }
+            throw ex;
+        }
     }
 
     @PostMapping("/logout")

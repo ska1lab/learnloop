@@ -1,5 +1,6 @@
 package cn.learnloop.web.controller.web;
 
+import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.pojo.CommonResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
@@ -56,6 +57,31 @@ public class WebAuthController {
             );
         }
         return CommonResult.success(outcome.body());
+    }
+
+    @PostMapping("/refresh")
+    public CommonResult<LoginVO> refresh(HttpServletRequest request, HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        HttpRequestMeta meta = AuthControllerSupport.extractMeta(request);
+        cookieRequestGuard.verify(request, ClientType.WEB, meta.clientIp());
+
+        String refreshCookie = AuthControllerSupport.readCookie(request, ClientType.WEB.getRefreshCookieName());
+        try {
+            LoginOutcome outcome = authService.refresh(ClientType.WEB, refreshCookie, meta);
+            AuthControllerSupport.writeRefreshCookie(
+                    response,
+                    ClientType.WEB,
+                    outcome.rawRefreshToken(),
+                    outcome.refreshMaxAgeSeconds(),
+                    authProperties
+            );
+            return CommonResult.success(outcome.body());
+        } catch (ServiceException ex) {
+            if (ex.getCode() != null && (ex.getCode() == 100003 || ex.getCode() == 100004)) {
+                AuthControllerSupport.clearRefreshCookie(response, ClientType.WEB, authProperties);
+            }
+            throw ex;
+        }
     }
 
     @PostMapping("/logout")

@@ -4,7 +4,7 @@ import App from './App.vue'
 import { router } from './router'
 import { useAuthStore } from './stores/auth'
 import { useThemeStore } from './stores/theme'
-import { setAccessTokenProvider, setUnauthorizedHandler } from './utils/request'
+import { setAccessTokenProvider, setRefreshHandler, setUnauthorizedHandler } from './utils/request'
 import { sanitizeRedirectPath } from './utils/session'
 import './assets/main.css'
 
@@ -12,13 +12,13 @@ const app = createApp(App)
 const pinia = createPinia()
 
 app.use(pinia)
-app.use(router)
 
 const themeStore = useThemeStore()
 themeStore.init()
 
 const authStore = useAuthStore()
 setAccessTokenProvider(() => authStore.accessToken)
+setRefreshHandler(() => authStore.refreshSession())
 setUnauthorizedHandler(({ accessToken }) => {
   if (!authStore.invalidateSession(accessToken)) {
     return
@@ -32,4 +32,7 @@ setUnauthorizedHandler(({ accessToken }) => {
   }
 })
 
-app.mount('#app')
+void authStore.restoreSession().finally(() => {
+  app.use(router)
+  app.mount('#app')
+})

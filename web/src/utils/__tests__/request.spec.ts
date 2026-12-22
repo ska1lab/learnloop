@@ -15,6 +15,7 @@ import {
   request,
   requestRaw,
   setAccessTokenProvider,
+  setRefreshHandler,
   setUnauthorizedHandler,
 } from '@/utils/request'
 
@@ -375,6 +376,7 @@ describe('request authentication invalidation lifecycle', () => {
 
   afterEach(() => {
     setAccessTokenProvider(null)
+    setRefreshHandler(null)
     setUnauthorizedHandler(null)
     replaceSpy.mockRestore()
     vi.unstubAllEnvs()
@@ -592,6 +594,79 @@ describe('request authentication invalidation lifecycle', () => {
 
     expect(authStore.isAuthenticated).toBe(false)
     expect(replaceSpy).not.toHaveBeenCalled()
+  })
+
+  it('merges concurrent 100001 refreshes, retries GET once, and skips non-idempotent POST retry', async () => {
+    let refreshCalls = 0
+    setRefreshHandler(async () => {
+      refreshCalls += 1
+      await new Promise((r) => setTimeout(r, 10))
+      authStore.setSession(
+        'token-rotated-2',
+        { username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+        'standard',
+      )
+      return 'token-rotated-2'
+    })
+
+    let postAttempts = 0
+    const adapter: AxiosAdapter = async (config) => {
+      if (config.method === 'post') {
+        postAttempts += 1
+        throw makeHttpError(config, 401, {
+          code: 100001,
+          data: null,
+          msg: '访问令牌已过期',
+          success: false,
+        })
+      }
+      if (config.headers.Authorization === 'Bearer token-session-1') {
+        throw makeHttpError(config, 401, {
+          code: 100001,
+          data: null,
+          msg: '访问令牌已过期',
+          success: false,
+        })
+      }
+      return makeResponse(config, {
+        code: 0,
+        data: { ok: true },
+        msg: '',
+        success: true,
+      })
+    }
+
+    const [r1, r2, pErr] = await Promise.all([
+      request<{ ok: boolean }>({ url: '/get-1', method: 'get', adapter }),
+      request<{ ok: boolean }>({ url: '/get-2', method: 'get', adapter }),
+      expectApiError(request({ url: '/write-1', method: 'post', adapter })),
+    ])
+
+    expect(refreshCalls).toBe(1)
+    expect(r1.ok).toBe(true)
+    expect(r2.ok).toBe(true)
+    expect(postAttempts).toBe(1)
+    expect(pErr.kind).toBe('unauthorized')
+    expect(authStore.accessToken).toBe('token-rotated-2')
+  })
+
+  it('does not trigger refresh for 100002 invalid or 100003 revoked tokens', async () => {
+    const refreshSpy = vi.fn(async () => 'should-not-happen')
+    setRefreshHandler(refreshSpy)
+
+    const adapter: AxiosAdapter = async (config) => {
+      throw makeHttpError(config, 401, {
+        code: 100003,
+        data: null,
+        msg: '会话已撤销',
+        success: false,
+      })
+    }
+
+    const err = await expectApiError(request({ url: '/protected', method: 'get', adapter }))
+    expect(err.code).toBe(100003)
+    expect(refreshSpy).not.toHaveBeenCalled()
+    expect(authStore.isAuthenticated).toBe(false)
   })
 
   it('does not attach Authorization header when session is invalid or cleared', async () => {

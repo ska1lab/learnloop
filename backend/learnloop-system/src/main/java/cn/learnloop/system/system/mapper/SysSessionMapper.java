@@ -33,6 +33,11 @@ public interface SysSessionMapper {
             "FROM sys_session WHERE id = #{id}")
     SysSession selectById(@Param("id") Long id);
 
+    @Select("SELECT id, user_id, client_type, device_info, host(login_ip) AS login_ip, user_agent, " +
+            "login_at, last_active_at, expires_at, revoked_at, revoke_reason " +
+            "FROM sys_session WHERE id = #{id} FOR UPDATE")
+    SysSession selectByIdForUpdate(@Param("id") Long id);
+
     @Update("""
             UPDATE sys_session
             SET revoked_at = #{revokedAt}, revoke_reason = #{reason}

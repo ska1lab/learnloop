@@ -111,7 +111,7 @@ public class AuthService {
             return new LoginOutcome(vo, null, 0L);
         }
 
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
         Duration accessTtl = properties.getAccessTokenTtl();
         Duration refreshTtl = clientType == ClientType.WEB
@@ -187,6 +187,125 @@ public class AuthService {
                 .sessionExpiresAt(sessionExpiresInstant.toString())
                 .build();
         return new LoginOutcome(vo, rawRefreshToken, refreshTtl.getSeconds());
+    }
+
+    /**
+     * 原子轮换双令牌：不延长会话绝对到期时间；检测到已消费刷新令牌重用时立即撤销会话并记录审计（不回滚撤销）。
+     */
+    @Transactional(rollbackFor = Exception.class, noRollbackFor = ServiceException.class)
+    public LoginOutcome refresh(ClientType clientType, String rawRefreshToken, HttpRequestMeta meta) {
+        String clientIp = AuditLogService.sanitizeIp(meta.clientIp());
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
+        }
+
+        byte[] refreshHash = tokenService.sha256(rawRefreshToken.strip());
+        SysSessionToken tokenRow = sessionTokenMapper.selectByRefreshTokenHash(refreshHash);
+        if (tokenRow == null) {
+            throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
+        }
+
+        SysSession session = sessionMapper.selectByIdForUpdate(tokenRow.getSessionId());
+        if (session == null || !clientType.getCode().equals(session.getClientType())) {
+            throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
+        }
+
+        rateLimiter.assertRefreshAllowed(session.getId());
+
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+
+        // 重用已消费的刷新令牌：立即撤销所属会话并记录 TOKEN_REUSE_DETECTED（事务不回滚）
+        if (tokenRow.getRotatedAt() != null) {
+            revokeSessionInCurrentTx(
+                    session,
+                    session.getUserId(),
+                    "TOKEN_REUSE_DETECTED",
+                    AuditEventType.TOKEN_REUSE_DETECTED,
+                    clientIp
+            );
+            throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
+        }
+
+        if (session.getRevokedAt() != null) {
+            throw new ServiceException(AuthErrorCodeConstants.SESSION_REVOKED);
+        }
+
+        if (!session.getExpiresAt().isAfter(nowUtc) || !tokenRow.getRefreshExpiresAt().isAfter(nowUtc)) {
+            throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
+        }
+
+        SysUser user = userMapper.selectById(session.getUserId());
+        if (user == null || Boolean.TRUE.equals(user.getDeleted()) || !UserStatus.ENABLED.getCode().equals(user.getStatus())) {
+            revokeSessionInCurrentTx(session, session.getUserId(), "ACCOUNT_DISABLED", AuditEventType.SESSION_REVOKED, clientIp);
+            throw new ServiceException(AuthErrorCodeConstants.SESSION_REVOKED);
+        }
+
+        int rotated = sessionTokenMapper.markRotated(tokenRow.getId(), nowUtc);
+        if (rotated != 1) {
+            revokeSessionInCurrentTx(
+                    session,
+                    session.getUserId(),
+                    "TOKEN_REUSE_DETECTED",
+                    AuditEventType.TOKEN_REUSE_DETECTED,
+                    clientIp
+            );
+            throw new ServiceException(AuthErrorCodeConstants.REFRESH_TOKEN_INVALID);
+        }
+
+        Instant sessionExpiresInstant = session.getExpiresAt().toInstant(ZoneOffset.UTC);
+        Instant accessExpiresInstant = now.plus(properties.getAccessTokenTtl());
+        if (accessExpiresInstant.isAfter(sessionExpiresInstant)) {
+            accessExpiresInstant = sessionExpiresInstant;
+        }
+
+        String newRawAccessToken = tokenService.generateToken();
+        String newRawRefreshToken = tokenService.generateToken();
+        byte[] newAccessHash = tokenService.sha256(newRawAccessToken);
+        byte[] newRefreshHash = tokenService.sha256(newRawRefreshToken);
+
+        SysSessionToken nextToken = new SysSessionToken();
+        nextToken.setSessionId(session.getId());
+        nextToken.setGeneration(tokenRow.getGeneration() + 1);
+        nextToken.setAccessTokenHash(newAccessHash);
+        nextToken.setRefreshTokenHash(newRefreshHash);
+        nextToken.setIssuedAt(nowUtc);
+        nextToken.setAccessExpiresAt(LocalDateTime.ofInstant(accessExpiresInstant, ZoneOffset.UTC));
+        nextToken.setRefreshExpiresAt(session.getExpiresAt());
+        sessionTokenMapper.insertToken(nextToken);
+
+        sessionMapper.touchLastActive(session.getId(), nowUtc);
+
+        List<String> roles = roleMapper.selectRoleCodesByUserId(user.getId());
+        List<String> permissions = permissionMapper.selectPermissionCodesByUserId(user.getId());
+
+        String oldAccessHashHex = tokenService.toHex(tokenRow.getAccessTokenHash());
+        String newAccessHashHex = tokenService.toHex(newAccessHash);
+        Duration accessTtl = Duration.between(now, accessExpiresInstant);
+        Duration remainingSessionTtl = Duration.between(now, sessionExpiresInstant);
+
+        SessionCacheService.CachedAccessToken cached = new SessionCacheService.CachedAccessToken(
+                user.getId(),
+                session.getId(),
+                clientType.getCode(),
+                user.getUserType(),
+                Set.copyOf(roles),
+                Set.copyOf(permissions),
+                accessExpiresInstant.getEpochSecond(),
+                sessionExpiresInstant.getEpochSecond()
+        );
+        afterCommit(() -> {
+            sessionCacheService.evict(oldAccessHashHex);
+            sessionCacheService.put(newAccessHashHex, cached, accessTtl);
+        });
+
+        LoginVO vo = LoginVO.builder()
+                .loginState("AUTHENTICATED")
+                .accessToken(newRawAccessToken)
+                .expiresIn(Math.max(0L, accessTtl.getSeconds()))
+                .sessionExpiresAt(sessionExpiresInstant.toString())
+                .build();
+        return new LoginOutcome(vo, newRawRefreshToken, Math.max(0L, remainingSessionTtl.getSeconds()));
     }
 
     public AuthMeVO getCurrentUser(LoginUser loginUser) {

@@ -24,6 +24,7 @@ public class AuthRateLimiter {
     private static final String LOGIN_ACCT_BLK = "learnloop:rl:login:acct:blk:";
     private static final String LOGIN_IP_CNT = "learnloop:rl:login:ip:cnt:";
     private static final String LOGIN_IP_BLK = "learnloop:rl:login:ip:blk:";
+    private static final String REFRESH_SESS_CNT = "learnloop:rl:refresh:sess:cnt:";
 
     private final RedissonClient redissonClient;
     private final AuthProperties properties;
@@ -64,6 +65,24 @@ public class AuthRateLimiter {
             }
         } catch (Exception ex) {
             log.warn("[rateLimit][redis unavailable during failure record err={}]", ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    public void assertRefreshAllowed(Long sessionId) {
+        try {
+            RAtomicLong counter = redissonClient.getAtomicLong(REFRESH_SESS_CNT + sessionId);
+            long value = counter.incrementAndGet();
+            if (value == 1L) {
+                counter.expire(Duration.ofMinutes(1));
+            }
+            if (value > properties.getSessionRefreshMaxPerMinute()) {
+                throw new ServiceException(GlobalErrorCodeConstants.TOO_MANY_REQUESTS, "刷新过于频繁，请稍后重试");
+            }
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("[rateLimit][redis unavailable during refresh check err={}]", ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
