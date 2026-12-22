@@ -10,11 +10,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-import java.net.URI;
 import java.util.Map;
 
 /**
- * Cookie 会话写接口防护：强制校验受控自定义请求头 {@code X-LearnLoop-Request: 1} 与可信 {@code Origin}（回落 {@code Referer}）。
+ * Cookie 会话写接口防护：强制校验受控自定义请求头 {@code X-LearnLoop-Request: 1} 与可信 {@code Origin}（不回落 {@code Referer}）。
  */
 @Component
 @RequiredArgsConstructor
@@ -34,13 +33,14 @@ public class CookieRequestGuard {
         }
 
         String origin = request.getHeader("Origin");
-        String candidate = origin;
-        if (candidate == null || candidate.isBlank()) {
-            candidate = extractOriginFromReferer(request.getHeader("Referer"));
+        if (origin == null || origin.isBlank()) {
+            auditDenied(request, clientType, clientIp, "UNTRUSTED_ORIGIN", origin);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN, "来源不受信任");
         }
 
-        if (candidate == null || candidate.isBlank() || !isTrustedOrigin(candidate.strip())) {
-            auditDenied(request, clientType, clientIp, "UNTRUSTED_ORIGIN", candidate);
+        String trimmedOrigin = origin.strip();
+        if ("null".equalsIgnoreCase(trimmedOrigin) || !isTrustedOrigin(trimmedOrigin)) {
+            auditDenied(request, clientType, clientIp, "UNTRUSTED_ORIGIN", trimmedOrigin);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN, "来源不受信任");
         }
     }
@@ -51,27 +51,6 @@ public class CookieRequestGuard {
         }
         return authProperties.getTrustedOrigins().stream()
                 .anyMatch(trusted -> trusted != null && trusted.strip().equalsIgnoreCase(origin));
-    }
-
-    private static String extractOriginFromReferer(String referer) {
-        if (referer == null || referer.isBlank()) {
-            return null;
-        }
-        try {
-            URI uri = URI.create(referer.strip());
-            if (uri.getScheme() == null || uri.getHost() == null) {
-                return null;
-            }
-            int port = uri.getPort();
-            boolean defaultPort = port == -1
-                    || ("http".equalsIgnoreCase(uri.getScheme()) && port == 80)
-                    || ("https".equalsIgnoreCase(uri.getScheme()) && port == 443);
-            return defaultPort
-                    ? uri.getScheme() + "://" + uri.getHost()
-                    : uri.getScheme() + "://" + uri.getHost() + ":" + port;
-        } catch (Exception ex) {
-            return null;
-        }
     }
 
     private void auditDenied(HttpServletRequest request,
