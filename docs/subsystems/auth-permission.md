@@ -63,7 +63,8 @@
 - [request.ts](../../web/src/utils/request.ts)：仅通过 `setAccessTokenProvider` 读取当前有效 Token 并随请求携带 Bearer；遇到 HTTP `401` 或业务 `code === 401` 时携带该次请求实际发送的 Token 通知 `unauthorizedHandler`，不直接清理存储；HTTP/业务 `403` 保留当前会话。
 - [main.ts](../../web/src/main.ts)：接线 Token 提供器与单次失效跳转（同一会话并发 401 只清理与跳转一次；旧请求延迟 401 不清理新会话；登录页不重复跳转）。
 - [LoginView.vue](../../web/src/views/LoginView.vue)：禁用预览时不展示演示账号、预填密码与预览角色选择器，明确提示后端登录接口暂不可用。
-- 测试：[auth.spec.ts](../../web/src/stores/__tests__/auth.spec.ts)、[request.spec.ts](../../web/src/utils/__tests__/request.spec.ts)。
+- 测试：[auth.spec.ts](../../web/src/stores/__tests__/auth.spec.ts)、[request.spec.ts](../../web/src/utils/__tests__/request.spec.ts)、[guard.spec.ts](../../web/src/router/__tests__/guard.spec.ts)。
+- 路由类型、导航与 404 兜底：[router.d.ts](../../web/src/types/router.d.ts)（Vue Router `RouteMeta` 官方模块增强）、[pages.ts](../../web/src/config/pages.ts)（页面标识与共同元数据单一来源）、[navigation.ts](../../web/src/config/navigation.ts)（侧边栏与工作台快捷入口命名路由引用）、[router/index.ts](../../web/src/router/index.ts)（默认受保护、懒加载与 `document.title` 同步）、[NotFoundView.vue](../../web/src/views/NotFoundView.vue)（已登录访问未知地址展示 404 与返回工作台入口，不静默重定向）。
 
 > 前端预览角色仅用于 UI 布局预览，**不得**作为正式授权依据；未来正式认证须接入 `POST /api/web/auth/login` 并严格执行后端 RBAC + 课程成员关系双重校验。
 

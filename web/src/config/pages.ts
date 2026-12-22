@@ -1,0 +1,148 @@
+export const ROUTE_NAMES = {
+  login: 'login',
+  dashboard: 'dashboard',
+  courses: 'courses',
+  tasks: 'tasks',
+  analytics: 'analytics',
+  materials: 'materials',
+  ragSandbox: 'rag-sandbox',
+  citations: 'citations',
+  agentTeacher: 'agent-teacher',
+  agentApprovals: 'agent-approvals',
+  systemUsers: 'system-users',
+  systemAudit: 'system-audit',
+  notFound: 'not-found',
+} as const
+
+export type AppRouteName = (typeof ROUTE_NAMES)[keyof typeof ROUTE_NAMES]
+
+export interface AppPageDefinition {
+  /** 相对于父路由（或根路径）的路由 path */
+  path: string
+  /** 页面标题（与路由 meta.title 及默认菜单文案共用） */
+  title: string
+  /** 业务分组名（用于面包屑与占位页） */
+  group?: string
+  /** 是否允许未登录访问；未显式设置为 true 时默认需要认证 */
+  public?: boolean
+  /** 规划中的后端接口前缀（占位页展示） */
+  apiPrefix?: string
+  /** 设计硬约束说明（占位页展示） */
+  constraint?: string
+  /** 模块功能简介（占位页展示） */
+  summary?: string
+}
+
+/**
+ * 页面标识与共同元数据的单一来源（纯静态数据，不引用 Vue/Router/图标，避免循环依赖）。
+ * 侧边栏分组展示名、图标与工作台快捷入口说明分别在各自消费端维护。
+ */
+export const APP_PAGES = {
+  [ROUTE_NAMES.login]: {
+    path: '/login',
+    title: '登录',
+    public: true,
+  },
+  [ROUTE_NAMES.dashboard]: {
+    path: 'dashboard',
+    title: '工作台',
+    group: '概览',
+  },
+  [ROUTE_NAMES.courses]: {
+    path: 'courses',
+    title: '课程列表',
+    group: '课程管理',
+    apiPrefix: '/api/web/courses',
+    constraint: '双重权限：RBAC + 课程成员关系校验（fail-closed）',
+    summary: '维护课程基本信息、学期、教师团队与选课成员，作为 RAG 隔离边界。',
+  },
+  [ROUTE_NAMES.tasks]: {
+    path: 'tasks',
+    title: '任务与作业',
+    group: '课程管理',
+    apiPrefix: '/api/web/tasks',
+    constraint: '教师发布 AI 拟定任务前须经人工确认状态流转',
+    summary: '管理“任务发布 — 学习执行 — 评价反馈 — 计划调整”教学闭环中的课程任务。',
+  },
+  [ROUTE_NAMES.analytics]: {
+    path: 'analytics',
+    title: '学情追踪',
+    group: '课程管理',
+    apiPrefix: '/api/web/analytics',
+    constraint: '按课程范围聚合，避免跨课程数据泄漏',
+    summary: '面向授课教师展示知识点掌握进度、薄弱环节与待关注学生清单。',
+  },
+  [ROUTE_NAMES.materials]: {
+    path: 'materials',
+    title: '课程资料',
+    group: '知识库与 RAG',
+    apiPrefix: '/api/web/materials',
+    constraint: '入库切块须写入 course_id 与资料可见权限元数据',
+    summary: '上传课程讲义、教材章节与参考文档，驱动向量化切块与索引管理。',
+  },
+  [ROUTE_NAMES.ragSandbox]: {
+    path: 'rag-sandbox',
+    title: '检索测试',
+    group: '知识库与 RAG',
+    apiPrefix: '/api/web/rag/query',
+    constraint: '检索前校验课程成员关系，依据不足时明确拒答',
+    summary: '验证课程级 pgvector 相似度召回结果、引用片段位置与拒答阈值表现。',
+  },
+  [ROUTE_NAMES.citations]: {
+    path: 'citations',
+    title: '引用审计',
+    group: '知识库与 RAG',
+    apiPrefix: '/api/web/rag/citations',
+    constraint: '每条回答须附资料名、片段摘要与页码/位置出处',
+    summary: '抽检课程问答引用溯源完整性，定位低置信度或未命中片段的提问。',
+  },
+  [ROUTE_NAMES.agentTeacher]: {
+    path: 'agent-teacher',
+    title: '教师助手',
+    group: '智能体工作流',
+    apiPrefix: '/api/web/agent/teacher',
+    constraint: '与 StudentAgent 工具集物理隔离，写入操作不可直接落库',
+    summary: '基于课程资料协助起草教学任务、反馈建议与阶段学情摘要草稿。',
+  },
+  [ROUTE_NAMES.agentApprovals]: {
+    path: 'agent-approvals',
+    title: '人工确认队列',
+    group: '智能体工作流',
+    apiPrefix: '/api/web/agent/approvals',
+    constraint: '教师任务/反馈/摘要须经教师确认或修改后方才生效',
+    summary: '集中审阅智能体生成的草稿建议，支持编辑、通过或驳回操作。',
+  },
+  [ROUTE_NAMES.systemUsers]: {
+    path: 'system/users',
+    title: '用户与角色',
+    group: '系统管理',
+    apiPrefix: '/api/web/system/users',
+    constraint: '接口级 @PreAuthorize 权限校验，最小必要字段返回',
+    summary: '管理教师、学生与管理员账号、角色分配及权限标识。',
+  },
+  [ROUTE_NAMES.systemAudit]: {
+    path: 'system/audit',
+    title: '审计日志',
+    group: '系统管理',
+    apiPrefix: '/api/web/system/audit',
+    constraint: '敏感字段不入日志，权限拒绝行为须留痕',
+    summary: '追踪关键管理操作、权限拒绝事件与智能体确认记录。',
+  },
+  [ROUTE_NAMES.notFound]: {
+    path: ':pathMatch(.*)*',
+    title: '页面未找到',
+    group: '异常提示',
+  },
+} as const satisfies Record<AppRouteName, AppPageDefinition>
+
+export function toRouteMeta(name: AppRouteName) {
+  const page: AppPageDefinition = APP_PAGES[name]
+  return {
+    title: page.title,
+    ...(page.group !== undefined ? { group: page.group } : {}),
+    ...(page.public !== undefined ? { public: page.public } : {}),
+    ...(page.apiPrefix !== undefined ? { apiPrefix: page.apiPrefix } : {}),
+    ...(page.constraint !== undefined ? { constraint: page.constraint } : {}),
+    ...(page.summary !== undefined ? { summary: page.summary } : {}),
+  }
+}

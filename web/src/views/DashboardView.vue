@@ -1,17 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import {
-  BookOpen,
-  Bot,
-  CheckCircle2,
-  FileSearch,
-  RefreshCw,
-  Server,
-  ShieldCheck,
-  Smartphone,
-  WifiOff,
-} from 'lucide-vue-next'
+import { BookOpen, CheckCircle2, RefreshCw, Server, Smartphone, WifiOff } from 'lucide-vue-next'
 import { fetchHealth, isValidHealthPayload } from '@/api/health'
+import { WORKBENCH_SHORTCUTS } from '@/config/navigation'
 import { isApiError } from '@/utils/request'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -72,32 +63,7 @@ const stackCards = [
   },
 ]
 
-const upcomingModules = [
-  {
-    title: '课程管理',
-    to: '/courses',
-    description: '课程、成员关系与学习任务管理（双重权限校验）。',
-    icon: BookOpen,
-  },
-  {
-    title: '知识库与 RAG',
-    to: '/rag-sandbox',
-    description: '课程级 pgvector 向量检索、原文引用与拒答验证。',
-    icon: FileSearch,
-  },
-  {
-    title: '智能体工作流',
-    to: '/agent/approvals',
-    description: '教师助手草稿与人工确认状态流转队列。',
-    icon: Bot,
-  },
-  {
-    title: '系统与审计',
-    to: '/system/audit',
-    description: '用户角色配置、权限拒绝记录与关键操作留痕。',
-    icon: ShieldCheck,
-  },
-]
+const upcomingModules = WORKBENCH_SHORTCUTS
 
 async function checkBackendHealth() {
   healthState.value = 'loading'
@@ -242,8 +208,8 @@ onMounted(() => {
       <div class="grid gap-3 sm:grid-cols-2">
         <RouterLink
           v-for="mod in upcomingModules"
-          :key="mod.to"
-          :to="mod.to"
+          :key="mod.routeName"
+          :to="{ name: mod.routeName }"
           class="group flex items-start gap-3.5 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
         >
           <div
