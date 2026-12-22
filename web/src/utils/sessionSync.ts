@@ -36,6 +36,8 @@ export const AUTH_SYNC_CHANNEL_NAME = 'learnloop_web_auth'
 export const AUTH_SESSION_LOCK_NAME = 'learnloop_web_auth_session'
 
 let localSyncOrder = 0
+let fallbackLockBusy = false
+const fallbackLockWaiters: Array<() => void> = []
 let warnedBroadcastChannel = false
 let warnedWebLocks = false
 
@@ -122,6 +124,34 @@ export function createAuthSyncChannel(onMessage: (msg: AuthSyncMessage) => void)
   }
 }
 
+function runInFallbackQueue<T>(task: () => Promise<T>): Promise<T> {
+  const execute = (): Promise<T> => {
+    fallbackLockBusy = true
+    let result: Promise<T>
+    try {
+      result = Promise.resolve(task())
+    } catch (error) {
+      result = Promise.reject(error)
+    }
+    return result.finally(() => {
+      const next = fallbackLockWaiters.shift()
+      if (next) {
+        next()
+      } else {
+        fallbackLockBusy = false
+      }
+    })
+  }
+  if (!fallbackLockBusy) {
+    return execute()
+  }
+  return new Promise<T>((resolve, reject) => {
+    fallbackLockWaiters.push(() => {
+      execute().then(resolve, reject)
+    })
+  })
+}
+
 export async function withSessionLock<T>(task: () => Promise<T>): Promise<T> {
   if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
     return navigator.locks.request(AUTH_SESSION_LOCK_NAME, task)
@@ -129,10 +159,10 @@ export async function withSessionLock<T>(task: () => Promise<T>): Promise<T> {
   if (isBrowserRuntime() && !warnedWebLocks) {
     warnedWebLocks = true
     console.warn(
-      '[LearnLoop Auth] 当前环境不支持 Web Locks API，跨标签页登录/续期/登出序列化已降级为标签页内保护。',
+      '[LearnLoop Auth] 当前环境不支持 Web Locks API，已降级为页内串行队列（当前页面内串行执行，不保证多个独立标签页之间具有强互斥能力）。',
     )
   }
-  return task()
+  return runInFallbackQueue(task)
 }
 
 export const withCrossTabRefreshLock = withSessionLock
