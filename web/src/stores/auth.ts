@@ -543,12 +543,16 @@ export const useAuthStore = defineStore('auth', () => {
     logoutPromiseEpoch = startLoginEpoch
     logoutPromise = withSessionLock(async (): Promise<boolean> => {
       // 新登录 / 账号切换 / 同账号重新登录（含丢广播后刷新发现新 sessionId）都会使旧退出失效
-      if (!isSameLogoutTarget()) {
+      if (loginEpoch.value !== startLoginEpoch) {
         return false
       }
       const currentToken = accessToken.value
+      // 同一次登录已被另一标签页退出或失效（loginEpoch 未推进），按幂等退出完成返回 true 以跳转登录页
       if (!currentToken) {
         return true
+      }
+      if (!isSameLogoutTarget()) {
+        return false
       }
       if (sessionKind.value === 'dev-preview') {
         return false
@@ -556,6 +560,12 @@ export const useAuthStore = defineStore('auth', () => {
       try {
         await logoutWebApi(currentToken)
       } catch (error) {
+        if (loginEpoch.value !== startLoginEpoch) {
+          return false
+        }
+        if (!accessToken.value) {
+          return true
+        }
         if (!isSameLogoutTarget()) {
           return false
         }
@@ -563,6 +573,12 @@ export const useAuthStore = defineStore('auth', () => {
         if (!isApiError(error) || error.kind !== 'unauthorized') {
           throw error
         }
+      }
+      if (loginEpoch.value !== startLoginEpoch) {
+        return false
+      }
+      if (!accessToken.value) {
+        return true
       }
       if (!isSameLogoutTarget()) {
         return false

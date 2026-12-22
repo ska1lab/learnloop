@@ -2300,4 +2300,44 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
       peer.close()
     }
   })
+
+  it('R10-F-P2-1: returns true from queued logout when peer tab already logged out the same session', async () => {
+    const gate = createDeferred<void>()
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: {
+        async request<T>(_name: string, task: () => Promise<T>): Promise<T> {
+          await gate.promise
+          return task()
+        },
+      },
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      'tok-same-out',
+      { id: 'u-a', username: 'T1', displayName: 'A', role: 'teacher' },
+      'standard',
+      undefined,
+      '701',
+    )
+    const lp = store.logout()
+    const peer = new FakeBroadcastChannel('learnloop_web_auth')
+    peer.postMessage({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'tok-same-out',
+      sessionId: '701',
+      syncOrder: Date.now() * 1000 + 900,
+      senderId: 'web-peer-701',
+    })
+    gate.resolve()
+
+    expect(await lp).toBe(true)
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(store.isAuthenticated).toBe(false)
+    expect(store.sessionId).toBeUndefined()
+    peer.close()
+  })
 })

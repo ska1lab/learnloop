@@ -1145,4 +1145,42 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     expect(store.accessToken).toBe('m-r2')
     expect(store.sessionId).toBe('502')
   })
+
+  it('r10-f-p2-1: returns true from queued logout when peer tab already logged out the same session', async () => {
+    const gate = createDeferred<void>()
+    vi.stubGlobal('navigator', {
+      locks: {
+        async request<T>(_name: string, task: () => Promise<T>): Promise<T> {
+          await gate.promise
+          return task()
+        },
+      },
+    })
+    const logoutSpy = vi.spyOn(authApi, 'logoutMobileApi').mockResolvedValue()
+
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      'm-same-out',
+      { id: '2001', username: 's1', displayName: '甲', role: 'student' },
+      'standard',
+      null,
+      '701',
+    )
+    const lp = store.logout()
+    const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
+    peer.postMessage({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'm-same-out',
+      sessionId: '701',
+      syncOrder: Date.now() * 1000 + 900,
+      senderId: 'mobile-peer-701',
+    })
+    gate.resolve()
+
+    expect(await lp).toBe(true)
+    expect(logoutSpy).not.toHaveBeenCalled()
+    expect(store.isAuthenticated).toBe(false)
+    expect(store.sessionId).toBeNull()
+    peer.close()
+  })
 })
