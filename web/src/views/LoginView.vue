@@ -63,7 +63,16 @@ async function handleRequiredPasswordSubmit() {
     password.value = ''
     errorMessage.value = ''
   } catch (err) {
-    passwordChangeError.value = err instanceof Error ? err.message : '修改密码失败，请重试'
+    const message = err instanceof Error ? err.message : '修改密码失败，请重试'
+    if (!authStore.requiresPasswordChange) {
+      newPassword.value = ''
+      confirmPassword.value = ''
+      password.value = ''
+      passwordChangeError.value = ''
+      errorMessage.value = message
+    } else {
+      passwordChangeError.value = message
+    }
   } finally {
     submitting.value = false
   }

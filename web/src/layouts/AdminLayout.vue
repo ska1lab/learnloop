@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  AlertCircle,
   ChevronDown,
   LogOut,
   Menu,
@@ -9,9 +10,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Sun,
+  X,
 } from 'lucide-vue-next'
 import BrandLogo from '@/components/BrandLogo.vue'
 import SidebarNav from '@/components/SidebarNav.vue'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,6 +41,8 @@ const themeStore = useThemeStore()
 
 const collapsed = ref(false)
 const mobileMenuOpen = ref(false)
+const loggingOut = ref(false)
+const logoutError = ref('')
 
 const pageTitle = computed(() => route.meta.title || '工作台')
 const pageGroup = computed(() => route.meta.group)
@@ -53,8 +58,18 @@ const avatarInitial = computed(() => {
 })
 
 async function handleLogout() {
-  await authStore.logout()
-  router.replace({ name: ROUTE_NAMES.login })
+  if (loggingOut.value) return
+  logoutError.value = ''
+  loggingOut.value = true
+  try {
+    await authStore.logout()
+    router.replace({ name: ROUTE_NAMES.login })
+  } catch (error) {
+    logoutError.value =
+      error instanceof Error && error.message ? error.message : '退出登录失败，请检查网络连接后重试'
+  } finally {
+    loggingOut.value = false
+  }
 }
 </script>
 
@@ -203,9 +218,13 @@ async function handleLogout() {
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" @select="handleLogout">
+                <DropdownMenuItem
+                  variant="destructive"
+                  :disabled="loggingOut"
+                  @select="handleLogout"
+                >
                   <LogOut />
-                  <span>退出登录</span>
+                  <span>{{ loggingOut ? '正在退出...' : '退出登录' }}</span>
                 </DropdownMenuItem>
               </DropdownMenuGroup>
             </DropdownMenuContent>
@@ -215,7 +234,21 @@ async function handleLogout() {
 
       <!-- Route Content -->
       <main class="flex-1 p-4 sm:p-6 lg:p-8">
-        <div class="mx-auto w-full max-w-6xl">
+        <div class="mx-auto flex w-full max-w-6xl flex-col gap-4">
+          <Alert v-if="logoutError" variant="destructive" class="relative pr-10">
+            <AlertCircle />
+            <AlertTitle>退出登录失败</AlertTitle>
+            <AlertDescription>{{ logoutError }}（当前登录状态已保留，未退出会话）</AlertDescription>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="absolute top-2.5 right-2.5"
+              aria-label="关闭错误提示"
+              @click="logoutError = ''"
+            >
+              <X class="size-4" />
+            </Button>
+          </Alert>
           <RouterView />
         </div>
       </main>

@@ -38,20 +38,32 @@ declare module 'axios' {
     skipAuthRefresh?: boolean
     idempotentRetry?: boolean
     _retried?: boolean
+    _requestUserId?: string
   }
 }
 
+export type RefreshResult =
+  | { status: 'ok'; accessToken: string }
+  | { status: 'invalid' }
+  | { status: 'transient'; error: unknown }
+
 type AccessTokenProvider = () => string
+type SessionIdentityProvider = () => string | undefined
 type UnauthorizedHandler = (context: UnauthorizedContext) => void
-type RefreshHandler = () => Promise<string | null>
+type RefreshHandler = () => Promise<RefreshResult>
 
 let accessTokenProvider: AccessTokenProvider | null = null
+let sessionIdentityProvider: SessionIdentityProvider | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
 let refreshHandler: RefreshHandler | null = null
-let inFlightRefresh: Promise<string | null> | null = null
+let inFlightRefresh: Promise<RefreshResult> | null = null
 
 export function setAccessTokenProvider(provider: AccessTokenProvider | null) {
   accessTokenProvider = provider
+}
+
+export function setSessionIdentityProvider(provider: SessionIdentityProvider | null) {
+  sessionIdentityProvider = provider
 }
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
@@ -75,9 +87,9 @@ function isSafeToRetry(config?: InternalAxiosRequestConfig): boolean {
   return Boolean(config.headers?.['Idempotency-Key'])
 }
 
-async function runSingleFlightRefresh(): Promise<string | null> {
+async function runSingleFlightRefresh(): Promise<RefreshResult> {
   if (!refreshHandler) {
-    return null
+    return { status: 'invalid' }
   }
   if (!inFlightRefresh) {
     inFlightRefresh = refreshHandler().finally(() => {
@@ -164,6 +176,9 @@ function extractBearerToken(config?: InternalAxiosRequestConfig): string | undef
 }
 
 rawClient.interceptors.request.use((config) => {
+  if (config._requestUserId === undefined && sessionIdentityProvider) {
+    config._requestUserId = sessionIdentityProvider()
+  }
   // 调用方显式指定 Authorization 时（如绑定旧会话的 logout）保持不覆盖
   if (config.headers.Authorization) {
     return config
@@ -184,8 +199,95 @@ function notifyUnauthorized(config?: InternalAxiosRequestConfig) {
   unauthorizedHandler({ accessToken: extractBearerToken(config) })
 }
 
+async function handleUnauthorizedResponse(
+  reqConfig: InternalAxiosRequestConfig | undefined,
+  httpStatus: number,
+  parsedBody: CommonResult<unknown> | null,
+) {
+  const isAccessTokenExpired = parsedBody?.code === 100001
+  if (isAccessTokenExpired && reqConfig) {
+    const requestToken = extractBearerToken(reqConfig)
+    const activeToken = resolveAccessToken()
+
+    // 过期响应来自旧会话令牌时，不触发刷新，也不清理当前新会话
+    if (requestToken && requestToken !== activeToken) {
+      throw new ApiError({
+        kind: 'unauthorized',
+        code: parsedBody.code,
+        httpStatus,
+        businessCode: parsedBody.code,
+        message: parsedBody.msg || '登录状态已变更，请重试',
+      })
+    }
+
+    if (refreshHandler && !reqConfig.skipAuthRefresh && !reqConfig._retried) {
+      const refreshResult = await runSingleFlightRefresh()
+      if (refreshResult.status === 'transient') {
+        if (isApiError(refreshResult.error)) {
+          throw refreshResult.error
+        }
+        throw new ApiError({
+          kind: 'service_unavailable',
+          code: null,
+          message:
+            refreshResult.error instanceof Error
+              ? refreshResult.error.message
+              : '会话续期暂不可用，请稍后重试',
+        })
+      }
+
+      if (refreshResult.status === 'ok') {
+        const currentUserId = sessionIdentityProvider?.()
+        const switchedAccount = Boolean(
+          reqConfig._requestUserId &&
+          (!currentUserId || reqConfig._requestUserId !== currentUserId),
+        )
+        if (switchedAccount) {
+          throw new ApiError({
+            kind: 'unauthorized',
+            code: parsedBody.code,
+            httpStatus,
+            businessCode: parsedBody.code,
+            message: '登录账号已切换，请重新操作',
+          })
+        }
+        if (isSafeToRetry(reqConfig)) {
+          reqConfig._retried = true
+          reqConfig.headers.Authorization = `Bearer ${refreshResult.accessToken}`
+          return rawClient.request(reqConfig)
+        }
+        throw new ApiError({
+          kind: 'unauthorized',
+          code: parsedBody.code,
+          httpStatus,
+          businessCode: parsedBody.code,
+          message: '登录已续期，请手动重新提交操作',
+        })
+      }
+
+      notifyUnauthorized(reqConfig)
+      throw new ApiError({
+        kind: 'unauthorized',
+        code: parsedBody.code,
+        httpStatus,
+        businessCode: parsedBody.code,
+        message: parsedBody.msg || '登录已过期',
+      })
+    }
+  }
+
+  notifyUnauthorized(reqConfig)
+  throw new ApiError({
+    kind: 'unauthorized',
+    code: parsedBody?.code ?? 401,
+    httpStatus,
+    businessCode: parsedBody?.code,
+    message: parsedBody?.msg || '账号未登录或登录已过期',
+  })
+}
+
 rawClient.interceptors.response.use(
-  (response) => {
+  async (response) => {
     const httpStatus = response.status
     const payload = parseCommonResult(response.data)
     if (!payload) {
@@ -205,14 +307,7 @@ rawClient.interceptors.response.use(
     }
 
     if (AUTH_UNAUTHORIZED_CODES.has(payload.code)) {
-      notifyUnauthorized(response.config)
-      throw new ApiError({
-        kind: 'unauthorized',
-        code: payload.code,
-        httpStatus,
-        businessCode: payload.code,
-        message: payload.msg || '账号未登录或登录已过期',
-      })
+      return handleUnauthorizedResponse(response.config, httpStatus, payload)
     }
 
     if (payload.code === 403) {
@@ -277,40 +372,7 @@ rawClient.interceptors.response.use(
       const parsedBody = parseCommonResult(response.data)
 
       if (status === 401 || (parsedBody && AUTH_UNAUTHORIZED_CODES.has(parsedBody.code))) {
-        const isAccessTokenExpired = parsedBody?.code === 100001
-        const reqConfig = axiosError.config
-        if (
-          isAccessTokenExpired &&
-          refreshHandler &&
-          reqConfig &&
-          !reqConfig.skipAuthRefresh &&
-          !reqConfig._retried
-        ) {
-          const newToken = await runSingleFlightRefresh()
-          if (newToken && isSafeToRetry(reqConfig)) {
-            reqConfig._retried = true
-            reqConfig.headers.Authorization = `Bearer ${newToken}`
-            return rawClient.request(reqConfig)
-          }
-          if (!newToken) {
-            notifyUnauthorized(reqConfig)
-          }
-          throw new ApiError({
-            kind: 'unauthorized',
-            code: parsedBody?.code ?? 401,
-            httpStatus: status,
-            businessCode: parsedBody?.code,
-            message: newToken ? '登录已续期，请手动重新提交操作' : parsedBody?.msg || '登录已过期',
-          })
-        }
-        notifyUnauthorized(reqConfig)
-        throw new ApiError({
-          kind: 'unauthorized',
-          code: parsedBody?.code ?? 401,
-          httpStatus: status,
-          businessCode: parsedBody?.code,
-          message: parsedBody?.msg || '账号未登录或登录已过期',
-        })
+        return handleUnauthorizedResponse(axiosError.config, status, parsedBody)
       }
 
       if (status === 403 || parsedBody?.code === 403) {

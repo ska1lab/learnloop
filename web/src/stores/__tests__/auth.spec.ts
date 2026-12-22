@@ -2,6 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as authApi from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
+import { ApiError } from '@/utils/request'
+import type { AuthSyncMessage } from '@/utils/sessionSync'
 import {
   ACCESS_TOKEN_STORAGE_KEY,
   USER_STORAGE_KEY,
@@ -10,6 +12,56 @@ import {
   resolveDevAuthEnabled,
   sanitizeRedirectPath,
 } from '@/utils/session'
+
+class FakeBroadcastChannel {
+  static channels = new Map<string, Set<FakeBroadcastChannel>>()
+  static posted: AuthSyncMessage[] = []
+
+  readonly name: string
+  private listeners = new Set<(event: MessageEvent<AuthSyncMessage>) => void>()
+
+  constructor(name: string) {
+    this.name = name
+    const group = FakeBroadcastChannel.channels.get(name) ?? new Set<FakeBroadcastChannel>()
+    group.add(this)
+    FakeBroadcastChannel.channels.set(name, group)
+  }
+
+  addEventListener(type: string, listener: (event: MessageEvent<AuthSyncMessage>) => void) {
+    if (type === 'message') {
+      this.listeners.add(listener)
+    }
+  }
+
+  removeEventListener(type: string, listener: (event: MessageEvent<AuthSyncMessage>) => void) {
+    if (type === 'message') {
+      this.listeners.delete(listener)
+    }
+  }
+
+  postMessage(data: AuthSyncMessage) {
+    FakeBroadcastChannel.posted.push(data)
+    const group = FakeBroadcastChannel.channels.get(this.name)
+    if (!group) return
+    for (const target of group) {
+      if (target === this) continue
+      const event = { data } as MessageEvent<AuthSyncMessage>
+      for (const listener of target.listeners) {
+        listener(event)
+      }
+    }
+  }
+
+  close() {
+    FakeBroadcastChannel.channels.get(this.name)?.delete(this)
+    this.listeners.clear()
+  }
+
+  static reset() {
+    FakeBroadcastChannel.channels.clear()
+    FakeBroadcastChannel.posted = []
+  }
+}
 
 function seedSession(token: string, user: unknown) {
   localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token)
@@ -346,5 +398,524 @@ describe('sanitizeRedirectPath', () => {
     expect(sanitizeRedirectPath('/login?redirect=/courses')).toBe('/dashboard')
     expect(sanitizeRedirectPath('')).toBe('/dashboard')
     expect(sanitizeRedirectPath(undefined)).toBe('/dashboard')
+  })
+})
+
+describe('multi-tab sync, refresh lock, logout errors, and password change 100005', () => {
+  const originalBroadcastChannel = globalThis.BroadcastChannel
+  const originalLocks = navigator.locks
+
+  beforeEach(() => {
+    localStorage.clear()
+    FakeBroadcastChannel.reset()
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: FakeBroadcastChannel,
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    FakeBroadcastChannel.reset()
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      configurable: true,
+      writable: true,
+      value: originalBroadcastChannel,
+    })
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: originalLocks,
+    })
+  })
+
+  it('broadcasts SESSION_LOGGED_IN with full user and sessionExpiresAt on login', async () => {
+    vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'token-login-1',
+      expiresIn: 1800,
+      sessionExpiresAt: '2026-12-29T08:00:00Z',
+    })
+    vi.spyOn(authApi, 'fetchMeApi').mockResolvedValue({
+      id: '1001',
+      username: 'teacher1',
+      realName: '张老师',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: ['course:view'],
+    })
+
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    const piniaB = createPinia()
+    const authB = useAuthStore(piniaB)
+
+    await authA.login({ username: 'teacher1', password: 'ValidPassword2026!' })
+
+    expect(authA.sessionExpiresAt).toBe('2026-12-29T08:00:00Z')
+    expect(FakeBroadcastChannel.posted).toContainEqual(
+      expect.objectContaining({
+        type: 'SESSION_LOGGED_IN',
+        accessToken: 'token-login-1',
+        expiresIn: 1800,
+        sessionExpiresAt: '2026-12-29T08:00:00Z',
+        user: expect.objectContaining({
+          id: '1001',
+          username: 'teacher1',
+          permissions: ['course:view'],
+        }),
+      }),
+    )
+    expect(authB.isAuthenticated).toBe(true)
+    expect(authB.accessToken).toBe('token-login-1')
+    expect(authB.user?.id).toBe('1001')
+    expect(authB.user?.permissions).toEqual(['course:view'])
+    expect(authB.sessionExpiresAt).toBe('2026-12-29T08:00:00Z')
+    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+  })
+
+  it('atomically updates accessToken, user, and permissions on SESSION_REFRESHED broadcast', () => {
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-old-a',
+      {
+        id: 'u1',
+        username: 'teacher_a',
+        displayName: '教师A',
+        role: 'teacher',
+        permissions: ['course:read'],
+      },
+      'standard',
+    )
+
+    const sender = new FakeBroadcastChannel('learnloop_web_auth')
+    sender.postMessage({
+      type: 'SESSION_REFRESHED',
+      accessToken: 'token-new-b',
+      expiresIn: 1800,
+      sessionExpiresAt: '2026-12-30T00:00:00Z',
+      user: {
+        id: 'u2',
+        username: 'admin_b',
+        displayName: '管理员B',
+        role: 'admin',
+        roles: ['admin'],
+        permissions: ['system:user:list'],
+      },
+    })
+
+    expect(authA.accessToken).toBe('token-new-b')
+    expect(authA.user?.id).toBe('u2')
+    expect(authA.user?.username).toBe('admin_b')
+    expect(authA.user?.role).toBe('admin')
+    expect(authA.user?.permissions).toEqual(['system:user:list'])
+    expect(authA.sessionExpiresAt).toBe('2026-12-30T00:00:00Z')
+    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+    sender.close()
+  })
+
+  it('ignores SESSION_REFRESHED and SESSION_LOGGED_IN broadcasts in dev-preview mode', () => {
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'true')
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'dev-local-teacher-1',
+      { username: 'dev_t', displayName: '预览教师', role: 'teacher' },
+      'dev-preview',
+    )
+
+    const sender = new FakeBroadcastChannel('learnloop_web_auth')
+    sender.postMessage({
+      type: 'SESSION_REFRESHED',
+      accessToken: 'real-token',
+      expiresIn: 1800,
+      user: { username: 'real', displayName: '真实用户', role: 'admin' },
+    })
+
+    expect(authA.accessToken).toBe('dev-local-teacher-1')
+    expect(authA.user?.username).toBe('dev_t')
+    sender.close()
+  })
+
+  it('clears session on SESSION_LOGGED_OUT only when token matches or is omitted', () => {
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-active',
+      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
+
+    const sender = new FakeBroadcastChannel('learnloop_web_auth')
+    sender.postMessage({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'token-other',
+    })
+    expect(authA.isAuthenticated).toBe(true)
+
+    sender.postMessage({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'token-active',
+    })
+    expect(authA.isAuthenticated).toBe(false)
+    sender.close()
+  })
+
+  it('skips second refreshWebApi call when another tab updates token before lock is acquired', async () => {
+    const refreshApiSpy = vi.spyOn(authApi, 'refreshWebApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'should-not-be-called',
+      expiresIn: 1800,
+    })
+
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-expired-1',
+      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
+
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: {
+        request: async <T>(_name: string, task: () => Promise<T>): Promise<T> => {
+          // Simulate Tab B broadcasting its fresh token before Tab A enters the lock body
+          const tabB = new FakeBroadcastChannel('learnloop_web_auth')
+          tabB.postMessage({
+            type: 'SESSION_REFRESHED',
+            accessToken: 'token-refreshed-by-tab-b',
+            expiresIn: 1800,
+            sessionExpiresAt: '2026-12-30T10:00:00Z',
+            user: {
+              id: 'u1',
+              username: 'teacher_1',
+              displayName: '教师1',
+              role: 'teacher',
+              permissions: ['course:view'],
+            },
+          })
+          tabB.close()
+          return task()
+        },
+      },
+    })
+
+    const result = await authA.refreshSession()
+    expect(result).toEqual({ status: 'ok', accessToken: 'token-refreshed-by-tab-b' })
+    expect(refreshApiSpy).not.toHaveBeenCalled()
+    expect(authA.accessToken).toBe('token-refreshed-by-tab-b')
+  })
+
+  it('aborts refreshSession with invalid when logged out while waiting for lock', async () => {
+    const refreshApiSpy = vi.spyOn(authApi, 'refreshWebApi')
+
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-expired-1',
+      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
+
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      writable: true,
+      value: {
+        request: async <T>(_name: string, task: () => Promise<T>): Promise<T> => {
+          const tabB = new FakeBroadcastChannel('learnloop_web_auth')
+          tabB.postMessage({
+            type: 'SESSION_LOGGED_OUT',
+            accessToken: 'token-expired-1',
+          })
+          tabB.close()
+          return task()
+        },
+      },
+    })
+
+    const result = await authA.refreshSession()
+    expect(result).toEqual({ status: 'invalid' })
+    expect(refreshApiSpy).not.toHaveBeenCalled()
+    expect(authA.isAuthenticated).toBe(false)
+  })
+
+  it.each([
+    [
+      '503',
+      new ApiError({
+        kind: 'service_unavailable',
+        code: 503,
+        httpStatus: 503,
+        message: '服务暂不可用',
+      }),
+    ],
+    [
+      '429',
+      new ApiError({ kind: 'rate_limited', code: 429, httpStatus: 429, message: '请求过于频繁' }),
+    ],
+    ['network', new ApiError({ kind: 'network', code: null, message: '无法连接后端服务' })],
+    ['timeout', new ApiError({ kind: 'timeout', code: null, message: '请求超时' })],
+  ])('refreshSession returns transient and preserves session on %s', async (_label, err) => {
+    vi.spyOn(authApi, 'refreshWebApi').mockRejectedValue(err)
+
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-current',
+      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
+
+    const result = await authA.refreshSession()
+    expect(result.status).toBe('transient')
+    expect(authA.isAuthenticated).toBe(true)
+    expect(authA.accessToken).toBe('token-current')
+  })
+
+  it('refreshSession returns invalid on 401/100004 from refreshWebApi', async () => {
+    vi.spyOn(authApi, 'refreshWebApi').mockRejectedValue(
+      new ApiError({
+        kind: 'unauthorized',
+        code: 100004,
+        httpStatus: 401,
+        message: '刷新令牌失效',
+      }),
+    )
+
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-current',
+      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
+
+    const result = await authA.refreshSession()
+    expect(result).toEqual({ status: 'invalid' })
+  })
+
+  it('refreshSession returns transient when post-refresh fetchMeApi fails transiently', async () => {
+    vi.spyOn(authApi, 'refreshWebApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'token-new',
+      expiresIn: 1800,
+    })
+    vi.spyOn(authApi, 'fetchMeApi').mockRejectedValue(
+      new ApiError({
+        kind: 'service_unavailable',
+        code: 503,
+        httpStatus: 503,
+        message: '服务暂不可用',
+      }),
+    )
+
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-current',
+      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
+
+    const result = await authA.refreshSession()
+    expect(result.status).toBe('transient')
+    expect(authA.isAuthenticated).toBe(true)
+    expect(authA.accessToken).toBe('token-current')
+  })
+
+  it('keeps local session and rejects when logout fails with network or 503 error', async () => {
+    const netErr = new ApiError({
+      kind: 'service_unavailable',
+      code: 503,
+      httpStatus: 503,
+      message: '服务暂不可用',
+    })
+    vi.spyOn(authApi, 'logoutWebApi').mockRejectedValue(netErr)
+
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-active',
+      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
+
+    await expect(authA.logout()).rejects.toBe(netErr)
+    expect(authA.isAuthenticated).toBe(true)
+    expect(authA.accessToken).toBe('token-active')
+    expect(FakeBroadcastChannel.posted.filter((m) => m.type === 'SESSION_LOGGED_OUT')).toHaveLength(
+      0,
+    )
+  })
+
+  it('clears local session idempotently when logout receives 401 or 100003', async () => {
+    vi.spyOn(authApi, 'logoutWebApi').mockRejectedValue(
+      new ApiError({ kind: 'unauthorized', code: 100003, httpStatus: 401, message: '会话已撤销' }),
+    )
+
+    const piniaA = createPinia()
+    const authA = useAuthStore(piniaA)
+    authA.setSession(
+      'token-revoked',
+      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
+      'standard',
+    )
+
+    await authA.logout()
+    expect(authA.isAuthenticated).toBe(false)
+    expect(authA.accessToken).toBe('')
+    expect(FakeBroadcastChannel.posted).toContainEqual({
+      type: 'SESSION_LOGGED_OUT',
+      accessToken: 'token-revoked',
+      userId: 'u1',
+    })
+  })
+
+  it('clears pending password change token on 100005 and preserves it on 100012 or 503', async () => {
+    vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
+      loginState: 'PASSWORD_CHANGE_REQUIRED',
+      changePasswordToken: 'restricted-tok-1',
+      expiresIn: 600,
+    })
+
+    const authStore = useAuthStore()
+    await expect(authStore.login({ username: 'admin', password: 'tmp' })).rejects.toThrow(
+      '修改密码',
+    )
+    expect(authStore.requiresPasswordChange).toBe(true)
+
+    const changeSpy = vi.spyOn(authApi, 'changeRequiredPasswordWebApi')
+
+    // 100012 policy violation preserves pending state
+    changeSpy.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 100012,
+        businessCode: 100012,
+        httpStatus: 400,
+        message: '密码不符合复杂度要求',
+      }),
+    )
+    await expect(authStore.completeRequiredPasswordChange('short')).rejects.toThrow(
+      '密码不符合复杂度要求',
+    )
+    expect(authStore.requiresPasswordChange).toBe(true)
+    expect(authStore.pendingPasswordChangeToken).toBe('restricted-tok-1')
+
+    // 503 service unavailable preserves pending state
+    changeSpy.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'service_unavailable',
+        code: 503,
+        httpStatus: 503,
+        message: '服务暂不可用',
+      }),
+    )
+    await expect(
+      authStore.completeRequiredPasswordChange('valid passphrase 2026!'),
+    ).rejects.toThrow('服务暂不可用')
+    expect(authStore.requiresPasswordChange).toBe(true)
+    expect(authStore.pendingPasswordChangeToken).toBe('restricted-tok-1')
+
+    // 100005 clears pending state and gives clear re-login message
+    changeSpy.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'unauthorized',
+        code: 100005,
+        businessCode: 100005,
+        httpStatus: 401,
+        message: '受限改密凭据无效',
+      }),
+    )
+    await expect(
+      authStore.completeRequiredPasswordChange('valid passphrase 2026!'),
+    ).rejects.toThrow('受限凭据已过期或失效，请重新登录')
+    expect(authStore.requiresPasswordChange).toBe(false)
+    expect(authStore.pendingPasswordChangeToken).toBe('')
+    expect(authStore.pendingPasswordChangeExpiresIn).toBe(0)
+  })
+
+  it('does not broadcast wildcard SESSION_LOGGED_OUT when logged out or accept empty token logout broadcast', async () => {
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    const authStore = useAuthStore(createPinia())
+    await authStore.logout()
+    expect(
+      FakeBroadcastChannel.posted.some(
+        (m) => (m as { type?: string }).type === 'SESSION_LOGGED_OUT',
+      ),
+    ).toBe(false)
+
+    authStore.setSession(
+      'active-web-tok',
+      {
+        id: '10',
+        username: 'T10001',
+        displayName: '张老师',
+        role: 'teacher',
+      },
+      'standard',
+    )
+    const sender = new FakeBroadcastChannel('learnloop_web_auth')
+    sender.postMessage({ type: 'SESSION_LOGGED_OUT', accessToken: '' })
+    expect(authStore.isAuthenticated).toBe(true)
+    expect(authStore.accessToken).toBe('active-web-tok')
+    sender.close()
+  })
+
+  it('does not resurrect session when cold-start refresh finishes after login and logout', async () => {
+    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    let resolveRefresh!: (val: authApi.LoginResponsePayload) => void
+    vi.spyOn(authApi, 'refreshWebApi').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+    )
+    const meSpy = vi.spyOn(authApi, 'fetchMeApi').mockResolvedValue({
+      id: '10',
+      username: 'T10001',
+      realName: '张老师',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: [],
+    })
+
+    const authStore = useAuthStore(createPinia())
+    expect(authStore.accessToken).toBe('')
+    const pendingRefresh = authStore.refreshSession()
+
+    // 模拟冷启动刷新飞行期间用户完成一次登录再登出（accessToken 回到 ''，但 sessionVersion 已递增）
+    authStore.setSession(
+      'temp-login-tok',
+      {
+        id: '10',
+        username: 'T10001',
+        displayName: '张老师',
+        role: 'teacher',
+      },
+      'standard',
+    )
+    authStore.invalidateSession('temp-login-tok')
+    expect(authStore.accessToken).toBe('')
+
+    resolveRefresh({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'stale-cold-start-tok',
+      expiresIn: 1800,
+    })
+
+    const result = await pendingRefresh
+    expect(result).toEqual({ status: 'invalid' })
+    expect(authStore.isAuthenticated).toBe(false)
+    expect(authStore.accessToken).toBe('')
+    expect(meSpy).not.toHaveBeenCalled()
   })
 })

@@ -1,13 +1,24 @@
+import type { UserInfo } from '@/utils/session'
+
 export type AuthSyncMessage =
   | {
       type: 'SESSION_REFRESHED'
       accessToken: string
+      user: UserInfo
+      expiresIn: number
+      sessionExpiresAt?: string
+    }
+  | {
+      type: 'SESSION_LOGGED_IN'
+      accessToken: string
+      user: UserInfo
       expiresIn: number
       sessionExpiresAt?: string
     }
   | {
       type: 'SESSION_LOGGED_OUT'
       accessToken?: string
+      userId?: string
     }
 
 const CHANNEL_NAME = 'learnloop_web_auth'

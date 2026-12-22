@@ -4,7 +4,12 @@ import App from './App.vue'
 import { router } from './router'
 import { useAuthStore } from './stores/auth'
 import { useThemeStore } from './stores/theme'
-import { setAccessTokenProvider, setRefreshHandler, setUnauthorizedHandler } from './utils/request'
+import {
+  setAccessTokenProvider,
+  setRefreshHandler,
+  setSessionIdentityProvider,
+  setUnauthorizedHandler,
+} from './utils/request'
 import { sanitizeRedirectPath } from './utils/session'
 import './assets/main.css'
 
@@ -18,6 +23,7 @@ themeStore.init()
 
 const authStore = useAuthStore()
 setAccessTokenProvider(() => authStore.accessToken)
+setSessionIdentityProvider(() => authStore.user?.id)
 setRefreshHandler(() => authStore.refreshSession())
 setUnauthorizedHandler(({ accessToken }) => {
   if (!authStore.invalidateSession(accessToken)) {
