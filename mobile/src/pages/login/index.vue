@@ -50,7 +50,17 @@ async function handleRequiredPasswordSubmit() {
     uni.showToast({ title: '密码已更新，请重新登录', icon: 'success' })
   }
   catch (err) {
-    passwordChangeError.value = err instanceof Error ? err.message : '修改密码失败，请重试'
+    const msg = err instanceof Error ? err.message : '修改密码失败，请重试'
+    if (!authStore.requiresPasswordChange) {
+      newPassword.value = ''
+      confirmPassword.value = ''
+      password.value = ''
+      passwordChangeError.value = ''
+      errorMessage.value = msg
+    }
+    else {
+      passwordChangeError.value = msg
+    }
   }
   finally {
     submitting.value = false
@@ -63,6 +73,26 @@ async function handleCancelPasswordChange() {
   confirmPassword.value = ''
   passwordChangeError.value = ''
   errorMessage.value = ''
+}
+
+async function handleRetryRestore() {
+  submitting.value = true
+  try {
+    const status = await authStore.retryRestoreSession()
+    if (status === 'authenticated') {
+      const targetUrl = authStore.consumePendingRestoreTarget()
+      if (targetUrl) {
+        uni.reLaunch({ url: targetUrl })
+        return
+      }
+      uni.switchTab({
+        url: '/pages/index/index',
+      })
+    }
+  }
+  finally {
+    submitting.value = false
+  }
 }
 
 async function handleSubmit() {
@@ -138,6 +168,23 @@ async function handleSubmit() {
         <view class="text-12px text-[#164442] leading-relaxed">
           开发预览模式：当前启用本地占位登录（<text class="font-500">VITE_ENABLE_DEV_AUTH=true</text>）以验证界面与导航流程。
         </view>
+      </view>
+
+      <!-- 会话恢复失败重试提示 -->
+      <view
+        v-if="authStore.restoreError"
+        class="mb-5 flex items-center justify-between gap-3 border border-[#eccdc9] rounded-12px bg-[#fdf2f0] px-3.5 py-3"
+      >
+        <view class="min-w-0 flex-1 text-12px text-[#b43e32] leading-relaxed">
+          {{ authStore.restoreError }}
+        </view>
+        <button
+          class="shrink-0 border border-[#eccdc9] rounded-8px bg-white px-2.5 py-1 text-12px text-[#b43e32] font-500"
+          :disabled="submitting"
+          @click="handleRetryRestore"
+        >
+          重试
+        </button>
       </view>
 
       <!-- 强制改密表单 -->

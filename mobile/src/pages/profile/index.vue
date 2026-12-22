@@ -38,10 +38,18 @@ function handleLogout() {
       if (!res.confirm) {
         return
       }
-      await authStore.logout()
-      uni.reLaunch({
-        url: '/pages/login/index',
-      })
+      try {
+        await authStore.logout()
+        uni.reLaunch({
+          url: '/pages/login/index',
+        })
+      }
+      catch {
+        uni.showToast({
+          title: '退出失败，请检查网络后重试',
+          icon: 'none',
+        })
+      }
     },
   })
 }

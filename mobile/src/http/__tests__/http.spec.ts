@@ -1,13 +1,16 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { http, httpRaw, setMobileRefreshHandler } from '@/http/http'
+import { requestInterceptor } from '@/http/interceptor'
+import { isMobileApiError, MobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
 
-describe('mobile http recovery, retry, and contract validation', () => {
+describe('mobile http recovery, retry, error contract, and interceptor integration', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     const auth = useAuthStore()
     auth.setSession('mob-token-1', {
+      id: '101',
       username: '002023001001',
       realName: '王同学',
       displayName: '王同学',
@@ -18,6 +21,46 @@ describe('mobile http recovery, retry, and contract validation', () => {
   afterEach(() => {
     setMobileRefreshHandler(null)
     vi.restoreAllMocks()
+  })
+
+  it('returns real MobileApiError instances preserving backend msg and classifies fail errors', async () => {
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      if (options.url === '/biz-err') {
+        options.success({
+          statusCode: 200,
+          data: { code: 100012, data: null, msg: '新密码不能与旧密码相同', success: false },
+        })
+      }
+      else if (options.url === '/timeout') {
+        options.fail({ errMsg: 'request:fail timeout' })
+      }
+      else if (options.url === '/abort') {
+        options.fail({ errMsg: 'request:fail abort' })
+      }
+      else {
+        options.fail({ errMsg: 'request:fail connection refused' })
+      }
+    })
+
+    const bizErr = await http({ url: '/biz-err', method: 'POST', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(bizErr).toBeInstanceOf(Error)
+    expect(bizErr).toBeInstanceOf(MobileApiError)
+    expect(isMobileApiError(bizErr)).toBe(true)
+    expect((bizErr as MobileApiError).type).toBe('business')
+    expect((bizErr as MobileApiError).code).toBe(100012)
+    expect((bizErr as MobileApiError).message).toBe('新密码不能与旧密码相同')
+
+    const timeoutErr = await http({ url: '/timeout', method: 'GET', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(timeoutErr).toBeInstanceOf(MobileApiError)
+    expect((timeoutErr as MobileApiError).type).toBe('timeout')
+
+    const cancelErr = await http({ url: '/abort', method: 'GET', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(cancelErr).toBeInstanceOf(MobileApiError)
+    expect((cancelErr as MobileApiError).type).toBe('canceled')
+
+    const netErr = await http({ url: '/net', method: 'GET', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(netErr).toBeInstanceOf(MobileApiError)
+    expect((netErr as MobileApiError).type).toBe('network')
   })
 
   it('distinguishes legal data: null from missing data property', async () => {
@@ -34,23 +77,34 @@ describe('mobile http recovery, retry, and contract validation', () => {
     expect(rawNull.code).toBe(0)
     expect(rawNull.data).toBeNull()
 
-    await expect(http<null>({ url: '/ok-null', method: 'POST', hideErrorToast: true })).rejects.toThrow()
-    await expect(httpRaw({ url: '/missing-data', method: 'GET', hideErrorToast: true })).rejects.toThrow()
+    const nullOnHttp = await http<null>({ url: '/ok-null', method: 'POST', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(nullOnHttp).toBeInstanceOf(MobileApiError)
+    expect((nullOnHttp as MobileApiError).type).toBe('invalid_response')
+
+    const missingOnRaw = await httpRaw({ url: '/missing-data', method: 'GET', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(missingOnRaw).toBeInstanceOf(MobileApiError)
+    expect((missingOnRaw as MobileApiError).type).toBe('invalid_response')
+
+    const missingOnHttp = await http({ url: '/missing-data', method: 'GET', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(missingOnHttp).toBeInstanceOf(MobileApiError)
+    expect((missingOnHttp as MobileApiError).type).toBe('invalid_response')
   })
 
-  it('merges concurrent 100001 refreshes, retries GET once, and skips non-idempotent POST retry', async () => {
+  it('merges concurrent 100001 refreshes, retries safe/idempotent requests once, and skips non-idempotent POST retry', async () => {
     let refreshCount = 0
     const auth = useAuthStore()
     setMobileRefreshHandler(async () => {
       refreshCount += 1
       await new Promise(r => setTimeout(r, 10))
       auth.setSession('mob-token-2', auth.user!)
-      return 'mob-token-2'
+      return { status: 'ok', accessToken: 'mob-token-2' }
     })
 
     let postCalls = 0
+    let idempotentPostCalls = 0
     vi.spyOn(uni, 'request').mockImplementation((options: any) => {
-      if (options.method === 'POST') {
+      const authHeader = options.header?.Authorization
+      if (options.url === '/c') {
         postCalls += 1
         options.success({
           statusCode: 401,
@@ -58,7 +112,21 @@ describe('mobile http recovery, retry, and contract validation', () => {
         })
         return
       }
-      const authHeader = options.header?.Authorization
+      if (options.url === '/d') {
+        idempotentPostCalls += 1
+        if (authHeader === 'Bearer mob-token-1') {
+          options.success({
+            statusCode: 401,
+            data: { code: 100001, data: null, msg: '访问令牌已过期', success: false },
+          })
+          return
+        }
+        options.success({
+          statusCode: 200,
+          data: { code: 0, data: { ok: true }, msg: '', success: true },
+        })
+        return
+      }
       if (authHeader === 'Bearer mob-token-1') {
         options.success({
           statusCode: 401,
@@ -72,18 +140,80 @@ describe('mobile http recovery, retry, and contract validation', () => {
       })
     })
 
-    const [r1, r2, pErr] = await Promise.all([
+    const [r1, r2, rIdem, pErr] = await Promise.all([
       http<{ ok: boolean }>({ url: '/a', method: 'GET', header: { Authorization: 'Bearer mob-token-1' }, hideErrorToast: true }),
       http<{ ok: boolean }>({ url: '/b', method: 'GET', header: { Authorization: 'Bearer mob-token-1' }, hideErrorToast: true }),
-      http({ url: '/c', method: 'POST', header: { Authorization: 'Bearer mob-token-1' }, hideErrorToast: true }).catch((e: { type?: string }) => e) as Promise<{ type?: string }>,
+      http<{ ok: boolean }>({ url: '/d', method: 'POST', header: { 'Authorization': 'Bearer mob-token-1', 'Idempotency-Key': 'k-1' }, hideErrorToast: true }),
+      http({ url: '/c', method: 'POST', header: { Authorization: 'Bearer mob-token-1' }, hideErrorToast: true }).catch((e: MobileApiError) => e),
     ])
 
     expect(refreshCount).toBe(1)
     expect(r1.ok).toBe(true)
     expect(r2.ok).toBe(true)
+    expect(rIdem.ok).toBe(true)
+    expect(idempotentPostCalls).toBe(2)
     expect(postCalls).toBe(1)
-    expect(pErr.type).toBe('auth')
+    expect(pErr).toBeInstanceOf(MobileApiError)
+    expect((pErr as MobileApiError).type).toBe('auth')
     expect(auth.accessToken).toBe('mob-token-2')
+  })
+
+  it('preserves session on transient refresh failure and clears only on invalid refresh result', async () => {
+    const auth = useAuthStore()
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      options.success({
+        statusCode: 401,
+        data: { code: 100001, data: null, msg: '访问令牌已过期', success: false },
+      })
+    })
+
+    setMobileRefreshHandler(async () => ({
+      status: 'transient',
+      error: new MobileApiError({ type: 'service_unavailable', statusCode: 503, message: '服务暂不可用' }),
+    }))
+    const transientErr = await http({
+      url: '/courses',
+      method: 'GET',
+      skipAuthRedirect: true,
+      hideErrorToast: true,
+      header: { Authorization: 'Bearer mob-token-1' },
+    }).catch((e: MobileApiError) => e)
+    expect(transientErr).toBeInstanceOf(MobileApiError)
+    expect((transientErr as MobileApiError).type).toBe('service_unavailable')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('mob-token-1')
+
+    setMobileRefreshHandler(async () => ({ status: 'invalid' }))
+    const invalidErr = await http({
+      url: '/courses',
+      method: 'GET',
+      skipAuthRedirect: true,
+      hideErrorToast: true,
+      header: { Authorization: 'Bearer mob-token-1' },
+    }).catch((e: MobileApiError) => e)
+    expect(invalidErr).toBeInstanceOf(MobileApiError)
+    expect((invalidErr as MobileApiError).type).toBe('auth')
+    expect(auth.isAuthenticated).toBe(false)
+  })
+
+  it('never recursively refreshes /api/mobile/auth/refresh', async () => {
+    const refreshSpy = vi.fn(async () => ({ status: 'ok' as const, accessToken: 'loop-token' }))
+    setMobileRefreshHandler(refreshSpy)
+
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      options.success({
+        statusCode: 401,
+        data: { code: 100001, data: null, msg: '访问令牌已过期', success: false },
+      })
+    })
+
+    await expect(http({
+      url: '/api/mobile/auth/refresh',
+      method: 'POST',
+      skipAuthRedirect: true,
+      hideErrorToast: true,
+    })).rejects.toBeInstanceOf(MobileApiError)
+    expect(refreshSpy).not.toHaveBeenCalled()
   })
 
   it('preserves session on 403, 429, 503, and network failures', async () => {
@@ -101,7 +231,7 @@ describe('mobile http recovery, retry, and contract validation', () => {
     })
 
     for (const url of ['/403', '/429', '/503', '/net']) {
-      await expect(http({ url, method: 'GET', hideErrorToast: true })).rejects.toBeDefined()
+      await expect(http({ url, method: 'GET', hideErrorToast: true })).rejects.toBeInstanceOf(MobileApiError)
       expect(auth.isAuthenticated).toBe(true)
       expect(auth.accessToken).toBe('mob-token-1')
     }
@@ -109,7 +239,7 @@ describe('mobile http recovery, retry, and contract validation', () => {
 
   it('does not refresh on 100003 revoked token and clears only matching session', async () => {
     const auth = useAuthStore()
-    const refreshSpy = vi.fn(async () => 'should-not-run')
+    const refreshSpy = vi.fn(async () => ({ status: 'ok' as const, accessToken: 'should-not-run' }))
     setMobileRefreshHandler(refreshSpy)
 
     vi.spyOn(uni, 'request').mockImplementation((options: any) => {
@@ -125,7 +255,7 @@ describe('mobile http recovery, retry, and contract validation', () => {
       skipAuthRedirect: true,
       hideErrorToast: true,
       header: { Authorization: 'Bearer old-other-session' },
-    })).rejects.toBeDefined()
+    })).rejects.toBeInstanceOf(MobileApiError)
 
     expect(refreshSpy).not.toHaveBeenCalled()
     expect(auth.isAuthenticated).toBe(true)
@@ -136,7 +266,79 @@ describe('mobile http recovery, retry, and contract validation', () => {
       skipAuthRedirect: true,
       hideErrorToast: true,
       header: { Authorization: 'Bearer mob-token-1' },
-    })).rejects.toBeDefined()
+    })).rejects.toBeInstanceOf(MobileApiError)
     expect(auth.isAuthenticated).toBe(false)
+  })
+
+  it('runs requestInterceptor and http together to block delayed 401 and 100001 from affecting a newer session without mutating caller headers', async () => {
+    let capturedInvoke: ((options: any) => any) | undefined
+    vi.spyOn(uni, 'addInterceptor').mockImplementation(((eventOrOptions: any, interceptor?: any) => {
+      if (eventOrOptions === 'request' && interceptor?.invoke) {
+        capturedInvoke = interceptor.invoke
+      }
+    }) as typeof uni.addInterceptor)
+    requestInterceptor.install()
+    expect(capturedInvoke).toBeTypeOf('function')
+
+    const auth = useAuthStore()
+    const refreshSpy = vi.fn(async () => ({ status: 'ok' as const, accessToken: 'should-not-run' }))
+    setMobileRefreshHandler(refreshSpy)
+
+    const pendingResponses: Array<{ url: string, success: (res: any) => void }> = []
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      // 模拟 uni-app 在调用底层请求前执行 requestInterceptor.invoke
+      const intercepted = capturedInvoke!({ ...options })
+      pendingResponses.push({
+        url: intercepted.url,
+        success: intercepted.success,
+      })
+    })
+
+    const sharedHeader = { 'X-Custom': 'keep-me' }
+    const old401Promise = http({
+      url: '/api/mobile/old-401',
+      method: 'GET',
+      header: sharedHeader,
+      skipAuthRedirect: true,
+      hideErrorToast: true,
+    }).catch(e => e)
+
+    const old100001Promise = http({
+      url: '/api/mobile/old-100001',
+      method: 'GET',
+      header: sharedHeader,
+      skipAuthRedirect: true,
+      hideErrorToast: true,
+    }).catch(e => e)
+
+    // 不得污染调用方传入的共享 header 对象
+    expect(sharedHeader).toEqual({ 'X-Custom': 'keep-me' })
+
+    // 切换为新登录会话
+    auth.setSession('mob-token-new', {
+      id: '202',
+      username: '002023002002',
+      realName: '李同学',
+      displayName: '李同学',
+      role: 'student',
+    })
+
+    // 延迟到达的旧会话 401 和 100001
+    pendingResponses[0].success({
+      statusCode: 401,
+      data: { code: 401, data: null, msg: '未登录', success: false },
+    })
+    pendingResponses[1].success({
+      statusCode: 401,
+      data: { code: 100001, data: null, msg: '访问令牌已过期', success: false },
+    })
+
+    const [err401, err100001] = await Promise.all([old401Promise, old100001Promise])
+    expect(err401).toBeInstanceOf(MobileApiError)
+    expect(err100001).toBeInstanceOf(MobileApiError)
+    expect(refreshSpy).not.toHaveBeenCalled()
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('mob-token-new')
+    expect(auth.user?.username).toBe('002023002002')
   })
 })

@@ -15,16 +15,36 @@ export type CustomRequestOptions = UniApp.RequestOptions & {
   idempotentRetry?: boolean
   /** 内部重试标记，保证最多重试一次 */
   _retried?: boolean
+  /** 内部记录请求实际发出的 AccessToken（由请求拦截器写入） */
+  _dispatchedToken?: string
+  /** 内部回传请求实际发出的 AccessToken，兼容拦截器克隆 options 的场景 */
+  _onDispatchedToken?: (token: string) => void
 }
 
+export type HttpErrorTypeName
+  = | 'business'
+    | 'auth'
+    | 'http'
+    | 'network'
+    | 'timeout'
+    | 'canceled'
+    | 'invalid_response'
+    | 'rate_limited'
+    | 'service_unavailable'
+
 export interface HttpError<T = any> {
-  type: 'business' | 'auth' | 'http' | 'network' | 'rate_limited' | 'service_unavailable'
-  code?: number
+  type: HttpErrorTypeName
+  code?: number | null
   statusCode?: number
   message: string
   data?: T
   raw?: unknown
 }
+
+export type MobileRefreshResult
+  = | { status: 'ok', accessToken: string }
+    | { status: 'invalid' }
+    | { status: 'transient', error: unknown }
 
 /**
  * 对齐 docs/subsystems/api-contract.md 的统一响应结构

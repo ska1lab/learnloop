@@ -2,14 +2,48 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as authApi from '@/api/auth'
+import { createHttpError, MobileApiError } from '@/http/tools/enum'
 import {
   ACCESS_TOKEN_STORAGE_KEY,
-  USER_STORAGE_KEY,
   useAuthStore,
+  USER_STORAGE_KEY,
 } from '@/store/auth'
+
+class FakeBroadcastChannel {
+  static instances: FakeBroadcastChannel[] = []
+  name: string
+  listeners: Array<(event: MessageEvent) => void> = []
+  posted: unknown[] = []
+
+  constructor(name: string) {
+    this.name = name
+    FakeBroadcastChannel.instances.push(this)
+  }
+
+  addEventListener(type: string, listener: (event: MessageEvent) => void) {
+    if (type === 'message') {
+      this.listeners.push(listener)
+    }
+  }
+
+  postMessage(data: unknown) {
+    this.posted.push(data)
+    for (const inst of FakeBroadcastChannel.instances) {
+      if (inst !== this && inst.name === this.name) {
+        for (const listener of inst.listeners) {
+          listener({ data } as MessageEvent)
+        }
+      }
+    }
+  }
+
+  close() {}
+}
 
 describe('mobile student auth store', () => {
   beforeEach(() => {
+    FakeBroadcastChannel.instances = []
+    vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel)
     uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
     uni.removeStorageSync(USER_STORAGE_KEY)
     setActivePinia(createPinia())
@@ -17,11 +51,12 @@ describe('mobile student auth store', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
   })
 
-  it('logs in with leading-zero student ID into memory only and logs out bound session', async () => {
+  it('logs in with leading-zero student ID into memory only, broadcasts login, and logs out bound session', async () => {
     const loginSpy = vi.spyOn(authApi, 'loginMobileApi').mockResolvedValue({
       loginState: 'AUTHENTICATED',
       accessToken: 'mob-opaque-token-1',
@@ -53,14 +88,203 @@ describe('mobile student auth store', () => {
     expect(user.username).toBe('002023001001')
     expect(user.realName).toBe('王同学')
     expect(authStore.isAuthenticated).toBe(true)
+    expect(authStore.authStatus).toBe('authenticated')
+    expect(authStore.sessionExpiresAt).toBe('2027-01-05T08:00:00Z')
     // 真实访问令牌与用户信息仅存内存
     expect(uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY)).toBe('')
     expect(uni.getStorageSync(USER_STORAGE_KEY)).toBe('')
+
+    // 验证广播使用隔离频道 learnloop_mobile_auth，且携带完整用户身份，无 refreshToken
+    const ch = FakeBroadcastChannel.instances.find(i => i.name === 'learnloop_mobile_auth')
+    expect(ch).toBeDefined()
+    expect(ch!.posted).toContainEqual(expect.objectContaining({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'mob-opaque-token-1',
+      expiresIn: 1800,
+      sessionExpiresAt: '2027-01-05T08:00:00Z',
+      user: expect.objectContaining({ username: '002023001001', role: 'student' }),
+    }))
+    expect(ch!.posted[0]).not.toHaveProperty('refreshToken')
 
     await authStore.logout()
     expect(logoutSpy).toHaveBeenCalledWith('mob-opaque-token-1')
     expect(authStore.isAuthenticated).toBe(false)
     expect(authStore.accessToken).toBe('')
+    expect(ch!.posted).toContainEqual({ type: 'SESSION_LOGGED_OUT', accessToken: 'mob-opaque-token-1' })
+  })
+
+  it('syncs accessToken, user, and sessionExpiresAt atomically across tabs', () => {
+    const authStore = useAuthStore()
+    authStore.setSession('tok-a', {
+      id: '1',
+      username: 'stuA',
+      realName: '甲同学',
+      displayName: '甲同学',
+      role: 'student',
+    }, 'standard', '2027-01-01T00:00:00Z')
+
+    const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
+    peer.postMessage({
+      type: 'SESSION_REFRESHED',
+      accessToken: 'tok-b',
+      expiresIn: 1800,
+      sessionExpiresAt: '2027-01-02T00:00:00Z',
+      user: {
+        id: '2',
+        username: 'stuB',
+        realName: '乙同学',
+        displayName: '乙同学',
+        role: 'student',
+      },
+    })
+
+    expect(authStore.accessToken).toBe('tok-b')
+    expect(authStore.user?.username).toBe('stuB')
+    expect(authStore.sessionExpiresAt).toBe('2027-01-02T00:00:00Z')
+
+    peer.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'tok-c',
+      expiresIn: 1800,
+      sessionExpiresAt: '2027-01-03T00:00:00Z',
+      user: {
+        id: '3',
+        username: 'stuC',
+        realName: '丙同学',
+        displayName: '丙同学',
+        role: 'student',
+      },
+    })
+
+    expect(authStore.accessToken).toBe('tok-c')
+    expect(authStore.user?.username).toBe('stuC')
+    expect(authStore.sessionExpiresAt).toBe('2027-01-03T00:00:00Z')
+  })
+
+  it('skips duplicate refresh when another tab rotated token while waiting for lock', async () => {
+    const refreshSpy = vi.spyOn(authApi, 'refreshMobileApi')
+    vi.stubGlobal('navigator', {
+      locks: {
+        async request(_name: string, task: () => Promise<unknown>) {
+          // 模拟等待锁期间另一标签页已刷新令牌
+          const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
+          peer.postMessage({
+            type: 'SESSION_REFRESHED',
+            accessToken: 'mob-token-rotated',
+            expiresIn: 1800,
+            sessionExpiresAt: '2027-01-09T00:00:00Z',
+            user: {
+              id: '2001',
+              username: '002023001001',
+              realName: '王同学',
+              displayName: '王同学',
+              role: 'student',
+            },
+          })
+          return task()
+        },
+      },
+    })
+
+    const authStore = useAuthStore()
+    authStore.setSession('mob-token-old', {
+      id: '2001',
+      username: '002023001001',
+      realName: '王同学',
+      displayName: '王同学',
+      role: 'student',
+    })
+
+    const result = await authStore.refreshSession()
+    expect(result).toEqual({ status: 'ok', accessToken: 'mob-token-rotated' })
+    expect(refreshSpy).not.toHaveBeenCalled()
+    expect(authStore.accessToken).toBe('mob-token-rotated')
+  })
+
+  it('returns invalid when logged out while waiting for refresh lock', async () => {
+    const refreshSpy = vi.spyOn(authApi, 'refreshMobileApi')
+    vi.stubGlobal('navigator', {
+      locks: {
+        async request(_name: string, task: () => Promise<unknown>) {
+          const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
+          peer.postMessage({
+            type: 'SESSION_LOGGED_OUT',
+            accessToken: 'mob-token-old',
+          })
+          return task()
+        },
+      },
+    })
+
+    const authStore = useAuthStore()
+    authStore.setSession('mob-token-old', {
+      id: '2001',
+      username: '002023001001',
+      realName: '王同学',
+      displayName: '王同学',
+      role: 'student',
+    })
+
+    const result = await authStore.refreshSession()
+    expect(result).toEqual({ status: 'invalid' })
+    expect(refreshSpy).not.toHaveBeenCalled()
+    expect(authStore.isAuthenticated).toBe(false)
+  })
+
+  it('classifies refresh errors into discriminated MobileRefreshResult without clearing session on transient failures', async () => {
+    const authStore = useAuthStore()
+    authStore.setSession('mob-token-1', {
+      id: '2001',
+      username: '002023001001',
+      realName: '王同学',
+      displayName: '王同学',
+      role: 'student',
+    })
+
+    vi.spyOn(authApi, 'refreshMobileApi').mockRejectedValueOnce(
+      createHttpError({ type: 'service_unavailable', statusCode: 503, message: '服务暂不可用' }),
+    )
+    const transientRes = await authStore.refreshSession()
+    expect(transientRes.status).toBe('transient')
+    expect(authStore.isAuthenticated).toBe(true)
+
+    vi.spyOn(authApi, 'refreshMobileApi').mockRejectedValueOnce(
+      createHttpError({ type: 'network', message: '网络断开' }),
+    )
+    expect((await authStore.refreshSession()).status).toBe('transient')
+    expect(authStore.isAuthenticated).toBe(true)
+
+    vi.spyOn(authApi, 'refreshMobileApi').mockRejectedValueOnce(
+      createHttpError({ type: 'auth', code: 100003, statusCode: 401, message: '会话已撤销' }),
+    )
+    expect(await authStore.refreshSession()).toEqual({ status: 'invalid' })
+  })
+
+  it('does not swallow logout failures on network/503 and clears only on success or auth errors', async () => {
+    const authStore = useAuthStore()
+    authStore.setSession('mob-token-1', {
+      id: '2001',
+      username: '002023001001',
+      realName: '王同学',
+      displayName: '王同学',
+      role: 'student',
+    })
+    const ch = FakeBroadcastChannel.instances.find(i => i.name === 'learnloop_mobile_auth')!
+
+    vi.spyOn(authApi, 'logoutMobileApi').mockRejectedValueOnce(
+      createHttpError({ type: 'network', message: '网络错误' }),
+    )
+    await expect(authStore.logout()).rejects.toBeInstanceOf(MobileApiError)
+    expect(authStore.isAuthenticated).toBe(true)
+    expect(authStore.accessToken).toBe('mob-token-1')
+    expect(ch.posted.some((m: any) => m.type === 'SESSION_LOGGED_OUT')).toBe(false)
+
+    vi.spyOn(authApi, 'logoutMobileApi').mockRejectedValueOnce(
+      createHttpError({ type: 'auth', code: 100003, statusCode: 401, message: '会话已失效' }),
+    )
+    await authStore.logout()
+    expect(authStore.isAuthenticated).toBe(false)
+    expect(ch.posted).toContainEqual({ type: 'SESSION_LOGGED_OUT', accessToken: 'mob-token-1' })
   })
 
   it('rejects non-student /auth/me payload without creating session', async () => {
@@ -87,7 +311,7 @@ describe('mobile student auth store', () => {
     expect(authStore.accessToken).toBe('')
   })
 
-  it('does not invalidate newer session on stale token 401', () => {
+  it('requires non-empty matching token in invalidateSession', () => {
     const authStore = useAuthStore()
     authStore.setSession('new-mob-token', {
       username: '002023001001',
@@ -96,6 +320,8 @@ describe('mobile student auth store', () => {
       role: 'student',
     })
 
+    expect(authStore.invalidateSession(undefined)).toBe(false)
+    expect(authStore.invalidateSession('')).toBe(false)
     expect(authStore.invalidateSession('old-mob-token')).toBe(false)
     expect(authStore.isAuthenticated).toBe(true)
     expect(authStore.accessToken).toBe('new-mob-token')
@@ -104,26 +330,42 @@ describe('mobile student auth store', () => {
     expect(authStore.isAuthenticated).toBe(false)
   })
 
-  it('tracks restricted password-change token in memory and supports change/cancel', async () => {
+  it('handles forced password-change token lifecycle including 100005 expiry and preserving form on 100012/429/503', async () => {
     vi.spyOn(authApi, 'loginMobileApi').mockResolvedValue({
       loginState: 'PASSWORD_CHANGE_REQUIRED',
       changePasswordToken: 'mob-pwchg-token',
       expiresIn: 600,
     })
-    const changeSpy = vi.spyOn(authApi, 'changeRequiredPasswordMobileApi').mockResolvedValue()
+    const changeSpy = vi.spyOn(authApi, 'changeRequiredPasswordMobileApi')
     const cancelSpy = vi.spyOn(authApi, 'cancelPasswordChangeMobileApi').mockResolvedValue()
 
     const authStore = useAuthStore()
     await expect(
       authStore.login({ username: '002023001001', password: 'temp-password' }),
     ).rejects.toThrow('修改密码')
-    expect(authStore.isAuthenticated).toBe(false)
     expect(authStore.requiresPasswordChange).toBe(true)
-    expect(uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY)).toBe('')
 
-    await authStore.completeRequiredPasswordChange('my new student passphrase 2026')
-    expect(changeSpy).toHaveBeenCalledWith('mob-pwchg-token', 'my new student passphrase 2026')
+    // 100012 / 429 / 503 / network 均保留受限改密表单
+    changeSpy.mockRejectedValueOnce(createHttpError({ type: 'business', code: 100012, message: '新密码不合规' }))
+    await expect(authStore.completeRequiredPasswordChange('short')).rejects.toThrow('新密码不合规')
+    expect(authStore.requiresPasswordChange).toBe(true)
+
+    changeSpy.mockRejectedValueOnce(createHttpError({ type: 'rate_limited', code: 429, statusCode: 429, message: '请求频繁' }))
+    await expect(authStore.completeRequiredPasswordChange('my new student passphrase 2026')).rejects.toThrow('请求频繁')
+    expect(authStore.requiresPasswordChange).toBe(true)
+
+    changeSpy.mockRejectedValueOnce(createHttpError({ type: 'service_unavailable', code: 503, statusCode: 503, message: '服务暂不可用' }))
+    await expect(authStore.completeRequiredPasswordChange('my new student passphrase 2026')).rejects.toThrow('服务暂不可用')
+    expect(authStore.requiresPasswordChange).toBe(true)
+
+    // 100005 清空受限凭据并提示重新登录
+    changeSpy.mockRejectedValueOnce(createHttpError({ type: 'auth', code: 100005, statusCode: 401, message: 'expired' }))
+    await expect(authStore.completeRequiredPasswordChange('my new student passphrase 2026'))
+      .rejects
+      .toThrow('受限凭据已过期或失效，请重新登录')
     expect(authStore.requiresPasswordChange).toBe(false)
+    expect(authStore.pendingPasswordChangeToken).toBe('')
+    expect(authStore.pendingPasswordChangeExpiresIn).toBe(0)
 
     await expect(
       authStore.login({ username: '002023001001', password: 'temp-password' }),
@@ -131,5 +373,25 @@ describe('mobile student auth store', () => {
     await authStore.cancelRequiredPasswordChange()
     expect(cancelSpy).toHaveBeenCalledWith('mob-pwchg-token')
     expect(authStore.requiresPasswordChange).toBe(false)
+  })
+
+  it('does not broadcast wildcard SESSION_LOGGED_OUT when logged out or clear on empty token broadcast', async () => {
+    const authStore = useAuthStore()
+    const ch = FakeBroadcastChannel.instances.find(i => i.name === 'learnloop_mobile_auth')!
+    await authStore.logout()
+    expect(ch.posted.some((m: any) => m.type === 'SESSION_LOGGED_OUT')).toBe(false)
+
+    authStore.setSession('active-mob-tok', {
+      id: '2001',
+      username: '002023001001',
+      realName: '王同学',
+      displayName: '王同学',
+      role: 'student',
+    })
+    for (const listener of ch.listeners) {
+      listener({ data: { type: 'SESSION_LOGGED_OUT', accessToken: '' } } as MessageEvent)
+    }
+    expect(authStore.isAuthenticated).toBe(true)
+    expect(authStore.accessToken).toBe('active-mob-tok')
   })
 })
