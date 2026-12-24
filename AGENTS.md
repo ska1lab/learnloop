@@ -2,7 +2,7 @@
 
 `learnloop` 是面向《基于检索增强生成与智能体的课程智能教学辅助平台的设计与实现》的毕业设计项目。
 
-> **当前状态**：三端（`backend/`、`web/`、`mobile/`）已完成**工程化底座**及 **M1.1 真实认证核心链路（#30–#38）**；M1.2（用户与权限管理）、M1.3（批量开户/头像/在线会话/审计查询/移除预览开关）及课程/RAG/Agent 业务尚未开始。改动时只修改任务目标涉及的端，不要顺手改无关目录。
+> **当前状态**：三端（`backend/`、`web/`、`mobile/`）已完成**工程化底座**、**M1.1 真实认证核心链路（#30–#38）**及 **M1.2 第一批（#39 用户查询与权限入口控制、#45 双端个人资料）**；M1.2 第二批及后续（#40–#44、#46）、M1.3（#47–#53）与课程/RAG/Agent 业务尚未开始。改动时只修改任务目标涉及的端，不要顺手改无关目录。
 
 ## 必读索引
 
@@ -45,7 +45,7 @@
 | --- | --- | --- |
 | `backend/` | 统一后端：经典 RuoYi 四模块（JDK `21` + Spring Boot `4.1.2` + MyBatis-Plus `3.5.18.1` + PG/`pgvector` + Redis + Security） | `learnloop-admin`（`/api/health`、预留 `/api/web/**` 与 `/api/mobile/**`） |
 | `web/` | 教师与管理员端：Vue 3 + Vite + TS + Pinia + Vue Router + Tailwind CSS v4 + `shadcn-vue` | `src/utils/request.ts`（`CommonResult<T>` / Bearer / `401` 自动续期）、`src/stores/auth.ts`（已接 `/api/web/auth/**`，内存态令牌 + 跨标签页会话锁，预览开关 `VITE_ENABLE_DEV_AUTH` 待 M1.3 #53 移除） |
-| `mobile/` | 学生端：`unibest`（`uni-app` + Vue 3 + TS + Vite 5 + UnoCSS + Pinia + WotUI v2） | `src/http/http.ts`（`CommonResult<T>` / Bearer / `401` 自动续期）、`src/store/auth.ts`（已接 `/api/mobile/auth/**`，内存态令牌 + H5 冷启动恢复，预览开关 `VITE_ENABLE_DEV_AUTH` 待 M1.3 #53 移除） |
+| `mobile/` | 学生端：`unibest`（`uni-app` + Vue 3 + TS + Vite 5 + UnoCSS + Pinia + WotUI v2），**当前仅运行与验收 H5，App 与小程序暂不检查** | `src/http/http.ts`（`CommonResult<T>` / Bearer / `401` 自动续期）、`src/store/auth.ts`（已接 `/api/mobile/auth/**`，内存态令牌 + H5 冷启动恢复，预览开关 `VITE_ENABLE_DEV_AUTH` 待 M1.3 #53 移除） |
 
 ## 当前后端模块划分（经典 RuoYi 四模块，`backend/`）
 
@@ -60,7 +60,7 @@
 
 - 后端构建与测试：`.\backend\mvnw.cmd -f backend/pom.xml test package`（Linux/macOS 首次执行前需 `chmod +x backend/mvnw`，再运行 `./backend/mvnw -f backend/pom.xml test package`）。
 - Web 端（`web/`）：`pnpm install --frozen-lockfile`、`pnpm dev`（`5173`，代理 `/api -> 127.0.0.1:8080`）、`pnpm lint`、`pnpm format:check`、`pnpm type-check`（`vue-tsc -b`）、`pnpm test:unit`、`pnpm build-only`、`pnpm build`。
-- 移动端（`mobile/`）：`pnpm install`、`pnpm dev:h5`（`9000`，代理 `/api -> 127.0.0.1:8080`）、首次先 `pnpm build:h5` 生成类型与页面配置再 `pnpm type-check`（详见 [docs/code-standards.md](docs/code-standards.md)）。
+- 移动端（`mobile/`）：**当前仅运行与验收 H5**（`pnpm install`、`pnpm dev:h5` 默认端口 `9000` 代理 `/api -> 127.0.0.1:8080`；原生 App 与微信小程序暂不构建、不适配、不作为检查或阻塞项）。检查命令：`pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（首次检出须先 `pnpm build:h5` 生成类型与页面配置再 `pnpm type-check`，详见 [docs/code-standards.md](docs/code-standards.md)）。
 - 后端环境变量：`DB_URL`（默认 `jdbc:postgresql://127.0.0.1:5434/learnloop`）、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_DATABASE`、`SPRING_DATA_REDIS_PASSWORD`、`SERVER_PORT`（完整说明见 [README.md](README.md)）。
 - CI 入口：[.github/workflows/backend-ci.yml](.github/workflows/backend-ci.yml)（护栏检查、PG/`pgvector` + Redis 初始化、单测打包与 JAR 冒烟测试）与 [.github/workflows/web-ci.yml](.github/workflows/web-ci.yml)（`web/` 依赖锁定安装、ESLint、Prettier、`vue-tsc -b`、Vitest 与 `build-only`）。
 - 本地 `paper/` 目录存放开题报告与文献综述，已被 `.gitignore` 忽略，不要提交。

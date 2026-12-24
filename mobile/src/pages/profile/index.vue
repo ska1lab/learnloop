@@ -128,7 +128,7 @@ function handleLogout() {
 
     <!-- 用户信息卡片 -->
     <view class="ll-card mb-4 flex items-center gap-3.5 p-4" @click="openProfileInfo">
-      <view class="h-12 w-12 shrink-0 center rounded-full bg-[#1f5e5b] text-18px text-white font-600">
+      <view class="h-12 w-12 center shrink-0 rounded-full bg-[#1f5e5b] text-18px text-white font-600">
         {{ avatarText }}
       </view>
       <view class="min-w-0 flex-1">
@@ -163,7 +163,7 @@ function handleLogout() {
         class="flex items-center gap-3 px-4 py-3.5 active:bg-[#f7f8f6]"
         @click="openProfileInfo"
       >
-        <view class="h-9 w-9 shrink-0 center rounded-10px bg-[#e4eeeb] text-[#1f5e5b]">
+        <view class="h-9 w-9 center shrink-0 rounded-10px bg-[#e4eeeb] text-[#1f5e5b]">
           <view class="i-carbon-user-profile text-18px" />
         </view>
         <view class="min-w-0 flex-1">
@@ -183,10 +183,10 @@ function handleLogout() {
       <view
         v-for="entry in placeholderEntries"
         :key="entry.title"
-        class="flex items-center gap-3 border-b border-[#eef2f0] px-4 py-3.5 active:bg-[#f7f8f6] last:border-b-0"
+        class="flex items-center gap-3 border-b border-[#eef2f0] px-4 py-3.5 last:border-b-0 active:bg-[#f7f8f6]"
         @click="handlePlaceholderClick(entry.title)"
       >
-        <view class="h-9 w-9 shrink-0 center rounded-10px bg-[#e4eeeb] text-[#1f5e5b]">
+        <view class="h-9 w-9 center shrink-0 rounded-10px bg-[#e4eeeb] text-[#1f5e5b]">
           <view class="text-18px" :class="entry.icon" />
         </view>
         <view class="min-w-0 flex-1">

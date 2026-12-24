@@ -64,15 +64,15 @@ export default defineConfig({
   ],
   theme: {
     colors: {
-      primary: 'var(--wot-color-theme, #1F5E5B)',
+      'primary': 'var(--wot-color-theme, #1F5E5B)',
       'primary-soft': '#4DA89F',
-      accent: '#E4EEEB',
-      surface: '#FFFFFF',
-      canvas: '#F7F8F6',
-      ink: '#17211F',
-      muted: '#5A6663',
-      line: '#DCE3E0',
-      danger: '#B43E32',
+      'accent': '#E4EEEB',
+      'surface': '#FFFFFF',
+      'canvas': '#F7F8F6',
+      'ink': '#17211F',
+      'muted': '#5A6663',
+      'line': '#DCE3E0',
+      'danger': '#B43E32',
     },
     fontSize: {
       '2xs': ['20rpx', '28rpx'],

@@ -197,7 +197,7 @@ onMounted(() => {
           </view>
         </view>
 
-        <view class="divide-y divide-[#eef2f0] text-14px">
+        <view class="text-14px divide-y divide-[#eef2f0]">
           <view class="flex items-center justify-between py-2.5">
             <text class="text-[#5a6663]">真实姓名</text>
             <text class="text-[#17211f] font-500">{{ profile.realName }}</text>
@@ -312,7 +312,7 @@ onMounted(() => {
         </view>
 
         <button
-          class="h-44px w-full center border-none rounded-10px bg-[#1f5e5b] text-15px text-[#f7fbf9] font-500"
+          class="h-44px w-full center rounded-10px border-none bg-[#1f5e5b] text-15px text-[#f7fbf9] font-500"
           :class="saving || !hasChanges ? 'opacity-50' : ''"
           :disabled="saving || !hasChanges"
           @click="handleSave"

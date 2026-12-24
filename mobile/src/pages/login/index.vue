@@ -227,7 +227,7 @@ async function handleSubmit() {
           {{ passwordChangeError }}
         </view>
         <button
-          class="mt-3 h-44px w-full center border-none rounded-10px bg-[#1f5e5b] text-15px text-[#f7fbf9] font-500"
+          class="mt-3 h-44px w-full center rounded-10px border-none bg-[#1f5e5b] text-15px text-[#f7fbf9] font-500"
           :disabled="submitting"
           @click="handleRequiredPasswordSubmit"
         >
@@ -289,7 +289,7 @@ async function handleSubmit() {
         </view>
 
         <button
-          class="mt-4 h-44px w-full center border-none rounded-10px bg-[#1f5e5b] text-15px text-[#f7fbf9] font-500"
+          class="mt-4 h-44px w-full center rounded-10px border-none bg-[#1f5e5b] text-15px text-[#f7fbf9] font-500"
           :class="submitting ? 'opacity-70' : ''"
           :disabled="submitting"
           @click="handleSubmit"

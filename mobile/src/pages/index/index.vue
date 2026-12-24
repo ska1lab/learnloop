@@ -139,7 +139,7 @@ async function checkBackendHealth() {
       </view>
 
       <button
-        class="h-40px w-full center border-none rounded-10px bg-[#1f5e5b] text-14px text-[#f7fbf9] font-500"
+        class="h-40px w-full center rounded-10px border-none bg-[#1f5e5b] text-14px text-[#f7fbf9] font-500"
         :disabled="healthState === 'loading'"
         :class="healthState === 'loading' ? 'opacity-70' : ''"
         @click="checkBackendHealth"

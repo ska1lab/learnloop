@@ -61,7 +61,7 @@ git config core.hooksPath .githooks
 1. **构建与编译**：
    - 改动 `backend/`：执行 `.\backend\mvnw.cmd -f backend/pom.xml test package`（JDK 21；Linux/macOS 首次使用需先执行 `chmod +x backend/mvnw`，再运行 `./backend/mvnw -f backend/pom.xml test package`）。
    - 改动 `web/`：在 `web/` 执行 `pnpm lint`、`pnpm format:check`、`pnpm type-check`（`vue-tsc -b`，覆盖 `tsconfig.app.json` 与 `tsconfig.node.json`）、`pnpm test:unit` 与 `pnpm build`（CI 中在 `type-check` 之后执行 `pnpm build-only` 避免重复检查类型）。
-   - 改动 `mobile/`：在 `mobile/` 执行 `pnpm build:h5` 与 `pnpm type-check`。
+   - 改动 `mobile/`：**当前仅运行与验收 H5**（原生 App 与小程序暂不构建、不检查），在 `mobile/` 执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint` 与 `pnpm test:run`。
      - *首次检出顺序*：`src/types/*.d.ts`、`src/pages.json` 与 `src/manifest.json` 均未纳入 Git 跟踪（见 `mobile/.gitignore`）。首次检出代码并 `pnpm install` 后，须**先执行 `pnpm build:h5`**（触发 `prebuild:h5` -> `scripts/create-base-files.js` 及 Vite 插件生成类型声明），再执行 `pnpm type-check`。上述文件已生成后的日常改动可直接运行 `pnpm type-check`。
 2. **测试验证**：核心逻辑与权限/越权场景提供单元测试或集成测试；修复 bug 时说明测试在旧代码上为何失败。
 3. **契约同步**：若接口、状态流转、权限边界或表结构变化，已同步更新 `docs/subsystems/` 中对应文档。
