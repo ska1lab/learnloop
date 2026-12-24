@@ -71,6 +71,22 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
                              @Param("updater") String updater,
                              @Param("changedAt") java.time.LocalDateTime changedAt);
 
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE sys_user
+            SET password_hash = #{passwordHash},
+                must_change_password = TRUE,
+                credential_version = credential_version + 1,
+                updater = #{updater},
+                update_time = #{updatedAt}
+            WHERE id = #{userId} AND deleted = FALSE
+              AND credential_version = #{expectedCredentialVersion}
+            """)
+    int resetPasswordByAdmin(@Param("userId") Long userId,
+                             @Param("expectedCredentialVersion") Long expectedCredentialVersion,
+                             @Param("passwordHash") String passwordHash,
+                             @Param("updater") String updater,
+                             @Param("updatedAt") LocalDateTime updatedAt);
+
     long countUserPage(@Param("query") UserPageFilter filter,
                        @Param("scope") String scope);
 

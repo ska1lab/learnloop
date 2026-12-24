@@ -6,6 +6,7 @@ import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
+import cn.learnloop.system.system.domain.vo.ResetPasswordVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
 import cn.learnloop.system.system.domain.vo.UserSummaryVO;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
@@ -39,4 +40,7 @@ public interface ISystemUserService {
      * 登录名实际变化时立即撤销全部会话，仅更新普通资料时保留会话。
      */
     void updateUser(LoginUser actor, Long targetUserId, UpdateUserBO bo, HttpRequestMeta meta, String requestPath);
+
+    /** 重置其他受管账号的密码并撤销全部旧凭据。 */
+    ResetPasswordVO resetPassword(LoginUser actor, Long targetUserId, HttpRequestMeta meta, String requestPath);
 }

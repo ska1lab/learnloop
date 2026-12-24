@@ -1,6 +1,6 @@
 # 认证与双重权限
 
-> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 用户查询与管理入口权限控制（#39）、创建账号（#40）、管理员维护用户资料与登录名（#41）、个人资料查看维护（#45）及双端主动改密（#46）已实现**；其余 M1.2 用户写操作/角色管理、M1.3 批量开户/头像/在线会话/审计查询/移除预览开关，以及 M2 课程成员校验仍**待实现**。
+> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 用户查询与管理入口权限控制（#39）、创建账号（#40）、管理员维护用户资料与登录名（#41）、管理员重置密码（#44）、个人资料查看维护（#45）及双端主动改密（#46）已实现**；其余 M1.2 用户写操作/角色管理、M1.3 批量开户/头像/在线会话/审计查询/移除预览开关，以及 M2 课程成员校验仍**待实现**。
 
 ## 职责与边界
 
@@ -158,4 +158,5 @@ Web 使用统一工作台，登录时无需选择角色。前端定义静态路�
 - **已落地（M1.2 #41）**：
   - 后端管理员局部维护资料与登录名：[UpdateUserBO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/bo/UpdateUserBO.java)、[SysUserMapper.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/mapper/SysUserMapper.java)、[SysStudentProfileMapper.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/mapper/SysStudentProfileMapper.java)、[SysTeacherProfileMapper.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/mapper/SysTeacherProfileMapper.java)、[SystemUserServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/SystemUserServiceImpl.java)、[WebSystemUserController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebSystemUserController.java)。
   - Web 端编辑用户抽屉与公共校验：[EditUserSheet.vue](../../web/src/components/users/EditUserSheet.vue)、[validation.ts](../../web/src/utils/validation.ts)、[SystemUsersView.vue](../../web/src/views/SystemUsersView.vue)。
+- **已落地（M1.2 #44）** 由 [SystemUserServiceImpl.resetPassword](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/SystemUserServiceImpl.java) 校验管理范围。兼管教师不得重置任何管理员（含本人），越权记 `MANAGEMENT_SCOPE_DENIED` 并保留操作者会话。独立管理员本人须通过个人中心验证旧密码。Web 通过 [ResetPasswordDialog.vue](../../web/src/components/users/ResetPasswordDialog.vue) 二次确认，并与开户共用 [TemporaryPasswordPanel.vue](../../web/src/components/users/TemporaryPasswordPanel.vue)。
 - **待补充**：M1.2 其余用户/角色写操作；M1.3 批量导入、头像、在线会话管理与审计查询接口；`course` 成员校验服务与越权集成测试场景。

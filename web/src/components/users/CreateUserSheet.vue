@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { AlertCircle, Check, Copy, Loader2, ShieldAlert, UserPlus } from 'lucide-vue-next'
+import { AlertCircle, Loader2, ShieldAlert, UserPlus } from 'lucide-vue-next'
+import TemporaryPasswordPanel from './TemporaryPasswordPanel.vue'
 import { createSystemUserApi } from '@/api/users'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -12,7 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/
 import {
   formatUserTypeLabel,
   type CreateUserPayload,
-  type CreateUserResult,
+  type TemporaryPasswordResult,
   type UserType,
 } from '@/types/user'
 import { isApiError } from '@/utils/request'
@@ -67,23 +68,12 @@ const form = reactive({
 const submitting = ref(false)
 const formError = ref('')
 const isForbiddenError = ref(false)
-const createdResult = ref<CreateUserResult | null>(null)
+const createdResult = ref<TemporaryPasswordResult | null>(null)
 const createdSnapshot = ref<{ realName: string; userType: UserType } | null>(null)
-const copied = ref(false)
-const copyError = ref('')
-let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 let submitSeq = 0
 let unmounted = false
 
-function clearCopyTimer() {
-  if (copyResetTimer !== null) {
-    clearTimeout(copyResetTimer)
-    copyResetTimer = null
-  }
-}
-
 function clearAllState() {
-  clearCopyTimer()
   form.userType = 'student'
   form.username = ''
   form.realName = ''
@@ -100,8 +90,6 @@ function clearAllState() {
   isForbiddenError.value = false
   createdResult.value = null
   createdSnapshot.value = null
-  copied.value = false
-  copyError.value = ''
 }
 
 function handleUserTypeChange(next: UserType) {
@@ -228,27 +216,6 @@ async function handleSubmit() {
   }
 }
 
-async function copyTemporaryPassword() {
-  const pwd = createdResult.value?.temporaryPassword
-  if (!pwd) return
-  copyError.value = ''
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(pwd)
-    } else {
-      throw new Error('clipboard unavailable')
-    }
-    copied.value = true
-    clearCopyTimer()
-    copyResetTimer = setTimeout(() => {
-      copied.value = false
-    }, 2000)
-  } catch {
-    copied.value = false
-    copyError.value = '自动复制失败，请手动选中并复制临时密码。'
-  }
-}
-
 function handleOpenChange(value: boolean) {
   // 提交请求进行中禁止关闭抽屉，防止丢失服务端一次性返回且不可再查的临时密码
   if (!value && submitting.value) {
@@ -351,31 +318,10 @@ onBeforeUnmount(() => {
               </div>
             </dl>
 
-            <div class="flex flex-col gap-2">
-              <Label for="created-temp-password">一次性临时密码（20 位）</Label>
-              <div class="flex items-center gap-2">
-                <Input
-                  id="created-temp-password"
-                  :model-value="createdResult.temporaryPassword"
-                  readonly
-                  data-testid="created-temp-password"
-                  class="font-mono text-sm tracking-wide"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="copy-temp-password-btn"
-                  @click="copyTemporaryPassword"
-                >
-                  <Check v-if="copied" class="text-primary" />
-                  <Copy v-else />
-                  <span>{{ copied ? '已复制' : '复制' }}</span>
-                </Button>
-              </div>
-              <p v-if="copyError" class="text-xs text-destructive">{{ copyError }}</p>
-            </div>
-
+            <TemporaryPasswordPanel
+              input-id="created-temp-password"
+              :password="createdResult.temporaryPassword"
+            />
             <div class="flex justify-end pt-2">
               <Button
                 type="button"

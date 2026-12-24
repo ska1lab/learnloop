@@ -1,11 +1,13 @@
 # M1 安全与审计
 
-> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；管理员维护用户资料与登录名（`USER_UPDATED`/`USERNAME_CHANGED` 脱敏审计与改名全会话撤销）已随 **M1.2 #41 实现**；主动改密限流与全会话撤销已随 **M1.2 #46 实现**；审计查询范围隔离（T22）、留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
+> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；管理员维护用户资料与登录名（`USER_UPDATED`/`USERNAME_CHANGED` 脱敏审计与改名全会话撤销）已随 **M1.2 #41 实现**；管理员重置密码与旧凭据撤销已随 **M1.2 #44 实现**；主动改密限流与全会话撤销已随 **M1.2 #46 实现**；审计查询范围隔离（T22）、留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
 
 ## 密码与登录
 
 - 正式密码至少 15 个 Unicode 字符，UTF-8 编码最多 72 字节。前后端均提示两项限制，服务端拒绝超限输入，不截断。允许中文、空格、粘贴和密码管理器，不强制字符组合或定期修改。
 - 拦截常见弱密码、与登录名完全相同的密码和与当前密码相同的新密码。泄露等安全事件触发强制重置。系统生成的临时密码为 20 位高强度随机字符。
+- 管理员重置时，持锁复核目标范围后，同事务替换密码哈希、递增 `credential_version`、设置 `must_change_password`、撤销全部会话，并将 `PASSWORD_RESET` 与各会话的 `SESSION_REVOKED` 写入审计 outbox。重置事件详情只记录撤销数量。提交后尝试补写，失败由定时任务重试。禁止记录密码、令牌及摘要。
+- 旧受限凭据即使在 Redis 中尚未过期，也不能再提交或取消改密（HTTP 401 / `100005`）。本人完成强制改密后才更新 `password_changed_at`，并再次递增凭据版本。
 - M1 采用密码单因素登录、限流和审计，暂不接入图形验证码、短信、邮件验证、MFA 或第三方 OAuth 登录。
 - 用户不存在、密码错误、账号禁用、终端不匹配统一返回“账号或密码错误”，保持对外响应行为一致。内部原因依次为 USER_NOT_FOUND、INVALID_PASSWORD、ACCOUNT_DISABLED、CLIENT_NOT_ALLOWED。强制改密属于独立登录结果。
 

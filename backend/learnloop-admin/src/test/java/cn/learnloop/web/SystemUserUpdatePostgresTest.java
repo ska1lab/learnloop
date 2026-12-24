@@ -5,6 +5,9 @@ import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -38,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * M1.2 T12 管理员维护用户资料与登录名集成测试（对应 B02、B06 及登录名变更补充验收）。
+ * M1.2 T12/T15 管理员维护用户资料、登录名与密码重置集成测试（B02、B06、C07、A07、A08）。
  */
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -50,6 +53,7 @@ class SystemUserUpdatePostgresTest {
     private static final String REDIS_PREFIX = "learnloop:it:t12:" + TEST_ID + ":";
     private static final String TRUSTED_WEB_ORIGIN = "http://localhost:5173";
     private static final String TRUSTED_MOBILE_ORIGIN = "http://localhost:9000";
+    private static final String NEW_PASSWORD = "ResetChanged-2026!ok";
     private static final String SEED_PASS = "UpdateTestSeedPass-2026!";
 
     private static String dbUrl;
@@ -105,6 +109,150 @@ class SystemUserUpdatePostgresTest {
     @AfterAll
     static void tearDownRedisPrefix() {
         TestRedisClientFactory.clearPrefix(REDIS_PREFIX);
+    }
+
+    private HttpResponse<String> reset(HttpClient client, String bearer, long id) throws Exception {
+        return client.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + "/api/web/system/users/" + id + "/reset-password"))
+                .header("Authorization", "Bearer " + bearer)
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @ExtendWith(OutputCaptureExtension.class)
+    @Test
+    void resetRevokesEverySessionAndForcesChangeOnlyForLatestPassword(CapturedOutput output) throws Exception {
+        long actor = seedUser("reset_operator", "兼管教师", "teacher", "ENABLED", new String[]{"teacher", "admin"});
+        long id = seedUser("reset_target", "普通教师", "teacher", "ENABLED", new String[]{"teacher"});
+        HttpClient client = HttpClient.newHttpClient();
+        String login = "/api/web/auth/login";
+        String bearer = loginAuthenticated(client, login, TRUSTED_WEB_ORIGIN, "reset_operator", SEED_PASS).accessToken();
+        LoginSession first = loginAuthenticated(client, login, TRUSTED_WEB_ORIGIN, "reset_target", SEED_PASS);
+        LoginSession second = loginAuthenticated(client, login, TRUSTED_WEB_ORIGIN, "reset_target", SEED_PASS);
+        for (LoginSession session : List.of(first, second)) {
+            assertEquals(200, get(client, "/api/web/auth/me", session.accessToken()).statusCode());
+        }
+
+        String temp = temporaryPassword(reset(client, bearer, id));
+        for (LoginSession session : List.of(first, second)) {
+            assertEquals(401, get(client, "/api/web/auth/me", session.accessToken()).statusCode());
+            assertEquals(401, refresh(client, "/api/web/auth/refresh", TRUSTED_WEB_ORIGIN, session.refreshCookie()).statusCode());
+        }
+        assertTrue(loginRaw(client, login, TRUSTED_WEB_ORIGIN, "reset_target", SEED_PASS).body().contains("\"code\":100010"));
+        String stale = restrictedLogin(client, temp);
+        String latest = temporaryPassword(reset(client, bearer, id));
+        assertTrue(!temp.equals(latest));
+        assertTrue(loginRaw(client, login, TRUSTED_WEB_ORIGIN, "reset_target", temp).body().contains("\"code\":100010"));
+        HttpResponse<String> rejected = changeRequired(client, stale);
+        assertEquals(401, rejected.statusCode());
+        assertTrue(rejected.body().contains("\"code\":100005"));
+        HttpResponse<String> cancel = client.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + "/api/web/auth/cancel-password-change"))
+                .header("Origin", TRUSTED_WEB_ORIGIN)
+                .header("X-LearnLoop-Request", "1")
+                .header("X-Password-Change-Token", stale)
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, cancel.statusCode());
+        assertTrue(cancel.body().contains("\"code\":100005"));
+        String current = restrictedLogin(client, latest);
+        String storedHash;
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            storedHash = querySingleString(stmt, "SELECT password_hash FROM sys_user WHERE id = " + id);
+            assertTrue(passwordEncoder.matches(latest, storedHash));
+        }
+        String detail = get(client, "/api/web/system/users/" + id, bearer).body();
+        assertTrue(detail.contains("\"mustChangePassword\":true"));
+        assertTrue(!detail.contains("temporaryPassword"));
+        assertTrue(changeRequired(client, current).body().contains("\"code\":0"));
+        assertEquals(401, changeRequired(client, current).statusCode());
+        assertTrue(loginRaw(client, login, TRUSTED_WEB_ORIGIN, "reset_target", latest).body().contains("\"code\":100010"));
+        loginAuthenticated(client, login, TRUSTED_WEB_ORIGIN, "reset_target", NEW_PASSWORD);
+
+        auditLogService.flushOutboxBatch(50);
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(4, queryInt(stmt, "SELECT credential_version FROM sys_user WHERE id = " + id));
+            String filter = " AND actor_user_id = " + actor + " AND target_user_id = " + id;
+            assertEquals(2, queryInt(stmt, "SELECT count(*) FROM sys_audit_log WHERE event_type = 'PASSWORD_RESET'" + filter));
+            assertEquals(2, queryInt(stmt, "SELECT count(*) FROM sys_audit_log WHERE event_type = 'SESSION_REVOKED' AND reason_code = 'PASSWORD_RESET'" + filter));
+            String audit = querySingleString(stmt, "SELECT json_agg(l)::text FROM sys_audit_log l")
+                    + querySingleString(stmt, "SELECT json_agg(o)::text FROM sys_audit_outbox o");
+            for (String secret : List.of(temp, latest, storedHash, stale, current, NEW_PASSWORD, SEED_PASS, bearer, first.accessToken())) {
+                assertTrue(!audit.contains(secret) && !output.getAll().contains(secret) && !detail.contains(secret));
+            }
+        }
+    }
+
+    private String temporaryPassword(HttpResponse<String> response) {
+        assertEquals(200, response.statusCode());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
+        assertEquals("no-cache", response.headers().firstValue("Pragma").orElse(""));
+        String password = extractJsonString(response.body(), "temporaryPassword");
+        assertNotNull(password);
+        assertTrue(password.matches("[A-Za-z0-9]{20}"));
+        assertEquals(response.body().indexOf(password), response.body().lastIndexOf(password));
+        return password;
+    }
+
+    private String restrictedLogin(HttpClient client, String password) throws Exception {
+        HttpResponse<String> result = loginRaw(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "reset_target", password);
+        assertTrue(result.body().contains("\"loginState\":\"PASSWORD_CHANGE_REQUIRED\""));
+        assertTrue(result.headers().allValues("Set-Cookie").isEmpty());
+        assertNull(extractJsonString(result.body(), "accessToken"));
+        String token = extractJsonString(result.body(), "changePasswordToken");
+        assertNotNull(token);
+        assertEquals(401, get(client, "/api/web/auth/me", token).statusCode());
+        return token;
+    }
+
+    private HttpResponse<String> changeRequired(HttpClient client, String token) throws Exception {
+        return client.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + "/api/web/auth/change-required-password"))
+                .header("Origin", TRUSTED_WEB_ORIGIN)
+                .header("X-LearnLoop-Request", "1")
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .header("X-Password-Change-Token", token)
+                .POST(HttpRequest.BodyPublishers.ofString("{\"newPassword\":\"" + NEW_PASSWORD + "\"}"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void resetDisabledStudentLeavesStatusUnchangedAndNeverEnablesLogin() throws Exception {
+        seedUser("reset_admin", "管理员", "admin", "ENABLED", new String[]{"admin"});
+        long student = seedUser("reset_disabled", "学生", "student", "DISABLED", new String[]{"student"});
+        HttpClient client = HttpClient.newHttpClient();
+        String token = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "reset_admin", SEED_PASS).accessToken();
+        String password = temporaryPassword(reset(client, token, student));
+        assertTrue(loginRaw(client, "/api/mobile/auth/login", TRUSTED_MOBILE_ORIGIN, "reset_disabled", password)
+                .body().contains("\"code\":100010"));
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(2, queryInt(stmt, "SELECT credential_version FROM sys_user WHERE status = 'DISABLED' "
+                    + "AND must_change_password AND id = " + student));
+        }
+    }
+
+    @Test
+    void resetRejectsOutOfScopeTargetsAndPreservesBothSessions() throws Exception {
+        long root = seedUser("reset_root", "管理员", "admin", "ENABLED", new String[]{"admin"});
+        long dual = seedUser("reset_dual", "兼管", "teacher", "ENABLED", new String[]{"teacher", "admin"});
+        seedUser("reset_teacher", "教师", "teacher", "ENABLED", new String[]{"teacher"});
+        HttpClient client = HttpClient.newHttpClient();
+        String rootToken = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "reset_root", SEED_PASS).accessToken();
+        String dualToken = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "reset_dual", SEED_PASS).accessToken();
+        String teacherToken = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "reset_teacher", SEED_PASS).accessToken();
+        assertEquals(403, reset(client, dualToken, root).statusCode());
+        assertEquals(403, reset(client, dualToken, dual).statusCode());
+        assertEquals(403, reset(client, teacherToken, root).statusCode());
+        assertTrue(reset(client, rootToken, root).body().contains("\"code\":400"));
+        for (String token : List.of(rootToken, dualToken, teacherToken)) {
+            assertEquals(200, get(client, "/api/web/auth/me", token).statusCode());
+        }
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(2, queryInt(stmt, "SELECT count(*) FROM sys_audit_log WHERE event_type = 'MANAGEMENT_SCOPE_DENIED' AND actor_user_id = " + dual));
+            assertEquals(1, queryInt(stmt, "SELECT credential_version FROM sys_user WHERE id = " + root));
+        }
     }
 
     @Test
@@ -394,8 +542,8 @@ class SystemUserUpdatePostgresTest {
 
     private LoginSession loginAuthenticated(HttpClient client, String path, String origin, String username, String password) throws Exception {
         HttpResponse<String> res = loginRaw(client, path, origin, username, password);
-        assertEquals(200, res.statusCode(), res.body());
-        assertTrue(res.body().contains("\"loginState\":\"AUTHENTICATED\""), res.body());
+        assertEquals(200, res.statusCode());
+        assertTrue(res.body().contains("\"loginState\":\"AUTHENTICATED\""));
         String cookie = res.headers().allValues("Set-Cookie").stream()
                 .map(c -> c.split(";", 2)[0])
                 .findFirst()

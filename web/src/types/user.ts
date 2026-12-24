@@ -78,7 +78,7 @@ export interface CreateUserPayload {
   teacherProfile?: TeacherProfile | null
 }
 
-export interface CreateUserResult {
+export interface TemporaryPasswordResult {
   id: string
   username: string
   temporaryPassword: string

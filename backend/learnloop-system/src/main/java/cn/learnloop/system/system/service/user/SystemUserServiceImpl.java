@@ -20,6 +20,7 @@ import cn.learnloop.system.system.domain.enums.RoleCode;
 import cn.learnloop.system.system.domain.enums.UserStatus;
 import cn.learnloop.system.system.domain.enums.UserType;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
+import cn.learnloop.system.system.domain.vo.ResetPasswordVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
 import cn.learnloop.system.system.domain.vo.UserQueryRow;
 import cn.learnloop.system.system.domain.vo.UserRoleCodeRow;
@@ -36,6 +37,7 @@ import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import cn.learnloop.system.system.service.auth.TemporaryPasswordGenerator;
 import cn.learnloop.system.system.service.auth.UserSessionRevocationService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -58,6 +60,7 @@ import java.util.function.Function;
 /**
  * 平台用户管理服务实现。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SystemUserServiceImpl implements ISystemUserService {
@@ -528,6 +531,64 @@ public class SystemUserServiceImpl implements ISystemUserService {
                     actor, ex.targetUserId, ex.targetUserType, ex.targetRoles, meta, requestPath);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN, "目标账号超出当前管理范围");
         }
+    }
+
+    @Override
+    public ResetPasswordVO resetPassword(LoginUser actor, Long targetUserId, HttpRequestMeta meta, String requestPath) {
+        managementScopeGuard.requireAnyScope(actor, meta, requestPath);
+        if (targetUserId == null || targetUserId <= 0) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "用户 ID 不合法");
+        }
+        UserQueryRow target = sysUserMapper.selectUserDetailRowById(targetUserId);
+        if (target == null) {
+            throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+        }
+        managementScopeGuard.assertCanManageTarget(actor, targetUserId, target.getUserType(),
+                sysRoleMapper.selectRoleCodesByUserId(targetUserId), meta, requestPath);
+        if (targetUserId.equals(actor.getUserId())) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请前往个人中心修改本人密码");
+        }
+
+        // BCrypt 在事务外执行，持锁后复查目标权限，拒绝审计在释放连接后独立写入。
+        String temporaryPassword = temporaryPasswordGenerator.generate();
+        String hash = passwordEncoder.encode(temporaryPassword);
+        String clientIp = meta == null ? null : AuditLogService.sanitizeIp(meta.clientIp());
+        String username;
+        try {
+            username = new TransactionTemplate(transactionManager).execute(status -> {
+                SysUser locked = sysUserMapper.selectByIdForUpdate(targetUserId);
+                if (locked == null) {
+                    throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+                }
+                List<String> roles = sysRoleMapper.selectRoleCodesByUserId(targetUserId);
+                if (!managementScopeGuard.canManageTarget(actor, locked.getUserType(), roles)) {
+                    throw new ScopeDeniedUnderLockException(targetUserId, locked.getUserType(), roles);
+                }
+                int updated = sysUserMapper.resetPasswordByAdmin(targetUserId, locked.getCredentialVersion(),
+                        hash, actor.getUserId().toString(), LocalDateTime.now(ZoneOffset.UTC));
+                if (updated != 1) {
+                    throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+                }
+                int count = userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
+                        targetUserId, actor.getUserId(), "PASSWORD_RESET", clientIp);
+                auditLogService.enqueueOutboxInCurrentTx(AuditEventType.PASSWORD_RESET, actor.getUserId(),
+                        targetUserId, actor.getSessionId(), actor.getClientType(), clientIp,
+                        true, "ADMIN_PASSWORD_RESET", Map.of("count", count));
+                return locked.getUsername();
+            });
+        } catch (ScopeDeniedUnderLockException ex) {
+            managementScopeGuard.assertCanManageTarget(
+                    actor, ex.targetUserId, ex.targetUserType, ex.targetRoles, meta, requestPath);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        }
+
+        // 没有活跃会话时撤销服务不会触发补写，仍需投递重置事件。
+        try {
+            auditLogService.flushOutboxBatch(20);
+        } catch (Exception ex) {
+            log.warn("[audit][password reset pending replay err={}]", ex.getClass().getSimpleName());
+        }
+        return new ResetPasswordVO(targetUserId.toString(), username, temporaryPassword);
     }
 
     private UserPageFilter buildFilter(UserPageQueryBO query) {

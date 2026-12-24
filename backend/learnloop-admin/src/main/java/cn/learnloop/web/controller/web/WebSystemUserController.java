@@ -8,6 +8,7 @@ import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
+import cn.learnloop.system.system.domain.vo.ResetPasswordVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
 import cn.learnloop.system.system.domain.vo.UserSummaryVO;
 import cn.learnloop.system.system.service.user.ISystemUserService;
@@ -78,6 +79,17 @@ public class WebSystemUserController {
                 AuthControllerSupport.extractMeta(request),
                 request.getRequestURI()
         ));
+    }
+
+    @PostMapping("/{id}/reset-password")
+    @PreAuthorize("@ss.hasPermission('system:user:reset-password')")
+    public CommonResult<ResetPasswordVO> resetPassword(@PathVariable("id") Long id,
+                                                        HttpServletRequest request,
+                                                        HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        return CommonResult.success(systemUserService.resetPassword(
+                SecurityFrameworkUtils.getLoginUser().orElse(null), id,
+                AuthControllerSupport.extractMeta(request), request.getRequestURI()));
     }
 
     @PatchMapping("/{id}")

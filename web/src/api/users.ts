@@ -1,7 +1,7 @@
 import type { PageResult } from '@/types/api'
 import type {
   CreateUserPayload,
-  CreateUserResult,
+  TemporaryPasswordResult,
   UpdateUserPayload,
   UserDetail,
   UserPageQuery,
@@ -55,11 +55,18 @@ export function fetchSystemUserDetailApi(id: string): Promise<UserDetail> {
   })
 }
 
-export function createSystemUserApi(payload: CreateUserPayload): Promise<CreateUserResult> {
-  return request<CreateUserResult>({
+export function createSystemUserApi(payload: CreateUserPayload): Promise<TemporaryPasswordResult> {
+  return request<TemporaryPasswordResult>({
     url: '/api/web/system/users',
     method: 'POST',
     data: payload,
+  })
+}
+
+export function resetSystemUserPasswordApi(id: string): Promise<TemporaryPasswordResult> {
+  return request<TemporaryPasswordResult>({
+    url: `/api/web/system/users/${encodeURIComponent(id)}/reset-password`,
+    method: 'POST',
   })
 }
 
