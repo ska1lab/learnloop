@@ -24,8 +24,6 @@ public class UserProfileAssembler {
                 .realName(row.getRealName())
                 .userType(row.getUserType())
                 .avatarUrl(row.getAvatarUrl())
-                .mobile(row.getMobile())
-                .email(row.getEmail())
                 .college(row.getCollege())
                 .status(row.getStatus())
                 .roles(roles == null ? List.of() : List.copyOf(roles))

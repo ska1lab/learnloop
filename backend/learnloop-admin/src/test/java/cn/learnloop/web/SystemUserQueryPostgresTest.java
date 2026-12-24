@@ -23,7 +23,6 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -142,12 +141,13 @@ class SystemUserQueryPostgresTest {
         assertTrue(adminPage1.body().contains("\"2023001001\""), adminPage1.body());
         assertFalse(adminPage1.body().contains("passwordHash"), adminPage1.body());
         assertFalse(adminPage1.body().contains("credentialVersion"), adminPage1.body());
+        assertFalse(adminPage1.body().contains("\"mobile\""), adminPage1.body());
+        assertFalse(adminPage1.body().contains("\"email\""), adminPage1.body());
         assertFalse(adminPage1.body().contains(PASS), adminPage1.body());
         assertTrue(adminPage1.body().contains("2026-12-20T14:00:00Z"), adminPage1.body());
 
         // Wildcard escaping on keyword: "_100%" must only match student_100% (total=1)
-        String encodedWildcard = URLEncoder.encode("_100%", StandardCharsets.UTF_8);
-        HttpResponse<String> wildcardRes = get(client, "/api/web/system/users?keyword=" + encodedWildcard, adminToken);
+        HttpResponse<String> wildcardRes = get(client, "/api/web/system/users?keyword=" + enc("_100%"), adminToken);
         assertEquals(200, wildcardRes.statusCode());
         assertTrue(wildcardRes.body().contains("\"total\":1"), wildcardRes.body());
         assertTrue(wildcardRes.body().contains("\"2023001002\""), wildcardRes.body());
@@ -194,6 +194,21 @@ class SystemUserQueryPostgresTest {
         assertFalse(dualList.body().contains("\"admin_one\""), dualList.body());
         assertFalse(dualList.body().contains("\"admin_two\""), dualList.body());
         assertFalse(dualList.body().contains("\"T20001\""), dualList.body());
+
+        // Dual-role teacher pagination slicing (page 2 of 2 per page -> oldest in scope is T20002)
+        HttpResponse<String> dualPage2 = get(client, "/api/web/system/users?pageNo=2&pageSize=2", dualToken);
+        assertEquals(200, dualPage2.statusCode());
+        assertTrue(dualPage2.body().contains("\"total\":3"), dualPage2.body());
+        assertTrue(dualPage2.body().contains("\"T20002\""), dualPage2.body());
+        assertFalse(dualPage2.body().contains("\"2023001002\""), dualPage2.body());
+        assertFalse(dualPage2.body().contains("\"admin_one\""), dualPage2.body());
+
+        // Dual-role teacher filtering teaching profile excludes dual-role teacher itself (professor)
+        HttpResponse<String> dualTitleFilter = get(client, "/api/web/system/users?professionalTitle=" + enc("教授"), dualToken);
+        assertEquals(200, dualTitleFilter.statusCode());
+        assertTrue(dualTitleFilter.body().contains("\"total\":1"), dualTitleFilter.body());
+        assertTrue(dualTitleFilter.body().contains("\"T20002\""), dualTitleFilter.body());
+        assertFalse(dualTitleFilter.body().contains("\"T20001\""), dualTitleFilter.body());
 
         // Dual-role teacher filtering userType=admin or roleCode=admin leaks 0 rows and total=0
         HttpResponse<String> dualAdminFilter = get(client, "/api/web/system/users?userType=admin", dualToken);
@@ -287,8 +302,8 @@ class SystemUserQueryPostgresTest {
                 ps.setString(5, college);
                 ps.setString(6, status);
                 ps.setString(7, remark);
-                ps.setTimestamp(8, Timestamp.valueOf(createTime));
-                ps.setTimestamp(9, Timestamp.valueOf(createTime));
+                ps.setObject(8, createTime);
+                ps.setObject(9, createTime);
                 ResultSet rs = ps.executeQuery();
                 rs.next();
                 userId = rs.getLong(1);

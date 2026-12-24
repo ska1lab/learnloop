@@ -68,7 +68,21 @@ public class ManagementScopeGuard {
         if (canManageTarget(actor, targetUserType, targetRoles)) {
             return;
         }
+        throwScopeDenied(actor, targetUserId, meta, requestPath);
+    }
 
+    public ManagementScope requireAnyScope(LoginUser actor, HttpRequestMeta meta, String requestPath) {
+        ManagementScope scope = resolveScope(actor);
+        if (scope == ManagementScope.NONE) {
+            throwScopeDenied(actor, null, meta, requestPath);
+        }
+        return scope;
+    }
+
+    private void throwScopeDenied(LoginUser actor,
+                                  Long targetUserId,
+                                  HttpRequestMeta meta,
+                                  String requestPath) {
         Long actorUserId = actor != null ? actor.getUserId() : null;
         Long sessionId = actor != null ? actor.getSessionId() : null;
         String clientType = actor != null ? actor.getClientType() : null;

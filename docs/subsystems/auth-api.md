@@ -87,7 +87,7 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | GET | /system/roles | system:user:assign-role | 无 → 可分配角色集合 |
 | POST | /system/users/{id}/avatar | system:user:update | 图片文件 → `{"avatarUrl":"..."}` |
 
-查询支持 `pageNo`、`pageSize`、`keyword`（登录名或姓名，`ILIKE` 转义包含）、`userType`、`status`、`roleCode`、`college`、`major`（学生专业，#39 补充）、`grade`、`className`、`professionalTitle`（教师职称，#39 补充）。`GET /system/users` 与 `GET /system/users/{id}` 严格先执行管理范围隔离（独立管理员查询全平台，兼任管理员的教师仅查询未担任 `admin` 角色的普通师生，含排除自身）再统计总数与返回详情；超范围按 ID 查询返回 HTTP `403` 并记录 `MANAGEMENT_SCOPE_DENIED` 审计，用户不存在返回 `101003`（`USER_NOT_FOUND`）。资料字段与[资料维护规则](auth-permission.md#管理范围)一致。普通编辑不能写入密码、身份、状态、角色或外部头像 URL。教师资料使用 teacherProfile.professionalTitle。创建学生示例及对应响应如下。
+查询支持 `pageNo`、`pageSize`、`keyword`（登录名或姓名，`ILIKE` 转义包含）、`userType`、`status`、`roleCode`、`college`、`major`（学生专业，#39 补充）、`grade`、`className`、`professionalTitle`（教师职称，#39 补充）。`GET /system/users` 返回最小必要列表字段（`UserSummaryVO`，不含 `mobile`/`email`/`remark`）；`GET /system/users/{id}` 返回授权范围内的详情（含 `mobile`/`email`/`remark`）。两接口严格先执行[管理范围](auth-permission.md#管理范围)隔离（独立管理员查询全平台，兼任管理员的教师仅查询未担任 `admin` 角色的普通师生，含排除自身）再统计总数与返回详情；超范围或无管理范围调用返回 HTTP `403` 并记录 `MANAGEMENT_SCOPE_DENIED` 审计，授权范围内用户不存在返回 `101003`（`USER_NOT_FOUND`）。资料字段与[资料维护规则](auth-permission.md#资料维护)一致。普通编辑不能写入密码、身份、状态、角色或外部头像 URL。教师资料使用 teacherProfile.professionalTitle。创建学生示例及对应响应如下。
 
 ```json
 {"username":"2023001001","realName":"张三","userType":"student","college":"计算机学院","studentProfile":{"major":"软件工程","grade":"2023","className":"一班"}}

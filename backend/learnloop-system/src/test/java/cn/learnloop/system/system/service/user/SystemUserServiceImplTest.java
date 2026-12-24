@@ -10,6 +10,7 @@ import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.UserQueryRow;
 import cn.learnloop.system.system.domain.vo.UserRoleCodeRow;
 import cn.learnloop.system.system.domain.vo.UserSummaryVO;
+import cn.learnloop.system.system.domain.enums.AuditEventType;
 import cn.learnloop.system.system.mapper.SysRoleMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import cn.learnloop.system.system.service.auth.AuditLogService;
@@ -89,7 +90,7 @@ class SystemUserServiceImplTest {
         when(sysUserMapper.selectUserPage(any(), eq("ALL"), eq(10L), eq(10))).thenReturn(List.of(row));
         when(sysRoleMapper.selectRoleCodesByUserIds(List.of(101L))).thenReturn(List.of(roleRow));
 
-        PageResult<UserSummaryVO> result = service.pageUsers(admin, query);
+        PageResult<UserSummaryVO> result = service.pageUsers(admin, query, null, "/api/web/system/users");
         assertEquals(11L, result.getTotal());
         assertEquals(1, result.getList().size());
         UserSummaryVO vo = result.getList().getFirst();
@@ -113,7 +114,7 @@ class SystemUserServiceImplTest {
         query.setRoleCode("admin");
         when(sysUserMapper.countUserPage(any(), eq("NON_ADMIN_USERS"))).thenReturn(0L);
 
-        PageResult<UserSummaryVO> result = service.pageUsers(dualTeacher, query);
+        PageResult<UserSummaryVO> result = service.pageUsers(dualTeacher, query, null, "/api/web/system/users");
         assertEquals(0L, result.getTotal());
         assertTrue(result.getList().isEmpty());
         verify(sysUserMapper, never()).selectUserPage(any(), any(), any(Long.class), any(Integer.class));
@@ -126,25 +127,41 @@ class SystemUserServiceImplTest {
 
         UserPageQueryBO badType = new UserPageQueryBO();
         badType.setUserType("root");
-        ServiceException ex1 = assertThrows(ServiceException.class, () -> service.pageUsers(admin, badType));
+        ServiceException ex1 = assertThrows(ServiceException.class, () -> service.pageUsers(admin, badType, null, "/api/web/system/users"));
         assertEquals(GlobalErrorCodeConstants.BAD_REQUEST.code(), ex1.getCode());
 
         UserPageQueryBO badStatus = new UserPageQueryBO();
         badStatus.setStatus("ACTIVE");
-        ServiceException ex2 = assertThrows(ServiceException.class, () -> service.pageUsers(admin, badStatus));
+        ServiceException ex2 = assertThrows(ServiceException.class, () -> service.pageUsers(admin, badStatus, null, "/api/web/system/users"));
         assertEquals(GlobalErrorCodeConstants.BAD_REQUEST.code(), ex2.getCode());
 
         UserPageQueryBO badRole = new UserPageQueryBO();
         badRole.setRoleCode("superadmin");
-        ServiceException ex3 = assertThrows(ServiceException.class, () -> service.pageUsers(admin, badRole));
+        ServiceException ex3 = assertThrows(ServiceException.class, () -> service.pageUsers(admin, badRole, null, "/api/web/system/users"));
         assertEquals(GlobalErrorCodeConstants.BAD_REQUEST.code(), ex3.getCode());
     }
 
     @Test
-    void rejectsNonAdminActorCallingPageUsers() {
+    void rejectsAndAuditsNonAdminActorCallingPageUsersAndDetailWithoutProbingDb() {
         LoginUser teacher = buildActor(3L, "teacher", Set.of("teacher"));
-        ServiceException ex = assertThrows(ServiceException.class, () -> service.pageUsers(teacher, new UserPageQueryBO()));
-        assertEquals(GlobalErrorCodeConstants.FORBIDDEN.code(), ex.getCode());
+        ServiceException listEx = assertThrows(ServiceException.class,
+                () -> service.pageUsers(teacher, new UserPageQueryBO(), null, "/api/web/system/users"));
+        assertEquals(GlobalErrorCodeConstants.FORBIDDEN.code(), listEx.getCode());
+
+        ServiceException detailEx = assertThrows(ServiceException.class,
+                () -> service.getUserDetail(teacher, 999L, null, "/api/web/system/users/999"));
+        assertEquals(GlobalErrorCodeConstants.FORBIDDEN.code(), detailEx.getCode());
+        verify(sysUserMapper, never()).selectUserDetailRowById(any());
+        verify(auditLogService).recordIndependent(
+                eq(AuditEventType.MANAGEMENT_SCOPE_DENIED),
+                eq(3L), eq(null), any(), any(), any(), eq(false), eq("TARGET_OUT_OF_MANAGEMENT_SCOPE"),
+                org.mockito.ArgumentMatchers.argThat(m -> "/api/web/system/users".equals(m.get("path")))
+        );
+        verify(auditLogService).recordIndependent(
+                eq(AuditEventType.MANAGEMENT_SCOPE_DENIED),
+                eq(3L), eq(null), any(), any(), any(), eq(false), eq("TARGET_OUT_OF_MANAGEMENT_SCOPE"),
+                org.mockito.ArgumentMatchers.argThat(m -> "/api/web/system/users/999".equals(m.get("path")))
+        );
     }
 
     @Test

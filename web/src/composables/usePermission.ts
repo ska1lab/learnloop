@@ -1,21 +1,16 @@
 import { computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
-import type { RoleCode, UserType } from '@/types/user'
-
-export interface TargetUserScopeLike {
-  userType: UserType | string
-  roles: Array<RoleCode | string>
-}
 
 /**
  * 统一权限与管理范围判断 composable（仅供前端显隐与交互提示，后端独立执行权威校验）。
+ * 严格使用后端返回的业务身份 `userType`（不回退折叠后的 `role`），防止兼任管理员教师被误判为独立管理员。
  */
 export function usePermission() {
   const authStore = useAuthStore()
 
   const permissions = computed(() => authStore.user?.permissions ?? [])
   const roles = computed(() => authStore.user?.roles ?? [])
-  const userType = computed(() => authStore.user?.userType ?? authStore.user?.role)
+  const userType = computed(() => authStore.user?.userType)
 
   const isIndependentAdmin = computed(
     () => userType.value === 'admin' && roles.value.includes('admin'),
@@ -35,21 +30,6 @@ export function usePermission() {
     return permissions.value.includes(code)
   }
 
-  function hasAnyPermission(codes: string[]): boolean {
-    if (!codes.length) return false
-    return codes.some((code) => permissions.value.includes(code))
-  }
-
-  function canManageTargetUser(target: TargetUserScopeLike | null | undefined): boolean {
-    if (!target) return false
-    if (isIndependentAdmin.value) return true
-    if (isDualRoleTeacher.value) {
-      const isStudentOrTeacher = target.userType === 'student' || target.userType === 'teacher'
-      return isStudentOrTeacher && !target.roles.includes('admin')
-    }
-    return false
-  }
-
   return {
     permissions,
     roles,
@@ -58,7 +38,5 @@ export function usePermission() {
     isDualRoleTeacher,
     managementScopeText,
     hasPermission,
-    hasAnyPermission,
-    canManageTargetUser,
   }
 }

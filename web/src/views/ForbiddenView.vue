@@ -29,7 +29,7 @@ const attemptedPath = computed(() => {
 })
 
 function goBack() {
-  if (window.history.length > 1) {
+  if (typeof window.history.state?.back === 'string') {
     router.back()
     return
   }

@@ -45,6 +45,7 @@ class ManagementScopeGuardTest {
         assertEquals(ManagementScope.NON_ADMIN_USERS, guard.resolveScope(user(2L, "teacher", Set.of("teacher", "admin"))));
         assertEquals(ManagementScope.NONE, guard.resolveScope(user(3L, "teacher", Set.of("teacher"))));
         assertEquals(ManagementScope.NONE, guard.resolveScope(user(4L, "student", Set.of("student"))));
+        assertEquals(ManagementScope.NONE, guard.resolveScope(user(4L, "student", Set.of("student", "admin"))));
         assertEquals(ManagementScope.NONE, guard.resolveScope(user(5L, "admin", Set.of())));
         assertEquals(ManagementScope.NONE, guard.resolveScope(null));
     }
@@ -110,6 +111,19 @@ class ManagementScopeGuardTest {
         verify(auditLogService).recordIndependent(
                 eq(AuditEventType.MANAGEMENT_SCOPE_DENIED),
                 eq(3L), eq(4L), any(), any(), any(), eq(false), eq("TARGET_OUT_OF_MANAGEMENT_SCOPE"), any()
+        );
+    }
+
+    @Test
+    void assertCanManageTargetRejectsAndAuditsNullActorFailClosed() {
+        ServiceException ex = assertThrows(
+                ServiceException.class,
+                () -> guard.assertCanManageTarget(null, 4L, "student", List.of("student"), null, "/api/web/system/users/4")
+        );
+        assertEquals(GlobalErrorCodeConstants.FORBIDDEN.code(), ex.getCode());
+        verify(auditLogService).recordIndependent(
+                eq(AuditEventType.MANAGEMENT_SCOPE_DENIED),
+                eq(null), eq(4L), any(), any(), any(), eq(false), eq("TARGET_OUT_OF_MANAGEMENT_SCOPE"), any()
         );
     }
 

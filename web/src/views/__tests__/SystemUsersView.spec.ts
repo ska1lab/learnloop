@@ -21,8 +21,6 @@ const sampleStudent: UserSummary = {
   realName: '张三',
   userType: 'student',
   avatarUrl: null,
-  mobile: '13800138000',
-  email: 'zhangsan@example.edu.cn',
   college: '计算机学院',
   status: 'ENABLED',
   roles: ['student'],
@@ -38,6 +36,8 @@ const sampleStudent: UserSummary = {
 
 const sampleDetail: UserDetail = {
   ...sampleStudent,
+  mobile: '13800138000',
+  email: 'zhangsan@example.edu.cn',
   mustChangePassword: false,
   passwordChangedAt: '2026-12-21T08:00:00Z',
   updateTime: '2026-12-22T08:00:00Z',
@@ -138,7 +138,7 @@ describe('SystemUsersView', () => {
     expect(container!.textContent).toContain('无详情权限')
   })
 
-  it('renders loading, empty, and error retry states cleanly', async () => {
+  it('renders loading, empty, and error states cleanly without showing empty table card on error', async () => {
     let resolveList!: (val: { list: UserSummary[]; total: number }) => void
     mockedFetchList.mockImplementationOnce(
       () =>
@@ -166,7 +166,51 @@ describe('SystemUsersView', () => {
     refreshBtn?.click()
     await flushAsync()
     expect(container!.querySelector('[data-testid="users-error-state"]')).not.toBeNull()
+    expect(container!.querySelector('[data-testid="users-table-card"]')).toBeNull()
     expect(container!.textContent).toContain('网络错误')
+  })
+
+  it('applies filters only on search, preserves applied filters on refresh, and paginates', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 25 })
+
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:query'],
+    })
+    await flushAsync()
+
+    const keywordInput = container!.querySelector('#filter-keyword') as HTMLInputElement
+    keywordInput.value = '未提交关键词'
+    keywordInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const refreshBtn = Array.from(container!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('刷新列表'),
+    )
+    refreshBtn?.click()
+    await flushAsync()
+
+    expect(mockedFetchList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageNo: 1, pageSize: 10, keyword: '' }),
+    )
+
+    keywordInput.value = '张三'
+    keywordInput.dispatchEvent(new Event('input'))
+    const form = container!.querySelector('form')!
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+
+    expect(mockedFetchList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageNo: 1, pageSize: 10, keyword: '张三' }),
+    )
+
+    const nextBtn = container!.querySelector('button[aria-label="下一页"]') as HTMLButtonElement
+    nextBtn.click()
+    await flushAsync()
+    expect(mockedFetchList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageNo: 2, pageSize: 10, keyword: '张三' }),
+    )
   })
 
   it('shows 403 state and preserves active session on forbidden list response (C09)', async () => {
@@ -193,7 +237,7 @@ describe('SystemUsersView', () => {
     expect(auth.accessToken).toBe('keep-alive-token')
   })
 
-  it('opens detail drawer showing remark and handles detail 403 without losing session', async () => {
+  it('opens detail drawer showing remark, handles 101003 not found, and preserves session on 403', async () => {
     mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
     mockedFetchDetail.mockResolvedValueOnce(sampleDetail)
 
@@ -215,6 +259,19 @@ describe('SystemUsersView', () => {
     expect(document.body.querySelector('[data-testid="detail-remark"]')?.textContent).toContain(
       '教务备注信息',
     )
+
+    mockedFetchDetail.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 101003,
+        httpStatus: 200,
+        businessCode: 101003,
+        message: '用户不存在',
+      }),
+    )
+    detailBtn.click()
+    await flushAsync()
+    expect(document.body.textContent).toContain('用户不存在')
 
     mockedFetchDetail.mockRejectedValueOnce(
       new ApiError({

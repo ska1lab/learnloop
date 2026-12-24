@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * 平台用户管理查询服务实现。
@@ -38,11 +39,11 @@ public class SystemUserServiceImpl implements ISystemUserService {
     private final UserProfileAssembler userProfileAssembler;
 
     @Override
-    public PageResult<UserSummaryVO> pageUsers(LoginUser actor, UserPageQueryBO query) {
-        ManagementScope scope = managementScopeGuard.resolveScope(actor);
-        if (scope == ManagementScope.NONE) {
-            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-        }
+    public PageResult<UserSummaryVO> pageUsers(LoginUser actor,
+                                               UserPageQueryBO query,
+                                               HttpRequestMeta meta,
+                                               String requestPath) {
+        ManagementScope scope = managementScopeGuard.requireAnyScope(actor, meta, requestPath);
 
         UserPageFilter filter = buildFilter(query);
         long total = sysUserMapper.countUserPage(filter, scope.name());
@@ -71,6 +72,9 @@ public class SystemUserServiceImpl implements ISystemUserService {
 
     @Override
     public UserDetailVO getUserDetail(LoginUser actor, Long targetUserId, HttpRequestMeta meta, String requestPath) {
+        // 先校验操作者本身具备管理范围，再查目标行，避免无权调用方通过 101003 vs 403 探测用户 ID 是否存在
+        managementScopeGuard.requireAnyScope(actor, meta, requestPath);
+
         if (targetUserId == null || targetUserId <= 0) {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "用户 ID 不合法");
         }
@@ -93,9 +97,9 @@ public class SystemUserServiceImpl implements ISystemUserService {
     }
 
     private UserPageFilter buildFilter(UserPageQueryBO query) {
-        String userType = validateUserType(query.getUserType());
-        String status = validateStatus(query.getStatus());
-        String roleCode = validateRoleCode(query.getRoleCode());
+        String userType = validateEnumFilter(query.getUserType(), UserType::fromCode, UserType::getCode, "不支持的业务身份筛选值");
+        String status = validateEnumFilter(query.getStatus(), UserStatus::fromCode, UserStatus::getCode, "不支持的账号状态筛选值");
+        String roleCode = validateEnumFilter(query.getRoleCode(), RoleCode::fromCode, RoleCode::getCode, "不支持的系统角色筛选值");
 
         return UserPageFilter.builder()
                 .keywordPattern(toContainsLikePattern(query.getKeyword()))
@@ -122,45 +126,22 @@ public class SystemUserServiceImpl implements ISystemUserService {
         return roleMap;
     }
 
-    private static String validateUserType(String raw) {
+    private static <E> String validateEnumFilter(String raw,
+                                                 Function<String, E> parser,
+                                                 Function<E, String> codeGetter,
+                                                 String errorMessage) {
         String trimmed = trimToNull(raw);
         if (trimmed == null) {
             return null;
         }
-        UserType type = UserType.fromCode(trimmed);
-        if (type == null) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "不支持的业务身份筛选值");
+        E parsed = parser.apply(trimmed);
+        if (parsed == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, errorMessage);
         }
-        return type.getCode();
+        return codeGetter.apply(parsed);
     }
 
-    private static String validateStatus(String raw) {
-        String trimmed = trimToNull(raw);
-        if (trimmed == null) {
-            return null;
-        }
-        for (UserStatus status : UserStatus.values()) {
-            if (status.getCode().equals(trimmed)) {
-                return status.getCode();
-            }
-        }
-        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "不支持的账号状态筛选值");
-    }
-
-    private static String validateRoleCode(String raw) {
-        String trimmed = trimToNull(raw);
-        if (trimmed == null) {
-            return null;
-        }
-        for (RoleCode role : RoleCode.values()) {
-            if (role.getCode().equals(trimmed)) {
-                return role.getCode();
-            }
-        }
-        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "不支持的系统角色筛选值");
-    }
-
-    public static String toContainsLikePattern(String raw) {
+    static String toContainsLikePattern(String raw) {
         String trimmed = trimToNull(raw);
         if (trimmed == null) {
             return null;

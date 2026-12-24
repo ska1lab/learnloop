@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
 import java.util.List;
 
 /**
- * 管理端用户分页列表项响应体（ID 为十进制字符串，不含密码哈希或凭据版本）。
+ * 管理端用户分页列表项响应体（最小必要字段，ID 为十进制字符串，不含联系方式/备注/密码哈希/凭据版本）。
  */
 @Data
 @Builder
@@ -21,8 +21,6 @@ public class UserSummaryVO {
     private String realName;
     private String userType;
     private String avatarUrl;
-    private String mobile;
-    private String email;
     private String college;
     private String status;
     private List<String> roles;

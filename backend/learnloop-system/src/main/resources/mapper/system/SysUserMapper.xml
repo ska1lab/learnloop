@@ -28,8 +28,8 @@
 
     <sql id="userQueryJoins">
         FROM sys_user u
-        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND sp.deleted = FALSE
-        LEFT JOIN sys_teacher_profile tp ON tp.user_id = u.id AND tp.deleted = FALSE
+        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND u.user_type = 'student' AND sp.deleted = FALSE
+        LEFT JOIN sys_teacher_profile tp ON tp.user_id = u.id AND u.user_type = 'teacher' AND tp.deleted = FALSE
     </sql>
 
     <sql id="userPageWhere">

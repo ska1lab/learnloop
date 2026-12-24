@@ -18,8 +18,6 @@ export interface UserSummary {
   realName: string
   userType: UserType
   avatarUrl: string | null
-  mobile: string | null
-  email: string | null
   college: string | null
   status: UserStatus
   roles: RoleCode[]
@@ -30,6 +28,8 @@ export interface UserSummary {
 }
 
 export interface UserDetail extends UserSummary {
+  mobile: string | null
+  email: string | null
   mustChangePassword: boolean
   passwordChangedAt: string | null
   updateTime: string | null
@@ -50,22 +50,31 @@ export interface UserPageQuery {
   professionalTitle?: string
 }
 
+const USER_TYPE_LABELS: Record<string, string> = {
+  student: '学生',
+  teacher: '教师',
+  admin: '管理人员',
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  student: '学生',
+  teacher: '教师',
+  admin: '管理员',
+}
+
+const USER_STATUS_LABELS: Record<string, string> = {
+  ENABLED: '启用',
+  DISABLED: '禁用',
+}
+
 export function formatUserTypeLabel(userType: UserType | string): string {
-  if (userType === 'student') return '学生'
-  if (userType === 'teacher') return '教师'
-  if (userType === 'admin') return '管理人员'
-  return userType
+  return USER_TYPE_LABELS[userType] ?? userType
 }
 
 export function formatRoleLabel(role: RoleCode | string): string {
-  if (role === 'student') return '学生'
-  if (role === 'teacher') return '教师'
-  if (role === 'admin') return '管理员'
-  return role
+  return ROLE_LABELS[role] ?? role
 }
 
 export function formatUserStatusLabel(status: UserStatus | string): string {
-  if (status === 'ENABLED') return '启用'
-  if (status === 'DISABLED') return '禁用'
-  return status
+  return USER_STATUS_LABELS[status] ?? status
 }

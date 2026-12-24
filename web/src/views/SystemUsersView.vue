@@ -74,17 +74,7 @@ const roleOptions = computed<Array<{ value: RoleCode; label: string }>>(() => {
   return base
 })
 
-const filters = reactive<{
-  keyword: string
-  userType: UserType | ''
-  status: UserStatus | ''
-  roleCode: RoleCode | ''
-  college: string
-  major: string
-  grade: string
-  className: string
-  professionalTitle: string
-}>({
+const filters = reactive<FilterFormState>({
   keyword: '',
   userType: '',
   status: '',
@@ -95,6 +85,30 @@ const filters = reactive<{
   className: '',
   professionalTitle: '',
 })
+
+const appliedFilters = reactive<FilterFormState>({
+  keyword: '',
+  userType: '',
+  status: '',
+  roleCode: '',
+  college: '',
+  major: '',
+  grade: '',
+  className: '',
+  professionalTitle: '',
+})
+
+type FilterFormState = {
+  keyword: string
+  userType: UserType | ''
+  status: UserStatus | ''
+  roleCode: RoleCode | ''
+  college: string
+  major: string
+  grade: string
+  className: string
+  professionalTitle: string
+}
 
 const pageNo = ref(1)
 const pageSize = ref(10)
@@ -113,15 +127,15 @@ let detailRequestSeq = 0
 
 const hasActiveFilters = computed(() =>
   Boolean(
-    filters.keyword.trim() ||
-    filters.userType ||
-    filters.status ||
-    filters.roleCode ||
-    filters.college.trim() ||
-    filters.major.trim() ||
-    filters.grade.trim() ||
-    filters.className.trim() ||
-    filters.professionalTitle.trim(),
+    appliedFilters.keyword.trim() ||
+    appliedFilters.userType ||
+    appliedFilters.status ||
+    appliedFilters.roleCode ||
+    appliedFilters.college.trim() ||
+    appliedFilters.major.trim() ||
+    appliedFilters.grade.trim() ||
+    appliedFilters.className.trim() ||
+    appliedFilters.professionalTitle.trim(),
   ),
 )
 
@@ -176,15 +190,15 @@ async function loadUsers() {
     const res = await fetchSystemUsersApi({
       pageNo: pageNo.value,
       pageSize: pageSize.value,
-      keyword: filters.keyword,
-      userType: filters.userType,
-      status: filters.status,
-      roleCode: filters.roleCode,
-      college: filters.college,
-      major: filters.major,
-      grade: filters.grade,
-      className: filters.className,
-      professionalTitle: filters.professionalTitle,
+      keyword: appliedFilters.keyword,
+      userType: appliedFilters.userType,
+      status: appliedFilters.status,
+      roleCode: appliedFilters.roleCode,
+      college: appliedFilters.college,
+      major: appliedFilters.major,
+      grade: appliedFilters.grade,
+      className: appliedFilters.className,
+      professionalTitle: appliedFilters.professionalTitle,
     })
     if (seq !== listRequestSeq) return
 
@@ -208,20 +222,25 @@ async function loadUsers() {
 }
 
 function handleSearch() {
+  Object.assign(appliedFilters, filters)
   pageNo.value = 1
   void loadUsers()
 }
 
 function handleReset() {
-  filters.keyword = ''
-  filters.userType = ''
-  filters.status = ''
-  filters.roleCode = ''
-  filters.college = ''
-  filters.major = ''
-  filters.grade = ''
-  filters.className = ''
-  filters.professionalTitle = ''
+  const empty: FilterFormState = {
+    keyword: '',
+    userType: '',
+    status: '',
+    roleCode: '',
+    college: '',
+    major: '',
+    grade: '',
+    className: '',
+    professionalTitle: '',
+  }
+  Object.assign(filters, empty)
+  Object.assign(appliedFilters, empty)
   pageNo.value = 1
   void loadUsers()
 }
@@ -447,7 +466,7 @@ onMounted(() => {
       </Alert>
 
       <!-- Result Table Card -->
-      <Card>
+      <Card v-if="viewState !== 'error'" data-testid="users-table-card">
         <CardHeader class="flex flex-row items-center justify-between gap-2 pb-3">
           <div class="flex items-center gap-2">
             <Users class="size-4 text-primary" aria-hidden="true" />

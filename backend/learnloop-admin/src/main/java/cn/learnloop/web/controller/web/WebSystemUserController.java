@@ -32,10 +32,16 @@ public class WebSystemUserController {
     @GetMapping
     @PreAuthorize("@ss.hasPermission('system:user:list')")
     public CommonResult<PageResult<UserSummaryVO>> pageUsers(@Valid UserPageQueryBO query,
+                                                             HttpServletRequest request,
                                                              HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
         LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
-        return CommonResult.success(systemUserService.pageUsers(actor, query));
+        return CommonResult.success(systemUserService.pageUsers(
+                actor,
+                query,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
     }
 
     @GetMapping("/{id}")

@@ -67,7 +67,7 @@ const stackCards = [
   },
 ]
 
-const upcomingModules = computed(() => getVisibleWorkbenchShortcuts(authStore.user))
+const moduleShortcuts = computed(() => getVisibleWorkbenchShortcuts(authStore.user))
 
 async function checkBackendHealth() {
   healthState.value = 'loading'
@@ -206,12 +206,12 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- Upcoming Modules -->
+    <!-- Module Shortcuts -->
     <section class="flex flex-col gap-3">
       <h2 class="text-base font-semibold tracking-tight text-foreground">模块入口</h2>
       <div class="grid gap-3 sm:grid-cols-2">
         <RouterLink
-          v-for="mod in upcomingModules"
+          v-for="mod in moduleShortcuts"
           :key="mod.routeName"
           :to="{ name: mod.routeName }"
           class="group flex items-start gap-3.5 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
