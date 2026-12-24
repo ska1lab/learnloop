@@ -1,6 +1,6 @@
 # M1 认证与用户管理 API
 
-> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**；Web 用户管理查询接口（`GET /system/users`、`GET /system/users/{id}`）已随 **M1.2（#39）实现**；Web 创建账号接口（`POST /system/users`）已随 **M1.2（#40）实现**；双端个人资料接口（`GET /profile`、`PATCH /profile`）已随 **M1.2（#45）实现**；双端主动改密接口（`POST /profile/change-password`）已随 **M1.2（#46）实现**（`/auth/logout-all`、头像、会话、其余用户写接口、角色管理与审计查询接口待后续实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**；Web 用户管理查询接口（`GET /system/users`、`GET /system/users/{id}`）已随 **M1.2（#39）实现**；Web 创建账号接口（`POST /system/users`）已随 **M1.2（#40）实现**；Web 维护用户资料与登录名接口（`PATCH /system/users/{id}`）已随 **M1.2（#41）实现**；双端个人资料接口（`GET /profile`、`PATCH /profile`）已随 **M1.2（#45）实现**；双端主动改密接口（`POST /profile/change-password`）已随 **M1.2（#46）实现**（`/auth/logout-all`、头像、会话、其余用户写接口、角色管理与审计查询接口待后续实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
 
 ## 调用约定
 
@@ -104,6 +104,8 @@ GET /auth/me 的 data 示例，权限集合已简化。
 ```
 
 `POST /system/users` 已实现（#40）：必填 `username`（去除首尾空白、保留前导零与原大小写，长度 3–64，仅允许 `A-Za-z0-9._-` 且不能全为点，按 `lower(btrim(username))` 全局唯一；重复含大小写变体及并发唯一冲突均返回 `101001`）、`realName`、`userType`（`student`/`teacher`/`admin`）；选填 `college`、`mobile`、`email`、`remark` 及对应身份专属资料（`studentProfile` / `teacherProfile`，全空时不建子表行）。拒绝未知/受限字段（如 `password`、`status`、`roles`、`avatarUrl`、`mustChangePassword`）及身份资料错配（均返回 `400`）。仅独立管理员可创建独立管理员，兼任管理员的教师创建 `admin` 返回 `403` 并记录 `MANAGEMENT_SCOPE_DENIED`。系统通过 `SecureRandom` 生成 20 位无歧义随机临时密码（排除 `0/O/o`、`1/I/l`，至少含大小写字母与数字），仅成功响应一次性返回并设置 `Cache-Control: no-store`，禁止写入日志与审计表；新建账号 `status=ENABLED`、`must_change_password=true`、`credential_version=1`，同事务写入唯一基础角色与 `USER_CREATED` 审计（失败整事务回滚）。
+
+`PATCH /system/users/{id}` 已实现（#41）：需要 `system:user:update` 权限与目标[管理范围](auth-permission.md#管理范围)（兼任管理员的教师编辑任何管理员含自身返回 `403` 并记 `MANAGEMENT_SCOPE_DENIED`；授权范围内用户不存在返回 `101003`）。严格白名单仅允许 `username`、`realName`、`college`、`mobile`、`email`、`remark`、`studentProfile`（`major`/`grade`/`className`）、`teacherProfile`（`professionalTitle`），拒绝任何未知/受限字段（如 `userType`、`password`、`roles`、`status`、`avatarUrl`）及身份资料错配（含对不匹配身份传 `null` 或 `{}`，均返回 `400`）。严格遵循 PATCH 语义：省略字段保持原值；必填字段（`username`/`realName`）显式 `null` 或空白返 `400`；可选字段显式 `null` 或空白清空为 `NULL`（匹配身份传 `studentProfile: null` / `teacherProfile: null` 清空子表全部可选字段）。修改 `username` 复用规范化规则与 `uk_sys_user_username_norm` 唯一性校验（重复含大小写变体及禁用账号占用、并发 `23505` 冲突均返回 `101001`），仅在存储值实际改变时保留内部 `id` 及既有子表/角色关联，同事务经 `UserSessionRevocationService` 撤销目标用户全部会话并写入 `USERNAME_CHANGED`（`oldUsername`/`newUsername`/`count`）审计；仅修改普通资料时保留全部会话并写入仅含字段名的脱敏 `USER_UPDATED` 审计（审计写入失败整事务回滚）。响应设置 `Cache-Control: no-store`，成功 `data: null`。
 
 ### 导入与头像
 

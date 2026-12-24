@@ -5,9 +5,11 @@ import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.domain.vo.UserQueryRow;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -27,6 +29,10 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
 
     @Select("SELECT id FROM sys_user WHERE id = #{id} FOR UPDATE")
     Long lockUserById(@Param("id") Long id);
+
+    @Select("SELECT * FROM sys_user WHERE id = #{id} AND deleted = FALSE FOR UPDATE")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    SysUser selectByIdForUpdate(@Param("id") Long id);
 
     @org.apache.ibatis.annotations.Update("""
             UPDATE sys_user
@@ -82,4 +88,20 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
                             @Param("email") String email,
                             @Param("updater") String updater,
                             @Param("updatedAt") java.time.LocalDateTime updatedAt);
+
+    int updateUserByAdmin(@Param("userId") Long userId,
+                          @Param("usernamePresent") boolean usernamePresent,
+                          @Param("username") String username,
+                          @Param("realNamePresent") boolean realNamePresent,
+                          @Param("realName") String realName,
+                          @Param("collegePresent") boolean collegePresent,
+                          @Param("college") String college,
+                          @Param("mobilePresent") boolean mobilePresent,
+                          @Param("mobile") String mobile,
+                          @Param("emailPresent") boolean emailPresent,
+                          @Param("email") String email,
+                          @Param("remarkPresent") boolean remarkPresent,
+                          @Param("remark") String remark,
+                          @Param("updater") String updater,
+                          @Param("updatedAt") LocalDateTime updatedAt);
 }

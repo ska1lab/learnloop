@@ -3,6 +3,7 @@ package cn.learnloop.system.system.service.user;
 import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
@@ -32,4 +33,10 @@ public interface ISystemUserService {
      * 并一次性返回 20 位随机临时密码。
      */
     CreateUserVO createUser(LoginUser actor, CreateUserBO bo, HttpRequestMeta meta, String requestPath);
+
+    /**
+     * 在管理范围内局部更新用户资料或登录名（保留内部 ID 与数据关联）；
+     * 登录名实际变化时立即撤销全部会话，仅更新普通资料时保留会话。
+     */
+    void updateUser(LoginUser actor, Long targetUserId, UpdateUserBO bo, HttpRequestMeta meta, String requestPath);
 }

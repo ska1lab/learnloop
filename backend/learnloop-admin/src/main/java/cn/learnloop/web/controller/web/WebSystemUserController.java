@@ -5,6 +5,7 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
@@ -17,6 +18,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -76,5 +78,23 @@ public class WebSystemUserController {
                 AuthControllerSupport.extractMeta(request),
                 request.getRequestURI()
         ));
+    }
+
+    @PatchMapping("/{id}")
+    @PreAuthorize("@ss.hasPermission('system:user:update')")
+    public CommonResult<Void> updateUser(@PathVariable("id") Long id,
+                                         @RequestBody UpdateUserBO bo,
+                                         HttpServletRequest request,
+                                         HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        systemUserService.updateUser(
+                actor,
+                id,
+                bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        );
+        return CommonResult.success(null);
     }
 }

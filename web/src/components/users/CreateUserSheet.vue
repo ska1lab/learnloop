@@ -16,7 +16,16 @@ import {
   type UserType,
 } from '@/types/user'
 import { isApiError } from '@/utils/request'
-import { EMAIL_REGEX, MOBILE_REGEX, USERNAME_REGEX } from '@/utils/validation'
+import {
+  validateCollege,
+  validateEmail,
+  validateMobile,
+  validateRealName,
+  validateRemark,
+  validateStudentProfileFields,
+  validateTeacherTitle,
+  validateUsername,
+} from '@/utils/validation'
 
 const USERNAME_EXISTS_CODE = 101001
 
@@ -120,40 +129,15 @@ function validateAndBuildPayload(): CreateUserPayload | null {
   const email = form.email.trim()
   const remark = form.remark.trim()
 
-  if (!username) {
-    formError.value = '请输入登录名'
-    return null
-  }
-  if (username.length < 3 || username.length > 64) {
-    formError.value = '登录名长度须在 3 到 64 个字符之间'
-    return null
-  }
-  if (!USERNAME_REGEX.test(username) || /^\.+$/.test(username)) {
-    formError.value = '登录名仅支持字母、数字、点、下划线和短横线，且不能全为点'
-    return null
-  }
-  if (!realName) {
-    formError.value = '请输入真实姓名'
-    return null
-  }
-  if (realName.length > 64) {
-    formError.value = '真实姓名长度不能超过 64 个字符'
-    return null
-  }
-  if (college.length > 128) {
-    formError.value = '学院长度不能超过 128 个字符'
-    return null
-  }
-  if (mobile && (mobile.length > 11 || !MOBILE_REGEX.test(mobile))) {
-    formError.value = '手机号格式不正确，请输入 11 位有效手机号'
-    return null
-  }
-  if (email && (email.length > 254 || !EMAIL_REGEX.test(email))) {
-    formError.value = '邮箱格式不正确'
-    return null
-  }
-  if (remark.length > 500) {
-    formError.value = '管理员备注长度不能超过 500 个字符'
+  const baseError =
+    validateUsername(username) ??
+    validateRealName(realName) ??
+    validateCollege(college) ??
+    validateMobile(mobile) ??
+    validateEmail(email) ??
+    validateRemark(remark)
+  if (baseError) {
+    formError.value = baseError
     return null
   }
 
@@ -171,8 +155,9 @@ function validateAndBuildPayload(): CreateUserPayload | null {
     const major = form.major.trim()
     const grade = form.grade.trim()
     const className = form.className.trim()
-    if (major.length > 128 || grade.length > 32 || className.length > 128) {
-      formError.value = '专业、年级或行政班级长度超出限制'
+    const studentError = validateStudentProfileFields(major, grade, className)
+    if (studentError) {
+      formError.value = studentError
       return null
     }
     if (major || grade || className) {
@@ -184,8 +169,9 @@ function validateAndBuildPayload(): CreateUserPayload | null {
     }
   } else if (form.userType === 'teacher') {
     const professionalTitle = form.professionalTitle.trim()
-    if (professionalTitle.length > 64) {
-      formError.value = '职称长度不能超过 64 个字符'
+    const teacherError = validateTeacherTitle(professionalTitle)
+    if (teacherError) {
+      formError.value = teacherError
       return null
     }
     if (professionalTitle) {

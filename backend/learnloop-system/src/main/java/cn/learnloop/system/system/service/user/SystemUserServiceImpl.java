@@ -8,6 +8,7 @@ import cn.learnloop.common.exception.enums.SystemErrorCodeConstants;
 import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserBO;
 import cn.learnloop.system.system.domain.bo.UserPageFilter;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.entity.SysRole;
@@ -33,6 +34,7 @@ import cn.learnloop.system.system.service.UsernameNormalizer;
 import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import cn.learnloop.system.system.service.auth.TemporaryPasswordGenerator;
+import cn.learnloop.system.system.service.auth.UserSessionRevocationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -50,6 +52,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 /**
@@ -78,6 +81,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
     private final AuditLogService auditLogService;
     private final ManagementScopeGuard managementScopeGuard;
     private final UserProfileAssembler userProfileAssembler;
+    private final UserSessionRevocationService userSessionRevocationService;
     private final PlatformTransactionManager transactionManager;
 
     @Override
@@ -257,6 +261,276 @@ public class SystemUserServiceImpl implements ISystemUserService {
         });
     }
 
+    @Override
+    public void updateUser(LoginUser actor, Long targetUserId, UpdateUserBO bo, HttpRequestMeta meta, String requestPath) {
+        // 范围校验、入参规范化均在事务外执行，避免持锁事务内嵌套 REQUIRES_NEW 审计导致死锁
+        managementScopeGuard.requireAnyScope(actor, meta, requestPath);
+
+        if (targetUserId == null || targetUserId <= 0) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "用户 ID 不合法");
+        }
+        if (bo == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求体不能为空");
+        }
+        if (bo.hasUnknownFields()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "包含不支持或受限字段");
+        }
+
+        UserQueryRow row = sysUserMapper.selectUserDetailRowById(targetUserId);
+        if (row == null) {
+            throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+        }
+        List<String> roles = sysRoleMapper.selectRoleCodesByUserId(targetUserId);
+        List<String> safeRoles = roles == null ? List.of() : roles;
+        managementScopeGuard.assertCanManageTarget(
+                actor,
+                row.getId(),
+                row.getUserType(),
+                safeRoles,
+                meta,
+                requestPath
+        );
+
+        UserType targetUserType = UserType.fromCode(row.getUserType());
+        if (targetUserType == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR, "账号业务身份异常");
+        }
+
+        String normalizedUsername = bo.isUsernamePresent()
+                ? UsernameNormalizer.validateAndNormalizeForStorage(bo.getUsername())
+                : null;
+        String normalizedRealName = bo.isRealNamePresent()
+                ? requireNonBlankWithMaxLength(bo.getRealName(), MAX_REAL_NAME_LENGTH, "真实姓名不能为空",
+                        "真实姓名长度不能超过 64 个字符")
+                : null;
+        String normalizedCollege = bo.isCollegePresent()
+                ? normalizeOptionalWithMaxLength(bo.getCollege(), MAX_COLLEGE_LENGTH, "学院长度不能超过 128 个字符")
+                : null;
+        String normalizedMobile = bo.isMobilePresent()
+                ? ContactFieldValidator.normalizeAndValidateMobile(bo.getMobile())
+                : null;
+        String normalizedEmail = bo.isEmailPresent()
+                ? ContactFieldValidator.normalizeAndValidateEmail(bo.getEmail())
+                : null;
+        String normalizedRemark = bo.isRemarkPresent()
+                ? normalizeOptionalWithMaxLength(bo.getRemark(), MAX_REMARK_LENGTH, "管理员备注长度不能超过 500 个字符")
+                : null;
+        ProfilePatchValues profilePatch = validateAndNormalizeProfilePatch(targetUserType, bo);
+
+        if (!bo.hasAnyPresentField()) {
+            return;
+        }
+
+        String operator = String.valueOf(actor.getUserId());
+        String clientIp = meta != null ? AuditLogService.sanitizeIp(meta.clientIp()) : null;
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        try {
+            txTemplate.executeWithoutResult(status -> {
+                SysUser lockedUser = sysUserMapper.selectByIdForUpdate(targetUserId);
+                if (lockedUser == null) {
+                    throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+                }
+
+                List<String> lockedRoles = sysRoleMapper.selectRoleCodesByUserId(targetUserId);
+                List<String> safeLockedRoles = lockedRoles == null ? List.of() : lockedRoles;
+                if (!Objects.equals(targetUserType.getCode(), lockedUser.getUserType())
+                        || !managementScopeGuard.canManageTarget(actor, lockedUser.getUserType(), safeLockedRoles)) {
+                    throw new ScopeDeniedUnderLockException(lockedUser.getId(), lockedUser.getUserType(), safeLockedRoles);
+                }
+
+                boolean usernameChanged = bo.isUsernamePresent()
+                        && !Objects.equals(lockedUser.getUsername(), normalizedUsername);
+                if (usernameChanged) {
+                    SysUser existing = sysUserMapper.selectByNormalizedUsername(normalizedUsername);
+                    if (existing != null && !existing.getId().equals(targetUserId)) {
+                        throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
+                    }
+                }
+
+                boolean realNameChanged = bo.isRealNamePresent()
+                        && !Objects.equals(lockedUser.getRealName(), normalizedRealName);
+                boolean collegeChanged = bo.isCollegePresent()
+                        && !Objects.equals(lockedUser.getCollege(), normalizedCollege);
+                boolean mobileChanged = bo.isMobilePresent()
+                        && !Objects.equals(lockedUser.getMobile(), normalizedMobile);
+                boolean emailChanged = bo.isEmailPresent()
+                        && !Objects.equals(lockedUser.getEmail(), normalizedEmail);
+                boolean remarkChanged = bo.isRemarkPresent()
+                        && !Objects.equals(lockedUser.getRemark(), normalizedRemark);
+
+                List<String> changedProfileFields = new ArrayList<>(9);
+                if (realNameChanged) changedProfileFields.add("realName");
+                if (collegeChanged) changedProfileFields.add("college");
+                if (mobileChanged) changedProfileFields.add("mobile");
+                if (emailChanged) changedProfileFields.add("email");
+                if (remarkChanged) changedProfileFields.add("remark");
+
+                SysStudentProfile existingStudent = null;
+                boolean majorChanged = false;
+                boolean gradeChanged = false;
+                boolean classNameChanged = false;
+                if (targetUserType == UserType.STUDENT && profilePatch.hasAnyStudentFieldPresent()) {
+                    existingStudent = sysStudentProfileMapper.selectActiveByUserId(targetUserId);
+                    String oldMajor = existingStudent != null ? existingStudent.getMajor() : null;
+                    String oldGrade = existingStudent != null ? existingStudent.getGrade() : null;
+                    String oldClassName = existingStudent != null ? existingStudent.getClassName() : null;
+                    majorChanged = profilePatch.majorPresent() && !Objects.equals(oldMajor, profilePatch.major());
+                    gradeChanged = profilePatch.gradePresent() && !Objects.equals(oldGrade, profilePatch.grade());
+                    classNameChanged = profilePatch.classNamePresent() && !Objects.equals(oldClassName, profilePatch.className());
+                    if (majorChanged) changedProfileFields.add("major");
+                    if (gradeChanged) changedProfileFields.add("grade");
+                    if (classNameChanged) changedProfileFields.add("className");
+                }
+
+                SysTeacherProfile existingTeacher = null;
+                boolean titleChanged = false;
+                if (targetUserType == UserType.TEACHER && profilePatch.professionalTitlePresent()) {
+                    existingTeacher = sysTeacherProfileMapper.selectActiveByUserId(targetUserId);
+                    String oldTitle = existingTeacher != null ? existingTeacher.getProfessionalTitle() : null;
+                    titleChanged = !Objects.equals(oldTitle, profilePatch.professionalTitle());
+                    if (titleChanged) changedProfileFields.add("professionalTitle");
+                }
+
+                boolean mainTableChanged = usernameChanged
+                        || realNameChanged
+                        || collegeChanged
+                        || mobileChanged
+                        || emailChanged
+                        || remarkChanged;
+                if (!mainTableChanged && changedProfileFields.isEmpty()) {
+                    return;
+                }
+
+                LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+                if (mainTableChanged) {
+                    try {
+                        sysUserMapper.updateUserByAdmin(
+                                targetUserId,
+                                usernameChanged,
+                                normalizedUsername,
+                                realNameChanged,
+                                normalizedRealName,
+                                collegeChanged,
+                                normalizedCollege,
+                                mobileChanged,
+                                normalizedMobile,
+                                emailChanged,
+                                normalizedEmail,
+                                remarkChanged,
+                                normalizedRemark,
+                                operator,
+                                nowUtc
+                        );
+                    } catch (DuplicateKeyException ex) {
+                        throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
+                    } catch (DataIntegrityViolationException ex) {
+                        if (isPgUniqueViolation(ex)) {
+                            throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
+                        }
+                        throw ex;
+                    }
+                }
+
+                if (majorChanged || gradeChanged || classNameChanged) {
+                    if (existingStudent == null) {
+                        String nextMajor = profilePatch.majorPresent() ? profilePatch.major() : null;
+                        String nextGrade = profilePatch.gradePresent() ? profilePatch.grade() : null;
+                        String nextClassName = profilePatch.classNamePresent() ? profilePatch.className() : null;
+                        if (nextMajor != null || nextGrade != null || nextClassName != null) {
+                            SysStudentProfile studentProfile = new SysStudentProfile();
+                            studentProfile.setUserId(targetUserId);
+                            studentProfile.setMajor(nextMajor);
+                            studentProfile.setGrade(nextGrade);
+                            studentProfile.setClassName(nextClassName);
+                            stampAuditFields(studentProfile, operator, nowUtc);
+                            sysStudentProfileMapper.insert(studentProfile);
+                        }
+                    } else {
+                        sysStudentProfileMapper.updateStudentProfileByAdmin(
+                                targetUserId,
+                                majorChanged,
+                                profilePatch.major(),
+                                gradeChanged,
+                                profilePatch.grade(),
+                                classNameChanged,
+                                profilePatch.className(),
+                                operator,
+                                nowUtc
+                        );
+                    }
+                }
+
+                if (titleChanged) {
+                    if (existingTeacher == null) {
+                        if (profilePatch.professionalTitle() != null) {
+                            SysTeacherProfile teacherProfile = new SysTeacherProfile();
+                            teacherProfile.setUserId(targetUserId);
+                            teacherProfile.setProfessionalTitle(profilePatch.professionalTitle());
+                            stampAuditFields(teacherProfile, operator, nowUtc);
+                            sysTeacherProfileMapper.insert(teacherProfile);
+                        }
+                    } else {
+                        sysTeacherProfileMapper.updateTeacherProfileByAdmin(
+                                targetUserId,
+                                true,
+                                profilePatch.professionalTitle(),
+                                operator,
+                                nowUtc
+                        );
+                    }
+                }
+
+                if (usernameChanged) {
+                    int revokedCount = userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
+                            targetUserId, actor.getUserId(), "USERNAME_CHANGED", clientIp);
+                    Map<String, Object> renameDetail = new LinkedHashMap<>();
+                    renameDetail.put("oldUsername", lockedUser.getUsername());
+                    renameDetail.put("newUsername", normalizedUsername);
+                    renameDetail.put("count", revokedCount);
+                    renameDetail.put("path", requestPath == null ? "" : requestPath);
+                    if (actor.getClientType() != null) {
+                        renameDetail.put("clientType", actor.getClientType());
+                    }
+                    auditLogService.recordInCurrentTx(
+                            AuditEventType.USERNAME_CHANGED,
+                            actor.getUserId(),
+                            targetUserId,
+                            actor.getSessionId(),
+                            actor.getClientType(),
+                            clientIp,
+                            true,
+                            "ADMIN_USERNAME_CHANGED",
+                            renameDetail
+                    );
+                }
+
+                if (!changedProfileFields.isEmpty()) {
+                    Map<String, Object> updateDetail = new LinkedHashMap<>();
+                    updateDetail.put("path", requestPath == null ? "" : requestPath);
+                    updateDetail.put("updatedFields", String.join(",", changedProfileFields));
+                    if (actor.getClientType() != null) {
+                        updateDetail.put("clientType", actor.getClientType());
+                    }
+                    auditLogService.recordInCurrentTx(
+                            AuditEventType.USER_UPDATED,
+                            actor.getUserId(),
+                            targetUserId,
+                            actor.getSessionId(),
+                            actor.getClientType(),
+                            clientIp,
+                            true,
+                            "ADMIN_USER_UPDATED",
+                            updateDetail
+                    );
+                }
+            });
+        } catch (ScopeDeniedUnderLockException ex) {
+            managementScopeGuard.assertCanManageTarget(
+                    actor, ex.targetUserId, ex.targetUserType, ex.targetRoles, meta, requestPath);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN, "目标账号超出当前管理范围");
+        }
+    }
+
     private UserPageFilter buildFilter(UserPageQueryBO query) {
         String userType = validateEnumFilter(query.getUserType(), UserType::fromCode, UserType::getCode, "不支持的业务身份筛选值");
         String status = validateEnumFilter(query.getStatus(), UserStatus::fromCode, UserStatus::getCode, "不支持的账号状态筛选值");
@@ -406,6 +680,99 @@ public class SystemUserServiceImpl implements ISystemUserService {
         }
         String trimmed = raw.strip();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private ProfilePatchValues validateAndNormalizeProfilePatch(UserType userType, UpdateUserBO bo) {
+        return switch (userType) {
+            case STUDENT -> {
+                if (bo.isTeacherProfilePresent()) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "学生账号不能填写教师资料");
+                }
+                if (!bo.isStudentProfilePresent()) {
+                    yield ProfilePatchValues.empty();
+                }
+                UpdateUserBO.StudentProfilePatch stu = bo.getStudentProfile();
+                if (stu == null) {
+                    yield ProfilePatchValues.student(true, null, true, null, true, null);
+                }
+                String major = stu.isMajorPresent()
+                        ? normalizeOptionalWithMaxLength(stu.getMajor(), MAX_MAJOR_LENGTH, "专业长度不能超过 128 个字符")
+                        : null;
+                String grade = stu.isGradePresent()
+                        ? normalizeOptionalWithMaxLength(stu.getGrade(), MAX_GRADE_LENGTH, "年级长度不能超过 32 个字符")
+                        : null;
+                String className = stu.isClassNamePresent()
+                        ? normalizeOptionalWithMaxLength(stu.getClassName(), MAX_CLASS_NAME_LENGTH, "行政班级长度不能超过 128 个字符")
+                        : null;
+                yield ProfilePatchValues.student(
+                        stu.isMajorPresent(), major,
+                        stu.isGradePresent(), grade,
+                        stu.isClassNamePresent(), className
+                );
+            }
+            case TEACHER -> {
+                if (bo.isStudentProfilePresent()) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "教师账号不能填写学生资料");
+                }
+                if (!bo.isTeacherProfilePresent()) {
+                    yield ProfilePatchValues.empty();
+                }
+                UpdateUserBO.TeacherProfilePatch tch = bo.getTeacherProfile();
+                if (tch == null) {
+                    yield ProfilePatchValues.teacher(true, null);
+                }
+                String title = tch.isProfessionalTitlePresent()
+                        ? normalizeOptionalWithMaxLength(tch.getProfessionalTitle(), MAX_PROFESSIONAL_TITLE_LENGTH,
+                                "职称长度不能超过 64 个字符")
+                        : null;
+                yield ProfilePatchValues.teacher(tch.isProfessionalTitlePresent(), title);
+            }
+            case ADMIN -> {
+                if (bo.isStudentProfilePresent() || bo.isTeacherProfilePresent()) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "独立管理员账号不能填写师生专属资料");
+                }
+                yield ProfilePatchValues.empty();
+            }
+        };
+    }
+
+    private record ProfilePatchValues(boolean majorPresent,
+                                      String major,
+                                      boolean gradePresent,
+                                      String grade,
+                                      boolean classNamePresent,
+                                      String className,
+                                      boolean professionalTitlePresent,
+                                      String professionalTitle) {
+        static ProfilePatchValues empty() {
+            return new ProfilePatchValues(false, null, false, null, false, null, false, null);
+        }
+
+        static ProfilePatchValues student(boolean majorPresent, String major,
+                                          boolean gradePresent, String grade,
+                                          boolean classNamePresent, String className) {
+            return new ProfilePatchValues(majorPresent, major, gradePresent, grade, classNamePresent, className, false, null);
+        }
+
+        static ProfilePatchValues teacher(boolean professionalTitlePresent, String professionalTitle) {
+            return new ProfilePatchValues(false, null, false, null, false, null, professionalTitlePresent, professionalTitle);
+        }
+
+        boolean hasAnyStudentFieldPresent() {
+            return majorPresent || gradePresent || classNamePresent;
+        }
+    }
+
+    private static final class ScopeDeniedUnderLockException extends RuntimeException {
+        private final Long targetUserId;
+        private final String targetUserType;
+        private final List<String> targetRoles;
+
+        private ScopeDeniedUnderLockException(Long targetUserId, String targetUserType, List<String> targetRoles) {
+            this.targetUserId = targetUserId;
+            this.targetUserType = targetUserType;
+            this.targetRoles = targetRoles;
+        }
     }
 
     private record NormalizedProfiles(String major, String grade, String className, String professionalTitle) {

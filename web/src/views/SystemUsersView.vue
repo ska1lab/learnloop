@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Eye,
   Loader2,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Search,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-vue-next'
 import { fetchSystemUserDetailApi, fetchSystemUsersApi } from '@/api/users'
 import CreateUserSheet from '@/components/users/CreateUserSheet.vue'
+import EditUserSheet from '@/components/users/EditUserSheet.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -55,11 +57,36 @@ const { hasPermission, isIndependentAdmin, managementScopeText } = usePermission
 const canListUsers = computed(() => hasPermission('system:user:list'))
 const canQueryUserDetail = computed(() => hasPermission('system:user:query'))
 const canCreateUser = computed(() => hasPermission('system:user:create'))
+const canUpdateUser = computed(() => hasPermission('system:user:update'))
 const createOpen = ref(false)
+const editOpen = ref(false)
+const editUserId = ref('')
+const editInitialDetail = ref<UserDetail | null>(null)
 
 function handleUserCreated() {
   pageNo.value = 1
   void loadUsers()
+}
+
+function openEditFromRow(userId: string) {
+  if (!canUpdateUser.value || !canQueryUserDetail.value) return
+  editUserId.value = userId
+  editInitialDetail.value = null
+  editOpen.value = true
+}
+
+function openEditFromDetail() {
+  if (!canUpdateUser.value || !activeDetail.value) return
+  editUserId.value = activeDetail.value.id
+  editInitialDetail.value = activeDetail.value
+  editOpen.value = true
+}
+
+function handleUserUpdated(payload: { userId: string; usernameChanged: boolean }) {
+  void loadUsers()
+  if (detailOpen.value && selectedUserId.value === payload.userId) {
+    void openDetail(payload.userId)
+  }
 }
 
 const userTypeOptions = computed<Array<{ value: UserType; label: string }>>(() => {
@@ -580,17 +607,31 @@ onMounted(() => {
                     {{ formatDateTime(user.lastLoginAt) }}
                   </td>
                   <td class="px-4 py-3 text-right whitespace-nowrap">
-                    <Button
-                      v-if="canQueryUserDetail"
-                      variant="ghost"
-                      size="sm"
-                      :data-testid="`view-detail-${user.id}`"
-                      @click="openDetail(user.id)"
-                    >
-                      <Eye />
-                      <span>查看详情</span>
-                    </Button>
-                    <span v-else class="text-xs text-muted-foreground">无详情权限</span>
+                    <div class="inline-flex items-center justify-end gap-1">
+                      <Button
+                        v-if="canUpdateUser && canQueryUserDetail"
+                        variant="ghost"
+                        size="sm"
+                        :data-testid="`edit-user-${user.id}`"
+                        @click="openEditFromRow(user.id)"
+                      >
+                        <Pencil />
+                        <span>编辑资料</span>
+                      </Button>
+                      <Button
+                        v-if="canQueryUserDetail"
+                        variant="ghost"
+                        size="sm"
+                        :data-testid="`view-detail-${user.id}`"
+                        @click="openDetail(user.id)"
+                      >
+                        <Eye />
+                        <span>查看详情</span>
+                      </Button>
+                      <span v-if="!canQueryUserDetail" class="text-xs text-muted-foreground">
+                        无详情权限
+                      </span>
+                    </div>
                   </td>
                 </tr>
               </tbody>
@@ -646,6 +687,13 @@ onMounted(() => {
       v-model:open="createOpen"
       :can-create-admin="isIndependentAdmin"
       @created="handleUserCreated"
+    />
+
+    <EditUserSheet
+      v-model:open="editOpen"
+      :user-id="editUserId"
+      :initial-detail="editInitialDetail"
+      @updated="handleUserUpdated"
     />
 
     <!-- User Detail Drawer -->
@@ -725,6 +773,16 @@ onMounted(() => {
                     {{ activeDetail.username }} · ID {{ activeDetail.id }}
                   </p>
                 </div>
+                <Button
+                  v-if="canUpdateUser"
+                  variant="outline"
+                  size="sm"
+                  data-testid="detail-edit-user-btn"
+                  @click="openEditFromDetail"
+                >
+                  <Pencil />
+                  <span>编辑资料</span>
+                </Button>
               </div>
 
               <Separator />
