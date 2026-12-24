@@ -5,19 +5,26 @@ import { NAV_GROUPS, WORKBENCH_SHORTCUTS } from '@/config/navigation'
 import { APP_PAGES, ROUTE_NAMES, type AppPageDefinition } from '@/config/pages'
 import { router } from '@/router'
 import { useAuthStore } from '@/stores/auth'
-import { sanitizeRedirectPath } from '@/utils/session'
+import { sanitizeRedirectPath, type UserInfo } from '@/utils/session'
 
-function seedAuthenticatedSession() {
+function seedAuthenticatedSession(overrides?: Partial<UserInfo>, token = 'test-token') {
   const auth = useAuthStore()
   auth.setSession(
-    'test-token',
+    token,
     {
+      id: '10',
       username: 'teacher1',
       displayName: '测试教师',
+      realName: '测试教师',
       role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: [],
+      ...overrides,
     },
     'standard',
   )
+  return auth
 }
 
 describe('RouteMeta module augmentation', () => {
@@ -25,6 +32,10 @@ describe('RouteMeta module augmentation', () => {
     expectTypeOf<RouteMeta['title']>().toEqualTypeOf<string | undefined>()
     expectTypeOf<RouteMeta['group']>().toEqualTypeOf<string | undefined>()
     expectTypeOf<RouteMeta['public']>().toEqualTypeOf<boolean | undefined>()
+    expectTypeOf<RouteMeta['allowedUserTypes']>().toEqualTypeOf<
+      Array<'teacher' | 'admin'> | undefined
+    >()
+    expectTypeOf<RouteMeta['requiredPermission']>().toEqualTypeOf<string | undefined>()
     expectTypeOf<RouteMeta['apiPrefix']>().toEqualTypeOf<string | undefined>()
     expectTypeOf<RouteMeta['constraint']>().toEqualTypeOf<string | undefined>()
     expectTypeOf<RouteMeta['summary']>().toEqualTypeOf<string | undefined>()
@@ -34,6 +45,8 @@ describe('RouteMeta module augmentation', () => {
       title: 123,
       // @ts-expect-error public must be a boolean
       public: 'true',
+      // @ts-expect-error allowedUserTypes only allows teacher/admin
+      allowedUserTypes: ['student'],
     }
     expect(invalidMeta).toBeDefined()
   })
@@ -70,7 +83,7 @@ describe('navigation and shortcut route resolution', () => {
   })
 })
 
-describe('router navigation guard and 404 fallback', () => {
+describe('router navigation guard, permissions, and 404 fallback', () => {
   beforeEach(async () => {
     localStorage.clear()
     setActivePinia(createPinia())
@@ -131,6 +144,73 @@ describe('router navigation guard and 404 fallback', () => {
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.dashboard)
     expect(router.currentRoute.value.fullPath).toBe('/dashboard')
     expect(document.title).toBe('工作台 · LearnLoop')
+  })
+
+  it('redirects normal teacher visiting admin routes to 403 while preserving session', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession(
+      {
+        username: 'T10001',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions: [],
+      },
+      'teacher-token',
+    )
+
+    const usersFailure = await router.push('/system/users?page=1')
+    expect(usersFailure).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(router.currentRoute.value.query.from).toBe('/system/users?page=1')
+    expect(document.title).toBe('无权访问 · LearnLoop')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('teacher-token')
+
+    const auditFailure = await router.push('/system/audit?from=manual')
+    expect(auditFailure).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(router.currentRoute.value.query.from).toBe('/system/audit?from=manual')
+    expect(auth.isAuthenticated).toBe(true)
+  })
+
+  it('allows dual-role teacher to access both teaching and user management routes', async () => {
+    setActivePinia(createPinia())
+    seedAuthenticatedSession({
+      username: 'T10002',
+      role: 'admin',
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list', 'system:user:query'],
+    })
+
+    expect(await router.push('/courses?view=dual')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courses)
+
+    expect(await router.push('/system/users?view=dual')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.systemUsers)
+  })
+
+  it('allows independent admin into user management and redirects teaching routes to 403', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession(
+      {
+        username: 'demo_admin',
+        role: 'admin',
+        userType: 'admin',
+        roles: ['admin'],
+        permissions: ['system:user:list', 'system:user:query'],
+      },
+      'admin-token',
+    )
+
+    expect(await router.push('/system/users?view=admin')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.systemUsers)
+
+    expect(await router.push('/courses?view=admin')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(router.currentRoute.value.query.from).toBe('/courses?view=admin')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('admin-token')
   })
 
   it('redirects authenticated user away from login to dashboard', async () => {

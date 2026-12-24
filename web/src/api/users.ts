@@ -1,0 +1,49 @@
+import type { PageResult } from '@/types/api'
+import type { UserDetail, UserPageQuery, UserSummary } from '@/types/user'
+import { request } from '@/utils/request'
+
+function sanitizeQuery(query: UserPageQuery): Record<string, string | number> {
+  const params: Record<string, string | number> = {}
+  if (typeof query.pageNo === 'number' && Number.isFinite(query.pageNo)) {
+    params.pageNo = query.pageNo
+  }
+  if (typeof query.pageSize === 'number' && Number.isFinite(query.pageSize)) {
+    params.pageSize = query.pageSize
+  }
+  const stringFields: Array<keyof Omit<UserPageQuery, 'pageNo' | 'pageSize'>> = [
+    'keyword',
+    'userType',
+    'status',
+    'roleCode',
+    'college',
+    'major',
+    'grade',
+    'className',
+    'professionalTitle',
+  ]
+  for (const field of stringFields) {
+    const raw = query[field]
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim()
+      if (trimmed) {
+        params[field] = trimmed
+      }
+    }
+  }
+  return params
+}
+
+export function fetchSystemUsersApi(query: UserPageQuery): Promise<PageResult<UserSummary>> {
+  return request<PageResult<UserSummary>>({
+    url: '/api/web/system/users',
+    method: 'GET',
+    params: sanitizeQuery(query),
+  })
+}
+
+export function fetchSystemUserDetailApi(id: string): Promise<UserDetail> {
+  return request<UserDetail>({
+    url: `/api/web/system/users/${encodeURIComponent(id)}`,
+    method: 'GET',
+  })
+}

@@ -13,7 +13,7 @@ import {
   Users,
 } from 'lucide-vue-next'
 
-import { APP_PAGES, ROUTE_NAMES, type AppRouteName } from '@/config/pages'
+import { APP_PAGES, ROUTE_NAMES, type AppPageDefinition, type AppRouteName } from '@/config/pages'
 import type { UserInfo } from '@/utils/session'
 
 export interface AccessRule {
@@ -45,20 +45,47 @@ export interface WorkbenchShortcut extends AccessRule {
   /** 工作台快捷入口说明（语义不同于路由 meta.summary） */
   description: string
   icon: Component
+  /** 是否已完成业务开发上线 */
+  implemented?: boolean
+}
+
+function getPageAccessRule(routeName: AppRouteName): AccessRule {
+  const page: AppPageDefinition = APP_PAGES[routeName]
+  return {
+    ...(page.allowedUserTypes ? { allowedUserTypes: [...page.allowedUserTypes] } : {}),
+    ...(page.requiredPermission ? { requiredPermission: page.requiredPermission } : {}),
+  }
 }
 
 function createNavItem(
   routeName: AppRouteName,
   icon: Component,
-  overrides?: Partial<Pick<NavItem, 'label' | 'badge' | 'allowedUserTypes' | 'requiredPermission'>>,
+  overrides?: Partial<Pick<NavItem, 'label' | 'badge'>>,
 ): NavItem {
+  const pageAccess = getPageAccessRule(routeName)
   return {
     routeName,
     label: overrides?.label ?? APP_PAGES[routeName].title,
     icon,
     ...(overrides?.badge ? { badge: overrides.badge } : {}),
-    ...(overrides?.allowedUserTypes ? { allowedUserTypes: overrides.allowedUserTypes } : {}),
-    ...(overrides?.requiredPermission ? { requiredPermission: overrides.requiredPermission } : {}),
+    ...pageAccess,
+  }
+}
+
+function createShortcut(
+  routeName: AppRouteName,
+  title: string,
+  description: string,
+  icon: Component,
+  implemented = false,
+): WorkbenchShortcut {
+  return {
+    routeName,
+    title,
+    description,
+    icon,
+    implemented,
+    ...getPageAccessRule(routeName),
   }
 }
 
@@ -70,66 +97,67 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: '课程管理',
     items: [
-      createNavItem(ROUTE_NAMES.courses, BookOpen, { allowedUserTypes: ['teacher'] }),
-      createNavItem(ROUTE_NAMES.tasks, ListChecks, { allowedUserTypes: ['teacher'] }),
-      createNavItem(ROUTE_NAMES.analytics, Activity, { allowedUserTypes: ['teacher'] }),
+      createNavItem(ROUTE_NAMES.courses, BookOpen),
+      createNavItem(ROUTE_NAMES.tasks, ListChecks),
+      createNavItem(ROUTE_NAMES.analytics, Activity),
     ],
   },
   {
     label: '知识库与 RAG',
     items: [
-      createNavItem(ROUTE_NAMES.materials, FileText, { allowedUserTypes: ['teacher'] }),
-      createNavItem(ROUTE_NAMES.ragSandbox, FileSearch, { allowedUserTypes: ['teacher'] }),
-      createNavItem(ROUTE_NAMES.citations, Quote, { allowedUserTypes: ['teacher'] }),
+      createNavItem(ROUTE_NAMES.materials, FileText),
+      createNavItem(ROUTE_NAMES.ragSandbox, FileSearch),
+      createNavItem(ROUTE_NAMES.citations, Quote),
     ],
   },
   {
     label: '智能体工作流',
     items: [
-      createNavItem(ROUTE_NAMES.agentTeacher, Bot, { allowedUserTypes: ['teacher'] }),
-      createNavItem(ROUTE_NAMES.agentApprovals, ClipboardCheck, { allowedUserTypes: ['teacher'] }),
+      createNavItem(ROUTE_NAMES.agentTeacher, Bot),
+      createNavItem(ROUTE_NAMES.agentApprovals, ClipboardCheck),
     ],
   },
   {
     label: '系统管理',
     items: [
-      createNavItem(ROUTE_NAMES.systemUsers, Users, { requiredPermission: 'system:user:list' }),
-      createNavItem(ROUTE_NAMES.systemAudit, ShieldCheck, {
-        requiredPermission: 'system:audit:list',
-      }),
+      createNavItem(ROUTE_NAMES.systemUsers, Users),
+      createNavItem(ROUTE_NAMES.systemAudit, ShieldCheck),
     ],
   },
 ]
 
 export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
-  {
-    routeName: ROUTE_NAMES.courses,
-    title: '课程管理',
-    description: '课程、成员关系与学习任务管理（双重权限校验）。',
-    icon: BookOpen,
-    allowedUserTypes: ['teacher'],
-  },
-  {
-    routeName: ROUTE_NAMES.ragSandbox,
-    title: '知识库与 RAG',
-    description: '课程级 pgvector 向量检索、原文引用与拒答验证。',
-    icon: FileSearch,
-    allowedUserTypes: ['teacher'],
-  },
-  {
-    routeName: ROUTE_NAMES.agentApprovals,
-    title: '智能体工作流',
-    description: '教师助手草稿与人工确认状态流转队列。',
-    icon: Bot,
-    allowedUserTypes: ['teacher'],
-  },
-  {
-    routeName: ROUTE_NAMES.systemAudit,
-    title: '系统与审计',
-    description: '用户角色配置、权限拒绝记录与关键操作留痕。',
-    icon: ShieldCheck,
-    requiredPermission: 'system:audit:list',
-  },
+  createShortcut(
+    ROUTE_NAMES.courses,
+    '课程管理',
+    '课程、成员关系与学习任务管理（双重权限校验）。',
+    BookOpen,
+  ),
+  createShortcut(
+    ROUTE_NAMES.ragSandbox,
+    '知识库与 RAG',
+    '课程级 pgvector 向量检索、原文引用与拒答验证。',
+    FileSearch,
+  ),
+  createShortcut(
+    ROUTE_NAMES.agentApprovals,
+    '智能体工作流',
+    '教师助手草稿与人工确认状态流转队列。',
+    Bot,
+  ),
+  createShortcut(
+    ROUTE_NAMES.systemUsers,
+    '用户与角色',
+    '按管理范围筛选查询师生与管理员账号及详情。',
+    Users,
+    true,
+  ),
+  createShortcut(
+    ROUTE_NAMES.systemAudit,
+    '系统与审计',
+    '用户角色配置、权限拒绝记录与关键操作留痕。',
+    ShieldCheck,
+  ),
 ]
 
 export function canAccessEntry(user: UserInfo | null, rule: AccessRule): boolean {

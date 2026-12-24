@@ -1,6 +1,6 @@
 # 统一 API 契约与错误码
 
-> 状态：**工程化底座与 M1.1 双端认证接口已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**` 及 6 位认证业务错误码已落地；其余个人中心、管理与课程/RAG/Agent 业务接口待实现）
+> 状态：**工程化底座、M1.1 双端认证接口与 M1.2 #39 Web 用户查询接口已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**`、`GET /api/web/system/users{,/{id}}` 及 `100xxx`/`101003` 业务错误码已落地；其余个人中心、管理写接口与课程/RAG/Agent 业务接口待实现）
 
 ## 业务接口通用约定（M1.1 起已遵循）
 
@@ -44,7 +44,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 
 ## 分页契约
 
-通用分页对象已落地（**业务分页接口尚未实现**）：
+通用分页对象已落地（已由 `GET /api/web/system/users` 使用）：
 
 - **查询参数 `PageParam`**：
   - `pageNo`：`Integer`，默认 `1`，`@NotNull`，最小值 `1`。
@@ -62,7 +62,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 ## 路由前缀与白名单
 
 - `GET /api/health`：服务健康检查（**已实现**，返回 `CommonResult`）。
-- `/api/web/**`：教师 / 管理员 Web 端接口（`cn.learnloop.web.controller.web`，已实现 `/api/web/auth/**`，其余管理与业务接口待实现）。
+- `/api/web/**`：教师 / 管理员 Web 端接口（`cn.learnloop.web.controller.web`，已实现 `/api/web/auth/**` 与 `/api/web/system/users{,/{id}}`，其余管理与业务接口待实现）。
 - `/api/mobile/**`：学生 Mobile 端接口（`cn.learnloop.web.controller.mobile`，已实现 `/api/mobile/auth/**`，其余个人中心与业务接口待实现）。
 - 当前匿名访问白名单（定义于 `SecurityConfig` 与 `application.yaml`）：
   `/api/health`、`/api/{web,mobile}/auth/{login,logout,refresh,change-required-password,cancel-password-change}`、`/v3/api-docs/**`、`/swagger-ui.html`、`/swagger-ui/**`、`/doc.html`、`/webjars/**`。
@@ -114,7 +114,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 | 资料 | `300xxx` | 教学资料与 RAG |
 | 智能体 | `400xxx` | Agent 工作流 |
 
-六位业务码沿用通用码之外的独立范围，已在 [ErrorCode.java](../../backend/learnloop-common/src/main/java/cn/learnloop/common/exception/ErrorCode.java) 注释与 `AuthErrorCodeConstants` 中落地。
+六位业务码沿用通用码之外的独立范围，已在 [ErrorCode.java](../../backend/learnloop-common/src/main/java/cn/learnloop/common/exception/ErrorCode.java) 注释、`AuthErrorCodeConstants` 与 `SystemErrorCodeConstants`（含 `101003` `USER_NOT_FOUND`）中落地。
 
 ## HTTP 状态码与业务错误码
 

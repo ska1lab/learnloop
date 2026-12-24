@@ -3,8 +3,10 @@ import {
   formatIdentityLabel,
   getVisibleNavGroups,
   getVisibleWorkbenchShortcuts,
+  NAV_GROUPS,
+  WORKBENCH_SHORTCUTS,
 } from '@/config/navigation'
-import { ROUTE_NAMES } from '@/config/pages'
+import { APP_PAGES, ROUTE_NAMES } from '@/config/pages'
 import type { UserInfo } from '@/utils/session'
 
 function routeNames(groups: ReturnType<typeof getVisibleNavGroups>) {
@@ -12,6 +14,28 @@ function routeNames(groups: ReturnType<typeof getVisibleNavGroups>) {
 }
 
 describe('multi-role workbench navigation and identity', () => {
+  it('derives access rules from APP_PAGES single source of truth', () => {
+    for (const item of NAV_GROUPS.flatMap((g) => g.items)) {
+      const page = APP_PAGES[item.routeName]
+      expect(item.allowedUserTypes).toEqual(
+        'allowedUserTypes' in page ? page.allowedUserTypes : undefined,
+      )
+      expect(item.requiredPermission).toEqual(
+        'requiredPermission' in page ? page.requiredPermission : undefined,
+      )
+    }
+
+    for (const shortcut of WORKBENCH_SHORTCUTS) {
+      const page = APP_PAGES[shortcut.routeName]
+      expect(shortcut.allowedUserTypes).toEqual(
+        'allowedUserTypes' in page ? page.allowedUserTypes : undefined,
+      )
+      expect(shortcut.requiredPermission).toEqual(
+        'requiredPermission' in page ? page.requiredPermission : undefined,
+      )
+    }
+  })
+
   it('shows teaching entries only for normal teacher without admin permissions', () => {
     const teacher: UserInfo = {
       id: '2',
@@ -35,6 +59,7 @@ describe('multi-role workbench navigation and identity', () => {
 
     const shortcutRoutes = getVisibleWorkbenchShortcuts(teacher).map((s) => s.routeName)
     expect(shortcutRoutes).toContain(ROUTE_NAMES.courses)
+    expect(shortcutRoutes).not.toContain(ROUTE_NAMES.systemUsers)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.systemAudit)
   })
 
@@ -55,6 +80,9 @@ describe('multi-role workbench navigation and identity', () => {
     expect(routes).toContain(ROUTE_NAMES.systemUsers)
     expect(routes).toContain(ROUTE_NAMES.systemAudit)
     expect(formatIdentityLabel(dualTeacher)).toBe('教师 · 兼任管理员')
+
+    const shortcuts = getVisibleWorkbenchShortcuts(dualTeacher)
+    expect(shortcuts.find((s) => s.routeName === ROUTE_NAMES.systemUsers)?.implemented).toBe(true)
   })
 
   it('shows only management entries for independent admin without teaching permissions', () => {
@@ -76,5 +104,10 @@ describe('multi-role workbench navigation and identity', () => {
     expect(routes).not.toContain(ROUTE_NAMES.courses)
     expect(routes).not.toContain(ROUTE_NAMES.agentTeacher)
     expect(formatIdentityLabel(admin)).toBe('独立管理员')
+
+    const shortcutRoutes = getVisibleWorkbenchShortcuts(admin).map((s) => s.routeName)
+    expect(shortcutRoutes).toContain(ROUTE_NAMES.systemUsers)
+    expect(shortcutRoutes).toContain(ROUTE_NAMES.systemAudit)
+    expect(shortcutRoutes).not.toContain(ROUTE_NAMES.courses)
   })
 })

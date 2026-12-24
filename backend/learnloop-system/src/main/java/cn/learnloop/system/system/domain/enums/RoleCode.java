@@ -15,4 +15,16 @@ public enum RoleCode {
     ADMIN("admin");
 
     private final String code;
+
+    public static RoleCode fromCode(String code) {
+        if (code == null) {
+            return null;
+        }
+        for (RoleCode value : values()) {
+            if (value.code.equals(code)) {
+                return value;
+            }
+        }
+        return null;
+    }
 }

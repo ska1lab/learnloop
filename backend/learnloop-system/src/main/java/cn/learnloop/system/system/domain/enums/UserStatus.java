@@ -14,4 +14,16 @@ public enum UserStatus {
     DISABLED("DISABLED");
 
     private final String code;
+
+    public static UserStatus fromCode(String code) {
+        if (code == null) {
+            return null;
+        }
+        for (UserStatus value : values()) {
+            if (value.code.equals(code)) {
+                return value;
+            }
+        }
+        return null;
+    }
 }

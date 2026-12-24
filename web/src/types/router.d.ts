@@ -8,6 +8,10 @@ declare module 'vue-router' {
     group?: string
     /** 是否允许未登录访问；未显式设置为 true 时默认需要认证 */
     public?: boolean
+    /** 允许访问的业务身份（未设置则所有 Web 登录用户可访问） */
+    allowedUserTypes?: Array<'teacher' | 'admin'>
+    /** 访问该路由所需的后端权限标识 */
+    requiredPermission?: string
     /** 规划中的后端接口前缀（占位页展示） */
     apiPrefix?: string
     /** 设计硬约束说明（占位页展示） */

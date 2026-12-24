@@ -1,0 +1,111 @@
+package cn.learnloop.system.system.service.user;
+
+import cn.learnloop.common.exception.ServiceException;
+import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
+import cn.learnloop.framework.security.LoginUser;
+import cn.learnloop.system.system.domain.enums.AuditEventType;
+import cn.learnloop.system.system.domain.enums.RoleCode;
+import cn.learnloop.system.system.domain.enums.UserType;
+import cn.learnloop.system.system.service.auth.AuditLogService;
+import cn.learnloop.system.system.service.auth.HttpRequestMeta;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 管理范围校验与越权审计组件（fail-closed）。
+ * <p>区分独立管理员（全平台账号）与兼任管理员的教师（仅限未担任管理员角色的普通师生）。</p>
+ */
+@Component
+@RequiredArgsConstructor
+public class ManagementScopeGuard {
+
+    private static final String REASON_SCOPE_DENIED = "TARGET_OUT_OF_MANAGEMENT_SCOPE";
+
+    private final AuditLogService auditLogService;
+
+    public ManagementScope resolveScope(LoginUser actor) {
+        if (actor == null || actor.getUserId() == null) {
+            return ManagementScope.NONE;
+        }
+        Set<String> roles = actor.getRoles();
+        if (roles == null || !roles.contains(RoleCode.ADMIN.getCode())) {
+            return ManagementScope.NONE;
+        }
+        if (UserType.ADMIN.getCode().equals(actor.getUserType())) {
+            return ManagementScope.ALL;
+        }
+        if (UserType.TEACHER.getCode().equals(actor.getUserType())) {
+            return ManagementScope.NON_ADMIN_USERS;
+        }
+        return ManagementScope.NONE;
+    }
+
+    public boolean canManageTarget(LoginUser actor, String targetUserType, Collection<String> targetRoles) {
+        ManagementScope scope = resolveScope(actor);
+        if (scope == ManagementScope.ALL) {
+            return true;
+        }
+        if (scope == ManagementScope.NON_ADMIN_USERS) {
+            boolean isStudentOrTeacher = UserType.STUDENT.getCode().equals(targetUserType)
+                    || UserType.TEACHER.getCode().equals(targetUserType);
+            boolean hasAdminRole = targetRoles != null && targetRoles.contains(RoleCode.ADMIN.getCode());
+            return isStudentOrTeacher && !hasAdminRole;
+        }
+        return false;
+    }
+
+    public void assertCanManageTarget(LoginUser actor,
+                                      Long targetUserId,
+                                      String targetUserType,
+                                      Collection<String> targetRoles,
+                                      HttpRequestMeta meta,
+                                      String requestPath) {
+        if (canManageTarget(actor, targetUserType, targetRoles)) {
+            return;
+        }
+        throwScopeDenied(actor, targetUserId, meta, requestPath);
+    }
+
+    public ManagementScope requireAnyScope(LoginUser actor, HttpRequestMeta meta, String requestPath) {
+        ManagementScope scope = resolveScope(actor);
+        if (scope == ManagementScope.NONE) {
+            throwScopeDenied(actor, null, meta, requestPath);
+        }
+        return scope;
+    }
+
+    private void throwScopeDenied(LoginUser actor,
+                                  Long targetUserId,
+                                  HttpRequestMeta meta,
+                                  String requestPath) {
+        Long actorUserId = actor != null ? actor.getUserId() : null;
+        Long sessionId = actor != null ? actor.getSessionId() : null;
+        String clientType = actor != null ? actor.getClientType() : null;
+        String ipAddress = meta != null ? AuditLogService.sanitizeIp(meta.clientIp()) : null;
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("path", requestPath == null ? "" : requestPath);
+        detail.put("reason", REASON_SCOPE_DENIED);
+        if (clientType != null) {
+            detail.put("clientType", clientType);
+        }
+
+        auditLogService.recordIndependent(
+                AuditEventType.MANAGEMENT_SCOPE_DENIED,
+                actorUserId,
+                targetUserId,
+                sessionId,
+                clientType,
+                ipAddress,
+                false,
+                REASON_SCOPE_DENIED,
+                detail
+        );
+        throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN, "目标账号超出当前管理范围");
+    }
+}

@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { canAccessEntry } from '@/config/navigation'
 import { APP_PAGES, ROUTE_NAMES, toRouteMeta } from '@/config/pages'
 import AdminLayout from '@/layouts/AdminLayout.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -75,7 +76,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: APP_PAGES[ROUTE_NAMES.systemUsers].path,
         name: ROUTE_NAMES.systemUsers,
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/SystemUsersView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.systemUsers),
       },
       {
@@ -83,6 +84,12 @@ const routes: RouteRecordRaw[] = [
         name: ROUTE_NAMES.systemAudit,
         component: () => import('@/views/PlaceholderView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.systemAudit),
+      },
+      {
+        path: APP_PAGES[ROUTE_NAMES.forbidden].path,
+        name: ROUTE_NAMES.forbidden,
+        component: () => import('@/views/ForbiddenView.vue'),
+        meta: toRouteMeta(ROUTE_NAMES.forbidden),
       },
       {
         path: APP_PAGES[ROUTE_NAMES.notFound].path,
@@ -112,6 +119,22 @@ router.beforeEach((to) => {
 
   if (to.name === ROUTE_NAMES.login && auth.isAuthenticated) {
     return { name: ROUTE_NAMES.dashboard }
+  }
+
+  if (
+    !isPublic &&
+    to.name !== ROUTE_NAMES.forbidden &&
+    to.name !== ROUTE_NAMES.notFound &&
+    (to.meta.allowedUserTypes || to.meta.requiredPermission) &&
+    !canAccessEntry(auth.user, {
+      allowedUserTypes: to.meta.allowedUserTypes,
+      requiredPermission: to.meta.requiredPermission,
+    })
+  ) {
+    return {
+      name: ROUTE_NAMES.forbidden,
+      query: { from: sanitizeRedirectPath(to.fullPath) },
+    }
   }
 
   return true

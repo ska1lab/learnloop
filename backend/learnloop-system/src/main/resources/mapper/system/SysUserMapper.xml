@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.system.mapper.SysUserMapper">
+
+    <sql id="userQuerySelectColumns">
+        u.id,
+        u.username,
+        u.real_name,
+        u.user_type,
+        u.avatar_url,
+        u.mobile,
+        u.email,
+        u.college,
+        u.status,
+        u.must_change_password,
+        u.password_changed_at,
+        u.last_login_at,
+        u.create_time,
+        u.update_time,
+        u.remark,
+        sp.user_id AS student_profile_user_id,
+        sp.major AS student_major,
+        sp.grade AS student_grade,
+        sp.class_name AS student_class_name,
+        tp.user_id AS teacher_profile_user_id,
+        tp.professional_title AS teacher_professional_title
+    </sql>
+
+    <sql id="userQueryJoins">
+        FROM sys_user u
+        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND u.user_type = 'student' AND sp.deleted = FALSE
+        LEFT JOIN sys_teacher_profile tp ON tp.user_id = u.id AND u.user_type = 'teacher' AND tp.deleted = FALSE
+    </sql>
+
+    <sql id="userPageWhere">
+        <where>
+            u.deleted = FALSE
+            <choose>
+                <when test="scope == 'ALL'">
+                </when>
+                <when test="scope == 'NON_ADMIN_USERS'">
+                    AND u.user_type IN ('student', 'teacher')
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM sys_user_role sur
+                        INNER JOIN sys_role sr ON sr.id = sur.role_id AND sr.deleted = FALSE
+                        WHERE sur.user_id = u.id AND sr.role_code = 'admin'
+                    )
+                </when>
+                <otherwise>
+                    AND 1 = 0
+                </otherwise>
+            </choose>
+            <if test="query.keywordPattern != null">
+                AND (
+                    u.username ILIKE #{query.keywordPattern} ESCAPE '\'
+                    OR u.real_name ILIKE #{query.keywordPattern} ESCAPE '\'
+                )
+            </if>
+            <if test="query.userType != null">
+                AND u.user_type = #{query.userType}
+            </if>
+            <if test="query.status != null">
+                AND u.status = #{query.status}
+            </if>
+            <if test="query.roleCode != null">
+                AND EXISTS (
+                    SELECT 1
+                    FROM sys_user_role sur
+                    INNER JOIN sys_role sr ON sr.id = sur.role_id AND sr.deleted = FALSE
+                    WHERE sur.user_id = u.id AND sr.role_code = #{query.roleCode}
+                )
+            </if>
+            <if test="query.collegePattern != null">
+                AND u.college ILIKE #{query.collegePattern} ESCAPE '\'
+            </if>
+            <if test="query.majorPattern != null">
+                AND sp.major ILIKE #{query.majorPattern} ESCAPE '\'
+            </if>
+            <if test="query.grade != null">
+                AND lower(btrim(sp.grade)) = lower(btrim(#{query.grade}))
+            </if>
+            <if test="query.classNamePattern != null">
+                AND sp.class_name ILIKE #{query.classNamePattern} ESCAPE '\'
+            </if>
+            <if test="query.professionalTitlePattern != null">
+                AND tp.professional_title ILIKE #{query.professionalTitlePattern} ESCAPE '\'
+            </if>
+        </where>
+    </sql>
+
+    <select id="countUserPage" resultType="long">
+        SELECT COUNT(*)
+        <include refid="userQueryJoins"/>
+        <include refid="userPageWhere"/>
+    </select>
+
+    <select id="selectUserPage" resultType="cn.learnloop.system.system.domain.vo.UserQueryRow">
+        SELECT
+        <include refid="userQuerySelectColumns"/>
+        <include refid="userQueryJoins"/>
+        <include refid="userPageWhere"/>
+        ORDER BY u.create_time DESC, u.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectUserDetailRowById" resultType="cn.learnloop.system.system.domain.vo.UserQueryRow">
+        SELECT
+        <include refid="userQuerySelectColumns"/>
+        <include refid="userQueryJoins"/>
+        WHERE u.id = #{id} AND u.deleted = FALSE
+        LIMIT 1
+    </select>
+
+</mapper>
