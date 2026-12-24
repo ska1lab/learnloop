@@ -114,7 +114,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 | 资料 | `300xxx` | 教学资料与 RAG |
 | 智能体 | `400xxx` | Agent 工作流 |
 
-六位业务码沿用通用码之外的独立范围，已在 [ErrorCode.java](../../backend/learnloop-common/src/main/java/cn/learnloop/common/exception/ErrorCode.java) 注释与 `AuthErrorCodeConstants` 中落地。
+六位业务码沿用通用码之外的独立范围，已在 [ErrorCode.java](../../backend/learnloop-common/src/main/java/cn/learnloop/common/exception/ErrorCode.java) 注释、`AuthErrorCodeConstants` 与 `SystemErrorCodeConstants`（含 `101003` `USER_NOT_FOUND`）中落地。
 
 ## HTTP 状态码与业务错误码
 

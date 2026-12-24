@@ -1,6 +1,6 @@
 # M1 认证与用户管理 API
 
-> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**（`/auth/logout-all`、个人中心、用户与角色管理、在线会话与审计查询接口待 M1.2/M1.3 实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**；Web 用户管理查询接口（`GET /system/users`、`GET /system/users/{id}`）已随 **M1.2（#39）实现**（`/auth/logout-all`、个人中心、用户写接口、角色管理、在线会话与审计查询接口待后续实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
 
 ## 调用约定
 
@@ -87,7 +87,7 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | GET | /system/roles | system:user:assign-role | 无 → 可分配角色集合 |
 | POST | /system/users/{id}/avatar | system:user:update | 图片文件 → `{"avatarUrl":"..."}` |
 
-查询支持 pageNo、pageSize、keyword（登录名或姓名）、userType、status、roleCode、college、grade、className。资料字段与[资料维护规则](auth-permission.md#资料维护)一致。普通编辑不能写入密码、身份、状态、角色或外部头像 URL。教师资料使用 teacherProfile.professionalTitle。创建学生示例及对应响应如下。
+查询支持 `pageNo`、`pageSize`、`keyword`（登录名或姓名，`ILIKE` 转义包含）、`userType`、`status`、`roleCode`、`college`、`major`（学生专业，#39 补充）、`grade`、`className`、`professionalTitle`（教师职称，#39 补充）。`GET /system/users` 与 `GET /system/users/{id}` 严格先执行管理范围隔离（独立管理员查询全平台，兼任管理员的教师仅查询未担任 `admin` 角色的普通师生，含排除自身）再统计总数与返回详情；超范围按 ID 查询返回 HTTP `403` 并记录 `MANAGEMENT_SCOPE_DENIED` 审计，用户不存在返回 `101003`（`USER_NOT_FOUND`）。资料字段与[资料维护规则](auth-permission.md#管理范围)一致。普通编辑不能写入密码、身份、状态、角色或外部头像 URL。教师资料使用 teacherProfile.professionalTitle。创建学生示例及对应响应如下。
 
 ```json
 {"username":"2023001001","realName":"张三","userType":"student","college":"计算机学院","studentProfile":{"major":"软件工程","grade":"2023","className":"一班"}}
@@ -147,5 +147,6 @@ Excel 与头像均使用 `multipart/form-data`，文件字段名为 `file`。
 | 200 | 100012 | 新密码不符合策略要求 |
 | 200 | 101001 | 登录名已存在，表单提示 |
 | 200 | 101002 | 原密码错误，表单提示 |
+| 200 | 101003 | 用户不存在，详情页提示 |
 
 两端须先识别业务码再处理 HTTP 401，旧响应不得清理新会话。并发刷新、写请求重试及断网处理遵循[会话规则](auth-permission.md#刷新与客户端)。Web 无数据响应使用允许 null 的请求封装，Mobile 响应类型须容纳 null。缺少 data 字段仍视为异常。
