@@ -213,6 +213,40 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
     expect(auth.accessToken).toBe('admin-token')
   })
 
+  it('allows normal teacher, dual-role teacher, and independent admin to access /profile', async () => {
+    const cases: Array<Partial<UserInfo>> = [
+      {
+        username: 'T10001',
+        role: 'teacher',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions: [],
+      },
+      {
+        username: 'T10002',
+        role: 'admin',
+        userType: 'teacher',
+        roles: ['teacher', 'admin'],
+        permissions: ['system:user:list'],
+      },
+      {
+        username: 'demo_admin',
+        role: 'admin',
+        userType: 'admin',
+        roles: ['admin'],
+        permissions: ['system:user:list'],
+      },
+    ]
+
+    for (const [idx, overrides] of cases.entries()) {
+      setActivePinia(createPinia())
+      seedAuthenticatedSession(overrides, `tok-${idx}`)
+      expect(await router.push(`/profile?case=${idx}`)).toBeUndefined()
+      expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.profile)
+      expect(document.title).toBe('个人中心 · LearnLoop')
+    }
+  })
+
   it('redirects authenticated user away from login to dashboard', async () => {
     setActivePinia(createPinia())
     seedAuthenticatedSession()

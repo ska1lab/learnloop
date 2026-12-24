@@ -11,6 +11,7 @@ export const ROUTE_NAMES = {
   agentApprovals: 'agent-approvals',
   systemUsers: 'system-users',
   systemAudit: 'system-audit',
+  profile: 'profile',
   forbidden: 'forbidden',
   notFound: 'not-found',
 } as const
@@ -142,6 +143,11 @@ export const APP_PAGES = {
     apiPrefix: '/api/web/system/audit',
     constraint: '敏感字段不入日志，权限拒绝行为须留痕',
     summary: '追踪关键管理操作、权限拒绝事件与智能体确认记录。',
+  },
+  [ROUTE_NAMES.profile]: {
+    path: 'profile',
+    title: '个人中心',
+    group: '个人设置',
   },
   [ROUTE_NAMES.forbidden]: {
     path: '403',

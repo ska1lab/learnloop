@@ -86,6 +86,12 @@ const routes: RouteRecordRaw[] = [
         meta: toRouteMeta(ROUTE_NAMES.systemAudit),
       },
       {
+        path: APP_PAGES[ROUTE_NAMES.profile].path,
+        name: ROUTE_NAMES.profile,
+        component: () => import('@/views/ProfileView.vue'),
+        meta: toRouteMeta(ROUTE_NAMES.profile),
+      },
+      {
         path: APP_PAGES[ROUTE_NAMES.forbidden].path,
         name: ROUTE_NAMES.forbidden,
         component: () => import('@/views/ForbiddenView.vue'),

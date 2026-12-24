@@ -36,6 +36,31 @@ export interface UserDetail extends UserSummary {
   remark: string | null
 }
 
+/**
+ * 个人中心资料（不含管理员备注 remark 与敏感凭据，对齐 GET /api/web/profile）。
+ */
+export interface UserProfile {
+  id: string
+  username: string
+  realName: string
+  userType: UserType
+  avatarUrl: string | null
+  mobile: string | null
+  email: string | null
+  college: string | null
+  roles: RoleCode[]
+  studentProfile: StudentProfile | null
+  teacherProfile: TeacherProfile | null
+  lastLoginAt: string | null
+  passwordChangedAt: string | null
+  createTime: string
+}
+
+export interface UpdateProfilePayload {
+  mobile?: string | null
+  email?: string | null
+}
+
 export interface UserPageQuery {
   pageNo?: number
   pageSize?: number

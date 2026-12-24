@@ -10,6 +10,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Sun,
+  UserRound,
   X,
 } from 'lucide-vue-next'
 import BrandLogo from '@/components/BrandLogo.vue'
@@ -210,6 +211,10 @@ async function handleLogout() {
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
+                <DropdownMenuItem @select="router.push({ name: ROUTE_NAMES.profile })">
+                  <UserRound />
+                  <span>个人中心</span>
+                </DropdownMenuItem>
                 <DropdownMenuItem @select="themeStore.toggleTheme()">
                   <Sun v-if="themeStore.mode === 'dark'" />
                   <Moon v-else />
