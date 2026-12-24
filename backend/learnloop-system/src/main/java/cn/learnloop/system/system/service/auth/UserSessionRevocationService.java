@@ -82,11 +82,11 @@ public class UserSessionRevocationService {
                                                 Long actorUserId,
                                                 String reason,
                                                 String clientIp) {
-        List<SysSession> activeSessions = sessionMapper.selectAllUnrevokedByUserIdForUpdate(userId);
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        List<SysSession> activeSessions = sessionMapper.selectAllActiveByUserIdForUpdate(userId, nowUtc);
         if (activeSessions == null || activeSessions.isEmpty()) {
             return 0;
         }
-        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         List<String> hashesToEvict = new ArrayList<>(activeSessions.size());
         int revokedCount = 0;
 

@@ -70,6 +70,10 @@ async function handleSubmit() {
   }
 
   submitting.value = true
+  const sessionSnapshot = {
+    loginEpoch: authStore.loginEpoch,
+    sessionId: authStore.sessionId,
+  }
   try {
     await changeWebPasswordApi({
       oldPassword: oldPassword.value,
@@ -83,12 +87,17 @@ async function handleSubmit() {
   }
 
   clearInputs()
-  await authStore.clearSessionAfterPasswordChange()
-  submitting.value = false
-  await router.replace({
-    name: ROUTE_NAMES.login,
-    query: { reason: 'password-changed' },
-  })
+  try {
+    const cleared = await authStore.clearSessionAfterPasswordChange(sessionSnapshot)
+    if (cleared) {
+      await router.replace({
+        name: ROUTE_NAMES.login,
+        query: { reason: 'password-changed' },
+      })
+    }
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 

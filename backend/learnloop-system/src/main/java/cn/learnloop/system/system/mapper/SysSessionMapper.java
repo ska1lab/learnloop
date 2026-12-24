@@ -69,10 +69,11 @@ public interface SysSessionMapper {
             FROM sys_session
             WHERE user_id = #{userId}
               AND revoked_at IS NULL
+              AND expires_at > #{now}
             ORDER BY id ASC
             FOR UPDATE
             """)
-    List<SysSession> selectAllUnrevokedByUserIdForUpdate(@Param("userId") Long userId);
+    List<SysSession> selectAllActiveByUserIdForUpdate(@Param("userId") Long userId, @Param("now") LocalDateTime now);
 
     @Select("""
             SELECT t.rotated_at, t.access_expires_at,

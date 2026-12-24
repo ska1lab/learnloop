@@ -92,6 +92,7 @@ async function handleRetryRestore() {
 }
 
 async function handleSubmit() {
+  showPasswordChangedNotice.value = false
   errorMessage.value = ''
   const trimmedUsername = username.value.trim()
 

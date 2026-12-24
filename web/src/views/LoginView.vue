@@ -30,7 +30,10 @@ const passwordError = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordChangeError = ref('')
-const showPasswordChangedNotice = computed(() => route.query.reason === 'password-changed')
+const noticeDismissed = ref(false)
+const showPasswordChangedNotice = computed(
+  () => !noticeDismissed.value && route.query.reason === 'password-changed',
+)
 
 function validateNewPasswordPolicy(): boolean {
   const err = validateNewPasswordInput(newPassword.value, confirmPassword.value)
@@ -105,6 +108,7 @@ function validate(): boolean {
 }
 
 async function handleSubmit() {
+  noticeDismissed.value = true
   if (!validate()) return
   submitting.value = true
   errorMessage.value = ''

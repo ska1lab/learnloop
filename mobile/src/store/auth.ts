@@ -342,8 +342,19 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
-  async function clearSessionAfterPasswordChange(): Promise<void> {
-    await withMobileSessionLock(async () => {
+  async function clearSessionAfterPasswordChange(snapshot?: {
+    loginEpoch?: number
+    sessionId?: string | null
+  }): Promise<boolean> {
+    return withMobileSessionLock(async () => {
+      if (snapshot) {
+        if (snapshot.loginEpoch !== undefined && loginEpoch.value !== snapshot.loginEpoch) {
+          return false
+        }
+        if (snapshot.sessionId && sessionId.value !== snapshot.sessionId) {
+          return false
+        }
+      }
       const tokenToClear = accessToken.value
       const activeSessionId = sessionId.value ?? undefined
       const wasPreview = sessionKind.value === 'dev-preview'
@@ -356,6 +367,7 @@ export const useAuthStore = defineStore('auth', () => {
           sessionId: activeSessionId,
         })
       }
+      return true
     })
   }
 

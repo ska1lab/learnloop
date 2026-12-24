@@ -49,6 +49,9 @@ public class AuthRateLimiter {
      * KEYS[1] = countKey, KEYS[2] = blockKey, ARGV[1] = maxFailures, ARGV[2] = windowMs, ARGV[3] = blockMs
      */
     private static final String INCR_AND_MAYBE_BLOCK_LUA = """
+            if redis.call('EXISTS', KEYS[2]) == 1 then
+                return -1
+            end
             local current = redis.call('INCR', KEYS[1])
             if current == 1 or redis.call('PTTL', KEYS[1]) < 0 then
                 redis.call('PEXPIRE', KEYS[1], ARGV[2])

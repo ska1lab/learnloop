@@ -171,8 +171,8 @@ public class ProfileServiceImpl implements IProfileService {
         boolean oldMatches = oldPassword.getBytes(StandardCharsets.UTF_8).length <= PasswordPolicyValidator.MAX_UTF8_BYTES
                 && passwordEncoder.matches(oldPassword, user.getPasswordHash());
         if (!oldMatches) {
-            recordPasswordFailureAudit(actor, userId, clientIp, requestPath, "OLD_PASSWORD_WRONG");
             authRateLimiter.recordChangePasswordFailure(userId);
+            recordPasswordFailureAudit(actor, userId, clientIp, requestPath, "OLD_PASSWORD_WRONG");
             throw new ServiceException(AuthErrorCodeConstants.OLD_PASSWORD_WRONG);
         }
 

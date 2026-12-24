@@ -1344,7 +1344,7 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     )
   })
 
-  it('clearSessionAfterPasswordChange bumps loginEpoch, clears memory state, and broadcasts SESSION_LOGGED_OUT', async () => {
+  it('clearSessionAfterPasswordChange bumps loginEpoch, clears matching session, and ignores stale snapshot', async () => {
     const store = useAuthStore(createPinia())
     const ch = FakeBroadcastChannel.instances[FakeBroadcastChannel.instances.length - 1]!
     ch.posted = []
@@ -1356,7 +1356,7 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
       '808',
     )
     const epochBefore = store.loginEpoch
-    await store.clearSessionAfterPasswordChange()
+    expect(await store.clearSessionAfterPasswordChange({ loginEpoch: epochBefore, sessionId: '808' })).toBe(true)
     expect(store.loginEpoch).toBeGreaterThan(epochBefore)
     expect(store.isAuthenticated).toBe(false)
     expect(store.accessToken).toBe('')
@@ -1368,5 +1368,18 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
         sessionId: '808',
       }),
     )
+
+    ch.posted = []
+    store.setSession(
+      'm-new-session',
+      { id: '2002', username: 's2', displayName: '乙', role: 'student' },
+      'standard',
+      null,
+      '909',
+    )
+    expect(await store.clearSessionAfterPasswordChange({ loginEpoch: epochBefore, sessionId: '808' })).toBe(false)
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('m-new-session')
+    expect(ch.posted).toHaveLength(0)
   })
 })
