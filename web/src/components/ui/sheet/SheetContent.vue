@@ -13,9 +13,16 @@ import type { HTMLAttributes } from 'vue'
 import { cn } from '@/lib/utils'
 
 const props = withDefaults(
-  defineProps<DialogContentProps & { class?: HTMLAttributes['class']; side?: 'left' | 'right' }>(),
+  defineProps<
+    DialogContentProps & {
+      class?: HTMLAttributes['class']
+      side?: 'left' | 'right'
+      closeLabel?: string
+    }
+  >(),
   {
     side: 'left',
+    closeLabel: '关闭导航',
   },
 )
 const emits = defineEmits<DialogContentEmits>()
@@ -43,7 +50,7 @@ const forwarded = useForwardPropsEmits(props, emits)
       <slot />
       <DialogClose
         class="absolute top-3.5 right-3.5 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label="关闭导航"
+        :aria-label="props.closeLabel"
       >
         <X class="size-4" />
       </DialogClose>

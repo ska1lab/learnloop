@@ -208,7 +208,7 @@ onMounted(() => {
 
     <!-- Upcoming Modules -->
     <section class="flex flex-col gap-3">
-      <h2 class="text-base font-semibold tracking-tight text-foreground">待开发模块入口</h2>
+      <h2 class="text-base font-semibold tracking-tight text-foreground">模块入口</h2>
       <div class="grid gap-3 sm:grid-cols-2">
         <RouterLink
           v-for="mod in upcomingModules"
@@ -224,7 +224,12 @@ onMounted(() => {
           <div class="flex min-w-0 flex-col gap-1">
             <div class="flex items-center gap-2">
               <span class="text-sm font-medium text-foreground">{{ mod.title }}</span>
-              <Badge variant="outline" class="px-1.5 py-0 text-[11px]">待开发</Badge>
+              <Badge
+                :variant="mod.implemented ? 'accent' : 'outline'"
+                class="px-1.5 py-0 text-[11px]"
+              >
+                {{ mod.implemented ? '已上线' : '待开发' }}
+              </Badge>
             </div>
             <p class="text-xs leading-relaxed text-muted-foreground">{{ mod.description }}</p>
           </div>
