@@ -4,6 +4,7 @@ import cn.learnloop.system.system.domain.enums.UserType;
 import cn.learnloop.system.system.domain.vo.StudentProfileVO;
 import cn.learnloop.system.system.domain.vo.TeacherProfileVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
+import cn.learnloop.system.system.domain.vo.UserProfileVO;
 import cn.learnloop.system.system.domain.vo.UserQueryRow;
 import cn.learnloop.system.system.domain.vo.UserSummaryVO;
 import cn.learnloop.system.system.service.UtcTimeUtils;
@@ -54,6 +55,25 @@ public class UserProfileAssembler {
                 .createTime(UtcTimeUtils.formatUtc(row.getCreateTime()))
                 .updateTime(UtcTimeUtils.formatUtc(row.getUpdateTime()))
                 .remark(row.getRemark())
+                .build();
+    }
+
+    public UserProfileVO toUserProfileVO(UserQueryRow row, List<String> roles) {
+        return UserProfileVO.builder()
+                .id(String.valueOf(row.getId()))
+                .username(row.getUsername())
+                .realName(row.getRealName())
+                .userType(row.getUserType())
+                .avatarUrl(row.getAvatarUrl())
+                .mobile(row.getMobile())
+                .email(row.getEmail())
+                .college(row.getCollege())
+                .roles(roles == null ? List.of() : List.copyOf(roles))
+                .studentProfile(toStudentProfile(row))
+                .teacherProfile(toTeacherProfile(row))
+                .lastLoginAt(UtcTimeUtils.formatUtc(row.getLastLoginAt()))
+                .passwordChangedAt(UtcTimeUtils.formatUtc(row.getPasswordChangedAt()))
+                .createTime(UtcTimeUtils.formatUtc(row.getCreateTime()))
                 .build();
     }
 

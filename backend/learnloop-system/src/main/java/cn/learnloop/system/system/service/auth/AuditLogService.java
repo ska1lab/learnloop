@@ -35,7 +35,8 @@ public class AuditLogService {
 
     private static final Set<String> ALLOWED_DETAIL_KEYS = Set.of(
             "username", "reason", "clientType", "path", "origin", "evictedSessionId",
-            "revokedSessionId", "roleCode", "oldUsername", "newUsername", "count"
+            "revokedSessionId", "roleCode", "oldUsername", "newUsername", "count",
+            "updatedFields"
     );
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
