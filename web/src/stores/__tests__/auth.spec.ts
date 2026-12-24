@@ -2685,4 +2685,30 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
       }),
     )
   })
+
+  it('clearSessionAfterPasswordChange bumps loginEpoch, clears memory state, and broadcasts SESSION_LOGGED_OUT', async () => {
+    FakeBroadcastChannel.posted = []
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      't-old-pwd',
+      { id: 'u-1', username: 'T1', displayName: '甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '808',
+    )
+    const epochBefore = store.loginEpoch
+    await store.clearSessionAfterPasswordChange()
+    expect(store.loginEpoch).toBeGreaterThan(epochBefore)
+    expect(store.isAuthenticated).toBe(false)
+    expect(store.accessToken).toBe('')
+    expect(store.user).toBeNull()
+    expect(FakeBroadcastChannel.posted).toContainEqual(
+      expect.objectContaining({
+        type: 'SESSION_LOGGED_OUT',
+        accessToken: 't-old-pwd',
+        userId: 'u-1',
+        sessionId: '808',
+      }),
+    )
+  })
 })

@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuthStore, type UserRole } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
+import { validateNewPasswordInput } from '@/utils/passwordPolicy'
 import { sanitizeRedirectPath } from '@/utils/session'
 
 const route = useRoute()
@@ -29,27 +30,12 @@ const passwordError = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordChangeError = ref('')
-
-const utf8Encoder = new TextEncoder()
+const showPasswordChangedNotice = computed(() => route.query.reason === 'password-changed')
 
 function validateNewPasswordPolicy(): boolean {
-  passwordChangeError.value = ''
-  const value = newPassword.value
-  const codePoints = Array.from(value).length
-  const byteLen = utf8Encoder.encode(value).length
-  if (codePoints < 15) {
-    passwordChangeError.value = '新密码至少需要 15 个字符'
-    return false
-  }
-  if (byteLen > 72) {
-    passwordChangeError.value = '新密码 UTF-8 编码不能超过 72 字节'
-    return false
-  }
-  if (value !== confirmPassword.value) {
-    passwordChangeError.value = '两次输入的新密码不一致'
-    return false
-  }
-  return true
+  const err = validateNewPasswordInput(newPassword.value, confirmPassword.value)
+  passwordChangeError.value = err ?? ''
+  return err === null
 }
 
 async function handleRequiredPasswordSubmit() {
@@ -226,6 +212,16 @@ async function handleSubmit() {
             当前启用了本地占位鉴权（<code class="font-mono text-xs">VITE_ENABLE_DEV_AUTH=true</code
             >），仅用于开发环境预览后台布局。
           </AlertDescription>
+        </Alert>
+
+        <Alert
+          v-if="showPasswordChangedNotice"
+          variant="accent"
+          data-testid="password-changed-notice"
+        >
+          <Info />
+          <AlertTitle>密码已修改</AlertTitle>
+          <AlertDescription>全部登录设备已下线，请使用新密码重新登录。</AlertDescription>
         </Alert>
 
         <Alert v-if="errorMessage" variant="destructive">

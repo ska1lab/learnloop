@@ -10,7 +10,10 @@ import cn.learnloop.system.system.domain.vo.UserQueryRow;
 import cn.learnloop.system.system.mapper.SysRoleMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import cn.learnloop.system.system.service.auth.AuditLogService;
+import cn.learnloop.system.system.service.auth.AuthRateLimiter;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
+import cn.learnloop.system.system.service.auth.PasswordPolicyValidator;
+import cn.learnloop.system.system.service.auth.UserSessionRevocationService;
 import cn.learnloop.system.system.service.user.UserProfileAssembler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,6 +21,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -47,11 +52,33 @@ class ProfileServiceImplTest {
     @Mock
     private AuditLogService auditLogService;
 
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private AuthRateLimiter authRateLimiter;
+
+    @Mock
+    private UserSessionRevocationService userSessionRevocationService;
+
+    @Mock
+    private PlatformTransactionManager transactionManager;
+
     private ProfileServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new ProfileServiceImpl(sysUserMapper, sysRoleMapper, new UserProfileAssembler(), auditLogService);
+        service = new ProfileServiceImpl(
+                sysUserMapper,
+                sysRoleMapper,
+                new UserProfileAssembler(),
+                auditLogService,
+                passwordEncoder,
+                new PasswordPolicyValidator(),
+                authRateLimiter,
+                userSessionRevocationService,
+                transactionManager
+        );
     }
 
     @Test

@@ -31,6 +31,11 @@ export interface UpdateMobileProfilePayload {
   email?: string | null
 }
 
+export interface ChangeMobilePasswordPayload {
+  oldPassword: string
+  newPassword: string
+}
+
 export function fetchMobileProfileApi(): Promise<MobileUserProfile> {
   return http<MobileUserProfile>({
     url: '/api/mobile/profile',
@@ -43,6 +48,15 @@ export async function updateMobileProfileApi(payload: UpdateMobileProfilePayload
   await httpRaw<null>({
     url: '/api/mobile/profile',
     method: 'PATCH',
+    data: payload,
+    hideErrorToast: true,
+  })
+}
+
+export async function changeMobilePasswordApi(payload: ChangeMobilePasswordPayload): Promise<void> {
+  await httpRaw<null>({
+    url: '/api/mobile/profile/change-password',
+    method: 'POST',
     data: payload,
     hideErrorToast: true,
   })

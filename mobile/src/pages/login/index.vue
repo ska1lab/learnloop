@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { onLoad } from '@dcloudio/uni-app'
 import { ref } from 'vue'
 import { useAuthStore } from '@/store/auth'
+import { validateNewPasswordInput } from '@/utils/passwordPolicy'
 
 definePage({
   style: {
@@ -19,26 +21,20 @@ const errorMessage = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordChangeError = ref('')
+const showPasswordChangedNotice = ref(false)
 
-const utf8Encoder = new TextEncoder()
+onLoad((query) => {
+  showPasswordChangedNotice.value = query?.reason === 'password-changed'
+})
 
 async function handleRequiredPasswordSubmit() {
+  const errMsg = validateNewPasswordInput(newPassword.value, confirmPassword.value)
+  if (errMsg) {
+    passwordChangeError.value = errMsg
+    return
+  }
   passwordChangeError.value = ''
   const value = newPassword.value
-  const codePoints = Array.from(value).length
-  const byteLen = utf8Encoder.encode(value).length
-  if (codePoints < 15) {
-    passwordChangeError.value = '新密码至少需要 15 个字符'
-    return
-  }
-  if (byteLen > 72) {
-    passwordChangeError.value = '新密码 UTF-8 编码不能超过 72 字节'
-    return
-  }
-  if (value !== confirmPassword.value) {
-    passwordChangeError.value = '两次输入的新密码不一致'
-    return
-  }
 
   submitting.value = true
   try {
@@ -167,6 +163,17 @@ async function handleSubmit() {
         <view class="i-carbon-warning-alt mt-0.5 shrink-0 text-16px text-[#1f5e5b]" />
         <view class="text-12px text-[#164442] leading-relaxed">
           开发预览模式：当前启用本地占位登录（<text class="font-500">VITE_ENABLE_DEV_AUTH=true</text>）以验证界面与导航流程。
+        </view>
+      </view>
+
+      <!-- 密码已修改提示 -->
+      <view
+        v-if="showPasswordChangedNotice"
+        class="mb-5 flex items-start gap-2.5 border border-[#c6deda] rounded-12px bg-[#e4eeeb] px-3.5 py-3"
+      >
+        <view class="i-carbon-checkmark-outline mt-0.5 shrink-0 text-16px text-[#1f5e5b]" />
+        <view class="text-12px text-[#164442] leading-relaxed">
+          密码已修改，全部登录设备已下线，请使用新密码重新登录。
         </view>
       </view>
 

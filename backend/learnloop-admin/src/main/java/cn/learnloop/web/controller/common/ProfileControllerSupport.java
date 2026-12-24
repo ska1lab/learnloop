@@ -5,8 +5,11 @@ import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.common.pojo.CommonResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
+import cn.learnloop.system.system.domain.bo.ChangePasswordBO;
 import cn.learnloop.system.system.domain.bo.UpdateProfileBO;
+import cn.learnloop.system.system.domain.enums.ClientType;
 import cn.learnloop.system.system.domain.vo.UserProfileVO;
+import cn.learnloop.system.system.service.auth.AuthProperties;
 import cn.learnloop.system.system.service.profile.IProfileService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -49,6 +52,25 @@ public final class ProfileControllerSupport {
                 AuthControllerSupport.extractMeta(request),
                 request.getRequestURI()
         );
+        return CommonResult.success();
+    }
+
+    public static CommonResult<Void> handleChangePassword(IProfileService profileService,
+                                                          AuthProperties authProperties,
+                                                          ClientType clientType,
+                                                          ChangePasswordBO bo,
+                                                          HttpServletRequest request,
+                                                          HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        rejectTargetUserParams(request);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        profileService.changeMyPassword(
+                actor,
+                bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        );
+        AuthControllerSupport.clearRefreshCookie(response, clientType, authProperties);
         return CommonResult.success();
     }
 

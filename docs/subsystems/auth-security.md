@@ -1,6 +1,6 @@
 # M1 安全与审计
 
-> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；主动改密限流（T17）、审计查询范围隔离（T22）、留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.2/M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
+> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；主动改密限流与全会话撤销已随 **M1.2 #46 实现**；审计查询范围隔离（T22）、留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
 
 ## 密码与登录
 

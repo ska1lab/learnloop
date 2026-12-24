@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchMobileProfileApi, updateMobileProfileApi } from '@/api/profile'
+import { changeMobilePasswordApi, fetchMobileProfileApi, updateMobileProfileApi } from '@/api/profile'
 import { useAuthStore } from '@/store/auth'
 
 describe('mobile profile api', () => {
@@ -68,6 +68,30 @@ describe('mobile profile api', () => {
       url: '/api/mobile/profile',
       method: 'PATCH',
       data: { mobile: null },
+    })
+  })
+
+  it('posts change-password request with oldPassword and newPassword', async () => {
+    const captured: any[] = []
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      captured.push({ url: options.url, method: options.method, data: options.data })
+      options.success({
+        statusCode: 200,
+        data: { code: 0, data: null, msg: '', success: true },
+      })
+    })
+
+    await changeMobilePasswordApi({
+      oldPassword: 'OldStrongPass-2026!',
+      newPassword: 'NewStrongPass-2026!',
+    })
+    expect(captured[0]).toEqual({
+      url: '/api/mobile/profile/change-password',
+      method: 'POST',
+      data: {
+        oldPassword: 'OldStrongPass-2026!',
+        newPassword: 'NewStrongPass-2026!',
+      },
     })
   })
 })

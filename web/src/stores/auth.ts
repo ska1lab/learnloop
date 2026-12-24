@@ -620,6 +620,25 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
+  async function clearSessionAfterPasswordChange(): Promise<void> {
+    await withSessionLock(async () => {
+      const tokenToClear = accessToken.value
+      const activeUserId = user.value?.id
+      const activeSessionId = sessionId.value
+      const wasPreview = sessionKind.value === 'dev-preview'
+      loginEpoch.value += 1
+      clearSession(tokenToClear, wasPreview)
+      if (tokenToClear) {
+        emitSyncMessage({
+          type: 'SESSION_LOGGED_OUT',
+          accessToken: tokenToClear,
+          userId: activeUserId,
+          sessionId: activeSessionId,
+        })
+      }
+    })
+  }
+
   return {
     accessToken,
     user,
@@ -637,6 +656,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     logout,
     invalidateSession,
+    clearSessionAfterPasswordChange,
     setSession,
     refreshSession,
     restoreSession,

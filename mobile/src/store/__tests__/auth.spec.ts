@@ -1343,4 +1343,30 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
       }),
     )
   })
+
+  it('clearSessionAfterPasswordChange bumps loginEpoch, clears memory state, and broadcasts SESSION_LOGGED_OUT', async () => {
+    const store = useAuthStore(createPinia())
+    const ch = FakeBroadcastChannel.instances[FakeBroadcastChannel.instances.length - 1]!
+    ch.posted = []
+    store.setSession(
+      'm-old-pwd',
+      { id: '2001', username: 's1', displayName: '甲', role: 'student' },
+      'standard',
+      null,
+      '808',
+    )
+    const epochBefore = store.loginEpoch
+    await store.clearSessionAfterPasswordChange()
+    expect(store.loginEpoch).toBeGreaterThan(epochBefore)
+    expect(store.isAuthenticated).toBe(false)
+    expect(store.accessToken).toBe('')
+    expect(store.user).toBeNull()
+    expect(ch.posted).toContainEqual(
+      expect.objectContaining({
+        type: 'SESSION_LOGGED_OUT',
+        accessToken: 'm-old-pwd',
+        sessionId: '808',
+      }),
+    )
+  })
 })

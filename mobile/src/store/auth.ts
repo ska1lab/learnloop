@@ -342,6 +342,23 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
+  async function clearSessionAfterPasswordChange(): Promise<void> {
+    await withMobileSessionLock(async () => {
+      const tokenToClear = accessToken.value
+      const activeSessionId = sessionId.value ?? undefined
+      const wasPreview = sessionKind.value === 'dev-preview'
+      loginEpoch.value += 1
+      clearSession(wasPreview)
+      if (tokenToClear) {
+        emitSyncMessage({
+          type: 'SESSION_LOGGED_OUT',
+          accessToken: tokenToClear,
+          sessionId: activeSessionId,
+        })
+      }
+    })
+  }
+
   async function login(payload: LoginPayload): Promise<StudentUser> {
     const username = payload.username.trim()
     const password = payload.password
@@ -770,6 +787,7 @@ export const useAuthStore = defineStore('auth', () => {
     setSession,
     clearSession,
     invalidateSession,
+    clearSessionAfterPasswordChange,
     login,
     logout,
     refreshSession,
