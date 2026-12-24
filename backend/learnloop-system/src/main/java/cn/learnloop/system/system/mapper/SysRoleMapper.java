@@ -1,11 +1,13 @@
 package cn.learnloop.system.system.mapper;
 
 import cn.learnloop.system.system.domain.entity.SysRole;
+import cn.learnloop.system.system.domain.vo.UserRoleCodeRow;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -25,4 +27,18 @@ public interface SysRoleMapper extends BaseMapper<SysRole> {
             ORDER BY r.role_code ASC
             """)
     List<String> selectRoleCodesByUserId(@Param("userId") Long userId);
+
+    @Select("""
+            <script>
+            SELECT ur.user_id AS userId, r.role_code AS roleCode
+            FROM sys_user_role ur
+            INNER JOIN sys_role r ON r.id = ur.role_id AND r.deleted = FALSE
+            WHERE ur.user_id IN
+            <foreach collection="userIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            ORDER BY ur.user_id ASC, r.role_code ASC
+            </script>
+            """)
+    List<UserRoleCodeRow> selectRoleCodesByUserIds(@Param("userIds") Collection<Long> userIds);
 }

@@ -1,0 +1,55 @@
+package cn.learnloop.web.controller.web;
+
+import cn.learnloop.common.pojo.CommonResult;
+import cn.learnloop.common.pojo.PageResult;
+import cn.learnloop.framework.security.LoginUser;
+import cn.learnloop.framework.security.SecurityFrameworkUtils;
+import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
+import cn.learnloop.system.system.domain.vo.UserDetailVO;
+import cn.learnloop.system.system.domain.vo.UserSummaryVO;
+import cn.learnloop.system.system.service.user.ISystemUserService;
+import cn.learnloop.web.controller.common.AuthControllerSupport;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Web 端用户管理查询接口（/api/web/system/users，仅限授权管理员访问）。
+ */
+@RestController
+@RequestMapping("/api/web/system/users")
+@RequiredArgsConstructor
+public class WebSystemUserController {
+
+    private final ISystemUserService systemUserService;
+
+    @GetMapping
+    @PreAuthorize("@ss.hasPermission('system:user:list')")
+    public CommonResult<PageResult<UserSummaryVO>> pageUsers(@Valid UserPageQueryBO query,
+                                                             HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(systemUserService.pageUsers(actor, query));
+    }
+
+    @GetMapping("/{id}")
+    @PreAuthorize("@ss.hasPermission('system:user:query')")
+    public CommonResult<UserDetailVO> getUserDetail(@PathVariable("id") Long id,
+                                                    HttpServletRequest request,
+                                                    HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(systemUserService.getUserDetail(
+                actor,
+                id,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
+    }
+}

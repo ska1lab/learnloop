@@ -1,10 +1,14 @@
 package cn.learnloop.system.system.mapper;
 
+import cn.learnloop.system.system.domain.bo.UserPageFilter;
 import cn.learnloop.system.system.domain.entity.SysUser;
+import cn.learnloop.system.system.domain.vo.UserQueryRow;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
 
 /**
  * 平台账号 Mapper。
@@ -41,4 +45,14 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
                                        @Param("expectedCredentialVersion") Long expectedCredentialVersion,
                                        @Param("passwordHash") String passwordHash,
                                        @Param("changedAt") java.time.LocalDateTime changedAt);
+
+    long countUserPage(@Param("query") UserPageFilter filter,
+                       @Param("scope") String scope);
+
+    List<UserQueryRow> selectUserPage(@Param("query") UserPageFilter filter,
+                                      @Param("scope") String scope,
+                                      @Param("offset") long offset,
+                                      @Param("limit") int limit);
+
+    UserQueryRow selectUserDetailRowById(@Param("id") Long id);
 }
