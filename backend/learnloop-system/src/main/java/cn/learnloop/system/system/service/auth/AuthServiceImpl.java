@@ -434,14 +434,7 @@ public class AuthServiceImpl implements IAuthService {
                                        String newPassword,
                                        HttpRequestMeta meta) {
         PasswordChangeTokenStore.Record record = passwordChangeTokenStore.peek(rawChangeToken, clientType);
-        SysUser user = userMapper.selectById(record.getUserId());
-        if (user == null
-                || Boolean.TRUE.equals(user.getDeleted())
-                || !UserStatus.ENABLED.getCode().equals(user.getStatus())
-                || !Boolean.TRUE.equals(user.getMustChangePassword())
-                || !record.getCredentialVersion().equals(user.getCredentialVersion())) {
-            throw new ServiceException(AuthErrorCodeConstants.PASSWORD_CHANGE_TOKEN_INVALID);
-        }
+        SysUser user = requireCurrentChangeToken(record);
 
         // 先校验新密码策略（策略不合格时不消耗受限凭据，便于用户直接修正重提）
         passwordPolicyValidator.validate(newPassword, user.getUsername(), user.getPasswordHash(), passwordEncoder);
@@ -475,7 +468,19 @@ public class AuthServiceImpl implements IAuthService {
      */
     @Override
     public void cancelPasswordChange(ClientType clientType, String rawChangeToken) {
-        passwordChangeTokenStore.consumeAtomic(rawChangeToken, clientType);
+        requireCurrentChangeToken(passwordChangeTokenStore.consumeAtomic(rawChangeToken, clientType));
+    }
+
+    private SysUser requireCurrentChangeToken(PasswordChangeTokenStore.Record record) {
+        SysUser user = userMapper.selectById(record.getUserId());
+        if (user == null
+                || Boolean.TRUE.equals(user.getDeleted())
+                || !UserStatus.ENABLED.getCode().equals(user.getStatus())
+                || !Boolean.TRUE.equals(user.getMustChangePassword())
+                || !record.getCredentialVersion().equals(user.getCredentialVersion())) {
+            throw new ServiceException(AuthErrorCodeConstants.PASSWORD_CHANGE_TOKEN_INVALID);
+        }
+        return user;
     }
 
     @Transactional(rollbackFor = Exception.class)

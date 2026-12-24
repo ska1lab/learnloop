@@ -78,7 +78,9 @@ export interface CreateUserPayload {
   teacherProfile?: TeacherProfile | null
 }
 
-export interface CreateUserResult {
+export const USER_NOT_FOUND_CODE = 101003
+
+export interface TemporaryPasswordResult {
   id: string
   username: string
   temporaryPassword: string

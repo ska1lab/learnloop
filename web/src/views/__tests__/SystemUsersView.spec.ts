@@ -5,6 +5,7 @@ import {
   createSystemUserApi,
   fetchSystemUserDetailApi,
   fetchSystemUsersApi,
+  resetSystemUserPasswordApi,
   updateSystemUserApi,
 } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
@@ -16,6 +17,7 @@ vi.mock('@/api/users', () => ({
   fetchSystemUsersApi: vi.fn(),
   fetchSystemUserDetailApi: vi.fn(),
   createSystemUserApi: vi.fn(),
+  resetSystemUserPasswordApi: vi.fn(),
   updateSystemUserApi: vi.fn(),
 }))
 
@@ -70,6 +72,7 @@ describe('SystemUsersView', () => {
     mockedFetchList.mockReset()
     mockedFetchDetail.mockReset()
     mockedCreateUser.mockReset()
+    vi.mocked(resetSystemUserPasswordApi).mockReset()
     mockedUpdateUser.mockReset()
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -114,6 +117,158 @@ describe('SystemUsersView', () => {
     return seededAuth
   }
 
+  function button(id: string) {
+    return document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!
+  }
+
+  it('requires confirmation, prevents repeat submission and clears the one-time password on close', async () => {
+    const password = 'AbcDefGhjKmnPqrs2345'
+    mockedFetchList.mockResolvedValue({
+      list: [sampleStudent, { ...sampleStudent, id: '1', userType: 'admin', roles: ['admin'] }],
+      total: 2,
+    })
+    let finish!: () => void
+    vi.mocked(resetSystemUserPasswordApi).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ id: '101', username: sampleStudent.username, temporaryPassword: password })
+        }),
+    )
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:reset-password'],
+    })
+    await flushAsync()
+    expect(button('reset-password-1')).toBeNull()
+    button('reset-password-101').click()
+    await flushAsync()
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(sampleStudent.username)
+    button('reset-cancel').click()
+    await flushAsync()
+    expect(resetSystemUserPasswordApi).not.toHaveBeenCalled()
+    button('reset-password-101').click()
+    await flushAsync()
+    button('reset-confirm').click()
+    button('reset-confirm').click()
+    await flushAsync()
+    expect(resetSystemUserPasswordApi).toHaveBeenCalledExactlyOnceWith('101')
+    expect(button('reset-cancel').disabled).toBe(true)
+    finish()
+    await flushAsync()
+    const input = document.querySelector<HTMLInputElement>('[data-testid="reset-temp-password"]')!
+    expect(input.value).toBe(password)
+    expect(button('reset-confirm')).toBeNull()
+    button('reset-close').click()
+    await flushAsync()
+    expect(input.value).toBe('')
+    expect(document.querySelector('[data-testid="reset-temp-password"]')).toBeNull()
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(password)
+    button('reset-password-101').click()
+    await flushAsync()
+    expect(document.body.innerHTML).not.toContain(password)
+    expect(document.querySelector('[data-testid="reset-temp-password"]')).toBeNull()
+  })
+
+  it.each([
+    [
+      new ApiError({ kind: 'forbidden', code: 403, businessCode: 403, message: '拒绝访问' }),
+      '无权重置',
+    ],
+    [
+      new ApiError({ kind: 'business', code: 101003, businessCode: 101003, message: '不存在' }),
+      '用户不存在',
+    ],
+    [new Error('network'), '未取得临时密码'],
+  ] as const)('keeps the operator signed in on reset failure %s', async (failure, message) => {
+    mockedFetchList.mockResolvedValue({
+      list: [
+        sampleStudent,
+        { ...sampleStudent, id: '202', userType: 'teacher', roles: ['teacher', 'admin'] },
+      ],
+      total: 2,
+    })
+    vi.mocked(resetSystemUserPasswordApi).mockRejectedValueOnce(failure)
+    const auth = mountView({
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list', 'system:user:reset-password'],
+    })
+    await flushAsync()
+    expect(button('reset-password-202')).toBeNull()
+    button('reset-password-101').click()
+    await flushAsync()
+    button('reset-confirm').click()
+    await flushAsync()
+    expect(document.body.textContent).toContain(message)
+    expect(button('reset-confirm')).toBeNull()
+    expect(document.querySelector('[data-testid="reset-temp-password"]')).toBeNull()
+    expect(auth.accessToken).toBe('active-token')
+  })
+
+  it('refreshes disabled user details only after the one-time password is dismissed', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedFetchDetail
+      .mockResolvedValueOnce({ ...sampleDetail, status: 'DISABLED' })
+      .mockResolvedValueOnce({ ...sampleDetail, status: 'DISABLED', mustChangePassword: true })
+    vi.mocked(resetSystemUserPasswordApi).mockResolvedValueOnce({
+      id: '101',
+      username: sampleStudent.username,
+      temporaryPassword: 'AbcDefGhjKmnPqrs2345',
+    })
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:query', 'system:user:reset-password'],
+    })
+    await flushAsync()
+    button('view-detail-101').click()
+    await flushAsync()
+    button('detail-reset-password').click()
+    await flushAsync()
+    expect(document.body.textContent).toContain('重置后仍保持禁用')
+    button('reset-confirm').click()
+    await flushAsync()
+    expect(mockedFetchDetail).toHaveBeenCalledTimes(1)
+    button('reset-close').click()
+    await flushAsync()
+    expect(mockedFetchDetail).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('是（首次/重置后）')
+  })
+
+  it('discards a delayed reset result when the operator session changes', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    const auth = mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:reset-password'],
+    })
+    let finish!: () => void
+    vi.mocked(resetSystemUserPasswordApi).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              id: '101',
+              username: sampleStudent.username,
+              temporaryPassword: 'AbcDefGhjKmnPqrs2345',
+            })
+        }),
+    )
+    await flushAsync()
+    button('reset-password-101').click()
+    await flushAsync()
+    button('reset-confirm').click()
+    await flushAsync()
+    auth.setSession('another-session', { ...auth.user!, id: '2' }, 'standard')
+    await flushAsync()
+    finish()
+    await flushAsync()
+    expect(document.querySelector('[data-testid="reset-temp-password"]')).toBeNull()
+    expect(button('reset-confirm')).toBeNull()
+  })
+
   it('shows scoped admin options for independent admin vs omits admin for dual-role teacher', async () => {
     mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
 
@@ -124,6 +279,7 @@ describe('SystemUsersView', () => {
     })
     await flushAsync()
 
+    expect(button('reset-password-101')).toBeNull()
     const adminUserTypeSelect = container!.querySelector('[data-testid="filter-user-type"]')!
     expect(adminUserTypeSelect.textContent).toContain('管理人员')
     expect(container!.querySelector('[data-testid="users-total"]')?.textContent).toContain('1')

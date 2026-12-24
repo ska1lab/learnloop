@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
   Eye,
+  KeyRound,
   Loader2,
   Pencil,
   RefreshCw,
@@ -15,6 +16,8 @@ import {
   Users,
 } from 'lucide-vue-next'
 import { fetchSystemUserDetailApi, fetchSystemUsersApi } from '@/api/users'
+import ResetPasswordDialog from '@/components/users/ResetPasswordDialog.vue'
+import { useAuthStore } from '@/stores/auth'
 import CreateUserSheet from '@/components/users/CreateUserSheet.vue'
 import EditUserSheet from '@/components/users/EditUserSheet.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -43,6 +46,7 @@ import {
   type UserStatus,
   type UserSummary,
   type UserType,
+  USER_NOT_FOUND_CODE,
 } from '@/types/user'
 import { isApiError } from '@/utils/request'
 import { formatDateTime } from '@/utils/date'
@@ -50,9 +54,8 @@ import { formatDateTime } from '@/utils/date'
 type ViewState = 'idle' | 'loading' | 'ready' | 'empty' | 'error' | 'forbidden'
 type DetailState = 'idle' | 'loading' | 'ready' | 'error' | 'forbidden' | 'not_found'
 
-const USER_NOT_FOUND_CODE = 101003
-
-const { hasPermission, isIndependentAdmin, managementScopeText } = usePermission()
+const { hasPermission, isIndependentAdmin, isDualRoleTeacher, managementScopeText } =
+  usePermission()
 
 const canListUsers = computed(() => hasPermission('system:user:list'))
 const canQueryUserDetail = computed(() => hasPermission('system:user:query'))
@@ -62,6 +65,31 @@ const createOpen = ref(false)
 const editOpen = ref(false)
 const editUserId = ref('')
 const editInitialDetail = ref<UserDetail | null>(null)
+
+const auth = useAuthStore()
+const resetTarget = ref<UserSummary | null>(null)
+
+// 切换账号或重新登录后，旧会话发起的重置结果不能交给新会话。
+watch([() => auth.user?.id, () => auth.loginEpoch], () => {
+  resetTarget.value = null
+})
+
+function canReset(user: UserSummary) {
+  if (!hasPermission('system:user:reset-password') || !auth.user?.id || auth.user.id === user.id)
+    return false
+  return (
+    isIndependentAdmin.value ||
+    (isDualRoleTeacher.value &&
+      (user.userType === 'teacher' || user.userType === 'student') &&
+      !user.roles.includes('admin'))
+  )
+}
+
+function closeReset(completed: boolean) {
+  const id = resetTarget.value?.id
+  resetTarget.value = null
+  if (completed && detailOpen.value && selectedUserId.value === id) void openDetail(id)
+}
 
 function handleUserCreated() {
   pageNo.value = 1
@@ -609,6 +637,15 @@ onMounted(() => {
                   <td class="px-4 py-3 text-right whitespace-nowrap">
                     <div class="inline-flex items-center justify-end gap-1">
                       <Button
+                        v-if="canReset(user)"
+                        variant="ghost"
+                        size="sm"
+                        :data-testid="`reset-password-${user.id}`"
+                        @click="resetTarget = user"
+                      >
+                        <KeyRound />重置密码
+                      </Button>
+                      <Button
                         v-if="canUpdateUser && canQueryUserDetail"
                         variant="ghost"
                         size="sm"
@@ -773,6 +810,17 @@ onMounted(() => {
                     {{ activeDetail.username }} · ID {{ activeDetail.id }}
                   </p>
                 </div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  v-if="canReset(activeDetail)"
+                  variant="outline"
+                  size="sm"
+                  data-testid="detail-reset-password"
+                  @click="resetTarget = activeDetail"
+                >
+                  <KeyRound />重置密码
+                </Button>
                 <Button
                   v-if="canUpdateUser"
                   variant="outline"
@@ -909,5 +957,10 @@ onMounted(() => {
         </div>
       </SheetContent>
     </Sheet>
+    <ResetPasswordDialog
+      v-if="resetTarget && canReset(resetTarget)"
+      :target="resetTarget"
+      @close="closeReset"
+    />
   </div>
 </template>
