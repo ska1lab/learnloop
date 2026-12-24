@@ -136,7 +136,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
     }
 
     uni.request({
-      ...requestOptions,
+      ...(requestOptions as UniApp.RequestOptions),
       dataType: 'json',
       // #ifndef MP-WEIXIN
       responseType: 'json',
@@ -402,6 +402,16 @@ export function httpPut<T>(
   return http<T>({ url, data, query, method: 'PUT', header, ...options })
 }
 
+export function httpPatch<T>(
+  url: string,
+  data?: Record<string, any>,
+  query?: Record<string, any>,
+  header?: Record<string, any>,
+  options?: Partial<CustomRequestOptions>,
+) {
+  return http<T>({ url, data, query, method: 'PATCH', header, ...options })
+}
+
 export function httpDelete<T>(
   url: string,
   query?: Record<string, any>,
@@ -414,4 +424,5 @@ export function httpDelete<T>(
 http.get = httpGet
 http.post = httpPost
 http.put = httpPut
+http.patch = httpPatch
 http.delete = httpDelete
