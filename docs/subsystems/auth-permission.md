@@ -1,6 +1,6 @@
 # 认证与双重权限
 
-> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 用户查询与管理入口权限控制已实现（#39）**；其余 M1.2 用户写操作/角色管理/个人资料、M1.3 批量开户/头像/在线会话/审计查询/移除预览开关，以及 M2 课程成员校验仍**待实现**。
+> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 用户查询与管理入口权限控制（#39）及个人资料查看维护（#45）已实现**；其余 M1.2 用户写操作/角色管理/主动改密、M1.3 批量开户/头像/在线会话/审计查询/移除预览开关，以及 M2 课程成员校验仍**待实现**。
 
 ## 职责与边界
 
@@ -144,4 +144,8 @@ Web 使用统一工作台，登录时无需选择角色。前端定义静态路�
 - **已落地（M1.2 #39）**：
   - 后端管理范围校验与审计：[ManagementScope.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/ManagementScope.java)、[ManagementScopeGuard.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/ManagementScopeGuard.java)、[SystemUserServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/SystemUserServiceImpl.java)、[SysUserMapper.xml](../../backend/learnloop-system/src/main/resources/mapper/system/SysUserMapper.xml)、[WebSystemUserController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebSystemUserController.java)。
   - Web 统一路由权限守卫、403 页与用户查询界面：[pages.ts](../../web/src/config/pages.ts)、[router/index.ts](../../web/src/router/index.ts)、[usePermission.ts](../../web/src/composables/usePermission.ts)、[ForbiddenView.vue](../../web/src/views/ForbiddenView.vue)、[SystemUsersView.vue](../../web/src/views/SystemUsersView.vue)。
-- **待补充**：M1.2 其余用户/角色写操作与个人资料；M1.3 批量导入、头像、在线会话管理与审计查询接口；`course` 成员校验服务与越权集成测试场景。
+- **已落地（M1.2 #45）**：
+  - 后端双端共享个人中心：[UpdateProfileBO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/bo/UpdateProfileBO.java)、[UserProfileVO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/vo/UserProfileVO.java)、[ProfileServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/profile/ProfileServiceImpl.java)、[ProfileControllerSupport.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/common/ProfileControllerSupport.java)、[WebProfileController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebProfileController.java)、[MobileProfileController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileProfileController.java)。
+  - Web 个人中心：[profile.ts](../../web/src/api/profile.ts)、[ProfileView.vue](../../web/src/views/ProfileView.vue)。
+  - Mobile H5 个人中心：[profile.ts](../../mobile/src/api/profile.ts)、[pages/profile/index.vue](../../mobile/src/pages/profile/index.vue)、[pages/profile/info.vue](../../mobile/src/pages/profile/info.vue)。
+- **待补充**：M1.2 其余用户/角色写操作与主动改密；M1.3 批量导入、头像、在线会话管理与审计查询接口；`course` 成员校验服务与越权集成测试场景。
