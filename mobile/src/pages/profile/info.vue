@@ -10,7 +10,7 @@ definePage({
 })
 
 const MOBILE_REGEX = /^1[3-9]\d{9}$/
-const EMAIL_REGEX = /^[\w.%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i
+const EMAIL_REGEX = /^(?!.*\.\.)[\w.%+-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i
 
 const loading = ref(false)
 const loadError = ref('')
@@ -18,15 +18,13 @@ const profile = ref<MobileUserProfile | null>(null)
 
 const mobileInput = ref('')
 const emailInput = ref('')
-const mobileCleared = ref(false)
-const emailCleared = ref(false)
 
 const saving = ref(false)
 const formError = ref('')
 const saveSuccess = ref('')
 
-const normalizedMobile = computed(() => (mobileCleared.value ? '' : mobileInput.value.trim()))
-const normalizedEmail = computed(() => (emailCleared.value ? '' : emailInput.value.trim()))
+const normalizedMobile = computed(() => mobileInput.value.trim())
+const normalizedEmail = computed(() => emailInput.value.trim())
 
 const hasChanges = computed(() => {
   if (!profile.value) {
@@ -59,8 +57,6 @@ function formatDateTime(iso: string | null | undefined): string {
 function syncForm(data: MobileUserProfile) {
   mobileInput.value = data.mobile ?? ''
   emailInput.value = data.email ?? ''
-  mobileCleared.value = false
-  emailCleared.value = false
 }
 
 async function loadProfile() {
@@ -81,26 +77,14 @@ async function loadProfile() {
   }
 }
 
-function handleMobileInput() {
-  mobileCleared.value = false
-  saveSuccess.value = ''
-}
-
-function handleEmailInput() {
-  emailCleared.value = false
-  saveSuccess.value = ''
-}
-
 function clearMobile() {
   mobileInput.value = ''
-  mobileCleared.value = true
   formError.value = ''
   saveSuccess.value = ''
 }
 
 function clearEmail() {
   emailInput.value = ''
-  emailCleared.value = true
   formError.value = ''
   saveSuccess.value = ''
 }
@@ -120,7 +104,7 @@ async function handleSave() {
     if (normalizedMobile.value === '') {
       payload.mobile = null
     }
-    else if (normalizedMobile.value.length > 32 || !MOBILE_REGEX.test(normalizedMobile.value)) {
+    else if (!MOBILE_REGEX.test(normalizedMobile.value)) {
       formError.value = '手机号格式不正确，请输入 11 位有效手机号'
       return
     }
@@ -149,15 +133,23 @@ async function handleSave() {
   saving.value = true
   try {
     await updateMobileProfileApi(payload)
-    // 更新后重新读取，确保与服务端持久化结果一致且当前会话保持有效
+  }
+  catch (err) {
+    formError.value = err instanceof Error && err.message ? err.message : '保存失败，请稍后重试'
+    saving.value = false
+    return
+  }
+
+  try {
+    // 保存成功后独立重新读取，避免回读失败误报为保存失败
     const latest = await fetchMobileProfileApi()
     profile.value = latest
     syncForm(latest)
     saveSuccess.value = '联系方式已保存，当前登录会话保持有效'
     uni.showToast({ title: '保存成功', icon: 'success' })
   }
-  catch (err) {
-    formError.value = err instanceof Error && err.message ? err.message : '保存失败，请稍后重试'
+  catch {
+    saveSuccess.value = '联系方式已保存，但重新读取最新资料失败，请稍后刷新确认'
   }
   finally {
     saving.value = false
@@ -235,6 +227,10 @@ onMounted(() => {
             <text class="text-[#17211f] font-mono">{{ formatDateTime(profile.lastLoginAt) }}</text>
           </view>
           <view class="flex items-center justify-between py-2.5 text-13px">
+            <text class="text-[#5a6663]">最近改密</text>
+            <text class="text-[#17211f] font-mono">{{ formatDateTime(profile.passwordChangedAt) }}</text>
+          </view>
+          <view class="flex items-center justify-between py-2.5 text-13px">
             <text class="text-[#5a6663]">创建时间</text>
             <text class="text-[#17211f] font-mono">{{ formatDateTime(profile.createTime) }}</text>
           </view>
@@ -286,7 +282,7 @@ onMounted(() => {
               placeholder-class="text-[#8a9794]"
               class="flex-1 bg-transparent text-15px text-[#17211f]"
               :disabled="saving"
-              @input="handleMobileInput"
+              @input="saveSuccess = ''"
             >
           </view>
         </view>
@@ -310,7 +306,7 @@ onMounted(() => {
               placeholder-class="text-[#8a9794]"
               class="flex-1 bg-transparent text-15px text-[#17211f]"
               :disabled="saving"
-              @input="handleEmailInput"
+              @input="saveSuccess = ''"
             >
           </view>
         </view>

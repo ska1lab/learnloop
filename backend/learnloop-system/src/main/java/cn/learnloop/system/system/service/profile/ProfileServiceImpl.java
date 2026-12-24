@@ -34,10 +34,12 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class ProfileServiceImpl implements IProfileService {
 
-    private static final int MAX_MOBILE_LENGTH = 32;
+    private static final int MAX_MOBILE_LENGTH = 11;
     private static final int MAX_EMAIL_LENGTH = 254;
     private static final Pattern MOBILE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
-    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+    private static final Pattern EMAIL_PATTERN = Pattern.compile(
+            "^(?!.*\\.\\.)[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}$"
+    );
 
     private final SysUserMapper sysUserMapper;
     private final SysRoleMapper sysRoleMapper;
@@ -69,8 +71,12 @@ public class ProfileServiceImpl implements IProfileService {
             return;
         }
 
-        String normalizedMobile = bo.isMobilePresent() ? normalizeAndValidateMobile(bo.getMobile()) : null;
-        String normalizedEmail = bo.isEmailPresent() ? normalizeAndValidateEmail(bo.getEmail()) : null;
+        String normalizedMobile = bo.isMobilePresent()
+                ? normalizeAndValidate(bo.getMobile(), MAX_MOBILE_LENGTH, MOBILE_PATTERN, "手机号格式不正确")
+                : null;
+        String normalizedEmail = bo.isEmailPresent()
+                ? normalizeAndValidate(bo.getEmail(), MAX_EMAIL_LENGTH, EMAIL_PATTERN, "邮箱格式不正确")
+                : null;
 
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         int updated = sysUserMapper.updateMyContactInfo(
@@ -121,7 +127,7 @@ public class ProfileServiceImpl implements IProfileService {
         return actor.getUserId();
     }
 
-    private static String normalizeAndValidateMobile(String raw) {
+    private static String normalizeAndValidate(String raw, int maxLength, Pattern pattern, String errorMessage) {
         if (raw == null) {
             return null;
         }
@@ -129,22 +135,8 @@ public class ProfileServiceImpl implements IProfileService {
         if (trimmed.isEmpty()) {
             return null;
         }
-        if (trimmed.length() > MAX_MOBILE_LENGTH || !MOBILE_PATTERN.matcher(trimmed).matches()) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "手机号格式不正确");
-        }
-        return trimmed;
-    }
-
-    private static String normalizeAndValidateEmail(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String trimmed = raw.strip();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        if (trimmed.length() > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.matcher(trimmed).matches()) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "邮箱格式不正确");
+        if (trimmed.length() > maxLength || !pattern.matcher(trimmed).matches()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, errorMessage);
         }
         return trimmed;
     }

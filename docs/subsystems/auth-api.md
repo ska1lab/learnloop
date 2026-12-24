@@ -69,6 +69,12 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | DELETE | /profile/sessions/{id} | 本人会话 ID | null |
 | POST | /profile/avatar | 图片文件 | `{"avatarUrl":"..."}` |
 
+`GET /profile` 的 `data` 示例（学生端；教师端 `studentProfile` 为 `null` 并返回 `teacherProfile`，独立管理员两者均为 `null`；绝不包含 `remark` 或任何凭据字段）：
+
+```json
+{"id":"10002","username":"2023001001","realName":"张三","userType":"student","avatarUrl":null,"mobile":"13800138000","email":"stu@example.edu.cn","college":"计算机学院","roles":["student"],"studentProfile":{"major":"软件工程","grade":"2023","className":"一班"},"teacherProfile":null,"lastLoginAt":"2026-12-24T08:00:00Z","passwordChangedAt":null,"createTime":"2026-12-20T08:00:00Z"}
+```
+
 会话展示仅需会话 ID、终端、设备或客户端摘要、脱敏 IP、登录时间、最近活动时间、到期时间及当前会话标识。管理列表还需用户标识、姓名和登录名。不返回真实凭据或摘要。
 
 ## Web 用户与角色管理

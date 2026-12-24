@@ -23,11 +23,13 @@ import {
   type UpdateProfilePayload,
   type UserProfile,
 } from '@/types/user'
+import { formatDateTime } from '@/utils/date'
 
 type ViewState = 'idle' | 'loading' | 'ready' | 'error'
 
 const MOBILE_REGEX = /^1[3-9]\d{9}$/
-const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
+const EMAIL_REGEX =
+  /^(?!.*\.\.)[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/
 
 const viewState = ref<ViewState>('idle')
 const loadError = ref('')
@@ -35,8 +37,6 @@ const profile = ref<UserProfile | null>(null)
 
 const mobileInput = ref('')
 const emailInput = ref('')
-const mobileCleared = ref(false)
-const emailCleared = ref(false)
 
 const saving = ref(false)
 const formError = ref('')
@@ -56,8 +56,8 @@ const identitySummary = computed(() => {
   return formatUserTypeLabel(profile.value.userType)
 })
 
-const normalizedMobileValue = computed(() => (mobileCleared.value ? '' : mobileInput.value.trim()))
-const normalizedEmailValue = computed(() => (emailCleared.value ? '' : emailInput.value.trim()))
+const normalizedMobileValue = computed(() => mobileInput.value.trim())
+const normalizedEmailValue = computed(() => emailInput.value.trim())
 
 const hasChanges = computed(() => {
   if (!profile.value) return false
@@ -66,34 +66,16 @@ const hasChanges = computed(() => {
   return normalizedMobileValue.value !== origMobile || normalizedEmailValue.value !== origEmail
 })
 
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return date.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-}
-
 function syncFormFromProfile(data: UserProfile) {
   mobileInput.value = data.mobile ?? ''
   emailInput.value = data.email ?? ''
-  mobileCleared.value = false
-  emailCleared.value = false
 }
 
-async function loadProfile(preserveBanner = false) {
+async function loadProfile() {
   viewState.value = 'loading'
   loadError.value = ''
-  if (!preserveBanner) {
-    saveSuccess.value = ''
-    formError.value = ''
-  }
+  saveSuccess.value = ''
+  formError.value = ''
 
   try {
     const data = await fetchWebProfileApi()
@@ -107,26 +89,14 @@ async function loadProfile(preserveBanner = false) {
   }
 }
 
-function handleMobileInput() {
-  mobileCleared.value = false
-  saveSuccess.value = ''
-}
-
-function handleEmailInput() {
-  emailCleared.value = false
-  saveSuccess.value = ''
-}
-
 function clearMobile() {
   mobileInput.value = ''
-  mobileCleared.value = true
   formError.value = ''
   saveSuccess.value = ''
 }
 
 function clearEmail() {
   emailInput.value = ''
-  emailCleared.value = true
   formError.value = ''
   saveSuccess.value = ''
 }
@@ -150,10 +120,7 @@ async function handleSave() {
   if (normalizedMobileValue.value !== origMobile) {
     if (normalizedMobileValue.value === '') {
       payload.mobile = null
-    } else if (
-      normalizedMobileValue.value.length > 32 ||
-      !MOBILE_REGEX.test(normalizedMobileValue.value)
-    ) {
+    } else if (!MOBILE_REGEX.test(normalizedMobileValue.value)) {
       formError.value = '手机号格式不正确，请输入 11 位有效手机号'
       return
     } else {
@@ -182,14 +149,21 @@ async function handleSave() {
   saving.value = true
   try {
     await updateWebProfileApi(payload)
-    // 保存后立即重新读取以确认持久化结果一致，同时保留当前会话
+  } catch (err) {
+    formError.value =
+      err instanceof Error && err.message ? err.message : '保存个人资料失败，请稍后重试'
+    saving.value = false
+    return
+  }
+
+  try {
+    // 保存成功后独立重新读取，避免回读失败误报为保存失败
     const latest = await fetchWebProfileApi()
     profile.value = latest
     syncFormFromProfile(latest)
     saveSuccess.value = '联系方式已保存，当前登录会话保持有效。'
-  } catch (err) {
-    formError.value =
-      err instanceof Error && err.message ? err.message : '保存个人资料失败，请稍后重试'
+  } catch {
+    saveSuccess.value = '联系方式已保存，但重新读取最新资料失败，请点击“刷新资料”确认。'
   } finally {
     saving.value = false
   }
@@ -216,7 +190,7 @@ onMounted(() => {
         variant="outline"
         size="sm"
         :disabled="viewState === 'loading' || saving"
-        @click="loadProfile(false)"
+        @click="loadProfile"
       >
         <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" />
         <span>刷新资料</span>
@@ -243,7 +217,7 @@ onMounted(() => {
       <AlertTitle>加载失败</AlertTitle>
       <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
         <span>{{ loadError }}</span>
-        <Button variant="outline" size="sm" @click="loadProfile(false)">重试</Button>
+        <Button variant="outline" size="sm" @click="loadProfile">重试</Button>
       </AlertDescription>
     </Alert>
 
@@ -348,7 +322,7 @@ onMounted(() => {
         </CardHeader>
 
         <CardContent>
-          <form class="flex flex-col gap-4" @submit.prevent="handleSave">
+          <form class="flex flex-col gap-4" novalidate @submit.prevent="handleSave">
             <Alert v-if="saveSuccess" data-testid="profile-save-success">
               <CheckCircle2 />
               <AlertTitle>保存成功</AlertTitle>
@@ -384,7 +358,7 @@ onMounted(() => {
                 type="tel"
                 placeholder="未设置（11 位手机号）"
                 :disabled="saving"
-                @input="handleMobileInput"
+                @input="saveSuccess = ''"
               />
             </div>
 
@@ -411,7 +385,7 @@ onMounted(() => {
                 type="email"
                 placeholder="未设置（如 name@example.edu.cn）"
                 :disabled="saving"
-                @input="handleEmailInput"
+                @input="saveSuccess = ''"
               />
             </div>
 

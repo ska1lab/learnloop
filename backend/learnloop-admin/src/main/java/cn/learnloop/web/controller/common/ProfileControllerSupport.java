@@ -20,7 +20,8 @@ import java.util.Set;
 public final class ProfileControllerSupport {
 
     private static final Set<String> FORBIDDEN_TARGET_PARAMS = Set.of(
-            "userid", "id", "targetuserid", "username"
+            "userid", "user_id", "id", "targetuserid", "target_user_id",
+            "targetid", "target_id", "uid", "username", "loginname", "login_name"
     );
 
     private ProfileControllerSupport() {

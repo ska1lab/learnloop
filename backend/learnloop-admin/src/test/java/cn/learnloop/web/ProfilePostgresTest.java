@@ -134,10 +134,14 @@ class ProfilePostgresTest {
         assertEquals(403, get(client, "/api/mobile/profile", teacherToken).statusCode());
         assertEquals(403, get(client, "/api/web/profile", studentToken).statusCode());
 
-        // Reject target-user query params on both GET and PATCH
+        // Reject target-user query params on both GET and PATCH (Mobile & Web)
         HttpResponse<String> spoofGet = get(client, "/api/mobile/profile?userId=" + adminId, studentToken);
         assertEquals(200, spoofGet.statusCode());
         assertTrue(spoofGet.body().contains("\"code\":400"), spoofGet.body());
+
+        HttpResponse<String> spoofWebGet = get(client, "/api/web/profile?user_id=" + studentId, teacherToken);
+        assertEquals(200, spoofWebGet.statusCode());
+        assertTrue(spoofWebGet.body().contains("\"code\":400"), spoofWebGet.body());
 
         HttpResponse<String> spoofPatch = patch(client, "/api/mobile/profile?userId=" + adminId, studentToken, "{\"mobile\":\"13700003333\"}");
         assertEquals(200, spoofPatch.statusCode());
@@ -204,6 +208,15 @@ class ProfilePostgresTest {
         HttpResponse<String> emptyPatch = patch(client, "/api/web/profile", teacherToken, "{}");
         assertEquals(200, emptyPatch.statusCode());
         assertTrue(emptyPatch.body().contains("\"code\":0"), emptyPatch.body());
+
+        // Web teacher update and re-read
+        HttpResponse<String> teacherUpd = patch(client, "/api/web/profile", teacherToken, "{\"mobile\":\"13511112222\",\"email\":\"teacher@learnloop.test\"}");
+        assertEquals(200, teacherUpd.statusCode());
+        assertTrue(teacherUpd.body().contains("\"code\":0"), teacherUpd.body());
+        HttpResponse<String> teacherReread = get(client, "/api/web/profile", teacherToken);
+        assertTrue(teacherReread.body().contains("\"mobile\":\"13511112222\""), teacherReread.body());
+        assertTrue(teacherReread.body().contains("\"email\":\"teacher@learnloop.test\""), teacherReread.body());
+        assertNoSecretOrRemark(teacherReread.body());
 
         // Active session remains valid after profile edits
         assertEquals(200, get(client, "/api/mobile/auth/me", studentToken).statusCode());

@@ -73,6 +73,13 @@ onShow(() => {
 })
 
 function openProfileInfo() {
+  if (authStore.isDevPreviewSession) {
+    uni.showToast({
+      title: '开发预览模式不支持读取真实个人资料',
+      icon: 'none',
+    })
+    return
+  }
   uni.navigateTo({
     url: '/pages/profile/info',
   })
@@ -139,7 +146,11 @@ function handleLogout() {
         <view v-if="studentMetaSummary" class="mt-0.5 truncate text-12px text-[#5a6663]">
           {{ studentMetaSummary }}
         </view>
-        <view v-else-if="profileError" class="mt-0.5 text-11px text-[#b43e32]">
+        <view
+          v-else-if="profileError"
+          class="mt-0.5 text-11px text-[#b43e32]"
+          @click.stop="loadProfileSummary"
+        >
           {{ profileError }}
         </view>
       </view>

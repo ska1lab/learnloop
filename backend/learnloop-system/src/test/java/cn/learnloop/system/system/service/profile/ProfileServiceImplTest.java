@@ -143,10 +143,16 @@ class ProfileServiceImplTest {
         assertEquals(GlobalErrorCodeConstants.BAD_REQUEST.code(), ex2.getCode());
 
         UpdateProfileBO badEmail = new UpdateProfileBO();
-        badEmail.setEmail("not-an-email");
+        badEmail.setEmail("a..b@example.com");
         ServiceException ex3 = assertThrows(ServiceException.class,
                 () -> service.updateMyProfile(student, badEmail, null, "/api/mobile/profile"));
         assertEquals(GlobalErrorCodeConstants.BAD_REQUEST.code(), ex3.getCode());
+
+        UpdateProfileBO badDomain = new UpdateProfileBO();
+        badDomain.setEmail("user@-example.com");
+        ServiceException ex4 = assertThrows(ServiceException.class,
+                () -> service.updateMyProfile(student, badDomain, null, "/api/mobile/profile"));
+        assertEquals(GlobalErrorCodeConstants.BAD_REQUEST.code(), ex4.getCode());
 
         verifyNoInteractions(sysUserMapper, auditLogService);
     }
