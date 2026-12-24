@@ -61,6 +61,24 @@ export interface UpdateProfilePayload {
   email?: string | null
 }
 
+export interface CreateUserPayload {
+  username: string
+  realName: string
+  userType: UserType
+  college?: string | null
+  mobile?: string | null
+  email?: string | null
+  remark?: string | null
+  studentProfile?: StudentProfile | null
+  teacherProfile?: TeacherProfile | null
+}
+
+export interface CreateUserResult {
+  id: string
+  username: string
+  temporaryPassword: string
+}
+
 export interface UserPageQuery {
   pageNo?: number
   pageSize?: number

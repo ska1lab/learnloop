@@ -4,7 +4,9 @@ import cn.learnloop.common.pojo.CommonResult;
 import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
+import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
+import cn.learnloop.system.system.domain.vo.CreateUserVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
 import cn.learnloop.system.system.domain.vo.UserSummaryVO;
 import cn.learnloop.system.system.service.user.ISystemUserService;
@@ -16,11 +18,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Web 端用户管理查询接口（/api/web/system/users，仅限授权管理员访问）。
+ * Web 端用户管理接口（/api/web/system/users，仅限授权管理员访问）。
  */
 @RestController
 @RequestMapping("/api/web/system/users")
@@ -54,6 +58,21 @@ public class WebSystemUserController {
         return CommonResult.success(systemUserService.getUserDetail(
                 actor,
                 id,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
+    }
+
+    @PostMapping
+    @PreAuthorize("@ss.hasPermission('system:user:create')")
+    public CommonResult<CreateUserVO> createUser(@RequestBody CreateUserBO bo,
+                                                 HttpServletRequest request,
+                                                 HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(systemUserService.createUser(
+                actor,
+                bo,
                 AuthControllerSupport.extractMeta(request),
                 request.getRequestURI()
         ));

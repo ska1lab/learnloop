@@ -1,5 +1,11 @@
 import type { PageResult } from '@/types/api'
-import type { UserDetail, UserPageQuery, UserSummary } from '@/types/user'
+import type {
+  CreateUserPayload,
+  CreateUserResult,
+  UserDetail,
+  UserPageQuery,
+  UserSummary,
+} from '@/types/user'
 import { request } from '@/utils/request'
 
 function sanitizeQuery(query: UserPageQuery): Record<string, string | number> {
@@ -45,5 +51,13 @@ export function fetchSystemUserDetailApi(id: string): Promise<UserDetail> {
   return request<UserDetail>({
     url: `/api/web/system/users/${encodeURIComponent(id)}`,
     method: 'GET',
+  })
+}
+
+export function createSystemUserApi(payload: CreateUserPayload): Promise<CreateUserResult> {
+  return request<CreateUserResult>({
+    url: '/api/web/system/users',
+    method: 'POST',
+    data: payload,
   })
 }

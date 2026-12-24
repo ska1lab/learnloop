@@ -12,14 +12,19 @@ import cn.learnloop.system.system.domain.vo.UserRoleCodeRow;
 import cn.learnloop.system.system.domain.vo.UserSummaryVO;
 import cn.learnloop.system.system.domain.enums.AuditEventType;
 import cn.learnloop.system.system.mapper.SysRoleMapper;
+import cn.learnloop.system.system.mapper.SysStudentProfileMapper;
+import cn.learnloop.system.system.mapper.SysTeacherProfileMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
+import cn.learnloop.system.system.mapper.SysUserRoleMapper;
 import cn.learnloop.system.system.service.auth.AuditLogService;
+import cn.learnloop.system.system.service.auth.TemporaryPasswordGenerator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -46,6 +51,21 @@ class SystemUserServiceImplTest {
     private SysRoleMapper sysRoleMapper;
 
     @Mock
+    private SysStudentProfileMapper sysStudentProfileMapper;
+
+    @Mock
+    private SysTeacherProfileMapper sysTeacherProfileMapper;
+
+    @Mock
+    private SysUserRoleMapper sysUserRoleMapper;
+
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private TemporaryPasswordGenerator temporaryPasswordGenerator;
+
+    @Mock
     private AuditLogService auditLogService;
 
     private SystemUserServiceImpl service;
@@ -54,7 +74,18 @@ class SystemUserServiceImplTest {
     void setUp() {
         ManagementScopeGuard guard = new ManagementScopeGuard(auditLogService);
         UserProfileAssembler assembler = new UserProfileAssembler();
-        service = new SystemUserServiceImpl(sysUserMapper, sysRoleMapper, guard, assembler);
+        service = new SystemUserServiceImpl(
+                sysUserMapper,
+                sysRoleMapper,
+                sysStudentProfileMapper,
+                sysTeacherProfileMapper,
+                sysUserRoleMapper,
+                passwordEncoder,
+                temporaryPasswordGenerator,
+                auditLogService,
+                guard,
+                assembler
+        );
     }
 
     @Test
