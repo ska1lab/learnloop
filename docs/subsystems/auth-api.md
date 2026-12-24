@@ -1,6 +1,6 @@
 # M1 认证与用户管理 API
 
-> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**；Web 用户管理查询接口（`GET /system/users`、`GET /system/users/{id}`）已随 **M1.2（#39）实现**；Web 创建账号接口（`POST /system/users`）已随 **M1.2（#40）实现**；双端个人资料接口（`GET /profile`、`PATCH /profile`）已随 **M1.2（#45）实现**（`/auth/logout-all`、修改密码、头像、会话、其余用户写接口、角色管理与审计查询接口待后续实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**；Web 用户管理查询接口（`GET /system/users`、`GET /system/users/{id}`）已随 **M1.2（#39）实现**；Web 创建账号接口（`POST /system/users`）已随 **M1.2（#40）实现**；双端个人资料接口（`GET /profile`、`PATCH /profile`）已随 **M1.2（#45）实现**；双端主动改密接口（`POST /profile/change-password`）已随 **M1.2（#46）实现**（`/auth/logout-all`、头像、会话、其余用户写接口、角色管理与审计查询接口待后续实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
 
 ## 调用约定
 
@@ -64,7 +64,7 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | --- | --- | --- | --- |
 | GET | /profile | 无 | 本人可见的公共资料与身份资料（已实现 #45，排除 `remark` 与敏感凭据） |
 | PATCH | /profile | mobile、email 中的变更字段 | null（已实现 #45，严格白名单，禁止未知/受限字段及指定用户查询参数，均返回 `400`；显式 `null` 或空白串清空可选字段；不撤销当前会话并记录脱敏 `USER_UPDATED` 审计） |
-| POST | /profile/change-password | oldPassword、newPassword | null，全部会话失效 |
+| POST | /profile/change-password | oldPassword、newPassword | null（已实现 #46，严格白名单、禁指定用户参数、`no-store`；原密码错误返回 `101002` 并按 `userId` 限流 `5 次/10 分钟 → 15 分钟 429`；新密码策略不合格返回 `100012` 且不计入失败次数；成功后递增 `credential_version`、撤销全部活跃会话及旧受限凭据、清除当前终端刷新 Cookie、记录脱敏 `PASSWORD_CHANGED`/`SESSION_REVOKED` 审计） |
 | GET | /profile/sessions | 无 | 本人有效会话数组 |
 | DELETE | /profile/sessions/{id} | 本人会话 ID | null |
 | POST | /profile/avatar | 图片文件 | `{"avatarUrl":"..."}` |

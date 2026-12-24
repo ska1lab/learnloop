@@ -1,7 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import { fetchWebProfileApi, updateWebProfileApi } from '@/api/profile'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { changeWebPasswordApi, fetchWebProfileApi, updateWebProfileApi } from '@/api/profile'
+import { ROUTE_NAMES } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
 import type { UserProfile } from '@/types/user'
 import { ApiError } from '@/utils/request'
@@ -10,10 +12,12 @@ import ProfileView from '@/views/ProfileView.vue'
 vi.mock('@/api/profile', () => ({
   fetchWebProfileApi: vi.fn(),
   updateWebProfileApi: vi.fn(),
+  changeWebPasswordApi: vi.fn(),
 }))
 
 const mockedFetch = vi.mocked(fetchWebProfileApi)
 const mockedUpdate = vi.mocked(updateWebProfileApi)
+const mockedChangePassword = vi.mocked(changeWebPasswordApi)
 
 const teacherProfile: UserProfile = {
   id: '2',
@@ -73,6 +77,7 @@ describe('ProfileView', () => {
     localStorage.clear()
     mockedFetch.mockReset()
     mockedUpdate.mockReset()
+    mockedChangePassword.mockReset()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -86,9 +91,21 @@ describe('ProfileView', () => {
     container = null
   })
 
+  function createTestRouter() {
+    return createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', redirect: '/profile' },
+        { path: '/profile', name: ROUTE_NAMES.profile, component: { template: '<div />' } },
+        { path: '/login', name: ROUTE_NAMES.login, component: { template: '<div />' } },
+      ],
+    })
+  }
+
   function mountView(token = 'profile-active-token') {
     const pinia = createPinia()
     setActivePinia(pinia)
+    const testRouter = createTestRouter()
     const auth = useAuthStore()
     auth.setSession(
       token,
@@ -106,8 +123,9 @@ describe('ProfileView', () => {
     )
     app = createApp(ProfileView)
     app.use(pinia)
+    app.use(testRouter)
     app.mount(container!)
-    return auth
+    return { auth, router: testRouter }
   }
 
   function unmountView() {
@@ -154,7 +172,7 @@ describe('ProfileView', () => {
     mockedUpdate.mockResolvedValueOnce(undefined)
     mockedFetch.mockResolvedValueOnce({ ...teacherProfile, mobile: '13911112222', email: null })
 
-    const auth = mountView('keep-session-token')
+    const { auth } = mountView('keep-session-token')
     await flushAsync()
 
     const mobileInput = container!.querySelector(
@@ -252,5 +270,99 @@ describe('ProfileView', () => {
     expect(container!.querySelector('[data-testid="profile-save-success"]')?.textContent).toContain(
       '已保存，但重新读取最新资料失败',
     )
+  })
+
+  it('validates change-password inputs, preserves session on 101002/100012/429, and redirects to login on success', async () => {
+    mockedFetch.mockResolvedValueOnce(teacherProfile)
+    const { auth, router } = mountView('pwd-session-token')
+    await router.push('/profile')
+    await router.isReady()
+    await flushAsync()
+
+    const oldInput = container!.querySelector(
+      '[data-testid="old-password-input"]',
+    ) as HTMLInputElement
+    const newInput = container!.querySelector(
+      '[data-testid="new-password-input"]',
+    ) as HTMLInputElement
+    const confirmInput = container!.querySelector(
+      '[data-testid="confirm-password-input"]',
+    ) as HTMLInputElement
+    const form = container!.querySelector('[data-testid="change-password-form"]') as HTMLFormElement
+
+    // Short password rejected client-side
+    oldInput.value = 'OldStrongPass-2026!'
+    oldInput.dispatchEvent(new Event('input'))
+    newInput.value = 'short-14-chars'
+    newInput.dispatchEvent(new Event('input'))
+    confirmInput.value = 'short-14-chars'
+    confirmInput.dispatchEvent(new Event('input'))
+    await nextTick()
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(mockedChangePassword).not.toHaveBeenCalled()
+    expect(
+      container!.querySelector('[data-testid="change-password-error"]')?.textContent,
+    ).toContain('15 个字符')
+
+    // Same as old rejected client-side
+    newInput.value = 'OldStrongPass-2026!'
+    newInput.dispatchEvent(new Event('input'))
+    confirmInput.value = 'OldStrongPass-2026!'
+    confirmInput.dispatchEvent(new Event('input'))
+    await nextTick()
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(mockedChangePassword).not.toHaveBeenCalled()
+    expect(
+      container!.querySelector('[data-testid="change-password-error"]')?.textContent,
+    ).toContain('不能与当前密码相同')
+
+    // Server errors 101002 / 100012 / 429 preserve session
+    newInput.value = 'BrandNewStrongPass-2026!'
+    newInput.dispatchEvent(new Event('input'))
+    confirmInput.value = 'BrandNewStrongPass-2026!'
+    confirmInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    for (const err of [
+      new ApiError({ kind: 'business', code: 101002, businessCode: 101002, message: '原密码错误' }),
+      new ApiError({
+        kind: 'business',
+        code: 100012,
+        businessCode: 100012,
+        message: '新密码过于常见',
+      }),
+      new ApiError({
+        kind: 'rate_limited',
+        code: 429,
+        httpStatus: 429,
+        message: '修改密码尝试次数过多',
+      }),
+    ]) {
+      mockedChangePassword.mockRejectedValueOnce(err)
+      form.dispatchEvent(new Event('submit', { cancelable: true }))
+      await flushAsync()
+      expect(
+        container!.querySelector('[data-testid="change-password-error"]')?.textContent,
+      ).toContain(err.message)
+      expect(auth.isAuthenticated).toBe(true)
+      expect(auth.accessToken).toBe('pwd-session-token')
+    }
+
+    // Success clears session and redirects to /login?reason=password-changed
+    mockedChangePassword.mockResolvedValueOnce(undefined)
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await vi.waitFor(() => {
+      expect(auth.isAuthenticated).toBe(false)
+      expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.login)
+    })
+
+    expect(mockedChangePassword).toHaveBeenLastCalledWith({
+      oldPassword: 'OldStrongPass-2026!',
+      newPassword: 'BrandNewStrongPass-2026!',
+    })
+    expect(auth.accessToken).toBe('')
+    expect(router.currentRoute.value.query.reason).toBe('password-changed')
   })
 })

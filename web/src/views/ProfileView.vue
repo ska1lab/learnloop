@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
 import { fetchWebProfileApi, updateWebProfileApi } from '@/api/profile'
+import ChangePasswordCard from '@/components/profile/ChangePasswordCard.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -311,104 +312,108 @@ onMounted(() => {
         </CardFooter>
       </Card>
 
-      <!-- Editable Contact Form -->
-      <Card>
-        <CardHeader>
-          <CardTitle class="text-base">联系方式维护</CardTitle>
-          <CardDescription>仅支持本人修改手机号和邮箱，可随时清空。</CardDescription>
-        </CardHeader>
+      <!-- Editable Contact Form & Password Change -->
+      <div class="flex flex-col gap-6">
+        <Card>
+          <CardHeader>
+            <CardTitle class="text-base">联系方式维护</CardTitle>
+            <CardDescription>仅支持本人修改手机号和邮箱，可随时清空。</CardDescription>
+          </CardHeader>
 
-        <CardContent>
-          <form class="flex flex-col gap-4" novalidate @submit.prevent="handleSave">
-            <Alert v-if="saveSuccess" data-testid="profile-save-success">
-              <CheckCircle2 />
-              <AlertTitle>保存成功</AlertTitle>
-              <AlertDescription>{{ saveSuccess }}</AlertDescription>
-            </Alert>
+          <CardContent>
+            <form class="flex flex-col gap-4" novalidate @submit.prevent="handleSave">
+              <Alert v-if="saveSuccess" data-testid="profile-save-success">
+                <CheckCircle2 />
+                <AlertTitle>保存成功</AlertTitle>
+                <AlertDescription>{{ saveSuccess }}</AlertDescription>
+              </Alert>
 
-            <Alert v-if="formError" variant="destructive" data-testid="profile-form-error">
-              <AlertCircle />
-              <AlertTitle>保存失败</AlertTitle>
-              <AlertDescription>{{ formError }}</AlertDescription>
-            </Alert>
+              <Alert v-if="formError" variant="destructive" data-testid="profile-form-error">
+                <AlertCircle />
+                <AlertTitle>保存失败</AlertTitle>
+                <AlertDescription>{{ formError }}</AlertDescription>
+              </Alert>
 
-            <div class="flex flex-col gap-1.5">
-              <div class="flex items-center justify-between gap-2">
-                <Label for="profile-mobile">手机号（选填）</Label>
+              <div class="flex flex-col gap-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <Label for="profile-mobile">手机号（选填）</Label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-6 px-2 text-xs text-muted-foreground"
+                    data-testid="clear-mobile-btn"
+                    :disabled="saving || (!mobileInput && !profile.mobile)"
+                    @click="clearMobile"
+                  >
+                    <Trash2 class="size-3" />
+                    <span>清空</span>
+                  </Button>
+                </div>
+                <Input
+                  id="profile-mobile"
+                  v-model="mobileInput"
+                  data-testid="profile-mobile-input"
+                  type="tel"
+                  placeholder="未设置（11 位手机号）"
+                  :disabled="saving"
+                  @input="saveSuccess = ''"
+                />
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <Label for="profile-email">邮箱（选填）</Label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-6 px-2 text-xs text-muted-foreground"
+                    data-testid="clear-email-btn"
+                    :disabled="saving || (!emailInput && !profile.email)"
+                    @click="clearEmail"
+                  >
+                    <Trash2 class="size-3" />
+                    <span>清空</span>
+                  </Button>
+                </div>
+                <Input
+                  id="profile-email"
+                  v-model="emailInput"
+                  data-testid="profile-email-input"
+                  type="email"
+                  placeholder="未设置（如 name@example.edu.cn）"
+                  :disabled="saving"
+                  @input="saveSuccess = ''"
+                />
+              </div>
+
+              <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  class="h-6 px-2 text-xs text-muted-foreground"
-                  data-testid="clear-mobile-btn"
-                  :disabled="saving || (!mobileInput && !profile.mobile)"
-                  @click="clearMobile"
+                  :disabled="saving || !hasChanges"
+                  @click="resetForm"
                 >
-                  <Trash2 class="size-3" />
-                  <span>清空</span>
+                  撤销更改
                 </Button>
-              </div>
-              <Input
-                id="profile-mobile"
-                v-model="mobileInput"
-                data-testid="profile-mobile-input"
-                type="tel"
-                placeholder="未设置（11 位手机号）"
-                :disabled="saving"
-                @input="saveSuccess = ''"
-              />
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-              <div class="flex items-center justify-between gap-2">
-                <Label for="profile-email">邮箱（选填）</Label>
                 <Button
-                  type="button"
-                  variant="ghost"
+                  type="submit"
                   size="sm"
-                  class="h-6 px-2 text-xs text-muted-foreground"
-                  data-testid="clear-email-btn"
-                  :disabled="saving || (!emailInput && !profile.email)"
-                  @click="clearEmail"
+                  data-testid="profile-save-btn"
+                  :disabled="saving || !hasChanges"
                 >
-                  <Trash2 class="size-3" />
-                  <span>清空</span>
+                  <Save />
+                  <span>{{ saving ? '正在保存...' : '保存联系方式' }}</span>
                 </Button>
               </div>
-              <Input
-                id="profile-email"
-                v-model="emailInput"
-                data-testid="profile-email-input"
-                type="email"
-                placeholder="未设置（如 name@example.edu.cn）"
-                :disabled="saving"
-                @input="saveSuccess = ''"
-              />
-            </div>
+            </form>
+          </CardContent>
+        </Card>
 
-            <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                :disabled="saving || !hasChanges"
-                @click="resetForm"
-              >
-                撤销更改
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                data-testid="profile-save-btn"
-                :disabled="saving || !hasChanges"
-              >
-                <Save />
-                <span>{{ saving ? '正在保存...' : '保存联系方式' }}</span>
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+        <ChangePasswordCard />
+      </div>
     </div>
   </div>
 </template>

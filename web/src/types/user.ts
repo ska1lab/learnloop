@@ -61,6 +61,11 @@ export interface UpdateProfilePayload {
   email?: string | null
 }
 
+export interface ChangePasswordPayload {
+  oldPassword: string
+  newPassword: string
+}
+
 export interface CreateUserPayload {
   username: string
   realName: string

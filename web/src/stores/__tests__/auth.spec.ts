@@ -2685,4 +2685,48 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
       }),
     )
   })
+
+  it('clearSessionAfterPasswordChange bumps loginEpoch, clears matching session, and ignores stale snapshot', async () => {
+    FakeBroadcastChannel.posted = []
+    const store = useAuthStore(createPinia())
+    store.setSession(
+      't-old-pwd',
+      { id: 'u-1', username: 'T1', displayName: '甲', role: 'teacher' },
+      'standard',
+      undefined,
+      '808',
+    )
+    const epochBefore = store.loginEpoch
+    expect(
+      await store.clearSessionAfterPasswordChange({ loginEpoch: epochBefore, sessionId: '808' }),
+    ).toBe(true)
+    expect(store.loginEpoch).toBeGreaterThan(epochBefore)
+    expect(store.isAuthenticated).toBe(false)
+    expect(store.accessToken).toBe('')
+    expect(store.user).toBeNull()
+    expect(FakeBroadcastChannel.posted).toContainEqual(
+      expect.objectContaining({
+        type: 'SESSION_LOGGED_OUT',
+        accessToken: 't-old-pwd',
+        userId: 'u-1',
+        sessionId: '808',
+      }),
+    )
+
+    // Stale snapshot after switching to a newer session must NOT clear the new session
+    FakeBroadcastChannel.posted = []
+    store.setSession(
+      't-new-session',
+      { id: 'u-2', username: 'T2', displayName: '乙', role: 'teacher' },
+      'standard',
+      undefined,
+      '909',
+    )
+    expect(
+      await store.clearSessionAfterPasswordChange({ loginEpoch: epochBefore, sessionId: '808' }),
+    ).toBe(false)
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe('t-new-session')
+    expect(FakeBroadcastChannel.posted).toHaveLength(0)
+  })
 })

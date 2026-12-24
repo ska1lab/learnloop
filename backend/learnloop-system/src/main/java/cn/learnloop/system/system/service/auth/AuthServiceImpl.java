@@ -63,6 +63,7 @@ public class AuthServiceImpl implements IAuthService {
     private final AuthProperties properties;
     private final PasswordChangeTokenStore passwordChangeTokenStore;
     private final PasswordPolicyValidator passwordPolicyValidator;
+    private final UserSessionRevocationService userSessionRevocationService;
     private final PlatformTransactionManager transactionManager;
 
     @Override
@@ -476,38 +477,7 @@ public class AuthServiceImpl implements IAuthService {
                                          String reason,
                                          AuditEventType eventType,
                                          String clientIp) {
-        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
-        int updated = sessionMapper.revokeIfActive(session.getId(), nowUtc, reason);
-        SysSessionToken activeToken = sessionTokenMapper.selectActiveBySessionId(session.getId());
-        String activeHashHex = activeToken != null ? tokenService.toHex(activeToken.getAccessTokenHash()) : null;
-
-        if (updated > 0) {
-            auditLogService.enqueueOutboxInCurrentTx(
-                    eventType,
-                    actorUserId,
-                    session.getUserId(),
-                    session.getId(),
-                    session.getClientType(),
-                    clientIp,
-                    true,
-                    reason,
-                    Map.of("reason", reason, "clientType", session.getClientType())
-            );
-            afterCommit(() -> {
-                if (activeHashHex != null) {
-                    sessionCacheService.evict(activeHashHex);
-                }
-                try {
-                    auditLogService.flushOutboxBatch(20);
-                } catch (Exception ex) {
-                    // 撤销与 outbox 记录已随主事务提交，补偿刷新失败留待定时任务重试，不得向调用方返回 500
-                    log.warn("[audit][afterCommit outbox flush failed sessionId={} err={}]",
-                            session.getId(), ex.getClass().getSimpleName());
-                }
-            });
-        } else if (activeHashHex != null) {
-            afterCommit(() -> sessionCacheService.evict(activeHashHex));
-        }
+        userSessionRevocationService.revokeSessionInCurrentTx(session, actorUserId, reason, eventType, clientIp);
     }
 
     private void evictExcessSessionsIfNeeded(Long userId, int maxSessions, LocalDateTime nowUtc, String clientIp) {

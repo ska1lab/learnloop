@@ -29,6 +29,8 @@ public class AuthRateLimiter {
     private static final String LOGIN_IP_CNT_SUFFIX = "rl:login:ip:cnt:";
     private static final String LOGIN_IP_BLK_SUFFIX = "rl:login:ip:blk:";
     private static final String REFRESH_SESS_CNT_SUFFIX = "rl:refresh:sess:cnt:";
+    private static final String CHANGE_PWD_CNT_SUFFIX = "rl:chgpwd:uid:cnt:";
+    private static final String CHANGE_PWD_BLK_SUFFIX = "rl:chgpwd:uid:blk:";
 
     /**
      * 原子递增并保证键必有过期时间（若键新建或无 TTL 则设置 PEXPIRE）。
@@ -47,6 +49,9 @@ public class AuthRateLimiter {
      * KEYS[1] = countKey, KEYS[2] = blockKey, ARGV[1] = maxFailures, ARGV[2] = windowMs, ARGV[3] = blockMs
      */
     private static final String INCR_AND_MAYBE_BLOCK_LUA = """
+            if redis.call('EXISTS', KEYS[2]) == 1 then
+                return -1
+            end
             local current = redis.call('INCR', KEYS[1])
             if current == 1 or redis.call('PTTL', KEYS[1]) < 0 then
                 redis.call('PEXPIRE', KEYS[1], ARGV[2])
@@ -85,6 +90,14 @@ public class AuthRateLimiter {
 
     public String refreshCountKey(Long sessionId) {
         return getKeyPrefix() + REFRESH_SESS_CNT_SUFFIX + sessionId;
+    }
+
+    public String changePasswordCountKey(Long userId) {
+        return getKeyPrefix() + CHANGE_PWD_CNT_SUFFIX + userId;
+    }
+
+    public String changePasswordBlockKey(Long userId) {
+        return getKeyPrefix() + CHANGE_PWD_BLK_SUFFIX + userId;
     }
 
     public void assertLoginAllowed(String normalizedUsername, String clientIp) {
@@ -154,6 +167,43 @@ public class AuthRateLimiter {
             redissonClient.getBucket(loginAccountBlockKey(normalizedUsername)).delete();
         } catch (Exception ex) {
             log.warn("[rateLimit][redis unavailable during clear err={}]", ex.getClass().getSimpleName());
+        }
+    }
+
+    public void assertChangePasswordAllowed(Long userId) {
+        try {
+            if (isBlocked(changePasswordBlockKey(userId))) {
+                throw new ServiceException(GlobalErrorCodeConstants.TOO_MANY_REQUESTS, "修改密码尝试次数过多，请稍后再试");
+            }
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("[rateLimit][redis unavailable during change-password check err={}]", ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    public void recordChangePasswordFailure(Long userId) {
+        try {
+            incrementAndMaybeBlock(
+                    changePasswordCountKey(userId),
+                    changePasswordBlockKey(userId),
+                    properties.getChangePasswordMaxFailures(),
+                    properties.getChangePasswordWindow(),
+                    properties.getChangePasswordBlock()
+            );
+        } catch (Exception ex) {
+            log.warn("[rateLimit][redis unavailable during change-password failure record err={}]", ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    public void clearChangePasswordFailures(Long userId) {
+        try {
+            redissonClient.getAtomicLong(changePasswordCountKey(userId)).delete();
+            redissonClient.getBucket(changePasswordBlockKey(userId)).delete();
+        } catch (Exception ex) {
+            log.warn("[rateLimit][redis unavailable during change-password clear err={}]", ex.getClass().getSimpleName());
         }
     }
 

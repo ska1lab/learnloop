@@ -65,6 +65,9 @@ learnloop:
     login-ip-max-failures: 30
     login-ip-window: PT1M
     login-ip-block: PT5M
+    change-password-max-failures: 5
+    change-password-window: PT10M
+    change-password-block: PT15M
   security:
     permit-all-urls:
       - "/api/health"

@@ -1,8 +1,11 @@
 package cn.learnloop.web.controller.web;
 
 import cn.learnloop.common.pojo.CommonResult;
+import cn.learnloop.system.system.domain.bo.ChangePasswordBO;
 import cn.learnloop.system.system.domain.bo.UpdateProfileBO;
+import cn.learnloop.system.system.domain.enums.ClientType;
 import cn.learnloop.system.system.domain.vo.UserProfileVO;
+import cn.learnloop.system.system.service.auth.AuthProperties;
 import cn.learnloop.system.system.service.profile.IProfileService;
 import cn.learnloop.web.controller.common.ProfileControllerSupport;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,6 +13,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -23,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class WebProfileController {
 
     private final IProfileService profileService;
+    private final AuthProperties authProperties;
 
     @GetMapping
     public CommonResult<UserProfileVO> getProfile(HttpServletRequest request, HttpServletResponse response) {
@@ -34,5 +39,13 @@ public class WebProfileController {
                                             HttpServletRequest request,
                                             HttpServletResponse response) {
         return ProfileControllerSupport.handlePatchProfile(profileService, bo, request, response);
+    }
+
+    @PostMapping("/change-password")
+    public CommonResult<Void> changePassword(@RequestBody ChangePasswordBO bo,
+                                             HttpServletRequest request,
+                                             HttpServletResponse response) {
+        return ProfileControllerSupport.handleChangePassword(
+                profileService, authProperties, ClientType.WEB, bo, request, response);
     }
 }

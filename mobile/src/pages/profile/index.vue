@@ -85,6 +85,19 @@ function openProfileInfo() {
   })
 }
 
+function openChangePassword() {
+  if (authStore.isDevPreviewSession) {
+    uni.showToast({
+      title: '开发预览模式不支持修改密码',
+      icon: 'none',
+    })
+    return
+  }
+  uni.navigateTo({
+    url: '/pages/profile/password',
+  })
+}
+
 function handlePlaceholderClick(title: string) {
   uni.showToast({
     title: `${title}暂未开放，待后端接口就绪`,
@@ -160,7 +173,7 @@ function handleLogout() {
     <!-- 个人中心入口 -->
     <view class="ll-card mb-4 overflow-hidden">
       <view
-        class="flex items-center gap-3 px-4 py-3.5 active:bg-[#f7f8f6]"
+        class="flex items-center gap-3 border-b border-[#eef2f0] px-4 py-3.5 active:bg-[#f7f8f6]"
         @click="openProfileInfo"
       >
         <view class="h-9 w-9 center shrink-0 rounded-10px bg-[#e4eeeb] text-[#1f5e5b]">
@@ -172,6 +185,23 @@ function handleLogout() {
           </view>
           <view class="mt-0.5 truncate text-12px text-[#5a6663]">
             {{ profile?.mobile || profile?.email ? '查看身份信息与联系方式' : '补充或维护手机号与邮箱' }}
+          </view>
+        </view>
+        <view class="i-carbon-chevron-right shrink-0 text-16px text-[#8a9794]" />
+      </view>
+      <view
+        class="flex items-center gap-3 px-4 py-3.5 active:bg-[#f7f8f6]"
+        @click="openChangePassword"
+      >
+        <view class="h-9 w-9 center shrink-0 rounded-10px bg-[#e4eeeb] text-[#1f5e5b]">
+          <view class="i-carbon-locked text-18px" />
+        </view>
+        <view class="min-w-0 flex-1">
+          <view class="text-14px text-[#17211f] font-500">
+            修改密码
+          </view>
+          <view class="mt-0.5 truncate text-12px text-[#5a6663]">
+            验证原密码后更新，全部设备需重新登录
           </view>
         </view>
         <view class="i-carbon-chevron-right shrink-0 text-16px text-[#8a9794]" />
