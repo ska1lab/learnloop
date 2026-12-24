@@ -16,11 +16,9 @@ import {
   type UserType,
 } from '@/types/user'
 import { isApiError } from '@/utils/request'
+import { EMAIL_REGEX, MOBILE_REGEX, USERNAME_REGEX } from '@/utils/validation'
 
-const USERNAME_REGEX = /^[A-Za-z0-9._-]+$/
-const MOBILE_REGEX = /^1[3-9]\d{9}$/
-const EMAIL_REGEX =
-  /^(?!.*\.\.)[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/
+const USERNAME_EXISTS_CODE = 101001
 
 const props = defineProps<{
   open: boolean
@@ -65,6 +63,8 @@ const createdSnapshot = ref<{ realName: string; userType: UserType } | null>(nul
 const copied = ref(false)
 const copyError = ref('')
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null
+let submitSeq = 0
+let unmounted = false
 
 function clearCopyTimer() {
   if (copyResetTimer !== null) {
@@ -213,8 +213,11 @@ async function handleSubmit() {
   if (!payload) return
 
   submitting.value = true
+  const seq = ++submitSeq
   try {
     const result = await createSystemUserApi(payload)
+    // 若面板已关闭或卸载，绝不回写一次性临时密码到内存
+    if (unmounted || !props.open || seq !== submitSeq) return
     createdResult.value = result
     createdSnapshot.value = {
       realName: payload.realName,
@@ -222,17 +225,20 @@ async function handleSubmit() {
     }
     emit('created')
   } catch (err) {
+    if (unmounted || !props.open || seq !== submitSeq) return
     if (isApiError(err) && err.kind === 'forbidden') {
       isForbiddenError.value = true
       formError.value = err.message || '无权创建该类型账号，当前登录会话保持有效。'
-    } else if (isApiError(err) && err.businessCode === 101001) {
+    } else if (isApiError(err) && err.businessCode === USERNAME_EXISTS_CODE) {
       formError.value = err.message || '登录名已存在，请更换后重试'
     } else {
       formError.value =
         err instanceof Error && err.message ? err.message : '创建账号失败，请稍后重试'
     }
   } finally {
-    submitting.value = false
+    if (seq === submitSeq) {
+      submitting.value = false
+    }
   }
 }
 
@@ -258,8 +264,13 @@ async function copyTemporaryPassword() {
 }
 
 function handleOpenChange(value: boolean) {
+  // 提交请求进行中禁止关闭抽屉，防止丢失服务端一次性返回且不可再查的临时密码
+  if (!value && submitting.value) {
+    return
+  }
   emit('update:open', value)
   if (!value) {
+    submitSeq += 1
     clearAllState()
   }
 }
@@ -268,6 +279,7 @@ watch(
   () => props.open,
   (isOpen) => {
     if (!isOpen) {
+      submitSeq += 1
       clearAllState()
     }
   },
@@ -283,6 +295,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  unmounted = true
+  submitSeq += 1
   clearAllState()
 })
 </script>
@@ -426,9 +440,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <p class="text-xs text-muted-foreground">
-                业务身份创建后固定，自动绑定对应基础角色（{{
-                  form.userType === 'admin' ? 'admin' : form.userType
-                }}）。
+                业务身份创建后固定，自动绑定对应基础角色（{{ form.userType }}）。
               </p>
             </div>
 

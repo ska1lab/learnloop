@@ -492,4 +492,63 @@ describe('SystemUsersView', () => {
     expect(auth.isAuthenticated).toBe(true)
     expect(auth.accessToken).toBe('create-keep-alive')
   })
+
+  it('prevents closing create drawer while submit is in flight so temp password is not lost or leaked', async () => {
+    let resolveCreate!: (val: { id: string; username: string; temporaryPassword: string }) => void
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedCreateUser.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve
+        }),
+    )
+
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:create'],
+    })
+    await flushAsync()
+
+    const openBtn = container!.querySelector(
+      '[data-testid="open-create-user-btn"]',
+    ) as HTMLButtonElement
+    openBtn.click()
+    await flushAsync()
+
+    const usernameInput = document.body.querySelector(
+      '[data-testid="create-username-input"]',
+    ) as HTMLInputElement
+    usernameInput.value = '00inflight'
+    usernameInput.dispatchEvent(new Event('input'))
+
+    const nameInput = document.body.querySelector(
+      '[data-testid="create-real-name-input"]',
+    ) as HTMLInputElement
+    nameInput.value = '在途测试'
+    nameInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const form = document.body.querySelector('[data-testid="create-user-form"]') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await nextTick()
+
+    const closeBtn = document.body.querySelector(
+      'button[aria-label="关闭创建面板"]',
+    ) as HTMLButtonElement | null
+    closeBtn?.click()
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="create-user-form"]')).not.toBeNull()
+
+    resolveCreate({
+      id: '301',
+      username: '00inflight',
+      temporaryPassword: 'InFlightTempPass2345',
+    })
+    await flushAsync()
+    expect(
+      (document.body.querySelector('[data-testid="created-temp-password"]') as HTMLInputElement)
+        ?.value,
+    ).toBe('InFlightTempPass2345')
+  })
 })

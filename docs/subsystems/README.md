@@ -12,7 +12,7 @@
 | 课程业务与知识点学习闭环 | [course-loop.md](course-loop.md) | 设计基线（待实现） |
 | 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现） |
 | 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |
-| 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 #39/#45 接口与 `101003` 错误码已实现 |
+| 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 #39/#40/#45 接口与 `101001`/`101003` 错误码已实现 |
 
 ## 维护规则
 

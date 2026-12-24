@@ -93,7 +93,7 @@ class SystemUserCreatePostgresTest {
         registry.add("spring.datasource.url", () -> dbUrl);
         registry.add("spring.datasource.username", () -> dbUser);
         registry.add("spring.datasource.password", () -> dbPassword);
-        registry.add("spring.datasource.hikari.maximum-pool-size", () -> "4");
+        registry.add("spring.datasource.hikari.maximum-pool-size", () -> "2");
         registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
         registry.add("learnloop.bootstrap.admin.username", () -> "");
         registry.add("learnloop.bootstrap.admin.password", () -> "");
@@ -136,12 +136,13 @@ class SystemUserCreatePostgresTest {
         assertNotNull(stuTempPass);
         assertEquals(TemporaryPasswordGenerator.LENGTH, stuTempPass.length());
 
-        // B01: Student without exclusive profile -> no row in sys_student_profile
+        // B01: Student with empty profile object -> no row in sys_student_profile
         HttpResponse<String> bareStuRes = postJson(client, "/api/web/system/users", adminToken, """
-                {"username":"0020260002","realName":"新生乙","userType":"student"}
+                {"username":"0020260002","realName":"新生乙","userType":"student","studentProfile":{}}
                 """);
         assertEquals(200, bareStuRes.statusCode(), bareStuRes.body());
         assertTrue(bareStuRes.body().contains("\"code\":0"), bareStuRes.body());
+        assertEquals("no-store", bareStuRes.headers().firstValue("Cache-Control").orElse(""));
         String bareStuId = extractJsonString(bareStuRes.body(), "id");
         String bareStuTempPass = extractJsonString(bareStuRes.body(), "temporaryPassword");
         assertNotNull(bareStuTempPass);
@@ -153,6 +154,7 @@ class SystemUserCreatePostgresTest {
                 """);
         assertEquals(200, tchRes.statusCode(), tchRes.body());
         assertTrue(tchRes.body().contains("\"code\":0"), tchRes.body());
+        assertEquals("no-store", tchRes.headers().firstValue("Cache-Control").orElse(""));
         String tchId = extractJsonString(tchRes.body(), "id");
         String tchTempPass = extractJsonString(tchRes.body(), "temporaryPassword");
         assertNotNull(tchTempPass);
@@ -163,6 +165,7 @@ class SystemUserCreatePostgresTest {
                 """);
         assertEquals(200, newAdminRes.statusCode(), newAdminRes.body());
         assertTrue(newAdminRes.body().contains("\"code\":0"), newAdminRes.body());
+        assertEquals("no-store", newAdminRes.headers().firstValue("Cache-Control").orElse(""));
         String newAdminId = extractJsonString(newAdminRes.body(), "id");
         String newAdminTempPass = extractJsonString(newAdminRes.body(), "temporaryPassword");
         assertNotNull(newAdminTempPass);
@@ -252,6 +255,9 @@ class SystemUserCreatePostgresTest {
                 {"username":"bad_adm1","realName":"错配管理","userType":"admin","studentProfile":{"major":"CS"}}
                 """).body().contains("\"code\":400"));
         assertTrue(postJson(client, "/api/web/system/users", adminToken, """
+                {"username":"bad_adm2","realName":"错配管理二","userType":"admin","teacherProfile":{"professionalTitle":"教授"}}
+                """).body().contains("\"code\":400"));
+        assertTrue(postJson(client, "/api/web/system/users", adminToken, """
                 {"username":"bad_role1","realName":"越权字段","userType":"student","roles":["admin"]}
                 """).body().contains("\"code\":400"));
         assertTrue(postJson(client, "/api/web/system/users", adminToken, """
@@ -278,10 +284,28 @@ class SystemUserCreatePostgresTest {
         assertEquals(200, dualCreateStu.statusCode());
         assertTrue(dualCreateStu.body().contains("\"code\":0"), dualCreateStu.body());
 
-        HttpResponse<String> dualCreateAdmin = postJson(client, "/api/web/system/users", dualToken, """
-                {"username":"dual_illegal_admin","realName":"非法管理员","userType":"admin"}
-                """);
-        assertEquals(403, dualCreateAdmin.statusCode());
+        // Concurrent dual-role teacher attempts creating admin under pool-size=2 -> all 4 return 403 and persist audit without deadlock
+        ExecutorService denyPool = Executors.newFixedThreadPool(4);
+        CountDownLatch denyReady = new CountDownLatch(4);
+        CountDownLatch denyStart = new CountDownLatch(1);
+        List<Future<Void>> denyFutures = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            denyFutures.add(denyPool.submit(() -> {
+                denyReady.countDown();
+                denyStart.await();
+                HttpResponse<String> res = postJson(client, "/api/web/system/users", dualToken,
+                        "{\"username\":\"dual_illegal_admin_" + idx + "\",\"realName\":\"非法管理员\",\"userType\":\"admin\"}");
+                assertEquals(403, res.statusCode(), res.body());
+                return null;
+            }));
+        }
+        denyReady.await();
+        denyStart.countDown();
+        for (Future<Void> f : denyFutures) {
+            f.get();
+        }
+        denyPool.shutdownNow();
         assertEquals(200, get(client, "/api/web/auth/me", dualToken).statusCode());
 
         // Real DB transaction rollback when USER_CREATED audit insert fails
@@ -360,11 +384,23 @@ class SystemUserCreatePostgresTest {
         String newStuToken = loginAuthenticated(client, "/api/mobile/auth/login", TRUSTED_MOBILE_ORIGIN, "0020260001", NEW_PASS_STUDENT);
         assertEquals(200, get(client, "/api/mobile/auth/me", newStuToken).statusCode());
 
+        // A07 & A08 (Independent admin created via POST)
+        HttpResponse<String> admLogin1 = loginRaw(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "admin_second", newAdminTempPass);
+        assertEquals(200, admLogin1.statusCode());
+        assertTrue(admLogin1.body().contains("\"loginState\":\"PASSWORD_CHANGE_REQUIRED\""), admLogin1.body());
+        String admChangeToken = extractJsonString(admLogin1.body(), "changePasswordToken");
+        assertNotNull(admChangeToken);
+        assertEquals(200, postChangePassword(client, "/api/web/auth/change-required-password", admChangeToken, "AdminSecondStrongPass-2026!").statusCode());
+        String newAdmToken = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "admin_second", "AdminSecondStrongPass-2026!");
+        assertEquals(200, get(client, "/api/web/auth/me", newAdmToken).statusCode());
+
         // Audit verification: zero temp passwords or PII leaked into sys_audit_log
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
              Statement stmt = conn.createStatement()) {
-            assertEquals(1, queryInt(stmt,
+            assertEquals(4, queryInt(stmt,
                     "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'MANAGEMENT_SCOPE_DENIED' AND actor_user_id = " + dualId));
+            assertEquals(4, queryInt(stmt,
+                    "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'MANAGEMENT_SCOPE_DENIED' AND actor_user_id = " + dualId + " AND detail->>'userType' = 'admin'"));
             assertEquals(1, queryInt(stmt,
                     "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'ACCESS_DENIED' AND actor_user_id = " + teacherId));
             assertEquals(1, queryInt(stmt,

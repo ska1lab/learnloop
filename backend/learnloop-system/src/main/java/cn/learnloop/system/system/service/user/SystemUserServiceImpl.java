@@ -1,5 +1,6 @@
 package cn.learnloop.system.system.service.user;
 
+import cn.learnloop.common.domain.BaseEntity;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.AuthErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
@@ -37,7 +38,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -76,6 +78,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
     private final AuditLogService auditLogService;
     private final ManagementScopeGuard managementScopeGuard;
     private final UserProfileAssembler userProfileAssembler;
+    private final PlatformTransactionManager transactionManager;
 
     @Override
     public PageResult<UserSummaryVO> pageUsers(LoginUser actor,
@@ -136,9 +139,9 @@ public class SystemUserServiceImpl implements ISystemUserService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public CreateUserVO createUser(LoginUser actor, CreateUserBO bo, HttpRequestMeta meta, String requestPath) {
-        managementScopeGuard.requireAnyScope(actor, meta, requestPath);
+        // 范围校验、入参校验与 BCrypt 计算均在事务外执行，避免嵌套 REQUIRES_NEW 审计在小容量连接池下死锁
+        ManagementScope scope = managementScopeGuard.requireAnyScope(actor, meta, requestPath);
 
         if (bo == null) {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求体不能为空");
@@ -153,7 +156,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "不支持的业务身份");
         }
 
-        managementScopeGuard.assertCanCreateUserType(actor, userType, meta, requestPath);
+        managementScopeGuard.assertCanCreateUserType(scope, actor, userType, meta, requestPath);
 
         String username = UsernameNormalizer.validateAndNormalizeForStorage(bo.getUsername());
         String realName = requireNonBlankWithMaxLength(bo.getRealName(), MAX_REAL_NAME_LENGTH, "真实姓名不能为空",
@@ -192,75 +195,66 @@ public class SystemUserServiceImpl implements ISystemUserService {
         user.setStatus(UserStatus.ENABLED.getCode());
         user.setMustChangePassword(Boolean.TRUE);
         user.setCredentialVersion(1L);
-        user.setCreator(operator);
-        user.setUpdater(operator);
-        user.setCreateTime(nowUtc);
-        user.setUpdateTime(nowUtc);
-        user.setDeleted(Boolean.FALSE);
+        stampAuditFields(user, operator, nowUtc);
 
-        try {
-            sysUserMapper.insert(user);
-        } catch (DuplicateKeyException ex) {
-            throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
-        } catch (DataIntegrityViolationException ex) {
-            if (isPgUniqueViolation(ex)) {
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        return txTemplate.execute(status -> {
+            try {
+                sysUserMapper.insert(user);
+            } catch (DuplicateKeyException ex) {
                 throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
+            } catch (DataIntegrityViolationException ex) {
+                if (isPgUniqueViolation(ex)) {
+                    throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
+                }
+                throw ex;
             }
-            throw ex;
-        }
 
-        if (profiles.hasStudentProfile()) {
-            SysStudentProfile studentProfile = new SysStudentProfile();
-            studentProfile.setUserId(user.getId());
-            studentProfile.setMajor(profiles.major());
-            studentProfile.setGrade(profiles.grade());
-            studentProfile.setClassName(profiles.className());
-            studentProfile.setCreator(operator);
-            studentProfile.setUpdater(operator);
-            studentProfile.setCreateTime(nowUtc);
-            studentProfile.setUpdateTime(nowUtc);
-            studentProfile.setDeleted(Boolean.FALSE);
-            sysStudentProfileMapper.insert(studentProfile);
-        } else if (profiles.hasTeacherProfile()) {
-            SysTeacherProfile teacherProfile = new SysTeacherProfile();
-            teacherProfile.setUserId(user.getId());
-            teacherProfile.setProfessionalTitle(profiles.professionalTitle());
-            teacherProfile.setCreator(operator);
-            teacherProfile.setUpdater(operator);
-            teacherProfile.setCreateTime(nowUtc);
-            teacherProfile.setUpdateTime(nowUtc);
-            teacherProfile.setDeleted(Boolean.FALSE);
-            sysTeacherProfileMapper.insert(teacherProfile);
-        }
+            if (profiles.hasStudentProfile()) {
+                SysStudentProfile studentProfile = new SysStudentProfile();
+                studentProfile.setUserId(user.getId());
+                studentProfile.setMajor(profiles.major());
+                studentProfile.setGrade(profiles.grade());
+                studentProfile.setClassName(profiles.className());
+                stampAuditFields(studentProfile, operator, nowUtc);
+                sysStudentProfileMapper.insert(studentProfile);
+            } else if (profiles.hasTeacherProfile()) {
+                SysTeacherProfile teacherProfile = new SysTeacherProfile();
+                teacherProfile.setUserId(user.getId());
+                teacherProfile.setProfessionalTitle(profiles.professionalTitle());
+                stampAuditFields(teacherProfile, operator, nowUtc);
+                sysTeacherProfileMapper.insert(teacherProfile);
+            }
 
-        sysUserRoleMapper.insertIgnore(user.getId(), baseRole.getId());
+            sysUserRoleMapper.insertIgnore(user.getId(), baseRole.getId());
 
-        Map<String, Object> detail = new LinkedHashMap<>();
-        detail.put("username", user.getUsername());
-        detail.put("userType", userType.getCode());
-        detail.put("roleCode", baseRoleCode.getCode());
-        detail.put("path", requestPath == null ? "" : requestPath);
-        if (actor.getClientType() != null) {
-            detail.put("clientType", actor.getClientType());
-        }
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("username", user.getUsername());
+            detail.put("userType", userType.getCode());
+            detail.put("roleCode", baseRoleCode.getCode());
+            detail.put("path", requestPath == null ? "" : requestPath);
+            if (actor.getClientType() != null) {
+                detail.put("clientType", actor.getClientType());
+            }
 
-        auditLogService.recordInCurrentTx(
-                AuditEventType.USER_CREATED,
-                actor.getUserId(),
-                user.getId(),
-                actor.getSessionId(),
-                actor.getClientType(),
-                meta != null ? AuditLogService.sanitizeIp(meta.clientIp()) : null,
-                true,
-                null,
-                detail
-        );
+            auditLogService.recordInCurrentTx(
+                    AuditEventType.USER_CREATED,
+                    actor.getUserId(),
+                    user.getId(),
+                    actor.getSessionId(),
+                    actor.getClientType(),
+                    meta != null ? AuditLogService.sanitizeIp(meta.clientIp()) : null,
+                    true,
+                    null,
+                    detail
+            );
 
-        return CreateUserVO.builder()
-                .id(String.valueOf(user.getId()))
-                .username(user.getUsername())
-                .temporaryPassword(tempPassword)
-                .build();
+            return CreateUserVO.builder()
+                    .id(String.valueOf(user.getId()))
+                    .username(user.getUsername())
+                    .temporaryPassword(tempPassword)
+                    .build();
+        });
     }
 
     private UserPageFilter buildFilter(UserPageQueryBO query) {
@@ -325,11 +319,20 @@ public class SystemUserServiceImpl implements ISystemUserService {
         };
     }
 
+    private static void stampAuditFields(BaseEntity entity, String operator, LocalDateTime nowUtc) {
+        entity.setCreator(operator);
+        entity.setUpdater(operator);
+        entity.setCreateTime(nowUtc);
+        entity.setUpdateTime(nowUtc);
+        entity.setDeleted(Boolean.FALSE);
+    }
+
     private static boolean isPgUniqueViolation(Throwable ex) {
         Throwable current = ex;
         while (current != null) {
             if (current instanceof SQLException sqlEx && PG_UNIQUE_VIOLATION_SQL_STATE.equals(sqlEx.getSQLState())) {
-                return true;
+                String msg = sqlEx.getMessage();
+                return msg == null || msg.contains("uk_sys_user_username_norm");
             }
             current = current.getCause();
         }

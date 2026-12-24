@@ -2,8 +2,8 @@ package cn.learnloop.system.system.domain.bo;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import lombok.Data;
 import lombok.Getter;
+import lombok.Setter;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -13,7 +13,8 @@ import java.util.Set;
  * <p>严格白名单：拒绝 {@code password}、{@code status}、{@code roles}、{@code avatarUrl}、
  * {@code mustChangePassword} 等受限或未知字段。</p>
  */
-@Data
+@Getter
+@Setter
 public class CreateUserBO {
 
     private String username;
@@ -47,6 +48,7 @@ public class CreateUserBO {
     }
 
     @Getter
+    @Setter
     public static class StudentProfileInput {
         private String major;
         private String grade;
@@ -54,18 +56,6 @@ public class CreateUserBO {
 
         @JsonIgnore
         private final Set<String> unknownFields = new LinkedHashSet<>();
-
-        public void setMajor(String major) {
-            this.major = major;
-        }
-
-        public void setGrade(String grade) {
-            this.grade = grade;
-        }
-
-        public void setClassName(String className) {
-            this.className = className;
-        }
 
         @JsonAnySetter
         public void captureUnknownField(String name, Object value) {
@@ -76,15 +66,12 @@ public class CreateUserBO {
     }
 
     @Getter
+    @Setter
     public static class TeacherProfileInput {
         private String professionalTitle;
 
         @JsonIgnore
         private final Set<String> unknownFields = new LinkedHashSet<>();
-
-        public void setProfessionalTitle(String professionalTitle) {
-            this.professionalTitle = professionalTitle;
-        }
 
         @JsonAnySetter
         public void captureUnknownField(String name, Object value) {

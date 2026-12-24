@@ -25,6 +25,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -68,6 +69,9 @@ class SystemUserServiceImplTest {
     @Mock
     private AuditLogService auditLogService;
 
+    @Mock
+    private PlatformTransactionManager transactionManager;
+
     private SystemUserServiceImpl service;
 
     @BeforeEach
@@ -84,7 +88,8 @@ class SystemUserServiceImplTest {
                 temporaryPasswordGenerator,
                 auditLogService,
                 guard,
-                assembler
+                assembler,
+                transactionManager
         );
     }
 

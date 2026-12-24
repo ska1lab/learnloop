@@ -28,6 +28,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.sql.SQLException;
 import java.util.Map;
@@ -73,6 +77,20 @@ class SystemUserCreateServiceTest {
     void setUp() {
         ManagementScopeGuard guard = new ManagementScopeGuard(auditLogService);
         UserProfileAssembler assembler = new UserProfileAssembler();
+        PlatformTransactionManager txManager = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {
+            }
+
+            @Override
+            public void rollback(TransactionStatus status) {
+            }
+        };
         service = new SystemUserServiceImpl(
                 sysUserMapper,
                 sysRoleMapper,
@@ -83,7 +101,8 @@ class SystemUserCreateServiceTest {
                 temporaryPasswordGenerator,
                 auditLogService,
                 guard,
-                assembler
+                assembler,
+                txManager
         );
     }
 
@@ -225,7 +244,8 @@ class SystemUserCreateServiceTest {
         assertEquals(GlobalErrorCodeConstants.FORBIDDEN.code(), ex.getCode());
         verify(auditLogService).recordIndependent(
                 eq(AuditEventType.MANAGEMENT_SCOPE_DENIED),
-                eq(3L), eq(null), any(), any(), any(), eq(false), eq("TARGET_OUT_OF_MANAGEMENT_SCOPE"), any()
+                eq(3L), eq(null), any(), any(), any(), eq(false), eq("TARGET_OUT_OF_MANAGEMENT_SCOPE"),
+                org.mockito.ArgumentMatchers.argThat(m -> "admin".equals(m.get("userType")))
         );
         verify(sysUserMapper, never()).insert(any(SysUser.class));
     }
@@ -253,7 +273,7 @@ class SystemUserCreateServiceTest {
                 assertThrows(ServiceException.class,
                         () -> service.createUser(admin, bo, null, "/api/web/system/users")).getCode());
 
-        SQLException pg23505 = new SQLException("duplicate key value violates unique constraint", "23505");
+        SQLException pg23505 = new SQLException("duplicate key value violates unique constraint \"uk_sys_user_username_norm\"", "23505");
         doThrow(new DataIntegrityViolationException("unique", pg23505)).when(sysUserMapper).insert(any(SysUser.class));
         assertEquals(AuthErrorCodeConstants.USERNAME_EXISTS.code(),
                 assertThrows(ServiceException.class,
