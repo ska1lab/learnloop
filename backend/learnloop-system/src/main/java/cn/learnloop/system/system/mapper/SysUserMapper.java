@@ -55,4 +55,12 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
                                       @Param("limit") int limit);
 
     UserQueryRow selectUserDetailRowById(@Param("id") Long id);
+
+    int updateMyContactInfo(@Param("userId") Long userId,
+                            @Param("mobilePresent") boolean mobilePresent,
+                            @Param("mobile") String mobile,
+                            @Param("emailPresent") boolean emailPresent,
+                            @Param("email") String email,
+                            @Param("updater") String updater,
+                            @Param("updatedAt") java.time.LocalDateTime updatedAt);
 }

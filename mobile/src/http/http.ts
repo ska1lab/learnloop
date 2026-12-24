@@ -136,7 +136,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
     }
 
     uni.request({
-      ...requestOptions,
+      ...(requestOptions as UniApp.RequestOptions),
       dataType: 'json',
       // #ifndef MP-WEIXIN
       responseType: 'json',

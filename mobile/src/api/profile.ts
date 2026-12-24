@@ -1,0 +1,49 @@
+import { http, httpRaw } from '@/http/http'
+
+export interface MobileStudentProfile {
+  major: string | null
+  grade: string | null
+  className: string | null
+}
+
+/**
+ * 学生个人中心资料（不含管理员备注与敏感凭据，对齐 GET /api/mobile/profile）
+ */
+export interface MobileUserProfile {
+  id: string
+  username: string
+  realName: string
+  userType: 'student'
+  avatarUrl: string | null
+  mobile: string | null
+  email: string | null
+  college: string | null
+  roles: string[]
+  studentProfile: MobileStudentProfile | null
+  teacherProfile: null
+  lastLoginAt: string | null
+  passwordChangedAt: string | null
+  createTime: string
+}
+
+export interface UpdateMobileProfilePayload {
+  mobile?: string | null
+  email?: string | null
+}
+
+export function fetchMobileProfileApi(): Promise<MobileUserProfile> {
+  return http<MobileUserProfile>({
+    url: '/api/mobile/profile',
+    method: 'GET',
+    hideErrorToast: true,
+  })
+}
+
+export async function updateMobileProfileApi(payload: UpdateMobileProfilePayload): Promise<void> {
+  await httpRaw<null>({
+    url: '/api/mobile/profile',
+    method: 'PATCH',
+    data: payload,
+    hideErrorToast: true,
+  })
+}

@@ -1,7 +1,8 @@
 /**
- * 在 uni-app RequestOptions 基础上扩展自定义参数
+ * 在 uni-app RequestOptions 基础上扩展自定义参数（补充 uni-h5 运行时已支持的 PATCH 方法类型）
  */
-export type CustomRequestOptions = UniApp.RequestOptions & {
+export type CustomRequestOptions = Omit<UniApp.RequestOptions, 'method'> & {
+  method?: UniApp.RequestOptions['method'] | 'PATCH'
   query?: Record<string, any>
   /** 出错时是否隐藏默认 Toast 提示 */
   hideErrorToast?: boolean

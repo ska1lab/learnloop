@@ -90,6 +90,37 @@ describe('mobile http recovery, retry, error contract, and interceptor integrati
     expect((missingOnHttp as MobileApiError).type).toBe('invalid_response')
   })
 
+  it('supports PATCH method returning legal data: null and preserves session on 403', async () => {
+    const auth = useAuthStore()
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      if (options.method === 'PATCH' && options.url === '/api/mobile/profile') {
+        options.success({ statusCode: 200, data: { code: 0, data: null, msg: '', success: true } })
+      }
+      else {
+        options.success({ statusCode: 403, data: { code: 403, data: null, msg: '无权限', success: false } })
+      }
+    })
+
+    const patchRes = await httpRaw<null>({
+      url: '/api/mobile/profile',
+      method: 'PATCH',
+      data: { mobile: null },
+      hideErrorToast: true,
+    })
+    expect(patchRes.code).toBe(0)
+    expect(patchRes.data).toBeNull()
+
+    const forbiddenErr = await httpRaw({
+      url: '/api/web/profile',
+      method: 'GET',
+      hideErrorToast: true,
+    }).catch((e: MobileApiError) => e)
+    expect(forbiddenErr).toBeInstanceOf(MobileApiError)
+    expect((forbiddenErr as MobileApiError).statusCode).toBe(403)
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('mob-token-1')
+  })
+
   it('merges concurrent 100001 refreshes, retries safe/idempotent requests once, and skips non-idempotent POST retry', async () => {
     let refreshCount = 0
     const auth = useAuthStore()

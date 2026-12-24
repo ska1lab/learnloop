@@ -41,6 +41,7 @@ import {
   type UserType,
 } from '@/types/user'
 import { isApiError } from '@/utils/request'
+import { formatDateTime } from '@/utils/date'
 
 type ViewState = 'idle' | 'loading' | 'ready' | 'empty' | 'error' | 'forbidden'
 type DetailState = 'idle' | 'loading' | 'ready' | 'error' | 'forbidden' | 'not_found'
@@ -140,20 +141,6 @@ const hasActiveFilters = computed(() =>
 )
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
-
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return date.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-}
 
 function formatProfileSummary(user: UserSummary): string {
   const parts: string[] = []

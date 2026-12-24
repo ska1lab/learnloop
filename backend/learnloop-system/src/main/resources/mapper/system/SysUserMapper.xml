@@ -112,4 +112,16 @@
         LIMIT 1
     </select>
 
+    <update id="updateMyContactInfo">
+        UPDATE sys_user
+        SET
+            <if test="mobilePresent">mobile = #{mobile},</if>
+            <if test="emailPresent">email = #{email},</if>
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{userId}
+          AND deleted = FALSE
+          AND status = 'ENABLED'
+    </update>
+
 </mapper>
