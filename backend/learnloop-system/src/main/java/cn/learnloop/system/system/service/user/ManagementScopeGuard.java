@@ -79,10 +79,38 @@ public class ManagementScopeGuard {
         return scope;
     }
 
+    /**
+     * 校验操作者是否允许创建指定业务身份的账号。
+     * <p>仅独立管理员（{@link ManagementScope#ALL}）可创建独立管理员账号；
+     * 兼任管理员的教师（{@link ManagementScope#NON_ADMIN_USERS}）仅可创建学生和普通教师。</p>
+     */
+    public void assertCanCreateUserType(ManagementScope scope,
+                                        LoginUser actor,
+                                        UserType targetUserType,
+                                        HttpRequestMeta meta,
+                                        String requestPath) {
+        if (scope == ManagementScope.ALL) {
+            return;
+        }
+        if (scope == ManagementScope.NON_ADMIN_USERS
+                && (targetUserType == UserType.STUDENT || targetUserType == UserType.TEACHER)) {
+            return;
+        }
+        throwScopeDenied(actor, null, meta, requestPath, targetUserType != null ? targetUserType.getCode() : null);
+    }
+
     private void throwScopeDenied(LoginUser actor,
                                   Long targetUserId,
                                   HttpRequestMeta meta,
                                   String requestPath) {
+        throwScopeDenied(actor, targetUserId, meta, requestPath, null);
+    }
+
+    private void throwScopeDenied(LoginUser actor,
+                                  Long targetUserId,
+                                  HttpRequestMeta meta,
+                                  String requestPath,
+                                  String targetUserType) {
         Long actorUserId = actor != null ? actor.getUserId() : null;
         Long sessionId = actor != null ? actor.getSessionId() : null;
         String clientType = actor != null ? actor.getClientType() : null;
@@ -93,6 +121,9 @@ public class ManagementScopeGuard {
         detail.put("reason", REASON_SCOPE_DENIED);
         if (clientType != null) {
             detail.put("clientType", clientType);
+        }
+        if (targetUserType != null) {
+            detail.put("userType", targetUserType);
         }
 
         auditLogService.recordIndependent(

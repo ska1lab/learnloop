@@ -4,15 +4,15 @@
 
 | 子系统 | 文档 | 状态 |
 | --- | --- | --- |
-| 认证与双重权限（RBAC + 课程成员） | [auth-permission.md](auth-permission.md) | M1.1 核心认证、M1.2 #39/#45 已实现（其余管理写接口与课程成员校验待实现） |
+| 认证与双重权限（RBAC + 课程成员） | [auth-permission.md](auth-permission.md) | M1.1 核心认证、M1.2 #39/#40/#45 已实现（其余管理写接口与课程成员校验待实现） |
 | M1 认证与权限数据模型 | [auth-database.md](auth-database.md) | M1.1 全部 11 张表与 V001–V005 迁移已实现 |
-| M1 认证与用户管理接口 | [auth-api.md](auth-api.md) | M1.1 双端认证、M1.2 #39 用户查询与 #45 个人资料接口已实现 |
+| M1 认证与用户管理接口 | [auth-api.md](auth-api.md) | M1.1 双端认证、M1.2 #39 用户查询、#40 创建账号与 #45 个人资料接口已实现 |
 | M1 安全与审计 | [auth-security.md](auth-security.md) | M1.1 密码策略、Lua 限流、CSRF、故障一致性与定时补偿已实现 |
-| M1 交付与验收 | [auth-acceptance.md](auth-acceptance.md) | M1.1 回归已通过，M1.2 #39/#45 已完成（其余 M1.2/M1.3 待开发） |
+| M1 交付与验收 | [auth-acceptance.md](auth-acceptance.md) | M1.1 回归已通过，M1.2 #39/#40/#45 已完成（其余 M1.2/M1.3 待开发） |
 | 课程业务与知识点学习闭环 | [course-loop.md](course-loop.md) | 设计基线（待实现） |
 | 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现） |
 | 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |
-| 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 #39/#45 接口与 `101003` 错误码已实现 |
+| 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 #39/#40/#45 接口与 `101001`/`101003` 错误码已实现 |
 
 ## 维护规则
 

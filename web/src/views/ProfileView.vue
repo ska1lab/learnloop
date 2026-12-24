@@ -24,12 +24,9 @@ import {
   type UserProfile,
 } from '@/types/user'
 import { formatDateTime } from '@/utils/date'
+import { EMAIL_REGEX, MOBILE_REGEX } from '@/utils/validation'
 
 type ViewState = 'idle' | 'loading' | 'ready' | 'error'
-
-const MOBILE_REGEX = /^1[3-9]\d{9}$/
-const EMAIL_REGEX =
-  /^(?!.*\.\.)[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/
 
 const viewState = ref<ViewState>('idle')
 const loadError = ref('')

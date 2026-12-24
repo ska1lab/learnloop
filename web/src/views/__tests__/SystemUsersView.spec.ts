@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import { fetchSystemUserDetailApi, fetchSystemUsersApi } from '@/api/users'
+import { createSystemUserApi, fetchSystemUserDetailApi, fetchSystemUsersApi } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
 import type { UserDetail, UserSummary } from '@/types/user'
 import { ApiError } from '@/utils/request'
@@ -10,10 +10,12 @@ import SystemUsersView from '@/views/SystemUsersView.vue'
 vi.mock('@/api/users', () => ({
   fetchSystemUsersApi: vi.fn(),
   fetchSystemUserDetailApi: vi.fn(),
+  createSystemUserApi: vi.fn(),
 }))
 
 const mockedFetchList = vi.mocked(fetchSystemUsersApi)
 const mockedFetchDetail = vi.mocked(fetchSystemUserDetailApi)
+const mockedCreateUser = vi.mocked(createSystemUserApi)
 
 const sampleStudent: UserSummary = {
   id: '101',
@@ -60,6 +62,7 @@ describe('SystemUsersView', () => {
     setActivePinia(createPinia())
     mockedFetchList.mockReset()
     mockedFetchDetail.mockReset()
+    mockedCreateUser.mockReset()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -288,5 +291,264 @@ describe('SystemUsersView', () => {
     expect(document.body.querySelector('[data-testid="detail-forbidden-state"]')).not.toBeNull()
     expect(auth.isAuthenticated).toBe(true)
     expect(auth.accessToken).toBe('detail-session-token')
+  })
+
+  it('guards create user button and admin option by permission and identity scope', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+
+    mountView({
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list'],
+    })
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="open-create-user-btn"]')).toBeNull()
+
+    app?.unmount()
+    app = null
+    container!.innerHTML = ''
+
+    mountView({
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list', 'system:user:create'],
+    })
+    await flushAsync()
+    const dualBtn = container!.querySelector(
+      '[data-testid="open-create-user-btn"]',
+    ) as HTMLButtonElement
+    expect(dualBtn).not.toBeNull()
+    dualBtn.click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="create-type-student"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="create-type-teacher"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="create-type-admin"]')).toBeNull()
+  })
+
+  it('clears mismatched profile fields on switch, preserves leading zeros, shows one-time password, and wipes it on close', async () => {
+    const tempPass = 'AbcDefGhjKmnPqrs2345'
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedCreateUser.mockResolvedValueOnce({
+      id: '201',
+      username: '00T20261',
+      temporaryPassword: tempPass,
+    })
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:create'],
+    })
+    await flushAsync()
+
+    const openBtn = container!.querySelector(
+      '[data-testid="open-create-user-btn"]',
+    ) as HTMLButtonElement
+    openBtn.click()
+    await flushAsync()
+
+    expect(document.body.querySelector('[data-testid="create-type-admin"]')).not.toBeNull()
+
+    // Fill student major then switch to teacher to ensure mismatched profile is cleared
+    const majorInput = document.body.querySelector(
+      '[data-testid="create-major-input"]',
+    ) as HTMLInputElement
+    majorInput.value = '软件工程'
+    majorInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const teacherTab = document.body.querySelector(
+      '[data-testid="create-type-teacher"]',
+    ) as HTMLButtonElement
+    teacherTab.click()
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="create-student-section"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="create-teacher-section"]')).not.toBeNull()
+
+    const usernameInput = document.body.querySelector(
+      '[data-testid="create-username-input"]',
+    ) as HTMLInputElement
+    usernameInput.value = '  00T20261  '
+    usernameInput.dispatchEvent(new Event('input'))
+
+    const nameInput = document.body.querySelector(
+      '[data-testid="create-real-name-input"]',
+    ) as HTMLInputElement
+    nameInput.value = '王老师'
+    nameInput.dispatchEvent(new Event('input'))
+
+    const titleInput = document.body.querySelector(
+      '[data-testid="create-title-input"]',
+    ) as HTMLInputElement
+    titleInput.value = '讲师'
+    titleInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const form = document.body.querySelector('[data-testid="create-user-form"]') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+
+    expect(mockedCreateUser).toHaveBeenCalledWith({
+      username: '00T20261',
+      realName: '王老师',
+      userType: 'teacher',
+      teacherProfile: { professionalTitle: '讲师' },
+    })
+    expect(mockedFetchList).toHaveBeenCalledTimes(2)
+
+    const pwdInput = document.body.querySelector(
+      '[data-testid="created-temp-password"]',
+    ) as HTMLInputElement
+    expect(pwdInput.value).toBe(tempPass)
+
+    const copyBtn = document.body.querySelector(
+      '[data-testid="copy-temp-password-btn"]',
+    ) as HTMLButtonElement
+    copyBtn.click()
+    await flushAsync()
+    expect(writeText).toHaveBeenCalledWith(tempPass)
+
+    const closeBtn = document.body.querySelector(
+      '[data-testid="close-created-result-btn"]',
+    ) as HTMLButtonElement
+    closeBtn.click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="created-temp-password"]')).toBeNull()
+    expect(document.body.textContent).not.toContain(tempPass)
+
+    // Reopen drawer: must show empty form, never previous password
+    openBtn.click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="create-user-form"]')).not.toBeNull()
+    expect(document.body.textContent).not.toContain(tempPass)
+  })
+
+  it('surfaces 101001 duplicate username and preserves session on 403 create error', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedCreateUser.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 101001,
+        httpStatus: 200,
+        businessCode: 101001,
+        message: '登录名已存在',
+      }),
+    )
+
+    const auth = mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:create'],
+      token: 'create-keep-alive',
+    })
+    await flushAsync()
+
+    const openBtn = container!.querySelector(
+      '[data-testid="open-create-user-btn"]',
+    ) as HTMLButtonElement
+    openBtn.click()
+    await flushAsync()
+
+    const usernameInput = document.body.querySelector(
+      '[data-testid="create-username-input"]',
+    ) as HTMLInputElement
+    usernameInput.value = '2023001001'
+    usernameInput.dispatchEvent(new Event('input'))
+
+    const nameInput = document.body.querySelector(
+      '[data-testid="create-real-name-input"]',
+    ) as HTMLInputElement
+    nameInput.value = '重复学生'
+    nameInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const form = document.body.querySelector('[data-testid="create-user-form"]') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="create-user-error"]')?.textContent).toContain(
+      '登录名已存在',
+    )
+
+    mockedCreateUser.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        httpStatus: 403,
+        businessCode: 403,
+        message: '目标账号超出当前管理范围',
+      }),
+    )
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="create-user-error"]')?.textContent).toContain(
+      '目标账号超出当前管理范围',
+    )
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('create-keep-alive')
+  })
+
+  it('prevents closing create drawer while submit is in flight so temp password is not lost or leaked', async () => {
+    let resolveCreate!: (val: { id: string; username: string; temporaryPassword: string }) => void
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedCreateUser.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve
+        }),
+    )
+
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:create'],
+    })
+    await flushAsync()
+
+    const openBtn = container!.querySelector(
+      '[data-testid="open-create-user-btn"]',
+    ) as HTMLButtonElement
+    openBtn.click()
+    await flushAsync()
+
+    const usernameInput = document.body.querySelector(
+      '[data-testid="create-username-input"]',
+    ) as HTMLInputElement
+    usernameInput.value = '00inflight'
+    usernameInput.dispatchEvent(new Event('input'))
+
+    const nameInput = document.body.querySelector(
+      '[data-testid="create-real-name-input"]',
+    ) as HTMLInputElement
+    nameInput.value = '在途测试'
+    nameInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const form = document.body.querySelector('[data-testid="create-user-form"]') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await nextTick()
+
+    const closeBtn = document.body.querySelector(
+      'button[aria-label="关闭创建面板"]',
+    ) as HTMLButtonElement | null
+    closeBtn?.click()
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="create-user-form"]')).not.toBeNull()
+
+    resolveCreate({
+      id: '301',
+      username: '00inflight',
+      temporaryPassword: 'InFlightTempPass2345',
+    })
+    await flushAsync()
+    expect(
+      (document.body.querySelector('[data-testid="created-temp-password"]') as HTMLInputElement)
+        ?.value,
+    ).toBe('InFlightTempPass2345')
   })
 })

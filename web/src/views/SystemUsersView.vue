@@ -10,9 +10,11 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
+  UserPlus,
   Users,
 } from 'lucide-vue-next'
 import { fetchSystemUserDetailApi, fetchSystemUsersApi } from '@/api/users'
+import CreateUserSheet from '@/components/users/CreateUserSheet.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -52,6 +54,13 @@ const { hasPermission, isIndependentAdmin, managementScopeText } = usePermission
 
 const canListUsers = computed(() => hasPermission('system:user:list'))
 const canQueryUserDetail = computed(() => hasPermission('system:user:query'))
+const canCreateUser = computed(() => hasPermission('system:user:create'))
+const createOpen = ref(false)
+
+function handleUserCreated() {
+  pageNo.value = 1
+  void loadUsers()
+}
 
 const userTypeOptions = computed<Array<{ value: UserType; label: string }>>(() => {
   const base: Array<{ value: UserType; label: string }> = [
@@ -304,10 +313,21 @@ onMounted(() => {
           按登录名、姓名、身份、状态、角色与教学资料筛选平台账号并查看授权范围内的用户详情。
         </p>
       </div>
-      <Button variant="outline" size="sm" :disabled="viewState === 'loading'" @click="loadUsers">
-        <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" />
-        <span>刷新列表</span>
-      </Button>
+      <div class="flex flex-wrap items-center gap-2">
+        <Button
+          v-if="canCreateUser"
+          size="sm"
+          data-testid="open-create-user-btn"
+          @click="createOpen = true"
+        >
+          <UserPlus />
+          <span>创建用户</span>
+        </Button>
+        <Button variant="outline" size="sm" :disabled="viewState === 'loading'" @click="loadUsers">
+          <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" />
+          <span>刷新列表</span>
+        </Button>
+      </div>
     </section>
 
     <!-- Forbidden State (preserves session, C09) -->
@@ -621,6 +641,12 @@ onMounted(() => {
         </CardFooter>
       </Card>
     </template>
+
+    <CreateUserSheet
+      v-model:open="createOpen"
+      :can-create-admin="isIndependentAdmin"
+      @created="handleUserCreated"
+    />
 
     <!-- User Detail Drawer -->
     <Sheet v-model:open="detailOpen">

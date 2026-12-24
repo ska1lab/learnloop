@@ -11,6 +11,7 @@ import cn.learnloop.system.system.domain.vo.UserProfileVO;
 import cn.learnloop.system.system.domain.vo.UserQueryRow;
 import cn.learnloop.system.system.mapper.SysRoleMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
+import cn.learnloop.system.system.service.ContactFieldValidator;
 import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import cn.learnloop.system.system.service.user.UserProfileAssembler;
@@ -24,7 +25,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * 双端共享个人中心资料服务实现。
@@ -33,13 +33,6 @@ import java.util.regex.Pattern;
 @Service
 @RequiredArgsConstructor
 public class ProfileServiceImpl implements IProfileService {
-
-    private static final int MAX_MOBILE_LENGTH = 11;
-    private static final int MAX_EMAIL_LENGTH = 254;
-    private static final Pattern MOBILE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
-    private static final Pattern EMAIL_PATTERN = Pattern.compile(
-            "^(?!.*\\.\\.)[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}$"
-    );
 
     private final SysUserMapper sysUserMapper;
     private final SysRoleMapper sysRoleMapper;
@@ -72,10 +65,10 @@ public class ProfileServiceImpl implements IProfileService {
         }
 
         String normalizedMobile = bo.isMobilePresent()
-                ? normalizeAndValidate(bo.getMobile(), MAX_MOBILE_LENGTH, MOBILE_PATTERN, "手机号格式不正确")
+                ? ContactFieldValidator.normalizeAndValidateMobile(bo.getMobile())
                 : null;
         String normalizedEmail = bo.isEmailPresent()
-                ? normalizeAndValidate(bo.getEmail(), MAX_EMAIL_LENGTH, EMAIL_PATTERN, "邮箱格式不正确")
+                ? ContactFieldValidator.normalizeAndValidateEmail(bo.getEmail())
                 : null;
 
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
@@ -125,19 +118,5 @@ public class ProfileServiceImpl implements IProfileService {
             throw new ServiceException(GlobalErrorCodeConstants.UNAUTHORIZED);
         }
         return actor.getUserId();
-    }
-
-    private static String normalizeAndValidate(String raw, int maxLength, Pattern pattern, String errorMessage) {
-        if (raw == null) {
-            return null;
-        }
-        String trimmed = raw.strip();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        if (trimmed.length() > maxLength || !pattern.matcher(trimmed).matches()) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, errorMessage);
-        }
-        return trimmed;
     }
 }

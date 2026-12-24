@@ -1,6 +1,6 @@
 # M1 认证与用户管理 API
 
-> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**；Web 用户管理查询接口（`GET /system/users`、`GET /system/users/{id}`）已随 **M1.2（#39）实现**；双端个人资料接口（`GET /profile`、`PATCH /profile`）已随 **M1.2（#45）实现**（`/auth/logout-all`、修改密码、头像、会话、用户写接口、角色管理与审计查询接口待后续实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**；Web 用户管理查询接口（`GET /system/users`、`GET /system/users/{id}`）已随 **M1.2（#39）实现**；Web 创建账号接口（`POST /system/users`）已随 **M1.2（#40）实现**；双端个人资料接口（`GET /profile`、`PATCH /profile`）已随 **M1.2（#45）实现**（`/auth/logout-all`、修改密码、头像、会话、其余用户写接口、角色管理与审计查询接口待后续实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
 
 ## 调用约定
 
@@ -102,6 +102,8 @@ GET /auth/me 的 data 示例，权限集合已简化。
 ```json
 {"code":0,"data":{"id":"10002","username":"2023001001","temporaryPassword":"<临时密码>"},"msg":"","success":true}
 ```
+
+`POST /system/users` 已实现（#40）：必填 `username`（去除首尾空白、保留前导零与原大小写，长度 3–64，仅允许 `A-Za-z0-9._-` 且不能全为点，按 `lower(btrim(username))` 全局唯一；重复含大小写变体及并发唯一冲突均返回 `101001`）、`realName`、`userType`（`student`/`teacher`/`admin`）；选填 `college`、`mobile`、`email`、`remark` 及对应身份专属资料（`studentProfile` / `teacherProfile`，全空时不建子表行）。拒绝未知/受限字段（如 `password`、`status`、`roles`、`avatarUrl`、`mustChangePassword`）及身份资料错配（均返回 `400`）。仅独立管理员可创建独立管理员，兼任管理员的教师创建 `admin` 返回 `403` 并记录 `MANAGEMENT_SCOPE_DENIED`。系统通过 `SecureRandom` 生成 20 位无歧义随机临时密码（排除 `0/O/o`、`1/I/l`，至少含大小写字母与数字），仅成功响应一次性返回并设置 `Cache-Control: no-store`，禁止写入日志与审计表；新建账号 `status=ENABLED`、`must_change_password=true`、`credential_version=1`，同事务写入唯一基础角色与 `USER_CREATED` 审计（失败整事务回滚）。
 
 ### 导入与头像
 
