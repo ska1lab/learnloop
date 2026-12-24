@@ -53,8 +53,7 @@ public class ManagementScopeGuard {
         if (scope == ManagementScope.NON_ADMIN_USERS) {
             boolean isStudentOrTeacher = UserType.STUDENT.getCode().equals(targetUserType)
                     || UserType.TEACHER.getCode().equals(targetUserType);
-            boolean hasAdminRole = targetRoles != null && targetRoles.contains(RoleCode.ADMIN.getCode());
-            return isStudentOrTeacher && !hasAdminRole;
+            return isStudentOrTeacher && targetRoles != null && !targetRoles.contains(RoleCode.ADMIN.getCode());
         }
         return false;
     }
@@ -96,21 +95,18 @@ public class ManagementScopeGuard {
                 && (targetUserType == UserType.STUDENT || targetUserType == UserType.TEACHER)) {
             return;
         }
-        throwScopeDenied(actor, null, meta, requestPath, targetUserType != null ? targetUserType.getCode() : null);
+        throw scopeDenied(actor, null, meta, requestPath, targetUserType != null ? targetUserType.getCode() : null);
     }
 
     private void throwScopeDenied(LoginUser actor,
                                   Long targetUserId,
                                   HttpRequestMeta meta,
                                   String requestPath) {
-        throwScopeDenied(actor, targetUserId, meta, requestPath, null);
+        throw scopeDenied(actor, targetUserId, meta, requestPath, null);
     }
 
-    private void throwScopeDenied(LoginUser actor,
-                                  Long targetUserId,
-                                  HttpRequestMeta meta,
-                                  String requestPath,
-                                  String targetUserType) {
+    ServiceException scopeDenied(LoginUser actor, Long targetUserId, HttpRequestMeta meta,
+                                 String requestPath, String targetUserType) {
         Long actorUserId = actor != null ? actor.getUserId() : null;
         Long sessionId = actor != null ? actor.getSessionId() : null;
         String clientType = actor != null ? actor.getClientType() : null;
@@ -137,6 +133,6 @@ public class ManagementScopeGuard {
                 REASON_SCOPE_DENIED,
                 detail
         );
-        throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN, "目标账号超出当前管理范围");
+        return new ServiceException(GlobalErrorCodeConstants.FORBIDDEN, "目标账号超出当前管理范围");
     }
 }

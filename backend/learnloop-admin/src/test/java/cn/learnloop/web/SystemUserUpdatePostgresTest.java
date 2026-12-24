@@ -217,6 +217,35 @@ class SystemUserUpdatePostgresTest {
     }
 
     @Test
+    void resetCommitsRevocationAndRedactedOutboxWhenAuditIsUnavailable() throws Exception {
+        seedUser("reset_auditor", "管理员", "admin", "ENABLED", new String[]{"admin"});
+        long id = seedUser("reset_student", "学生", "student", "ENABLED", new String[]{"student"});
+        HttpClient client = HttpClient.newHttpClient();
+        String actor = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "reset_auditor", SEED_PASS).accessToken();
+        LoginSession session = loginAuthenticated(client, "/api/mobile/auth/login", TRUSTED_MOBILE_ORIGIN, "reset_student", SEED_PASS);
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("ALTER TABLE sys_audit_log ADD CONSTRAINT block_reset_audit "
+                    + "CHECK (event_type <> 'PASSWORD_RESET') NOT VALID");
+            try {
+                String password = temporaryPassword(reset(client, actor, id));
+                assertEquals(401, get(client, "/api/mobile/auth/me", session.accessToken()).statusCode());
+                assertEquals(401, refresh(client, "/api/mobile/auth/refresh", TRUSTED_MOBILE_ORIGIN, session.refreshCookie()).statusCode());
+                String payload = querySingleString(stmt, "SELECT payload::text FROM sys_audit_outbox "
+                        + "WHERE event_type = 'PASSWORD_RESET' AND payload->>'targetUserId' = '" + id + "'");
+                assertTrue(!payload.contains(password) && !payload.contains(actor) && !payload.contains(session.accessToken()));
+            } finally {
+                stmt.execute("ALTER TABLE sys_audit_log DROP CONSTRAINT block_reset_audit");
+            }
+            stmt.executeUpdate("UPDATE sys_audit_outbox SET next_retry_at = timestamp '2000-01-01' WHERE event_type = 'PASSWORD_RESET'");
+            auditLogService.flushOutboxBatch(50);
+            auditLogService.flushOutboxBatch(50);
+            assertEquals(1, queryInt(stmt, "SELECT count(*) FROM sys_audit_log WHERE event_type = 'PASSWORD_RESET' "
+                    + "AND detail = '{\"count\":1}'::jsonb AND target_user_id = " + id));
+        }
+    }
+
+    @Test
     void resetDisabledStudentLeavesStatusUnchangedAndNeverEnablesLogin() throws Exception {
         seedUser("reset_admin", "管理员", "admin", "ENABLED", new String[]{"admin"});
         long student = seedUser("reset_disabled", "学生", "student", "DISABLED", new String[]{"student"});
@@ -236,7 +265,7 @@ class SystemUserUpdatePostgresTest {
     void resetRejectsOutOfScopeTargetsAndPreservesBothSessions() throws Exception {
         long root = seedUser("reset_root", "管理员", "admin", "ENABLED", new String[]{"admin"});
         long dual = seedUser("reset_dual", "兼管", "teacher", "ENABLED", new String[]{"teacher", "admin"});
-        seedUser("reset_teacher", "教师", "teacher", "ENABLED", new String[]{"teacher"});
+        long teacher = seedUser("reset_teacher", "教师", "teacher", "ENABLED", new String[]{"teacher"});
         HttpClient client = HttpClient.newHttpClient();
         String rootToken = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "reset_root", SEED_PASS).accessToken();
         String dualToken = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "reset_dual", SEED_PASS).accessToken();
@@ -250,6 +279,8 @@ class SystemUserUpdatePostgresTest {
         }
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
              Statement stmt = conn.createStatement()) {
+            assertEquals(1, queryInt(stmt, "SELECT count(*) FROM sys_audit_log WHERE event_type = 'ACCESS_DENIED' "
+                    + "AND reason_code = 'PERMISSION_DENIED' AND actor_user_id = " + teacher));
             assertEquals(2, queryInt(stmt, "SELECT count(*) FROM sys_audit_log WHERE event_type = 'MANAGEMENT_SCOPE_DENIED' AND actor_user_id = " + dual));
             assertEquals(1, queryInt(stmt, "SELECT credential_version FROM sys_user WHERE id = " + root));
         }

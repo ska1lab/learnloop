@@ -17,6 +17,7 @@ import {
   type UpdateUserPayload,
   type UpdateUserStudentProfilePayload,
   type UserDetail,
+  USER_NOT_FOUND_CODE,
 } from '@/types/user'
 import { isApiError } from '@/utils/request'
 import {
@@ -31,7 +32,6 @@ import {
 } from '@/utils/validation'
 
 const USERNAME_EXISTS_CODE = 101001
-const USER_NOT_FOUND_CODE = 101003
 
 const props = withDefaults(
   defineProps<{

@@ -31,6 +31,8 @@
 - **刷新接口与广播须携带非认证性稳定 `sessionId`（`sys_session.id` 字符串）判定会话归属**：仅靠前端 `user.id` 或登录广播在“共享 Cookie 已切换且广播丢失/乱序”时无法区分同会话轮换与同账号重登，会导致旧退出误撤销新会话。（证据：`LoginVO.java`、`AuthServiceImpl.java`、`web/src/stores/auth.ts`、`mobile/src/store/auth.ts`，Seen: 1）
 - **刷新发现自身会话归属变化时仍应广播 `SESSION_REFRESHED` 而非 `SESSION_LOGGED_IN`**：发送方切换会话不代表所有接收方均发生新登录；若广播为 `SESSION_LOGGED_IN`，已持有目标 `sessionId` 的标签页会误推进 `loginEpoch` 并取消排队中的合法退出。（证据：`web/src/stores/auth.ts`、`mobile/src/store/auth.ts`，Seen: 1）
 
+- **一次性密码面板卸载时主动清空输入框**：仅移除 DOM 节点后，持有原节点引用仍能读取 `input.value`。卸载前清除值和 `value` 属性，测试保留节点引用并验证关闭后为空。（证据：`web/src/components/users/TemporaryPasswordPanel.vue`、`web/src/views/__tests__/SystemUsersView.spec.ts`，Seen: 1）
+
 ## 已迁入 `docs/code-standards.md`
 
 - （暂无）

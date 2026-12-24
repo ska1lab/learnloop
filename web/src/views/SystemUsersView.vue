@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   AlertCircle,
   ChevronLeft,
@@ -46,14 +46,13 @@ import {
   type UserStatus,
   type UserSummary,
   type UserType,
+  USER_NOT_FOUND_CODE,
 } from '@/types/user'
 import { isApiError } from '@/utils/request'
 import { formatDateTime } from '@/utils/date'
 
 type ViewState = 'idle' | 'loading' | 'ready' | 'empty' | 'error' | 'forbidden'
 type DetailState = 'idle' | 'loading' | 'ready' | 'error' | 'forbidden' | 'not_found'
-
-const USER_NOT_FOUND_CODE = 101003
 
 const { hasPermission, isIndependentAdmin, isDualRoleTeacher, managementScopeText } =
   usePermission()
@@ -69,6 +68,11 @@ const editInitialDetail = ref<UserDetail | null>(null)
 
 const auth = useAuthStore()
 const resetTarget = ref<UserSummary | null>(null)
+
+// 切换账号或重新登录后，旧会话发起的重置结果不能交给新会话。
+watch([() => auth.user?.id, () => auth.loginEpoch], () => {
+  resetTarget.value = null
+})
 
 function canReset(user: UserSummary) {
   if (!hasPermission('system:user:reset-password') || !auth.user?.id || auth.user.id === user.id)

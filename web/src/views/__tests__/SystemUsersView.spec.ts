@@ -237,6 +237,38 @@ describe('SystemUsersView', () => {
     expect(document.body.textContent).toContain('是（首次/重置后）')
   })
 
+  it('discards a delayed reset result when the operator session changes', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    const auth = mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:reset-password'],
+    })
+    let finish!: () => void
+    vi.mocked(resetSystemUserPasswordApi).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              id: '101',
+              username: sampleStudent.username,
+              temporaryPassword: 'AbcDefGhjKmnPqrs2345',
+            })
+        }),
+    )
+    await flushAsync()
+    button('reset-password-101').click()
+    await flushAsync()
+    button('reset-confirm').click()
+    await flushAsync()
+    auth.setSession('another-session', { ...auth.user!, id: '2' }, 'standard')
+    await flushAsync()
+    finish()
+    await flushAsync()
+    expect(document.querySelector('[data-testid="reset-temp-password"]')).toBeNull()
+    expect(button('reset-confirm')).toBeNull()
+  })
+
   it('shows scoped admin options for independent admin vs omits admin for dual-role teacher', async () => {
     mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
 

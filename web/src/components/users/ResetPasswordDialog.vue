@@ -10,7 +10,7 @@ import {
 } from 'reka-ui'
 import { resetSystemUserPasswordApi } from '@/api/users'
 import { Button } from '@/components/ui/button'
-import type { TemporaryPasswordResult, UserSummary } from '@/types/user'
+import { USER_NOT_FOUND_CODE, type TemporaryPasswordResult, type UserSummary } from '@/types/user'
 import { isApiError } from '@/utils/request'
 import TemporaryPasswordPanel from './TemporaryPasswordPanel.vue'
 
@@ -42,10 +42,10 @@ async function confirmReset() {
   } catch (e) {
     if (isApiError(e) && e.kind === 'forbidden') {
       error.value = '无权重置此账号的密码，请核对管理范围。'
-    } else if (isApiError(e) && e.businessCode === 101003) {
+    } else if (isApiError(e) && e.businessCode === USER_NOT_FOUND_CODE) {
       error.value = '用户不存在，请刷新列表。'
     } else {
-      error.value = '未取得临时密码。请核实账号状态，如需重新重置，请关闭后再次确认。'
+      error.value = '未取得临时密码。请核实账号状态，如需再次重置，请关闭后再次确认。'
     }
   } finally {
     submitting.value = false
