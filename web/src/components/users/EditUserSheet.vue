@@ -46,7 +46,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
-  updated: [payload: { userId: string; usernameChanged: boolean }]
+  updated: [userId: string]
 }>()
 
 const authStore = useAuthStore()
@@ -325,7 +325,7 @@ async function handleSubmit() {
   try {
     await updateSystemUserApi(targetId, built.payload)
     if (unmounted || !props.open || seq !== submitSeq) return
-    emit('updated', { userId: targetId, usernameChanged: built.usernameChanged })
+    emit('updated', targetId)
     emit('update:open', false)
   } catch (err) {
     if (unmounted || !props.open || seq !== submitSeq) return

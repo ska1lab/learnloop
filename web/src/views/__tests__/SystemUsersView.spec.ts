@@ -726,4 +726,77 @@ describe('SystemUsersView', () => {
     expect(mockedFetchList).toHaveBeenCalledTimes(2)
     expect(mockedFetchDetail).toHaveBeenCalledTimes(2)
   })
+
+  it('supports editing teacher title and displays 403 error on initial detail load without clearing session', async () => {
+    const teacherRow: UserSummary = {
+      id: '202',
+      username: 'T10001',
+      realName: '王老师',
+      userType: 'teacher',
+      avatarUrl: null,
+      college: '计算机学院',
+      status: 'ENABLED',
+      roles: ['teacher'],
+      studentProfile: null,
+      teacherProfile: { professionalTitle: '教授' },
+      lastLoginAt: null,
+      createTime: '2026-12-20T08:00:00Z',
+    }
+    const teacherDetail: UserDetail = {
+      ...teacherRow,
+      mobile: null,
+      email: null,
+      mustChangePassword: false,
+      passwordChangedAt: null,
+      updateTime: null,
+      remark: null,
+    }
+    mockedFetchList.mockResolvedValue({ list: [teacherRow], total: 1 })
+    const auth = mountView({
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list', 'system:user:query', 'system:user:update'],
+      token: 'dual-load-keep-alive',
+    })
+    await flushAsync()
+
+    // Initial load 403 preserves session
+    mockedFetchDetail.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        httpStatus: 403,
+        businessCode: 403,
+        message: '目标账号超出当前管理范围',
+      }),
+    )
+    ;(container!.querySelector('[data-testid="edit-user-202"]') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="edit-user-load-forbidden"]')).not.toBeNull()
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('dual-load-keep-alive')
+
+    // Reopen with valid teacher detail and clear professionalTitle
+    ;(document.body.querySelector('button[aria-label="关闭编辑面板"]') as HTMLButtonElement).click()
+    await flushAsync()
+    mockedFetchDetail.mockResolvedValueOnce(teacherDetail)
+    mockedUpdateUser.mockResolvedValueOnce(undefined)
+    ;(container!.querySelector('[data-testid="edit-user-202"]') as HTMLButtonElement).click()
+    await flushAsync()
+
+    const titleInput = document.body.querySelector(
+      '[data-testid="edit-title-input"]',
+    ) as HTMLInputElement
+    expect(titleInput.value).toBe('教授')
+    titleInput.value = ''
+    titleInput.dispatchEvent(new Event('input'))
+    await nextTick()
+    ;(
+      document.body.querySelector('[data-testid="edit-user-form"]') as HTMLFormElement
+    ).dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(mockedUpdateUser).toHaveBeenCalledWith('202', {
+      teacherProfile: { professionalTitle: null },
+    })
+  })
 })

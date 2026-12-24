@@ -402,33 +402,32 @@ public class SystemUserServiceImpl implements ISystemUserService {
                 }
 
                 LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-                if (mainTableChanged) {
-                    try {
-                        sysUserMapper.updateUserByAdmin(
-                                targetUserId,
-                                usernameChanged,
-                                normalizedUsername,
-                                realNameChanged,
-                                normalizedRealName,
-                                collegeChanged,
-                                normalizedCollege,
-                                mobileChanged,
-                                normalizedMobile,
-                                emailChanged,
-                                normalizedEmail,
-                                remarkChanged,
-                                normalizedRemark,
-                                operator,
-                                nowUtc
-                        );
-                    } catch (DuplicateKeyException ex) {
+                // 即使仅修改扩展资料也同步刷新 sys_user.update_time/updater，确保详情页“最近更新”准确
+                try {
+                    sysUserMapper.updateUserByAdmin(
+                            targetUserId,
+                            usernameChanged,
+                            normalizedUsername,
+                            realNameChanged,
+                            normalizedRealName,
+                            collegeChanged,
+                            normalizedCollege,
+                            mobileChanged,
+                            normalizedMobile,
+                            emailChanged,
+                            normalizedEmail,
+                            remarkChanged,
+                            normalizedRemark,
+                            operator,
+                            nowUtc
+                    );
+                } catch (DuplicateKeyException ex) {
+                    throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
+                } catch (DataIntegrityViolationException ex) {
+                    if (isPgUniqueViolation(ex)) {
                         throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
-                    } catch (DataIntegrityViolationException ex) {
-                        if (isPgUniqueViolation(ex)) {
-                            throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
-                        }
-                        throw ex;
                     }
+                    throw ex;
                 }
 
                 if (majorChanged || gradeChanged || classNameChanged) {

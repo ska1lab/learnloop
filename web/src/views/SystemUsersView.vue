@@ -82,10 +82,10 @@ function openEditFromDetail() {
   editOpen.value = true
 }
 
-function handleUserUpdated(payload: { userId: string; usernameChanged: boolean }) {
+function handleUserUpdated(userId: string) {
   void loadUsers()
-  if (detailOpen.value && selectedUserId.value === payload.userId) {
-    void openDetail(payload.userId)
+  if (detailOpen.value && selectedUserId.value === userId) {
+    void openDetail(userId)
   }
 }
 

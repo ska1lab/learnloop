@@ -156,7 +156,13 @@ class SystemUserUpdatePostgresTest {
         assertEquals(200, get(client, "/api/mobile/auth/me", studentSession.accessToken()).statusCode());
         assertEquals(200, get(client, "/api/web/auth/me", teacherToken).statusCode());
 
-        // Teacher profile auto-insert & explicit clear via teacherProfile: null
+        // Teacher profile auto-insert & explicit clear via teacherProfile: null (also refreshes sys_user.update_time)
+        String teacherUpdatedBefore;
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            teacherUpdatedBefore = querySingleString(stmt, "SELECT update_time::text FROM sys_user WHERE id = " + teacherId);
+        }
+        Thread.sleep(20);
         assertTrue(patchJson(client, "/api/web/system/users/" + teacherId, dualToken,
                 "{\"teacherProfile\":{\"professionalTitle\":\"副教授\"}}").body().contains("\"code\":0"));
         assertEquals(200, get(client, "/api/web/auth/me", teacherToken).statusCode());
@@ -172,6 +178,9 @@ class SystemUserUpdatePostgresTest {
             assertEquals("2023", querySingleString(stmt, "SELECT grade FROM sys_student_profile WHERE user_id = " + studentId));
             assertEquals("一班", querySingleString(stmt, "SELECT class_name FROM sys_student_profile WHERE user_id = " + studentId));
             assertEquals("副教授", querySingleString(stmt, "SELECT professional_title FROM sys_teacher_profile WHERE user_id = " + teacherId));
+            String teacherUpdatedAfter = querySingleString(stmt, "SELECT update_time::text FROM sys_user WHERE id = " + teacherId);
+            assertTrue(!teacherUpdatedAfter.equals(teacherUpdatedBefore),
+                    "Expected sys_user.update_time to advance when teacherProfile changed");
         }
 
         // Clear teacherProfile via explicit null
@@ -324,6 +333,9 @@ class SystemUserUpdatePostgresTest {
             // Audit verification: B06, USERNAME_CHANGED, SESSION_REVOKED, USER_UPDATED without PII plaintext
             assertEquals(3, queryInt(stmt,
                     "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'MANAGEMENT_SCOPE_DENIED' AND actor_user_id = " + dualId));
+            assertEquals(1, queryInt(stmt,
+                    "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'USER_UPDATED' AND target_user_id = " + studentId
+                            + " AND detail->>'updatedFields' = 'mobile,email,major'"));
             assertEquals(1, queryInt(stmt,
                     "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'USERNAME_CHANGED' AND target_user_id = " + studentId
                             + " AND detail->>'oldUsername' = '2023001001' AND detail->>'newUsername' = '0020260088'"));
