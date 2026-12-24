@@ -124,4 +124,19 @@
           AND status = 'ENABLED'
     </update>
 
+    <update id="updateUserByAdmin">
+        UPDATE sys_user
+        SET
+            <if test="usernamePresent">username = #{username},</if>
+            <if test="realNamePresent">real_name = #{realName},</if>
+            <if test="collegePresent">college = #{college},</if>
+            <if test="mobilePresent">mobile = #{mobile},</if>
+            <if test="emailPresent">email = #{email},</if>
+            <if test="remarkPresent">remark = #{remark},</if>
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{userId}
+          AND deleted = FALSE
+    </update>
+
 </mapper>

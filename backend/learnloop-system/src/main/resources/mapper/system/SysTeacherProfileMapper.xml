@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.system.mapper.SysTeacherProfileMapper">
+
+    <update id="updateTeacherProfileByAdmin">
+        UPDATE sys_teacher_profile
+        SET
+            <if test="professionalTitlePresent">professional_title = #{professionalTitle},</if>
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE user_id = #{userId}
+          AND deleted = FALSE
+    </update>
+
+</mapper>

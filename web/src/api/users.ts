@@ -2,11 +2,12 @@ import type { PageResult } from '@/types/api'
 import type {
   CreateUserPayload,
   CreateUserResult,
+  UpdateUserPayload,
   UserDetail,
   UserPageQuery,
   UserSummary,
 } from '@/types/user'
-import { request } from '@/utils/request'
+import { request, requestRaw } from '@/utils/request'
 
 function sanitizeQuery(query: UserPageQuery): Record<string, string | number> {
   const params: Record<string, string | number> = {}
@@ -58,6 +59,14 @@ export function createSystemUserApi(payload: CreateUserPayload): Promise<CreateU
   return request<CreateUserResult>({
     url: '/api/web/system/users',
     method: 'POST',
+    data: payload,
+  })
+}
+
+export async function updateSystemUserApi(id: string, payload: UpdateUserPayload): Promise<void> {
+  await requestRaw<null>({
+    url: `/api/web/system/users/${encodeURIComponent(id)}`,
+    method: 'PATCH',
     data: payload,
   })
 }

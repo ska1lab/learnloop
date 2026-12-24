@@ -36,6 +36,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -134,11 +135,17 @@ public class AuthServiceImpl implements IAuthService {
         Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
 
-        // 对用户行加锁，保证并发登录时有效会话数量严格不超过上限
-        userMapper.lockUserById(user.getId());
-        List<String> roles = roleMapper.selectRoleCodesByUserId(user.getId());
-        List<String> permissions = permissionMapper.selectPermissionCodesByUserId(user.getId());
-        boolean isAdminPrivilege = "admin".equals(user.getUserType()) || roles.contains("admin");
+        // 对用户行加锁并重读权威状态，防止并发改名/禁用/改密期间在途登录逃逸创建新会话
+        SysUser lockedUser = userMapper.selectByIdForUpdate(user.getId());
+        if (lockedUser == null
+                || !UserStatus.ENABLED.getCode().equals(lockedUser.getStatus())
+                || !Objects.equals(user.getUsername(), lockedUser.getUsername())
+                || !Objects.equals(user.getCredentialVersion(), lockedUser.getCredentialVersion())) {
+            throw new ServiceException(AuthErrorCodeConstants.INVALID_CREDENTIALS);
+        }
+        List<String> roles = roleMapper.selectRoleCodesByUserId(lockedUser.getId());
+        List<String> permissions = permissionMapper.selectPermissionCodesByUserId(lockedUser.getId());
+        boolean isAdminPrivilege = "admin".equals(lockedUser.getUserType()) || roles.contains("admin");
         int maxSessions = isAdminPrivilege
                 ? properties.getAdminMaxConcurrentSessions()
                 : properties.getRegularMaxConcurrentSessions();

@@ -84,6 +84,27 @@ export interface CreateUserResult {
   temporaryPassword: string
 }
 
+export interface UpdateUserStudentProfilePayload {
+  major?: string | null
+  grade?: string | null
+  className?: string | null
+}
+
+export interface UpdateUserTeacherProfilePayload {
+  professionalTitle?: string | null
+}
+
+export interface UpdateUserPayload {
+  username?: string
+  realName?: string
+  college?: string | null
+  mobile?: string | null
+  email?: string | null
+  remark?: string | null
+  studentProfile?: UpdateUserStudentProfilePayload | null
+  teacherProfile?: UpdateUserTeacherProfilePayload | null
+}
+
 export interface UserPageQuery {
   pageNo?: number
   pageSize?: number

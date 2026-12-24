@@ -19,6 +19,7 @@ import cn.learnloop.system.system.mapper.SysUserRoleMapper;
 import cn.learnloop.system.system.service.UsernameNormalizer;
 import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.TemporaryPasswordGenerator;
+import cn.learnloop.system.system.service.auth.UserSessionRevocationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -70,6 +71,8 @@ class SystemUserCreateServiceTest {
     private TemporaryPasswordGenerator temporaryPasswordGenerator;
     @Mock
     private AuditLogService auditLogService;
+    @Mock
+    private UserSessionRevocationService userSessionRevocationService;
 
     private SystemUserServiceImpl service;
 
@@ -102,6 +105,7 @@ class SystemUserCreateServiceTest {
                 auditLogService,
                 guard,
                 assembler,
+                userSessionRevocationService,
                 txManager
         );
     }

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.system.mapper.SysStudentProfileMapper">
+
+    <update id="updateStudentProfileByAdmin">
+        UPDATE sys_student_profile
+        SET
+            <if test="majorPresent">major = #{major},</if>
+            <if test="gradePresent">grade = #{grade},</if>
+            <if test="classNamePresent">class_name = #{className},</if>
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE user_id = #{userId}
+          AND deleted = FALSE
+    </update>
+
+</mapper>

@@ -1,7 +1,12 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-import { createSystemUserApi, fetchSystemUserDetailApi, fetchSystemUsersApi } from '@/api/users'
+import {
+  createSystemUserApi,
+  fetchSystemUserDetailApi,
+  fetchSystemUsersApi,
+  updateSystemUserApi,
+} from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
 import type { UserDetail, UserSummary } from '@/types/user'
 import { ApiError } from '@/utils/request'
@@ -11,11 +16,13 @@ vi.mock('@/api/users', () => ({
   fetchSystemUsersApi: vi.fn(),
   fetchSystemUserDetailApi: vi.fn(),
   createSystemUserApi: vi.fn(),
+  updateSystemUserApi: vi.fn(),
 }))
 
 const mockedFetchList = vi.mocked(fetchSystemUsersApi)
 const mockedFetchDetail = vi.mocked(fetchSystemUserDetailApi)
 const mockedCreateUser = vi.mocked(createSystemUserApi)
+const mockedUpdateUser = vi.mocked(updateSystemUserApi)
 
 const sampleStudent: UserSummary = {
   id: '101',
@@ -63,6 +70,7 @@ describe('SystemUsersView', () => {
     mockedFetchList.mockReset()
     mockedFetchDetail.mockReset()
     mockedCreateUser.mockReset()
+    mockedUpdateUser.mockReset()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -550,5 +558,245 @@ describe('SystemUsersView', () => {
       (document.body.querySelector('[data-testid="created-temp-password"]') as HTMLInputElement)
         ?.value,
     ).toBe('InFlightTempPass2345')
+  })
+
+  it('gates edit buttons by system:user:update permission', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:query'],
+    })
+    await flushAsync()
+
+    expect(container!.querySelector('[data-testid="edit-user-101"]')).toBeNull()
+    mockedFetchDetail.mockResolvedValueOnce(sampleDetail)
+    ;(container!.querySelector('[data-testid="view-detail-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="detail-edit-user-btn"]')).toBeNull()
+  })
+
+  it('loads detail from row, submits diff PATCH with explicit null clears, and refreshes list', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedFetchDetail.mockResolvedValueOnce(sampleDetail)
+    mockedUpdateUser.mockResolvedValueOnce(undefined)
+
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:query', 'system:user:update'],
+    })
+    await flushAsync()
+
+    ;(container!.querySelector('[data-testid="edit-user-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+
+    expect(mockedFetchDetail).toHaveBeenCalledWith('101')
+    const mobileInput = document.body.querySelector(
+      '[data-testid="edit-mobile-input"]',
+    ) as HTMLInputElement
+    const majorInput = document.body.querySelector(
+      '[data-testid="edit-major-input"]',
+    ) as HTMLInputElement
+    const remarkInput = document.body.querySelector(
+      '[data-testid="edit-remark-input"]',
+    ) as HTMLTextAreaElement
+    expect(mobileInput.value).toBe('13800138000')
+    expect(remarkInput.value).toBe('教务备注信息')
+
+    // Clear mobile and studentProfile.major; omit unchanged fields
+    mobileInput.value = ''
+    mobileInput.dispatchEvent(new Event('input'))
+    majorInput.value = '   '
+    majorInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const form = document.body.querySelector('[data-testid="edit-user-form"]') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+
+    expect(mockedUpdateUser).toHaveBeenCalledTimes(1)
+    expect(mockedUpdateUser).toHaveBeenCalledWith('101', {
+      mobile: null,
+      studentProfile: { major: null },
+    })
+    expect(mockedFetchList).toHaveBeenCalledTimes(2)
+  })
+
+  it('validates required fields, requires confirmation for username change, and handles 101001/403', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedFetchDetail.mockResolvedValue(sampleDetail)
+
+    const auth = mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:query', 'system:user:update'],
+      token: 'edit-keep-alive',
+    })
+    await flushAsync()
+
+    ;(container!.querySelector('[data-testid="view-detail-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(
+      document.body.querySelector('[data-testid="detail-edit-user-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    const realNameInput = document.body.querySelector(
+      '[data-testid="edit-real-name-input"]',
+    ) as HTMLInputElement
+    realNameInput.value = '   '
+    realNameInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const form = document.body.querySelector('[data-testid="edit-user-form"]') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(mockedUpdateUser).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="edit-user-error"]')?.textContent).toContain(
+      '请输入真实姓名',
+    )
+
+    realNameInput.value = sampleDetail.realName
+    realNameInput.dispatchEvent(new Event('input'))
+    const usernameInput = document.body.querySelector(
+      '[data-testid="edit-username-input"]',
+    ) as HTMLInputElement
+    usernameInput.value = '0020260088'
+    usernameInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    expect(document.body.querySelector('[data-testid="username-change-warning"]')).not.toBeNull()
+    const submitBtn = document.body.querySelector(
+      '[data-testid="submit-edit-user-btn"]',
+    ) as HTMLButtonElement
+    expect(submitBtn.disabled).toBe(true)
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(mockedUpdateUser).not.toHaveBeenCalled()
+
+    const confirmBox = document.body.querySelector(
+      '[data-testid="confirm-username-change-checkbox"]',
+    ) as HTMLInputElement
+    confirmBox.checked = true
+    confirmBox.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(submitBtn.disabled).toBe(false)
+
+    // 101001 duplicate username error
+    mockedUpdateUser.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 101001,
+        httpStatus: 200,
+        businessCode: 101001,
+        message: '登录名已存在',
+      }),
+    )
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="edit-user-error"]')?.textContent).toContain(
+      '登录名已存在',
+    )
+
+    // 403 forbidden error preserves current session (C09)
+    mockedUpdateUser.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        httpStatus: 403,
+        businessCode: 403,
+        message: '目标账号超出当前管理范围',
+      }),
+    )
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="edit-user-error"]')?.textContent).toContain(
+      '目标账号超出当前管理范围',
+    )
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('edit-keep-alive')
+
+    // Success refreshes list and open detail drawer
+    mockedUpdateUser.mockResolvedValueOnce(undefined)
+    mockedFetchDetail.mockResolvedValueOnce({ ...sampleDetail, username: '0020260088' })
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(mockedUpdateUser).toHaveBeenLastCalledWith('101', { username: '0020260088' })
+    expect(mockedFetchList).toHaveBeenCalledTimes(2)
+    expect(mockedFetchDetail).toHaveBeenCalledTimes(2)
+  })
+
+  it('supports editing teacher title and displays 403 error on initial detail load without clearing session', async () => {
+    const teacherRow: UserSummary = {
+      id: '202',
+      username: 'T10001',
+      realName: '王老师',
+      userType: 'teacher',
+      avatarUrl: null,
+      college: '计算机学院',
+      status: 'ENABLED',
+      roles: ['teacher'],
+      studentProfile: null,
+      teacherProfile: { professionalTitle: '教授' },
+      lastLoginAt: null,
+      createTime: '2026-12-20T08:00:00Z',
+    }
+    const teacherDetail: UserDetail = {
+      ...teacherRow,
+      mobile: null,
+      email: null,
+      mustChangePassword: false,
+      passwordChangedAt: null,
+      updateTime: null,
+      remark: null,
+    }
+    mockedFetchList.mockResolvedValue({ list: [teacherRow], total: 1 })
+    const auth = mountView({
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list', 'system:user:query', 'system:user:update'],
+      token: 'dual-load-keep-alive',
+    })
+    await flushAsync()
+
+    // Initial load 403 preserves session
+    mockedFetchDetail.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        httpStatus: 403,
+        businessCode: 403,
+        message: '目标账号超出当前管理范围',
+      }),
+    )
+    ;(container!.querySelector('[data-testid="edit-user-202"]') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="edit-user-load-forbidden"]')).not.toBeNull()
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('dual-load-keep-alive')
+
+    // Reopen with valid teacher detail and clear professionalTitle
+    ;(document.body.querySelector('button[aria-label="关闭编辑面板"]') as HTMLButtonElement).click()
+    await flushAsync()
+    mockedFetchDetail.mockResolvedValueOnce(teacherDetail)
+    mockedUpdateUser.mockResolvedValueOnce(undefined)
+    ;(container!.querySelector('[data-testid="edit-user-202"]') as HTMLButtonElement).click()
+    await flushAsync()
+
+    const titleInput = document.body.querySelector(
+      '[data-testid="edit-title-input"]',
+    ) as HTMLInputElement
+    expect(titleInput.value).toBe('教授')
+    titleInput.value = ''
+    titleInput.dispatchEvent(new Event('input'))
+    await nextTick()
+    ;(
+      document.body.querySelector('[data-testid="edit-user-form"]') as HTMLFormElement
+    ).dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushAsync()
+    expect(mockedUpdateUser).toHaveBeenCalledWith('202', {
+      teacherProfile: { professionalTitle: null },
+    })
   })
 })
