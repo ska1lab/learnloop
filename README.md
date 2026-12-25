@@ -182,7 +182,7 @@ DB_PASSWORD="learnloop_dev_only" java -jar backend/learnloop-admin/target/learnl
 - Swagger UI：`http://localhost:8080/swagger-ui.html`
 - Knife4j UI：`http://localhost:8080/doc.html`
 
-> **生产模式启动（`--spring.profiles.active=prod`）**：必须传入强 `DB_PASSWORD`（禁止开发占位值）、HTTPS 域名 `LEARNLOOP_TRUSTED_ORIGINS` 与 `LEARNLOOP_CORS_ALLOWED_ORIGINS` 及按需初始化的 `LEARNLOOP_BOOTSTRAP_ADMIN_*`。生产环境默认强制 HTTPS（除 `/api/health` 探针外）、锁定 `Secure` Cookie、关闭 Swagger/Knife4j/webjars（统一返回 `404`）、关闭 SQL 调试日志并禁止加载演示账号；违规配置会在启动阶段 fail-fast 拒绝启动。
+> **生产模式启动（`--spring.profiles.active=prod`）**：必须传入强 `DB_PASSWORD`（禁止开发占位值）、HTTPS 域名 `LEARNLOOP_TRUSTED_ORIGINS` 与 `LEARNLOOP_CORS_ALLOWED_ORIGINS` 及按需初始化的 `LEARNLOOP_BOOTSTRAP_ADMIN_*`。生产部署**必须在可信反向代理处终结 TLS 并强制覆盖 `X-Forwarded-Proto`，后端端口不得直接暴露于公网**。生产环境默认强制 HTTPS（除 `/api/health` 探针外）、锁定 `Secure` Cookie、关闭 Swagger/Knife4j/webjars（统一返回 `404`）、关闭 SQL 调试日志（锁定 `NoLoggingImpl`）并禁止加载演示账号；违规配置会在连接数据库前 fail-fast 拒绝启动。
 >
 > **健康检查边界**：当前 `GET /api/health` 仅返回静态应用状态（`status: "UP"`、`service`、`timestamp`），只能证明 HTTP 服务可达，**不能**直接证明 PostgreSQL、`pgvector` 或 Redis 均工作正常。
 
@@ -252,11 +252,11 @@ pnpm type-check
 | 任务 | 优先处理 | 后续工作 |
 | --- | --- | --- |
 | [#20 类型检查与持续集成](https://github.com/ska1lab/learnloop/issues/20)（已完成） | 已将 `type-check` 改为 `vue-tsc -b` 覆盖应用与 Vite/Vitest 配置 | 已补齐 ESLint/Prettier、`pre-commit`、Vitest 和 Web CI |
-| [#21 预览登录与会话](https://github.com/ska1lab/learnloop/issues/21) | 已限制仅开发环境显式 `true` 可预览，禁用时不恢复旧占位会话并隐藏演示账号/角色切换 | 已统一 `session.ts` 会话存取与基于令牌比对的并发 401 去重处理 |
+| [#21 预览登录与会话](https://github.com/ska1lab/learnloop/issues/21)（已完成，#53 已彻底移除预览） | 已统一 `session.ts` 会话存取与基于令牌比对的并发 401 去重处理 | #53 已彻底移除预览登录、角色模拟与 `VITE_ENABLE_DEV_AUTH`，仅保留真实认证与历史键启动清理 |
 | [#22 API 契约与异常处理](https://github.com/ska1lab/learnloop/issues/22) | P0 校验响应结构、空值和健康检查数据 | P1 区分取消、超时、网络和业务错误 |
 | [#23 路由与导航](https://github.com/ska1lab/learnloop/issues/23) | P1 统一路由元数据类型和导航入口 | P2 补齐 404 与权限、页面加载失败提示 |
 
-M1.1 真实认证、Token 轮换、强制改密与会话恢复已按[认证契约](docs/subsystems/auth-permission.md)完成对接；M1.2 用户/权限管理、M1.3 会话/审计管理与移除预览开关以及后续课程/RAG/Agent 业务待实现。新增业务接口时按领域组织 API 与类型，出现重复逻辑再提取组合式函数。
+M1 全部 24 个子任务（#30–#53，含双端真实认证、用户/权限管理、批量开户、受控头像、会话/审计管理、留存清理与移除预览认证）已按[认证契约](docs/subsystems/auth-permission.md)完成实现；后续课程、RAG 与 Agent 业务待实现（M2+）。新增业务接口时按领域组织 API 与类型，出现重复逻辑再提取组合式函数。
 
 ## 协作工作流
 

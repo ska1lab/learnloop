@@ -71,8 +71,12 @@ class GlobalExceptionHandlerTest {
     @Test
     void sanitizesCredentialsTokensCookiesAndDigestsInLogs() {
         String digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        String bcrypt = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
         String raw = "login failed password=MySecretPass123! "
                 + "{\"newPassword\":\"NewPass456!\"} "
+                + "password_hash=\"" + bcrypt + "\" "
+                + "access_token='snake-access-tok' "
+                + "DB_PASSWORD=DbSecretValue99 "
                 + "Authorization: Bearer opaque-secret-token-xyz "
                 + "Cookie: ll_web_refresh=refresh-cookie-val; "
                 + "X-Password-Change-Token: pwchg-tok-999 "
@@ -82,11 +86,32 @@ class GlobalExceptionHandlerTest {
 
         assertFalse(sanitized.contains("MySecretPass123!"));
         assertFalse(sanitized.contains("NewPass456!"));
+        assertFalse(sanitized.contains(bcrypt));
+        assertFalse(sanitized.contains("snake-access-tok"));
+        assertFalse(sanitized.contains("DbSecretValue99"));
         assertFalse(sanitized.contains("opaque-secret-token-xyz"));
         assertFalse(sanitized.contains("refresh-cookie-val"));
         assertFalse(sanitized.contains("pwchg-tok-999"));
         assertFalse(sanitized.contains(digest));
         assertTrue(sanitized.contains("[REDACTED]"));
         assertTrue(sanitized.contains("[REDACTED_DIGEST]"));
+        assertTrue(LogSanitizer.sanitize(bcrypt).contains("[REDACTED_HASH]"));
+    }
+
+    @Test
+    void extractsFirstLearnLoopFrameAndHandlesServiceException() {
+        RuntimeException ex = new RuntimeException("bad password=\"SecretInServiceEx\"");
+        String frame = LogSanitizer.firstAppFrame(ex);
+        assertTrue(frame.startsWith("GlobalExceptionHandlerTest.extractsFirstLearnLoopFrameAndHandlesServiceException:"));
+
+        HttpServletRequest request = stubRequest("/api/web/auth/login");
+        ResponseEntity<CommonResult<Void>> resp = handler.handleServiceException(
+                new cn.learnloop.common.exception.ServiceException(
+                        cn.learnloop.common.exception.enums.GlobalErrorCodeConstants.BAD_REQUEST, "参数错误"),
+                request
+        );
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        assertNotNull(resp.getBody());
+        assertEquals(400, resp.getBody().getCode());
     }
 }

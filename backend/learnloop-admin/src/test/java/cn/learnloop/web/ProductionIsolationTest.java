@@ -3,10 +3,13 @@ package cn.learnloop.web;
 import cn.learnloop.framework.config.SecurityConfig;
 import cn.learnloop.framework.security.ApiDocsDisabledFilter;
 import cn.learnloop.framework.security.HttpsEnforcementFilter;
+import cn.learnloop.system.system.domain.enums.ClientType;
+import cn.learnloop.system.system.service.auth.AuthProperties;
 import cn.learnloop.system.system.service.bootstrap.AdminBootstrapService;
 import cn.learnloop.system.system.service.bootstrap.BootstrapConfiguration;
 import cn.learnloop.system.system.service.bootstrap.DemoDataBootstrapService;
 import cn.learnloop.web.config.ProductionEnvironmentGuard;
+import cn.learnloop.web.controller.common.AuthControllerSupport;
 import cn.learnloop.web.controller.common.HealthController;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -146,6 +149,59 @@ class ProductionIsolationTest {
     }
 
     @Test
+    void productionGuardFailsClosedWhenSwaggerAndSpringdocFlagsAreMissing() {
+        MockEnvironment env = new MockEnvironment();
+        env.setActiveProfiles("prod");
+        env.setProperty("spring.datasource.password", "Strong-Prod-DB-Pass-2026!");
+        env.setProperty("learnloop.demo.enabled", "false");
+        env.setProperty("mybatis-plus.configuration.log-impl", "org.apache.ibatis.logging.nologging.NoLoggingImpl");
+        env.setProperty("learnloop.auth.cookie-secure", "true");
+        env.setProperty("learnloop.auth.trusted-origins", "https://web.learnloop.edu.cn");
+        env.setProperty("learnloop.web.cors.allowed-origin-patterns", "https://web.learnloop.edu.cn");
+        env.setProperty("learnloop.security.require-https", "true");
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> ProductionEnvironmentGuard.validate(env)
+        );
+        assertTrue(ex.getMessage().contains("learnloop.swagger.enabled"));
+        assertTrue(ex.getMessage().contains("springdoc.api-docs.enabled"));
+        assertTrue(ex.getMessage().contains("springdoc.swagger-ui.enabled"));
+    }
+
+    @Test
+    void productionGuardRejectsSqlDebugImplsDebugLogLevelsAndMalformedOrigins() {
+        MockEnvironment env = validProdEnv();
+        env.setProperty("mybatis-plus.configuration.log-impl", "org.apache.ibatis.logging.slf4j.Slf4jImpl");
+        env.setProperty("logging.level.org.springframework.jdbc", "DEBUG");
+        env.setProperty("learnloop.auth.trusted-origins", "https://127.0.0.2:8443,https://user@web.learnloop.edu.cn,https://web.learnloop.edu.cn/app");
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> ProductionEnvironmentGuard.validate(env)
+        );
+        String msg = ex.getMessage();
+        assertTrue(msg.contains("NoLoggingImpl"));
+        assertTrue(msg.contains("logging.level.org.springframework.jdbc"));
+        assertTrue(msg.contains("loopback"));
+        assertTrue(msg.contains("bare origin"));
+    }
+
+    @Test
+    void writeRefreshCookieSetsSecureHttpOnlyWhenProdCookieSecureEnabled() {
+        AuthProperties props = new AuthProperties();
+        props.setCookieSecure(true);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AuthControllerSupport.writeRefreshCookie(response, ClientType.WEB, "dummy-token", 600, props);
+
+        String setCookie = response.getHeader("Set-Cookie");
+        assertTrue(setCookie != null && setCookie.contains("HttpOnly") && setCookie.contains("Secure"));
+        assertTrue(setCookie.contains("SameSite=Lax"));
+        assertTrue(setCookie.contains("Path=/api/web/auth"));
+    }
+
+    @Test
     void productionGuardRejectsUnsafeConfigsWithoutLeakingPassword() {
         String leakedPassword = "learnloop_dev_only";
         MockEnvironment env = validProdEnv();
@@ -174,7 +230,7 @@ class ProductionIsolationTest {
         assertTrue(message.contains("learnloop.swagger.enabled"));
         assertTrue(message.contains("springdoc.api-docs.enabled"));
         assertTrue(message.contains("springdoc.swagger-ui.enabled"));
-        assertTrue(message.contains("stdout"));
+        assertTrue(message.contains("NoLoggingImpl"));
         assertTrue(message.contains("cookie-secure"));
         assertTrue(message.contains("require-https"));
         assertTrue(message.contains("trusted-origins"));

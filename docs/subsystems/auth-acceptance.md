@@ -141,8 +141,8 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 ### #49 个人登录设备查询及会话撤销回归
 
 - 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `.\backend\mvnw.cmd -f backend/pom.xml test package`。[SessionDisplaySanitizerTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/session/SessionDisplaySanitizerTest.java)、[MySessionServiceTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/session/MySessionServiceTest.java) 与 [MySessionPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MySessionPostgresTest.java) 覆盖多设备识别当前设备、IP/UA 脱敏、跨用户及不存在 ID 拒绝（`403` + `ACCESS_DENIED`）、指定撤销不影响其他设备、重复撤销幂等、跨端令牌隔离、`logout-all` 递增 `credential_version` 失效全部旧会话/刷新 Cookie/受限凭据，以及响应与审计零泄露。
-- 在 `web/` 运行 `pnpm test:unit`。[MyDevicesCard.spec.ts](../../web/src/components/profile/__tests__/MyDevicesCard.spec.ts) 与 [ProfileView.spec.ts](../../web/src/views/__tests__/ProfileView.spec.ts) 覆盖列表、当前设备标识、加载/空/错重试、指定退出（当前与非当前）、全部退出、失败保留会话及预览模式隔离。
-- 在 `mobile/` 先运行 `pnpm build:h5` 再运行 `pnpm test:run`。[profile.spec.ts](../../mobile/src/api/__tests__/profile.spec.ts) 与 [useMobileDevices.spec.ts](../../mobile/src/composables/__tests__/useMobileDevices.spec.ts) 覆盖设备 API、`withCredentials`、指定/当前/全部退出、错误保留会话与预览模式拦截。
+- 在 `web/` 运行 `pnpm test:unit`。[MyDevicesCard.spec.ts](../../web/src/components/profile/__tests__/MyDevicesCard.spec.ts) 与 [ProfileView.spec.ts](../../web/src/views/__tests__/ProfileView.spec.ts) 覆盖列表、当前设备标识、加载/空/错重试、指定退出（当前与非当前）、全部退出及失败保留会话（原预览模式隔离分支已随 #53 移除）。
+- 在 `mobile/` 先运行 `pnpm build:h5` 再运行 `pnpm test:run`。[profile.spec.ts](../../mobile/src/api/__tests__/profile.spec.ts) 与 [useMobileDevices.spec.ts](../../mobile/src/composables/__tests__/useMobileDevices.spec.ts) 覆盖设备 API、`withCredentials`、指定/当前/全部退出及错误保留会话（原预览模式拦截分支已随 #53 移除）。
 
 ### M1.2 完整阶段验收记录（`main @ de2e5b8`，2026-12-25）
 
@@ -167,10 +167,10 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 
 - **代码与配置基线**：已移除 Web / Mobile H5 全部预览登录、角色模拟、历史本地会话兼容回退与 `VITE_ENABLE_DEV_AUTH`（含源码、`.env*`、类型声明、测试、CI 与文档），两端 Store 启动时无条件清除遗留 `learnloop_{web,mobile}_{access_token,user}`；后端新增 [application-prod.yaml](../../backend/learnloop-admin/src/main/resources/application-prod.yaml)、[ProductionEnvironmentGuard.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/config/ProductionEnvironmentGuard.java)（`BeanFactoryPostProcessor` + `Binder`，在 DataSource/Flyway/Redisson 初始化前 fail-fast）、[ApiDocsDisabledFilter.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/ApiDocsDisabledFilter.java)（文档关闭时匿名/已登录均返回 `404`）、[HttpsEnforcementFilter.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/HttpsEnforcementFilter.java)（仅豁免 `/api/health`）与 [LogSanitizer.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/LogSanitizer.java)；`BootstrapConfiguration` 演示数据 Runner 收紧为 `@Profile({"(dev | test) & !prod"})` 并校验密码策略；全环境关闭 `server.error.*` 堆栈与错误详情。
 - **三端自动化与产物扫描**：
-  - Backend：`.\backend\mvnw.cmd -f backend/pom.xml test package` → `BUILD SUCCESS`（`common 4/4`、`framework 8/8`、`system 87/87`、`admin 81/81`，合计 **180/180**，`0 skipped`），包含新增 `ProductionIsolationTest` 与增强的 `GlobalExceptionHandlerTest`；打包 JAR 内含 `application-prod.yaml`、`application.yaml` 与 `V001–V006`。
+  - Backend：`.\backend\mvnw.cmd -f backend/pom.xml test package` → `BUILD SUCCESS`（`common 4/4`、`framework 9/9`、`system 87/87`、`admin 84/84`，合计 **184/184**，`0 skipped`），包含新增 `ProductionIsolationTest` 与增强的 `GlobalExceptionHandlerTest`；打包 JAR 内含 `application-prod.yaml`、`application.yaml` 与 `V001–V006`。
   - Web（`web/`）：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（14 文件 **184/184**）、`pnpm build-only` → 全部通过；`web/dist` 预览残留扫描 **0 命中**。
   - Mobile H5（`mobile/`）：`pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（6 文件 **55/55**） → 全部通过；`mobile/dist/build/h5` 预览残留扫描 **0 命中**。
-  - 源码扫描：`VITE_ENABLE_DEV_AUTH` 全仓 **0 命中**；非测试源码预览认证符号 **0 命中**。
+  - 源码扫描：`VITE_ENABLE_DEV_AUTH` 在 `backend/`、`web/src/`、`mobile/src/`、`web/.env.example`、`mobile/env/`、`.env.example` **0 命中**（仅保留于 CI 反回归护栏与文档说明）；非测试源码预览认证符号 **0 命中**。
 - **生产 `prod` 实机烟雾、三类真实登录联调与 D07 脱敏审计**（隔离库 `learnloop_t24_verify` + 独立 PG 角色 + 隔离 Redis 前缀，验后已清理）：
   - 5 项负向 fail-fast 全部在连接 PG/Flyway 前拒绝启动（占位 `DB_PASSWORD`、`LEARNLOOP_DEMO_ENABLED=true`、`prod,dev`、`LEARNLOOP_AUTH_COOKIE_SECURE=false`、`http://` 来源）。
   - 正向 `prod` 启动：`GET /api/health` → `200 UP`；匿名与已认证访问 `/v3/api-docs`、`/swagger-ui.html`、`/doc.html`、`/webjars/js/app.js` 全部返回 `404`；明文 HTTP `POST /api/web/auth/login` → `403`；`sys_user` 中演示账号计数 `demoCount=0`（`totalUsers=3`）。

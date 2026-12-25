@@ -58,10 +58,11 @@ jobs:
             exit 1
           fi
           test -f backend/learnloop-admin/src/main/resources/application-prod.yaml
-          if grep -qiE 'StdOutImpl|cookie-secure:[[:space:]]*false' backend/learnloop-admin/src/main/resources/application-prod.yaml; then
+          if grep -qiE 'StdOutImpl|Slf4jImpl|cookie-secure:[[:space:]]*false' backend/learnloop-admin/src/main/resources/application-prod.yaml; then
             echo "::error::application-prod.yaml violates production isolation defaults"
             exit 1
           fi
+          grep -q 'NoLoggingImpl' backend/learnloop-admin/src/main/resources/application-prod.yaml
           echo "OK: preview auth removed and application-prod.yaml guardrails passed"
 
   build-and-test:

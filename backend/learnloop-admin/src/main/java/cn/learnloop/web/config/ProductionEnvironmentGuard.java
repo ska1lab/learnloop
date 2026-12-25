@@ -1,6 +1,7 @@
 package cn.learnloop.web.config;
 
 import cn.learnloop.framework.config.SecurityConfig;
+import cn.learnloop.framework.config.SwaggerConfig;
 import cn.learnloop.framework.config.WebConfig;
 import cn.learnloop.system.system.service.auth.AuthProperties;
 import cn.learnloop.system.system.service.bootstrap.DemoDataProperties;
@@ -28,6 +29,9 @@ import java.util.Set;
 @Profile("prod")
 public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, EnvironmentAware {
 
+    private static final String MYBATIS_NO_LOGGING_IMPL =
+            "org.apache.ibatis.logging.nologging.NoLoggingImpl";
+
     private static final Set<String> DISALLOWED_PLACEHOLDER_DB_PASSWORDS = Set.of(
             "learnloop_dev_only",
             "change_me_local_dev_only"
@@ -35,10 +39,16 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
 
     private static final Set<String> LOOPBACK_HOSTS = Set.of(
             "localhost",
-            "127.0.0.1",
             "0.0.0.0",
             "::1",
             "[::1]"
+    );
+
+    private static final List<String> SQL_DEBUG_LOGGER_KEYS = List.of(
+            "logging.level.root",
+            "logging.level.org.apache.ibatis",
+            "logging.level.org.springframework.jdbc",
+            "logging.level.cn.learnloop.system"
     );
 
     private Environment environment;
@@ -73,6 +83,8 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
                 .orElseGet(SecurityConfig.SecurityProperties::new);
         DemoDataProperties demoDataProperties = binder.bind("learnloop.demo", DemoDataProperties.class)
                 .orElseGet(DemoDataProperties::new);
+        SwaggerConfig.SwaggerProperties swaggerProperties = binder.bind("learnloop.swagger", SwaggerConfig.SwaggerProperties.class)
+                .orElseGet(SwaggerConfig.SwaggerProperties::new);
 
         if (environment.acceptsProfiles(Profiles.of("dev | test"))) {
             violations.add("prod profile must not be combined with dev or test profile");
@@ -89,19 +101,26 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
             violations.add("learnloop.demo.enabled must be false in prod");
         }
 
-        if (Boolean.TRUE.equals(environment.getProperty("learnloop.swagger.enabled", Boolean.class, false))) {
+        // fail-closed：缺失开关按默认开启视为违规
+        if (swaggerProperties.isEnabled()) {
             violations.add("learnloop.swagger.enabled must be false in prod");
         }
-        if (Boolean.TRUE.equals(environment.getProperty("springdoc.api-docs.enabled", Boolean.class, false))) {
+        if (Boolean.TRUE.equals(environment.getProperty("springdoc.api-docs.enabled", Boolean.class, true))) {
             violations.add("springdoc.api-docs.enabled must be false in prod");
         }
-        if (Boolean.TRUE.equals(environment.getProperty("springdoc.swagger-ui.enabled", Boolean.class, false))) {
+        if (Boolean.TRUE.equals(environment.getProperty("springdoc.swagger-ui.enabled", Boolean.class, true))) {
             violations.add("springdoc.swagger-ui.enabled must be false in prod");
         }
 
-        String mybatisLogImpl = environment.getProperty("mybatis-plus.configuration.log-impl", "");
-        if (mybatisLogImpl.toLowerCase(Locale.ROOT).contains("stdout")) {
-            violations.add("mybatis-plus.configuration.log-impl must not output SQL to stdout in prod");
+        String mybatisLogImpl = environment.getProperty("mybatis-plus.configuration.log-impl", "").strip();
+        if (!mybatisLogImpl.isEmpty() && !MYBATIS_NO_LOGGING_IMPL.equals(mybatisLogImpl)) {
+            violations.add("mybatis-plus.configuration.log-impl must be NoLoggingImpl in prod");
+        }
+        for (String loggerKey : SQL_DEBUG_LOGGER_KEYS) {
+            String level = environment.getProperty(loggerKey, "").strip().toUpperCase(Locale.ROOT);
+            if ("DEBUG".equals(level) || "TRACE".equals(level)) {
+                violations.add(loggerKey + " must not be DEBUG or TRACE in prod");
+            }
         }
 
         if (!authProperties.isCookieSecure()) {
@@ -146,7 +165,12 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
                 String host = uri.getHost();
                 if (host == null || host.isBlank()) {
                     violations.add(propertyName + " contains invalid HTTPS origin: " + origin);
-                } else if (LOOPBACK_HOSTS.contains(host.toLowerCase(Locale.ROOT))) {
+                } else if (uri.getUserInfo() != null
+                        || (uri.getRawPath() != null && !uri.getRawPath().isEmpty())
+                        || uri.getRawQuery() != null
+                        || uri.getRawFragment() != null) {
+                    violations.add(propertyName + " must be a bare origin (scheme + host[:port]) in prod: " + origin);
+                } else if (isLoopbackHost(host)) {
                     violations.add(propertyName + " must not allow loopback host in prod: " + origin);
                 }
             } catch (IllegalArgumentException ex) {
@@ -156,5 +180,10 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
         if (!hasValidEntry) {
             violations.add(propertyName + " must declare at least one explicit HTTPS origin in prod");
         }
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        String lower = host.toLowerCase(Locale.ROOT);
+        return LOOPBACK_HOSTS.contains(lower) || lower.startsWith("127.");
     }
 }

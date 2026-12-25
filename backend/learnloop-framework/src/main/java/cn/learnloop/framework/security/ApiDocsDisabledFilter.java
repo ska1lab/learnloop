@@ -1,15 +1,14 @@
 package cn.learnloop.framework.security;
 
+import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
+import cn.learnloop.common.pojo.CommonResult;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 /**
@@ -30,33 +29,26 @@ public class ApiDocsDisabledFilter extends OncePerRequestFilter {
             "/webjars/"
     };
 
-    private static final String NOT_FOUND_JSON =
-            "{\"code\":404,\"data\":null,\"msg\":\"请求地址不存在\",\"success\":false}";
-
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         if (isApiDocRequest(request)) {
-            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-            response.getWriter().write(NOT_FOUND_JSON);
+            SecurityFilterSupport.writeNoStoreErrorJson(
+                    response,
+                    HttpServletResponse.SC_NOT_FOUND,
+                    CommonResult.error(GlobalErrorCodeConstants.NOT_FOUND, "请求地址不存在")
+            );
             return;
         }
         filterChain.doFilter(request, response);
     }
 
     static boolean isApiDocRequest(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        if (uri == null || uri.isEmpty()) {
+        String path = SecurityFilterSupport.resolveRequestPath(request);
+        if (path.isEmpty()) {
             return false;
         }
-        String contextPath = request.getContextPath();
-        String path = (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath))
-                ? uri.substring(contextPath.length())
-                : uri;
         if (EXACT_PATHS.contains(path)) {
             return true;
         }
