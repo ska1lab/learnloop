@@ -5,7 +5,7 @@ import { fetchWebProfileApi, updateWebProfileApi } from '@/api/profile'
 import ChangePasswordCard from '@/components/profile/ChangePasswordCard.vue'
 import MyDevicesCard from '@/components/profile/MyDevicesCard.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import UserAvatar from '@/components/profile/UserAvatar.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,10 +25,24 @@ import {
   type UpdateProfilePayload,
   type UserProfile,
 } from '@/types/user'
+import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/date'
 import { EMAIL_REGEX, MOBILE_REGEX } from '@/utils/validation'
 
 type ViewState = 'idle' | 'loading' | 'ready' | 'error'
+
+const auth = useAuthStore()
+
+async function readProfile() {
+  const epoch = auth.loginEpoch
+  const previous = auth.user?.avatarUrl
+  const data = await fetchWebProfileApi()
+  if (epoch !== auth.loginEpoch) throw new Error('登录状态已变更，请刷新资料')
+  // 管理员可代改头像。回读时同步顶部展示，但不覆盖请求期间刚上传的新版本。
+  if (auth.user?.id === data.id && auth.user.avatarUrl === previous)
+    auth.user.avatarUrl = data.avatarUrl
+  return data
+}
 
 const viewState = ref<ViewState>('idle')
 const loadError = ref('')
@@ -77,7 +91,7 @@ async function loadProfile() {
   formError.value = ''
 
   try {
-    const data = await fetchWebProfileApi()
+    const data = await readProfile()
     profile.value = data
     syncFormFromProfile(data)
     viewState.value = 'ready'
@@ -157,7 +171,7 @@ async function handleSave() {
 
   try {
     // 保存成功后独立重新读取，避免回读失败误报为保存失败
-    const latest = await fetchWebProfileApi()
+    const latest = await readProfile()
     profile.value = latest
     syncFormFromProfile(latest)
     saveSuccess.value = '联系方式已保存，当前登录会话保持有效。'
@@ -227,9 +241,12 @@ onMounted(() => {
         <Card data-testid="profile-readonly-card">
           <CardHeader>
             <div class="flex items-center gap-3.5">
-              <Avatar class="size-12">
-                <AvatarFallback class="text-base font-semibold">{{ avatarInitial }}</AvatarFallback>
-              </Avatar>
+              <UserAvatar
+                size="size-12"
+                :url="auth.user?.avatarUrl"
+                :initial="avatarInitial"
+                :editable="auth.user?.id === profile.id && !auth.isDevPreviewSession"
+              />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <CardTitle class="truncate text-lg">{{ profile.realName }}</CardTitle>

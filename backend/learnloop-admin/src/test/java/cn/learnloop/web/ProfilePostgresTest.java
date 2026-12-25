@@ -12,7 +12,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.nio.file.Path;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -41,6 +46,9 @@ class ProfilePostgresTest {
     private static final String TRUSTED_ORIGIN = "http://localhost:5173";
     private static final String PASS = "ProfileTestPassphrase-2026!";
 
+    @org.junit.jupiter.api.io.TempDir
+    static Path avatarDir;
+
     private static String dbUrl;
     private static String dbUser;
     private static String dbPassword;
@@ -53,6 +61,7 @@ class ProfilePostgresTest {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
+        registry.add("learnloop.avatar.storage-dir", () -> avatarDir.toString());
         dbPassword = System.getenv("DB_PASSWORD");
 
         String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
@@ -255,6 +264,113 @@ class ProfilePostgresTest {
             teacherRs.next();
             assertEquals("教师秘密备注", teacherRs.getString("remark"));
         }
+    }
+
+    private static byte[] image(String type) throws Exception {
+        var output = new ByteArrayOutputStream();
+        var image = new BufferedImage(640, 320, BufferedImage.TYPE_INT_RGB);
+        assertTrue(ImageIO.write(image, type, output));
+        return output.toByteArray();
+    }
+
+    private HttpResponse<String> upload(String path, String bearer, String name, String mime, byte[] bytes) throws Exception {
+        String part = "--LL48\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name
+                + "\"\r\nContent-Type: " + mime + "\r\n\r\n";
+        var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(part),
+                HttpRequest.BodyPublishers.ofByteArray(bytes), HttpRequest.BodyPublishers.ofString("\r\n--LL48--\r\n"));
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + bearer)
+                .header("Content-Type", "multipart/form-data; boundary=LL48")
+                .POST(body).build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<byte[]> avatar(String path, String bearer) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+        if (bearer != null) {
+            request.header("Authorization", "Bearer " + bearer);
+        }
+        return HttpClient.newHttpClient().send(request.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    @Test
+    void studentUploadsAvatarAndReloadsProfileWithoutLosingContactInfo() throws Exception {
+        seedUser("avatar_stu", "学生", "student", "学院", null, null, null,
+                new String[]{"student"}, null, null, null, null, LocalDateTime.now());
+        var client = HttpClient.newHttpClient();
+        String token = login(client, "/api/mobile/auth/login", "avatar_stu");
+        String profile = "/api/mobile/profile";
+        String path = profile + "/avatar";
+        assertTrue(get(client, profile, token).body().contains("\"avatarUrl\":null"));
+        assertEquals(401, avatar(path, null).statusCode());
+        assertEquals(404, avatar(path, token).statusCode());
+        assertTrue(patch(client, profile, token, "{\"email\":\"student@example.com\"}").body().contains("\"code\":0"));
+        String result = upload(path, token, "photo.jpg", "image/jpeg", image("jpg")).body();
+        String url = extractJsonString(result, "avatarUrl");
+        assertTrue(url != null && url.startsWith(path + "?v="), result);
+        var response = avatar(url, token);
+        assertEquals(200, response.statusCode());
+        assertEquals("image/png", response.headers().firstValue("Content-Type").orElseThrow());
+        assertTrue(response.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        var decoded = ImageIO.read(new ByteArrayInputStream(response.body()));
+        assertEquals(512, decoded.getWidth());
+        assertEquals(256, decoded.getHeight());
+        String reloaded = get(client, profile, token).body();
+        assertTrue(reloaded.contains(url) && reloaded.contains("student@example.com"));
+        assertTrue(get(client, "/api/mobile/auth/me", token).body().contains(url));
+    }
+
+    @Test
+    void managesOnlyAllowedTargetsAndRejectsDisguisedOrUnsafeFiles() throws Exception {
+        var now = LocalDateTime.now();
+        long admin = seedUser("ava_admin", "甲", "admin", "学校", null, null, null,
+                new String[]{"admin"}, null, null, null, null, now);
+        long dual = seedUser("ava_dual", "乙", "teacher", "学校", null, null, null,
+                new String[]{"teacher", "admin"}, null, null, null, null, now);
+        long student = seedUser("ava_stu", "丙", "student", "学校", null, null, null,
+                new String[]{"student"}, null, null, null, null, now);
+        var client = HttpClient.newHttpClient();
+        String token = login(client, "/api/web/auth/login", "ava_dual");
+        String self = "/api/web/profile/avatar";
+        String base = "/api/web/system/users/";
+        String forbidden = base + admin + "/avatar";
+        byte[] png = image("png");
+        assertEquals(403, upload(forbidden, token, "a.png", "image/png", png).statusCode());
+        assertEquals(403, avatar(forbidden, token).statusCode());
+        assertEquals(403, upload(base + dual + "/avatar", token, "a.png", "image/png", png).statusCode());
+        assertTrue(get(client, "/api/web/auth/me", token).body().contains("ava_dual"));
+        try (var conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             var stmt = conn.createStatement();
+             var rows = stmt.executeQuery("SELECT count(*) FROM sys_audit_log WHERE event_type='MANAGEMENT_SCOPE_DENIED'"
+                     + " AND actor_user_id=" + dual + " AND target_user_id=" + admin)) {
+            assertTrue(rows.next());
+            assertEquals(2, rows.getInt(1));
+        }
+        for (var bad : java.util.List.of(
+                upload(self, token, "../escape.png", "image/png", png),
+                upload(self, token, "a.jpg", "image/jpeg", png),
+                upload(self, token, "a.png", "image/webp", png),
+                upload(self, token, "a.png", "image/png", java.util.Arrays.copyOf(png, 30)),
+                upload(self, token, "a.png", "image/png", new byte[2097153]),
+                upload(self + "?id=" + admin, token, "a.png", "image/png", png))) {
+            assertTrue(bad.body().contains("\"code\":400"), bad.body());
+        }
+        assertEquals(404, avatar(self, token).statusCode());
+        var uploaded = upload(self, token, "a.png", "image/png", png);
+        String first = extractJsonString(uploaded.body(), "avatarUrl");
+        assertEquals(200, avatar(first, token).statusCode());
+        byte[] webp = java.util.Base64.getDecoder().decode("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoIAAgAAUAmJaQAA3AA/v02aAA=");
+        var replaced = upload(self, token, "a.webp", "image/webp", webp);
+        String latest = extractJsonString(replaced.body(), "avatarUrl");
+        assertTrue(latest != null && get(client, "/api/web/profile", token).body().contains(latest), replaced.body());
+        assertEquals(404, avatar(first, token).statusCode());
+        assertEquals(8, ImageIO.read(new ByteArrayInputStream(avatar(latest, token).body())).getWidth());
+        String path = base + student + "/avatar";
+        String managed = extractJsonString(upload(path, token, "a.png", "image/png", png).body(), "avatarUrl");
+        assertTrue(get(client, base + student, token).body().contains(managed));
+        String mobile = login(client, "/api/mobile/auth/login", "ava_stu");
+        String own = extractJsonString(get(client, "/api/mobile/profile", mobile).body(), "avatarUrl");
+        assertTrue(java.util.Arrays.equals(avatar(managed, token).body(), avatar(own, mobile).body()));
     }
 
     private static void assertNoSecretOrRemark(String body) {

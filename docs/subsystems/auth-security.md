@@ -79,3 +79,9 @@ Redis 计数随窗口过期。登录成功清除对应账号失败计数。临�
 - 已随 #52 通过 [DataRetentionScheduler.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/retention/DataRetentionScheduler.java) 与 [DataRetentionServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/retention/DataRetentionServiceImpl.java) 实现：严格按 **`sys_session_token` → `sys_session` → `sys_audit_log`** 三阶段分批删除（每批独立 `REQUIRES_NEW` 短事务 + PostgreSQL `FOR UPDATE SKIP LOCKED`），重复执行幂等无额外副作用；配置项统一使用 `learnloop.retention.*` 前缀（`enabled` 默认 `true`、`cron` 默认 `0 30 3 * * *`、`zone` 默认 `UTC`、`session-retention` 默认 `P30D`、`audit-log-retention` 默认 `P180D`、`batch-size` 默认 `500` 范围 `1..5000`、`max-batches-per-run` 默认 `20`）。审计记录仅允许通过该受控留存任务清理。
 - M1 真实联调完成后移除两端预览登录路径及 VITE_ENABLE_DEV_AUTH 配置。所有环境使用真实认证，不向客户端返回异常堆栈。
 - 开发和测试环境允许测试数据及按需 SQL 调试。开发环境开放接口文档，测试环境按需开放。生产环境禁用测试数据和 SQL 调试，默认关闭 Swagger 与 Knife4j，强制 HTTPS 与 Secure Cookie。本地 HTTP 可关闭 Secure，测试 HTTPS 须开启。
+
+## 受控头像（#48）
+
+头像目录不向静态资源服务器开放。服务端只以随机 UUID 定位当前文件，拒绝外链和客户端文件路径，读取不跟随文件符号链接。图片解码前限制尺寸，使用 ImageIO 与 TwelveMonkeys WebP 解码后重新编码，丢弃原始元数据。详见[头像接口](auth-api.md#导入与头像)。
+
+写入前复核会话与权限并锁定用户，更新引用与 `USER_UPDATED` 审计同事务提交，仅记录变更字段。回滚清除新文件，提交后删除旧文件。进程意外退出可能留下孤立文件，备份或清理时对照数据库引用。管理范围拒绝返回 HTTP 403，独立记录 `MANAGEMENT_SCOPE_DENIED`，保留会话。

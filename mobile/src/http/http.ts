@@ -135,14 +135,25 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
       },
     }
 
-    uni.request({
-      ...(requestOptions as UniApp.RequestOptions),
-      dataType: 'json',
-      // #ifndef MP-WEIXIN
-      responseType: 'json',
-      // #endif
-      async success(res) {
-        const responseData = res.data as Partial<CommonResult<T>> | undefined
+    const callbacks = {
+      async success(res: { statusCode: number, data: unknown, header?: Record<string, string> }) {
+        let payload = res.data
+        if (options.responseType === 'arraybuffer' && payload instanceof ArrayBuffer) {
+          const mime = res.header?.['content-type'] ?? res.header?.['Content-Type']
+          if (res.statusCode === 200 && mime === 'image/png') {
+            return resolve({ code: 0, data: payload as T, msg: '', success: true })
+          }
+          payload = new TextDecoder().decode(payload)
+        }
+        if ((options.uploadFile || options.responseType === 'arraybuffer') && typeof payload === 'string') {
+          try {
+            payload = JSON.parse(payload)
+          }
+          catch {
+            payload = undefined
+          }
+        }
+        const responseData = payload as Partial<CommonResult<T>> | undefined
         const code = responseData?.code
         const requestToken = dispatchedToken
           ?? requestOptions._dispatchedToken
@@ -335,7 +346,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
         }
         return reject(httpError)
       },
-      fail(err) {
+      fail(err: unknown) {
         const failure = classifyNetworkFailure(err)
         const httpError = createHttpError({
           type: failure.type,
@@ -347,6 +358,23 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
         }
         return reject(httpError)
       },
+    }
+    if (options.uploadFile) {
+      uni.uploadFile({
+        ...requestOptions,
+        files: [{ name: 'file', file: options.uploadFile }],
+        ...callbacks,
+        complete: undefined,
+      })
+      return
+    }
+    uni.request({
+      ...(requestOptions as UniApp.RequestOptions),
+      dataType: options.responseType === 'arraybuffer' ? 'other' : 'json',
+      // #ifndef MP-WEIXIN
+      responseType: options.responseType ?? 'json',
+      // #endif
+      ...callbacks,
     })
   })
 }

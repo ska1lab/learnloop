@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { MobileUserProfile, UpdateMobileProfilePayload } from '@/api/profile'
 import { computed, onMounted, ref } from 'vue'
+import { useAvatar } from '@/api/avatar'
+import { useAuthStore } from '@/store/auth'
 import { fetchMobileProfileApi, updateMobileProfileApi } from '@/api/profile'
 
 definePage({
@@ -12,6 +14,8 @@ definePage({
 const MOBILE_REGEX = /^1[3-9]\d{9}$/
 const EMAIL_REGEX = /^(?!.*\.\.)[\w.%+-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i
 
+const auth = useAuthStore()
+const { preview, busy, error: avatarError, chooseAvatar } = useAvatar()
 const loading = ref(false)
 const loadError = ref('')
 const profile = ref<MobileUserProfile | null>(null)
@@ -65,7 +69,11 @@ async function loadProfile() {
   saveSuccess.value = ''
   formError.value = ''
   try {
+    const epoch = auth.loginEpoch
     const data = await fetchMobileProfileApi()
+    if (epoch !== auth.loginEpoch || auth.user?.id !== data.id)
+      return
+    auth.user.avatarUrl = data.avatarUrl
     profile.value = data
     syncForm(data)
   }
@@ -186,6 +194,23 @@ onMounted(() => {
 
     <!-- 资料与联系方式表单 -->
     <template v-else-if="profile">
+      <view class="ll-card mb-4 p-4">
+        <view class="flex items-center gap-3">
+          <image v-if="preview" :src="preview" mode="aspectFill" class="h-12 w-12 rounded-full" @error="preview = ''" />
+          <view v-else class="h-12 w-12 center rounded-full bg-[#1f5e5b] text-white">
+            {{ profile.realName.slice(0, 1) }}
+          </view>
+          <view class="flex-1 text-12px text-[#5a6663]">
+            JPG、PNG 或 WebP，最大 2 MB
+          </view>
+          <button v-if="auth.isAuthenticated && !auth.isDevPreviewSession" size="mini" :disabled="busy" @click="chooseAvatar">
+            {{ busy ? '上传中…' : '更换头像' }}
+          </button>
+        </view>
+        <view v-if="avatarError" class="mt-2 text-13px text-red-600">
+          {{ avatarError }}
+        </view>
+      </view>
       <!-- 只读身份与学生专属资料 -->
       <view class="ll-card mb-4 p-4">
         <view class="mb-3 flex items-center justify-between">

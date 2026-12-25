@@ -16,7 +16,7 @@ import {
 import BrandLogo from '@/components/BrandLogo.vue'
 import SidebarNav from '@/components/SidebarNav.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import UserAvatar from '@/components/profile/UserAvatar.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -189,9 +189,11 @@ async function handleLogout() {
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
               <Button variant="ghost" size="sm" class="h-9 gap-2 px-2">
-                <Avatar class="size-7">
-                  <AvatarFallback>{{ avatarInitial }}</AvatarFallback>
-                </Avatar>
+                <UserAvatar
+                  size="size-7"
+                  :url="authStore.user?.avatarUrl"
+                  :initial="avatarInitial"
+                />
                 <span class="hidden max-w-36 truncate text-sm font-medium sm:inline">
                   {{ displayName }}
                 </span>

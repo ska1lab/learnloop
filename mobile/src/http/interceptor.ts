@@ -47,7 +47,7 @@ const httpInterceptor = {
     options.timeout = options.timeout ?? 15000
     // 克隆 header，避免污染调用方共享对象（例如 api/auth.ts 中的 COOKIE_HEADERS）
     const clonedHeader: Record<string, any> = {
-      'Content-Type': 'application/json',
+      ...(options.uploadFile ? {} : { 'Content-Type': 'application/json' }),
       ...(options.header as Record<string, any> | undefined),
     }
     options.header = clonedHeader

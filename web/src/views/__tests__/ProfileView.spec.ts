@@ -12,6 +12,7 @@ import {
 import { ROUTE_NAMES } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
 import type { UserProfile } from '@/types/user'
+import * as transport from '@/utils/request'
 import { ApiError } from '@/utils/request'
 import ProfileView from '@/views/ProfileView.vue'
 
@@ -171,6 +172,52 @@ describe('ProfileView', () => {
       container.innerHTML = ''
     }
   }
+
+  it('validates, uploads and reloads the authenticated avatar with an initial fallback', async () => {
+    const avatarUrl = '/api/web/profile/avatar?v=5c2b8197-cf13-48c6-a59a-6ceac8021171'
+    const send = vi.spyOn(transport, 'request').mockResolvedValue({ avatarUrl })
+    const read = vi.spyOn(transport, 'downloadAvatar').mockResolvedValue(new Blob())
+    const revoke = vi.fn()
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = () => 'blob:preview'
+        static revokeObjectURL = revoke
+      },
+    )
+    try {
+      mockedFetch.mockResolvedValueOnce({ ...teacherProfile })
+      const { auth } = mountView()
+      await flushAsync()
+      expect(container!.querySelector('[data-testid="avatar-fallback"]')?.textContent).toBe('张')
+      const input = container!.querySelector<HTMLInputElement>('[data-testid="avatar-file"]')!
+      for (const file of [
+        new File(['x'], 'a.jpg', { type: 'image/png' }),
+        new File([new ArrayBuffer(2097153)], 'a.png', { type: 'image/png' }),
+        new File(['x'], 'a.png', { type: 'image/png' }),
+      ]) {
+        Object.defineProperty(input, 'files', { value: [file], configurable: true })
+        input.dispatchEvent(new Event('change'))
+        await flushAsync()
+        if (file.size > 2097152 || file.name === 'a.jpg') expect(send).not.toHaveBeenCalled()
+      }
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(auth.user?.avatarUrl).toBe(avatarUrl)
+      expect(container!.querySelector('img')?.src).toBe('blob:preview')
+      unmountView()
+      expect(revoke).toHaveBeenCalledWith('blob:preview')
+      mockedFetch.mockResolvedValueOnce({ ...teacherProfile, avatarUrl })
+      const reloaded = mountView()
+      await flushAsync()
+      expect(reloaded.auth.user?.avatarUrl).toBe(avatarUrl)
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(container!.querySelector('img')?.src).toBe('blob:preview')
+      unmountView()
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('displays teacher, dual-role teacher, and independent admin profiles without remark', async () => {
     mockedFetch.mockResolvedValueOnce(teacherProfile)

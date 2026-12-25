@@ -1,5 +1,6 @@
 package cn.learnloop.system.system.service.auth;
 
+import cn.learnloop.system.infra.service.AvatarReference;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.AuthErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
@@ -375,7 +376,7 @@ public class AuthServiceImpl implements IAuthService {
                     .username(user.getUsername())
                     .realName(user.getRealName())
                     .userType(user.getUserType())
-                    .avatarUrl(user.getAvatarUrl())
+                    .avatarUrl(AvatarReference.personal(user.getUserType(), user.getAvatarUrl()))
                     .roles(roles)
                     .permissions(permissions)
                     .build();

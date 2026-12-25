@@ -127,6 +127,7 @@ docker compose up -d
 | `REDIS_PORT` | Docker Compose / Spring Boot | `6379` | Redis 端口 |
 | `REDIS_DATABASE` | Spring Boot | `0` | Redis 逻辑库编号 |
 | `SPRING_DATA_REDIS_PASSWORD` | Spring Boot | 未配置（省略） | Redis 有密码时通过该环境变量传入（避免在 YAML 写空串触发 Redisson `AUTH`） |
+| `AVATAR_STORAGE_DIR` | Spring Boot | `${user.home}/.learnloop/avatars` | `learnloop.avatar.storage-dir`，服务账号独占的可写私有目录。单机部署时持久挂载，与数据库一同备份，不配置静态映射 |
 | `SERVER_PORT` | Spring Boot | `8080` | 后端 HTTP 服务端口 |
 | `LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME` | Spring Boot | 未配置（按需） | 首次启动无正式独立管理员时初始化部署管理员用户名 |
 | `LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD` | Spring Boot | 未配置（按需） | 首次启动部署管理员密码（须符合密码策略：>=15 字符、<=72 字节） |

@@ -26,7 +26,7 @@ import ImportUsersDialog from '@/components/users/ImportUsersDialog.vue'
 import CreateUserSheet from '@/components/users/CreateUserSheet.vue'
 import EditUserSheet from '@/components/users/EditUserSheet.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import UserAvatar from '@/components/profile/UserAvatar.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -268,6 +268,11 @@ function formatProfileSummary(user: UserSummary): string {
 function initialChar(user: { realName?: string; username?: string }): string {
   const source = (user.realName || user.username || 'U').trim()
   return source.slice(0, 1).toUpperCase()
+}
+
+function onAvatarUpdated(url: string) {
+  if (activeDetail.value) activeDetail.value.avatarUrl = url
+  void loadUsers()
 }
 
 async function loadUsers() {
@@ -651,9 +656,11 @@ onMounted(() => {
                 >
                   <td class="px-4 py-3">
                     <div class="flex items-center gap-2.5">
-                      <Avatar class="size-8">
-                        <AvatarFallback class="text-xs">{{ initialChar(user) }}</AvatarFallback>
-                      </Avatar>
+                      <UserAvatar
+                        size="size-8"
+                        :url="canQueryUserDetail ? user.avatarUrl : null"
+                        :initial="initialChar(user)"
+                      />
                       <div class="min-w-0">
                         <div class="truncate font-medium text-foreground">{{ user.realName }}</div>
                         <div class="truncate font-mono text-xs text-muted-foreground">
@@ -871,11 +878,15 @@ onMounted(() => {
 
             <div v-else-if="detailState === 'ready' && activeDetail" class="flex flex-col gap-5">
               <div class="flex items-center gap-3">
-                <Avatar class="size-11">
-                  <AvatarFallback class="text-sm font-semibold">
-                    {{ initialChar(activeDetail) }}
-                  </AvatarFallback>
-                </Avatar>
+                <UserAvatar
+                  :key="activeDetail.id"
+                  size="size-11"
+                  :url="activeDetail.avatarUrl"
+                  :initial="initialChar(activeDetail)"
+                  :managed-id="activeDetail.id"
+                  :editable="canUpdateUser && isWithinActionScope(activeDetail)"
+                  @uploaded="onAvatarUpdated"
+                />
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="truncate text-base font-semibold text-foreground">

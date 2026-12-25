@@ -39,7 +39,7 @@ erDiagram
 | password_hash | VARCHAR(255) | 必填，BCrypt 哈希 |
 | real_name | VARCHAR(64) | 必填 |
 | user_type | VARCHAR(20) | 必填且固定，student、teacher、admin，表示业务身份 |
-| avatar_url | VARCHAR(512) | 可选头像地址 |
+| avatar_url | VARCHAR(512) | 可空，保存服务端生成的头像 UUID。接口按访问者入口构造受控路径，忽略历史外链 |
 | mobile | VARCHAR(32) | 可选，不唯一 |
 | email | VARCHAR(254) | 可选，不唯一 |
 | college | VARCHAR(128) | 可选学院 |

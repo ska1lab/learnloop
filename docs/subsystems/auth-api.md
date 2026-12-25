@@ -1,6 +1,6 @@
 # M1 认证与用户管理 API
 
-> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/logout-all`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）与 M1.3（#49）实现**；Web 用户管理、角色、在线会话与安全审计查询接口（`GET/POST /system/users`、`GET/PATCH /system/users/{id}`、`PUT /system/users/{id}/status`、`POST /system/users/{id}/reset-password`、`GET /system/roles`、`PUT /system/users/{id}/roles`、`GET /system/sessions`、`DELETE /system/sessions/{id}`、`DELETE /system/users/{id}/sessions`、`GET /system/audit-logs`、`GET /system/audit-logs/{id}`）及双端个人中心接口（`GET/PATCH /profile`、`POST /profile/change-password`、`GET /profile/sessions`、`DELETE /profile/sessions/{id}`）已随 **M1.2（#39–#46）与 M1.3（#49–#51）实现**。Web 批量开户已随 #47 实现，头像待 #48 实现。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/logout-all`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）与 M1.3（#49）实现**；Web 用户管理、角色、在线会话与安全审计查询接口（`GET/POST /system/users`、`GET/PATCH /system/users/{id}`、`PUT /system/users/{id}/status`、`POST /system/users/{id}/reset-password`、`GET /system/roles`、`PUT /system/users/{id}/roles`、`GET /system/sessions`、`DELETE /system/sessions/{id}`、`DELETE /system/users/{id}/sessions`、`GET /system/audit-logs`、`GET /system/audit-logs/{id}`）及双端个人中心接口（`GET/PATCH /profile`、`POST /profile/change-password`、`GET /profile/sessions`、`DELETE /profile/sessions/{id}`）已随 **M1.2（#39–#46）与 M1.3（#49–#51）实现**。Web 批量开户已随 #47 实现，受控头像已随 #48 实现。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
 
 ## 调用约定
 
@@ -67,6 +67,7 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | POST | /profile/change-password | oldPassword、newPassword | null（已实现 #46，严格白名单、禁指定用户参数、`no-store`；原密码错误返回 `101002` 并按 `userId` 限流 `5 次/10 分钟 → 15 分钟 429`；新密码策略不合格返回 `100012` 且不计入失败次数；成功后递增 `credential_version`、撤销全部活跃会话及旧受限凭据、清除当前终端刷新 Cookie、记录脱敏 `PASSWORD_CHANGED`/`SESSION_REVOKED` 审计） |
 | GET | /profile/sessions | 无 | 本人有效会话数组（已实现 #49：`MySessionVO[]`，按 `login_at DESC, id DESC` 排序，含 `id`/`clientType`/`deviceInfo`/`maskedIp`/`loginAt`/`lastActiveAt`/`expiresAt`/`current`，禁止指定用户参数与 `no-store`，IPv4 脱敏为 `a.b.*.*`、IPv6 脱敏为 `g0:g1:*:*` 或 `::*`，`deviceInfo` 为可读浏览器/系统摘要，不含真实令牌、摘要或原始 UA） |
 | DELETE | /profile/sessions/{id} | 本人会话 ID | null（已实现 #49：禁止指定用户参数与 `no-store`；本人有效会话撤销后未选中设备保持有效，撤销当前会话时顺带清除刷新 Cookie 并记 `LOGOUT`，撤销其他本人会话记 `SESSION_REVOKED` / `USER_REVOKE_SESSION`；本人已撤销或已过期会话幂等返回 `200 / data: null`；他人或不存在会话 ID 统一返 HTTP `403` 并事务外独立记录 `ACCESS_DENIED` / `SESSION_OWNER_MISMATCH`） |
+| GET | /profile/avatar | 可选版本 v | PNG 二进制 |
 | POST | /profile/avatar | 图片文件 | `{"avatarUrl":"..."}` |
 
 `GET /profile` 的 `data` 示例（学生端；教师端 `studentProfile` 为 `null` 并返回 `teacherProfile`，独立管理员两者均为 `null`；绝不包含 `remark` 或任何凭据字段）：
@@ -91,6 +92,7 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | GET | /system/users/import-template | system:user:import | 无 → XLSX 模板文件 |
 | POST | /system/users/import | system:user:import | XLSX 文件 → 整批导入结果 |
 | GET | /system/roles | system:user:assign-role | 无 → 可分配角色集合 |
+| GET | /system/users/{id}/avatar | system:user:query | 可选版本 v → PNG 二进制 |
 | POST | /system/users/{id}/avatar | system:user:update | 图片文件 → `{"avatarUrl":"..."}` |
 
 查询支持 `pageNo`、`pageSize`、`keyword`（登录名或姓名，`ILIKE` 转义包含）、`userType`、`status`、`roleCode`、`college`、`major`（学生专业，#39 补充）、`grade`、`className`、`professionalTitle`（教师职称，#39 补充）。`GET /system/users` 返回最小必要列表字段（`UserSummaryVO`，不含 `mobile`/`email`/`remark`）；`GET /system/users/{id}` 返回授权范围内的详情（含 `mobile`/`email`/`remark`）。两接口严格先执行[管理范围](auth-permission.md#管理范围)隔离（独立管理员查询全平台，兼任管理员的教师仅查询未担任 `admin` 角色的普通师生，含排除自身）再统计总数与返回详情；超范围或无管理范围调用返回 HTTP `403` 并记录 `MANAGEMENT_SCOPE_DENIED` 审计，授权范围内用户不存在返回 `101003`（`USER_NOT_FOUND`）。资料字段与[资料维护规则](auth-permission.md#资料维护)一致。普通编辑不能写入密码、身份、状态、角色或外部头像 URL。教师资料使用 teacherProfile.professionalTitle。创建学生示例及对应响应如下。
@@ -138,7 +140,12 @@ Excel 与头像均使用 `multipart/form-data`，文件字段名为 `file`。
 
 成功时 `imported=true`，`successCount=total`，`errors=[]`。`credentials` 按原始行序返回，每项包含 `row`、`username`、`realName`、`userType` 和 `temporaryPassword`。仅当次成功响应交付初始凭据，由 Web 在本地生成 XLSX 供一次性下载，服务端不留存明文文件。丢失后通过重置恢复。开户、导入或重置的凭据响应禁止缓存与日志记录。无法解析文件、权限不足和系统异常按失败处理。
 
-头像仅接受 JPG、PNG、WebP，最大 2 MB，校验实际图片内容。服务端生成文件标识，配置存储目录，数据库只保存受控引用。头像与课程资料的访问规则分开设计。
+#### 受控头像（#48）
+
+- 本人使用 `/api/{web|mobile}/profile/avatar`，目标取自会话。Web 管理入口使用 `/api/web/system/users/{id}/avatar`，读写均校验目标管理范围。两个资料 PATCH 接口拒绝写入 `avatarUrl`。
+- POST 仅接收一个名为 `file` 的文件。仅支持 JPG/JPEG、PNG、WebP 静态图片，最大 2 MiB，单边不超过 8192 像素，总像素不超过 1600 万。扩展名、MIME、容器和实际解码必须一致，失败返回业务码 400。服务端等比缩小至最长边不超过 512 像素并重编码为 PNG。
+- 成功返回 `CommonResult`，例如 `data = {"avatarUrl":"/api/web/profile/avatar?v=<uuid>"}`。本人资料及 `/auth/me` 使用本人路径，用户列表和详情使用管理路径，未设置时为 null。GET 必须带 Bearer，成功返回 `image/png`，禁止缓存，版本过期或文件不存在返回 HTTP 404。客户端仅用鉴权请求取得 Blob，加载失败回退首字头像，替换或卸载时释放对象 URL。
+- `learnloop.avatar.storage-dir` 由 `AVATAR_STORAGE_DIR` 覆盖，默认 `${user.home}/.learnloop/avatars`。私有目录仅供服务进程读写。复用 `sys_user.avatar_url`，无需迁移。
 
 ## Web 会话与审计
 

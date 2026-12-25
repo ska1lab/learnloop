@@ -2,6 +2,7 @@
 import type { MobileUserProfile } from '@/api/profile'
 import { onShow } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
+import { useAvatar } from '@/api/avatar'
 import { fetchMobileProfileApi } from '@/api/profile'
 import { useAuthStore } from '@/store/auth'
 
@@ -13,6 +14,7 @@ definePage({
 })
 
 const authStore = useAuthStore()
+const { preview } = useAvatar()
 const profile = ref<MobileUserProfile | null>(null)
 const profileError = ref('')
 
@@ -61,7 +63,12 @@ async function loadProfileSummary() {
   }
   profileError.value = ''
   try {
-    profile.value = await fetchMobileProfileApi()
+    const epoch = authStore.loginEpoch
+    const data = await fetchMobileProfileApi()
+    if (epoch === authStore.loginEpoch && authStore.user?.id === data.id) {
+      profile.value = data
+      authStore.user.avatarUrl = data.avatarUrl
+    }
   }
   catch (err) {
     profileError.value = err instanceof Error && err.message ? err.message : '资料加载失败，点击重试'
@@ -154,7 +161,8 @@ function handleLogout() {
 
     <!-- 用户信息卡片 -->
     <view class="ll-card mb-4 flex items-center gap-3.5 p-4" @click="openProfileInfo">
-      <view class="h-12 w-12 center shrink-0 rounded-full bg-[#1f5e5b] text-18px text-white font-600">
+      <image v-if="preview" :src="preview" mode="aspectFill" class="h-12 w-12 shrink-0 rounded-full" @error="preview = ''" />
+      <view v-else class="h-12 w-12 center shrink-0 rounded-full bg-[#1f5e5b] text-18px text-white font-600">
         {{ avatarText }}
       </view>
       <view class="min-w-0 flex-1">

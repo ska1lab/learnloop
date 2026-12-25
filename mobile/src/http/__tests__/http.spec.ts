@@ -1,5 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick } from 'vue'
+import { useAvatar } from '@/api/avatar'
 import { http, httpRaw, setMobileRefreshHandler } from '@/http/http'
 import { requestInterceptor } from '@/http/interceptor'
 import { isMobileApiError, MobileApiError } from '@/http/tools/enum'
@@ -21,6 +23,50 @@ describe('mobile http recovery, retry, error contract, and interceptor integrati
   afterEach(() => {
     setMobileRefreshHandler(null)
     vi.restoreAllMocks()
+  })
+
+  it('uses the current session for H5 avatar upload, fallback and reload', async () => {
+    const auth = useAuthStore()
+    const url = '/api/mobile/profile/avatar?v=fb9eabcd-1234-1234-1234-112233445566'
+    const file = new File(['png'], 'avatar.png', { type: 'image/png' })
+    const upload = vi.fn((options: UniApp.UploadFileOption) => {
+      expect(options.files?.[0]?.file).toBe(file)
+      options.success?.({ statusCode: 200, data: JSON.stringify({ code: 0, success: true, msg: '', data: { avatarUrl: url } }) })
+    })
+    vi.stubGlobal('uni', { ...uni, uploadFile: upload })
+    const request = vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      expect(options.url).toBe(url)
+      options.success({ statusCode: 200, header: { 'content-type': 'image/png' }, data: new ArrayBuffer(20) })
+      return {} as any
+    })
+    const scope = effectScope()
+    const avatar = scope.run(useAvatar)!
+    try {
+      expect(avatar.preview.value).toBe('')
+      await avatar.upload(new File(['x'], 'x.jpg', { type: 'image/png' }))
+      await avatar.upload(new File([new ArrayBuffer(2097153)], 'x.png', { type: 'image/png' }))
+      expect(upload).not.toHaveBeenCalled()
+      await avatar.upload(file)
+      await nextTick()
+      await Promise.resolve()
+      expect(auth.user?.avatarUrl).toBe(url)
+      expect(avatar.preview.value).toMatch(/^blob:/)
+      const reloaded = scope.run(useAvatar)!
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(reloaded.preview.value).toMatch(/^blob:/)
+      expect(request).toHaveBeenCalledTimes(2)
+      auth.user!.avatarUrl = 'https://example.org/a.png'
+      await nextTick()
+      expect(avatar.preview.value).toBe('')
+      expect(request).toHaveBeenCalledTimes(2)
+      auth.user = null
+      await avatar.upload(file)
+      expect(upload).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      scope.stop()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('returns real MobileApiError instances preserving backend msg and classifies fail errors', async () => {

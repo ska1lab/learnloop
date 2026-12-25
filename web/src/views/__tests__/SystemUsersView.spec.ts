@@ -872,6 +872,27 @@ describe('SystemUsersView', () => {
     ).toBe('InFlightTempPass2345')
   })
 
+  it('allows avatar editing for a student but hides it for a dual-role target', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedFetchDetail.mockResolvedValueOnce(sampleDetail).mockResolvedValueOnce({
+      ...sampleDetail,
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+    })
+    mountView({
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list', 'system:user:query', 'system:user:update'],
+    })
+    await flushAsync()
+    button('view-detail-101').click()
+    await flushAsync()
+    expect(document.querySelector('[data-testid="avatar-file"]')).not.toBeNull()
+    button('view-detail-101').click()
+    await flushAsync()
+    expect(document.querySelector('[data-testid="avatar-file"]')).toBeNull()
+  })
+
   it('gates edit buttons by system:user:update permission', async () => {
     mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
     mountView({
@@ -885,6 +906,7 @@ describe('SystemUsersView', () => {
     mockedFetchDetail.mockResolvedValueOnce(sampleDetail)
     ;(container!.querySelector('[data-testid="view-detail-101"]') as HTMLButtonElement).click()
     await flushAsync()
+    expect(document.body.querySelector('[data-testid="avatar-file"]')).toBeNull()
     expect(document.body.querySelector('[data-testid="detail-edit-user-btn"]')).toBeNull()
   })
 
