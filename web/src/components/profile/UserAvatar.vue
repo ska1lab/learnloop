@@ -55,13 +55,14 @@ async function upload() {
   busy.value = true
   error.value = ''
   const epoch = auth.loginEpoch
+  const actorId = auth.user.id
   const id = props.managedId
   try {
     const result = await uploadAvatar(file, id)
-    if (!disposed && epoch === auth.loginEpoch && id === props.managedId && props.editable) {
-      if (!id && auth.user) auth.user.avatarUrl = result.avatarUrl
+    if (epoch !== auth.loginEpoch || auth.user?.id !== actorId) return
+    if (!id) auth.user.avatarUrl = result.avatarUrl
+    else if (!disposed && id === props.managedId && props.editable)
       emit('uploaded', result.avatarUrl)
-    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '上传失败，请重试'
   } finally {

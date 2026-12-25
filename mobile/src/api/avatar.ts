@@ -46,6 +46,7 @@ export function useAvatar() {
     if (disposed || busy.value || !auth.isAuthenticated || auth.isDevPreviewSession)
       return
     const epoch = auth.loginEpoch
+    const actorId = auth.user?.id
     busy.value = true
     error.value = ''
     try {
@@ -56,7 +57,7 @@ export function useAvatar() {
         uploadFile: file,
         hideErrorToast: true,
       })
-      if (!disposed && auth.user && epoch === auth.loginEpoch)
+      if (auth.user && auth.user.id === actorId && epoch === auth.loginEpoch)
         auth.user.avatarUrl = result.avatarUrl
     }
     catch (err) {

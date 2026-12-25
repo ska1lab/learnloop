@@ -658,7 +658,7 @@ onMounted(() => {
                     <div class="flex items-center gap-2.5">
                       <UserAvatar
                         size="size-8"
-                        :url="user.avatarUrl"
+                        :url="canQueryUserDetail ? user.avatarUrl : null"
                         :initial="initialChar(user)"
                       />
                       <div class="min-w-0">
@@ -879,10 +879,10 @@ onMounted(() => {
             <div v-else-if="detailState === 'ready' && activeDetail" class="flex flex-col gap-5">
               <div class="flex items-center gap-3">
                 <UserAvatar
+                  :key="activeDetail.id"
                   size="size-11"
                   :url="activeDetail.avatarUrl"
                   :initial="initialChar(activeDetail)"
-                  :key="activeDetail.id"
                   :managed-id="activeDetail.id"
                   :editable="canUpdateUser && isWithinActionScope(activeDetail)"
                   @uploaded="onAvatarUpdated"

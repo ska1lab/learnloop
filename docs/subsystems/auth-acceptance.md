@@ -1,6 +1,6 @@
 # M1 用户认证与权限管理交付与验收
 
-> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试；**M1.2 全部 8 个子任务（#39–#46）已完成实现与阶段验收**（`main @ de2e5b8`，Backend **128/128**、Web **178/178**、Mobile H5 **45/45**、后端打包 JAR 冒烟与实时 HTTP 联调通过；浏览器 UI 交互 E2E 因 Chrome 远程调试未开启暂未执行），M1.3 已实现 #47 和 #49–#52。
+> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试；**M1.2 全部 8 个子任务（#39–#46）已完成实现与阶段验收**（`main @ de2e5b8`，Backend **128/128**、Web **178/178**、Mobile H5 **45/45**、后端打包 JAR 冒烟与实时 HTTP 联调通过；浏览器 UI 交互 E2E 因 Chrome 远程调试未开启暂未执行），M1.3 已实现 #47–#52，最终回归待执行。
 
 ## 交付顺序
 
@@ -156,3 +156,9 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
   - 实时串联通过：B01/B02 开户与大小写变体冲突 `101001`、A07/A08 三类账号首次强制改密与受限凭据重用 `401/100005`、B04/B09 普通教师与学生 `403`、B10（资料部分）个人资料更新回显且不含 `remark`、B05 授予/撤销 `admin` 前后旧令牌与刷新 Cookie `401` 及重登权限变化、B06 兼管教师操作管理员/查角色/改角色 `403`、C06 禁用学生全会话失效/登录统一 `100010`/重启用须重登、C07 重置密码全会话与旧密码失效且重登须改密、B07 禁用最后管理员自保护 `400`；`sys_audit_log` 完整且 `sys_audit_outbox` 归零，D07 敏感信息扫描 `0` 泄漏。
 - **未运行项**：Chrome 远程调试未开启（`DevToolsActivePort` 不存在），本次未执行真实浏览器 UI 点击 E2E。
 - **结论**：可进入 M1.3（`#47–#53`）。
+
+### B10 个人资料与受控头像（#45、#48）
+
+- [头像入口](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/common/AvatarController.java) 调用 [头像服务](../../backend/learnloop-system/src/main/java/cn/learnloop/system/infra/service/impl/AvatarServiceImpl.java)。在 PostgreSQL、Redis 可用时执行 `.\backend\mvnw.cmd -f backend/pom.xml test -Dtest=ProfilePostgresTest -Dsurefire.failIfNoSpecifiedTests=false`，覆盖资料白名单、图片校验、管理范围、审计和跨端回读。
+- Web 执行 `pnpm test:unit src/views/__tests__/ProfileView.spec.ts src/views/__tests__/SystemUsersView.spec.ts`，Mobile H5 执行 `pnpm test:run src/http/__tests__/http.spec.ts`。
+- 分别用 Web 管理员和 H5 学生进入个人资料。确认首字默认头像，保存邮箱，上传 PNG，刷新后确认邮箱和新头像仍显示。兼管教师只能维护范围内普通师生，越权请求返回 403 并记录审计，原会话仍可读取本人资料。
