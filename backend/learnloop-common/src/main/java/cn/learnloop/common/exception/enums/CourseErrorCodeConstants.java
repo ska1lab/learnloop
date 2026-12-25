@@ -22,6 +22,11 @@ public interface CourseErrorCodeConstants {
     // ========== 2002xx 邀请码（供 #74 复用） ==========
     ErrorCode COURSE_INVITATION_UNAVAILABLE = new ErrorCode(200201, "邀请码不可用");
 
+    // ========== 2003xx 知识点体系（#75） ==========
+    ErrorCode KNOWLEDGE_POINT_DUPLICATE_NAME = new ErrorCode(200301, "同一层级下已存在同名节点");
+    ErrorCode KNOWLEDGE_POINT_STRUCTURE_CONFLICT = new ErrorCode(200302, "知识点目录结构或前置关系冲突");
+    ErrorCode KNOWLEDGE_POINT_REFERENCED = new ErrorCode(200303, "节点存在子节点或关联引用，不能删除");
+
     // ========== 2007xx 异常交接（供 #72 复用） ==========
     ErrorCode COURSE_HANDOVER_CONDITION_CHANGED = new ErrorCode(200701, "课程交接条件已变化，请刷新后重试");
     ErrorCode COURSE_HANDOVER_DUPLICATE_OFFERING = new ErrorCode(200702, "交接会导致目标教师重复开课冲突");
