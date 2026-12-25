@@ -45,7 +45,7 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'teacher',
       userType: 'teacher',
       roles: ['teacher'],
-      permissions: [],
+      permissions: ['course:course:list', 'course:course:query'],
     }
 
     const routes = routeNames(getVisibleNavGroups(teacher))
@@ -74,7 +74,13 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'admin',
       userType: 'teacher',
       roles: ['admin', 'teacher'],
-      permissions: ['system:user:list', 'system:session:list', 'system:audit:list'],
+      permissions: [
+        'course:course:list',
+        'course:course:query',
+        'system:user:list',
+        'system:session:list',
+        'system:audit:list',
+      ],
     }
 
     const routes = routeNames(getVisibleNavGroups(dualTeacher))
@@ -85,6 +91,7 @@ describe('multi-role workbench navigation and identity', () => {
     expect(formatIdentityLabel(dualTeacher)).toBe('教师 · 兼任管理员')
 
     const shortcuts = getVisibleWorkbenchShortcuts(dualTeacher)
+    expect(shortcuts.find((s) => s.routeName === ROUTE_NAMES.courses)?.implemented).toBe(true)
     expect(shortcuts.find((s) => s.routeName === ROUTE_NAMES.systemUsers)?.implemented).toBe(true)
     expect(shortcuts.find((s) => s.routeName === ROUTE_NAMES.systemSessions)?.implemented).toBe(
       true,
@@ -129,7 +136,7 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'teacher',
       userType: 'teacher',
       roles: ['teacher'],
-      permissions: [],
+      permissions: ['course:course:list', 'course:course:query'],
     }
     expect(routeNames(getVisibleNavGroups(baseTeacher))).not.toContain(ROUTE_NAMES.systemUsers)
     expect(getVisibleWorkbenchShortcuts(baseTeacher).map((s) => s.routeName)).not.toContain(
@@ -141,7 +148,12 @@ describe('multi-role workbench navigation and identity', () => {
       ...baseTeacher,
       role: 'admin',
       roles: ['admin', 'teacher'],
-      permissions: ['system:user:list', 'system:user:assign-role'],
+      permissions: [
+        'course:course:list',
+        'course:course:query',
+        'system:user:list',
+        'system:user:assign-role',
+      ],
     }
     expect(routeNames(getVisibleNavGroups(promotedTeacher))).toContain(ROUTE_NAMES.systemUsers)
     expect(routeNames(getVisibleNavGroups(promotedTeacher))).toContain(ROUTE_NAMES.courses)
@@ -154,7 +166,7 @@ describe('multi-role workbench navigation and identity', () => {
       ...baseTeacher,
       role: 'teacher',
       roles: ['teacher'],
-      permissions: [],
+      permissions: ['course:course:list', 'course:course:query'],
     }
     expect(routeNames(getVisibleNavGroups(demotedTeacher))).not.toContain(ROUTE_NAMES.systemUsers)
     expect(getVisibleWorkbenchShortcuts(demotedTeacher).map((s) => s.routeName)).not.toContain(

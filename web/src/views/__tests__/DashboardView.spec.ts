@@ -1,0 +1,225 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, nextTick, type App } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { fetchTeachingOverviewApi } from '@/api/courses'
+import { ROUTE_NAMES } from '@/config/pages'
+import { useAuthStore } from '@/stores/auth'
+import type { TeachingOverview } from '@/types/course'
+import { ApiError } from '@/utils/request'
+import DashboardView from '@/views/DashboardView.vue'
+
+vi.mock('@/api/courses', () => ({
+  fetchTeachingOverviewApi: vi.fn(),
+  createCourseApi: vi.fn(),
+  fetchCourseDetailApi: vi.fn(),
+  updateCourseApi: vi.fn(),
+}))
+
+const mockedOverview = vi.mocked(fetchTeachingOverviewApi)
+
+const sampleOverview: TeachingOverview = {
+  ongoingCourseCount: 2,
+  preparingCourseCount: 1,
+  archivedCourseCount: 3,
+  pendingDraftTaskCount: null,
+  upcomingDueTaskCount: null,
+  recentCourses: [
+    {
+      id: '11',
+      courseNo: 'C20260011',
+      name: '编译原理',
+      className: '计科 2024 级 1班',
+      academicYear: 2026,
+      term: 'FIRST',
+      coverKey: 'preset-ocean',
+      startDate: '2026-09-01',
+      endDate: null,
+      owner: { userId: '2', realName: '张老师', username: 'T10001' },
+      status: 'ONGOING',
+      version: 2,
+      myCourseRole: 'OWNER',
+      studentCount: 52,
+      teacherCount: 2,
+      dateReminder: null,
+      allowedActions: { edit: true, open: false, archive: true, restore: false, delete: false },
+      updateTime: '2026-12-20T08:00:00Z',
+    },
+  ],
+  upcomingArrangements: [],
+  capabilities: { tasksReady: false, analyticsReady: false },
+}
+
+async function flushAsync() {
+  for (let i = 0; i < 4; i += 1) {
+    await Promise.resolve()
+    await nextTick()
+  }
+}
+
+function makeTestRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/dashboard', name: ROUTE_NAMES.dashboard, component: { template: '<div />' } },
+      { path: '/courses', name: ROUTE_NAMES.courses, component: { template: '<div />' } },
+      {
+        path: '/courses/:courseId/overview',
+        name: ROUTE_NAMES.courseOverview,
+        component: { template: '<div />' },
+      },
+      { path: '/system/users', name: ROUTE_NAMES.systemUsers, component: { template: '<div />' } },
+      {
+        path: '/system/sessions',
+        name: ROUTE_NAMES.systemSessions,
+        component: { template: '<div />' },
+      },
+      { path: '/system/audit', name: ROUTE_NAMES.systemAudit, component: { template: '<div />' } },
+    ],
+  })
+}
+
+describe('DashboardView', () => {
+  let app: App | null = null
+  let container: HTMLDivElement | null = null
+
+  beforeEach(() => {
+    mockedOverview.mockReset()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+
+  afterEach(() => {
+    app?.unmount()
+    app = null
+    container?.remove()
+    container = null
+    document.body.innerHTML = ''
+  })
+
+  async function mountDashboard(userOverrides: {
+    userType: 'teacher' | 'admin'
+    roles: string[]
+    permissions: string[]
+  }) {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.setSession('tok', {
+      id: '2',
+      username: userOverrides.userType === 'admin' ? 'admin' : 'T10001',
+      realName: '测试用户',
+      displayName: '测试用户',
+      role: userOverrides.roles.includes('admin') ? 'admin' : 'teacher',
+      userType: userOverrides.userType,
+      roles: userOverrides.roles,
+      permissions: userOverrides.permissions,
+    })
+
+    const router = makeTestRouter()
+    await router.push('/dashboard')
+    app = createApp(DashboardView)
+    app.use(pinia)
+    app.use(router)
+    app.mount(container!)
+    await flushAsync()
+  }
+
+  it('renders teacher workbench with real course counts, pending task labels, and no tech-stack cards', async () => {
+    mockedOverview.mockResolvedValueOnce(sampleOverview)
+    await mountDashboard({
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:overview', 'course:course:create', 'course:course:list'],
+    })
+
+    const text = container!.textContent ?? ''
+    expect(mockedOverview).toHaveBeenCalledTimes(1)
+    expect(container!.querySelector('[data-testid="stat-ongoing"]')?.textContent).toContain('2')
+    expect(container!.querySelector('[data-testid="stat-preparing"]')?.textContent).toContain('1')
+    expect(container!.querySelector('[data-testid="stat-archived"]')?.textContent).toContain('3')
+    expect(container!.querySelector('[data-testid="stat-draft-tasks"]')?.textContent).toContain(
+      '待接入',
+    )
+    expect(container!.querySelector('[data-testid="stat-upcoming-tasks"]')?.textContent).toContain(
+      '待接入',
+    )
+    expect(text).toContain('编译原理')
+    expect(text).toContain('M2.3 教学任务接入后展示')
+    // Must NOT include old engineering placeholders
+    expect(text).not.toContain('Spring Boot')
+    expect(text).not.toContain('GET /api/health')
+    expect(text).not.toContain('工程化底座阶段')
+    // Normal teacher must NOT see admin shortcuts
+    expect(container!.querySelector('[data-testid="dual-role-admin-shortcuts"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="admin-dashboard-section"]')).toBeNull()
+  })
+
+  it('renders teacher workbench plus admin shortcuts for dual-role teacher', async () => {
+    mockedOverview.mockResolvedValueOnce(sampleOverview)
+    await mountDashboard({
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: [
+        'course:course:overview',
+        'course:course:create',
+        'system:user:list',
+        'system:session:list',
+        'system:audit:list',
+      ],
+    })
+
+    expect(container!.querySelector('[data-testid="teacher-stats-grid"]')).not.toBeNull()
+    const adminSection = container!.querySelector('[data-testid="dual-role-admin-shortcuts"]')
+    expect(adminSection).not.toBeNull()
+    expect(adminSection?.textContent).toContain('用户与角色')
+    expect(adminSection?.textContent).toContain('在线会话')
+    expect(adminSection?.textContent).toContain('系统与审计')
+  })
+
+  it('renders admin management shortcuts only for independent admin without calling teaching overview', async () => {
+    await mountDashboard({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:session:list', 'system:audit:list'],
+    })
+
+    expect(mockedOverview).not.toHaveBeenCalled()
+    expect(container!.querySelector('[data-testid="admin-dashboard-section"]')).not.toBeNull()
+    expect(container!.querySelector('[data-testid="admin-handover-placeholder"]')).not.toBeNull()
+    expect(container!.querySelector('[data-testid="dashboard-create-course-btn"]')).toBeNull()
+    expect(container!.textContent).not.toContain('Spring Boot')
+    expect(container!.textContent).not.toContain('GET /api/health')
+  })
+
+  it('shows retryable error alert on 503 instead of fake zeros', async () => {
+    mockedOverview
+      .mockRejectedValueOnce(
+        new ApiError({
+          kind: 'service_unavailable',
+          code: 503,
+          httpStatus: 503,
+          message: '数据库暂时不可用',
+        }),
+      )
+      .mockResolvedValueOnce(sampleOverview)
+
+    await mountDashboard({
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:overview'],
+    })
+
+    expect(container!.querySelector('[data-testid="dashboard-error-alert"]')).not.toBeNull()
+    expect(container!.querySelector('[data-testid="teacher-stats-grid"]')).toBeNull()
+
+    const retryBtn = container!.querySelector(
+      '[data-testid="dashboard-retry-btn"]',
+    ) as HTMLButtonElement
+    retryBtn.click()
+    await flushAsync()
+
+    expect(mockedOverview).toHaveBeenCalledTimes(2)
+    expect(container!.querySelector('[data-testid="teacher-stats-grid"]')).not.toBeNull()
+  })
+})
