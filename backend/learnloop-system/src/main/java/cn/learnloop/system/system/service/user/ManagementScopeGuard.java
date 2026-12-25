@@ -79,6 +79,20 @@ public class ManagementScopeGuard {
     }
 
     /**
+     * 仅允许独立管理员（{@link ManagementScope#ALL}）执行的操作（如查询可分配角色、授予/撤销教师管理员角色）。
+     * <p>兼任管理员的教师虽持有 {@code system:user:assign-role}，仍在此显式拒绝并记录 {@code MANAGEMENT_SCOPE_DENIED}。</p>
+     */
+    public void requireIndependentAdminScope(LoginUser actor,
+                                             Long targetUserId,
+                                             HttpRequestMeta meta,
+                                             String requestPath) {
+        if (resolveScope(actor) == ManagementScope.ALL) {
+            return;
+        }
+        throwScopeDenied(actor, targetUserId, meta, requestPath);
+    }
+
+    /**
      * 校验操作者是否允许创建指定业务身份的账号。
      * <p>仅独立管理员（{@link ManagementScope#ALL}）可创建独立管理员账号；
      * 兼任管理员的教师（{@link ManagementScope#NON_ADMIN_USERS}）仅可创建学生和普通教师。</p>

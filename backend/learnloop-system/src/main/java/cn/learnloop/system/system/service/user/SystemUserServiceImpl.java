@@ -9,6 +9,7 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserRolesBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserStatusBO;
 import cn.learnloop.system.system.domain.bo.UserPageFilter;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
@@ -22,6 +23,7 @@ import cn.learnloop.system.system.domain.enums.UserStatus;
 import cn.learnloop.system.system.domain.enums.UserType;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
 import cn.learnloop.system.system.domain.vo.ResetPasswordVO;
+import cn.learnloop.system.system.domain.vo.RoleVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
 import cn.learnloop.system.system.domain.vo.UserQueryRow;
 import cn.learnloop.system.system.domain.vo.UserRoleCodeRow;
@@ -51,12 +53,15 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 平台用户管理服务实现。
@@ -657,6 +662,188 @@ public class SystemUserServiceImpl implements ISystemUserService {
             detail.put("clientType", actor.getClientType());
         }
         return detail;
+    }
+
+    @Override
+    public List<RoleVO> listAssignableRoles(LoginUser actor, HttpRequestMeta meta, String requestPath) {
+        managementScopeGuard.requireIndependentAdminScope(actor, null, meta, requestPath);
+        List<SysRole> roles = sysRoleMapper.selectAllActiveRoles();
+        if (roles == null || roles.isEmpty()) {
+            return List.of();
+        }
+        List<RoleVO> result = new ArrayList<>(roles.size());
+        for (SysRole role : roles) {
+            result.add(RoleVO.builder()
+                    .id(String.valueOf(role.getId()))
+                    .roleCode(role.getRoleCode())
+                    .roleName(role.getRoleName())
+                    .description(role.getDescription())
+                    .build());
+        }
+        return result;
+    }
+
+    @Override
+    public void updateUserRoles(LoginUser actor,
+                                Long targetUserId,
+                                UpdateUserRolesBO bo,
+                                HttpRequestMeta meta,
+                                String requestPath) {
+        // 先校验独立管理员范围（兼任管理员的教师虽持有 assign-role 权限，仍须 403 + 审计拒绝）
+        managementScopeGuard.requireIndependentAdminScope(actor, targetUserId, meta, requestPath);
+
+        if (targetUserId == null || targetUserId <= 0) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "用户 ID 不合法");
+        }
+        if (bo == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求体不能为空");
+        }
+        if (bo.hasUnknownFields()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "包含不支持或受限字段");
+        }
+        if (!bo.isRolesPresent() || bo.getRoles() == null || bo.getRoles().isEmpty()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "角色集合不能为空");
+        }
+
+        Set<RoleCode> desiredRoles = parseAndValidateRoleSet(bo.getRoles());
+        if (targetUserId.equals(actor.getUserId())) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "禁止修改本人系统角色");
+        }
+
+        UserQueryRow target = sysUserMapper.selectUserDetailRowById(targetUserId);
+        if (target == null) {
+            throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+        }
+        UserType targetUserType = UserType.fromCode(target.getUserType());
+        validateRoleCombination(targetUserType, desiredRoles);
+
+        SysRole adminRole = sysRoleMapper.selectByRoleCode(RoleCode.ADMIN.getCode());
+        if (adminRole == null) {
+            throw new IllegalStateException("Preset role not found: " + RoleCode.ADMIN.getCode());
+        }
+
+        String operator = String.valueOf(actor.getUserId());
+        String clientIp = meta == null ? null : AuditLogService.sanitizeIp(meta.clientIp());
+        String rolesText = desiredRoles.stream()
+                .map(RoleCode::getCode)
+                .sorted()
+                .collect(Collectors.joining(","));
+
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        txTemplate.executeWithoutResult(status -> {
+            SysUser locked = sysUserMapper.selectByIdForUpdate(targetUserId);
+            if (locked == null) {
+                throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+            }
+            UserType lockedType = UserType.fromCode(locked.getUserType());
+            validateRoleCombination(lockedType, desiredRoles);
+
+            List<String> currentCodes = sysRoleMapper.selectRoleCodesByUserIdFresh(targetUserId);
+            Set<RoleCode> currentRoles = EnumSet.noneOf(RoleCode.class);
+            if (currentCodes != null) {
+                for (String code : currentCodes) {
+                    RoleCode parsed = RoleCode.fromCode(code);
+                    if (parsed == null) {
+                        throw new ServiceException(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR, "账号现有角色数据异常");
+                    }
+                    currentRoles.add(parsed);
+                }
+            }
+            if (currentRoles.equals(desiredRoles)) {
+                return;
+            }
+
+            boolean grantAdmin = desiredRoles.contains(RoleCode.ADMIN) && !currentRoles.contains(RoleCode.ADMIN);
+            boolean revokeAdmin = !desiredRoles.contains(RoleCode.ADMIN) && currentRoles.contains(RoleCode.ADMIN);
+            if (!grantAdmin && !revokeAdmin) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "当前账号角色组合不支持变更");
+            }
+
+            LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+            if (grantAdmin) {
+                sysUserRoleMapper.insertIgnore(targetUserId, adminRole.getId());
+            } else {
+                sysUserRoleMapper.deleteRelation(targetUserId, adminRole.getId());
+            }
+            if (sysUserMapper.touchUpdatedByAdmin(targetUserId, operator, nowUtc) != 1) {
+                throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+            }
+
+            int revokedCount = userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
+                    targetUserId, actor.getUserId(), "ROLE_CHANGED", clientIp);
+
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("roleCode", RoleCode.ADMIN.getCode());
+            detail.put("roles", rolesText);
+            detail.put("count", revokedCount);
+            detail.put("path", requestPath == null ? "" : requestPath);
+            if (actor.getClientType() != null) {
+                detail.put("clientType", actor.getClientType());
+            }
+
+            if (grantAdmin) {
+                // 授权变更与正式审计同事务提交，审计写入失败整事务回滚（含角色变更与会话撤销）
+                auditLogService.recordInCurrentTx(
+                        AuditEventType.ROLE_GRANTED,
+                        actor.getUserId(),
+                        targetUserId,
+                        actor.getSessionId(),
+                        actor.getClientType(),
+                        clientIp,
+                        true,
+                        "ADMIN_ROLE_GRANTED",
+                        detail
+                );
+            } else {
+                // 收权动作与待补偿事件同事务提交，复用 #42 统一合并补写与定时幂等重试机制
+                auditLogService.enqueueOutboxInCurrentTx(
+                        AuditEventType.ROLE_REVOKED,
+                        actor.getUserId(),
+                        targetUserId,
+                        actor.getSessionId(),
+                        actor.getClientType(),
+                        clientIp,
+                        true,
+                        "ADMIN_ROLE_REVOKED",
+                        detail
+                );
+                auditLogService.scheduleOutboxFlushAfterCommit(Math.max(20, revokedCount + 5));
+            }
+        });
+    }
+
+    private static Set<RoleCode> parseAndValidateRoleSet(List<String> rawRoles) {
+        Set<RoleCode> result = EnumSet.noneOf(RoleCode.class);
+        for (String raw : rawRoles) {
+            RoleCode parsed = RoleCode.fromCode(raw);
+            if (parsed == null) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "包含不支持的系统角色");
+            }
+            if (!result.add(parsed)) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "角色集合不能包含重复项");
+            }
+        }
+        return result;
+    }
+
+    private static void validateRoleCombination(UserType userType, Set<RoleCode> roles) {
+        if (userType == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR, "账号业务身份异常");
+        }
+        boolean valid = switch (userType) {
+            case STUDENT -> roles.equals(EnumSet.of(RoleCode.STUDENT));
+            case ADMIN -> roles.equals(EnumSet.of(RoleCode.ADMIN));
+            case TEACHER -> roles.equals(EnumSet.of(RoleCode.TEACHER))
+                    || roles.equals(EnumSet.of(RoleCode.TEACHER, RoleCode.ADMIN));
+        };
+        if (!valid) {
+            String message = switch (userType) {
+                case STUDENT -> "学生账号仅允许保留学生基础角色，不能授予管理员角色";
+                case ADMIN -> "独立管理员账号仅允许保留管理员基础角色";
+                case TEACHER -> "教师账号必须保留教师基础角色，且仅可附加管理员角色";
+            };
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, message);
+        }
     }
 
     private UserQueryRow requireManagedTarget(LoginUser actor, Long targetUserId, HttpRequestMeta meta, String requestPath) {

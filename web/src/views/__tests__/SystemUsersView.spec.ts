@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import {
   createSystemUserApi,
+  fetchSystemRolesApi,
   fetchSystemUserDetailApi,
   fetchSystemUsersApi,
   resetSystemUserPasswordApi,
   updateSystemUserApi,
+  updateSystemUserRolesApi,
   updateSystemUserStatusApi,
 } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
@@ -21,6 +23,8 @@ vi.mock('@/api/users', () => ({
   resetSystemUserPasswordApi: vi.fn(),
   updateSystemUserApi: vi.fn(),
   updateSystemUserStatusApi: vi.fn(),
+  fetchSystemRolesApi: vi.fn(),
+  updateSystemUserRolesApi: vi.fn(),
 }))
 
 const mockedFetchList = vi.mocked(fetchSystemUsersApi)
@@ -28,6 +32,8 @@ const mockedFetchDetail = vi.mocked(fetchSystemUserDetailApi)
 const mockedCreateUser = vi.mocked(createSystemUserApi)
 const mockedUpdateUser = vi.mocked(updateSystemUserApi)
 const mockedUpdateStatus = vi.mocked(updateSystemUserStatusApi)
+const mockedFetchRoles = vi.mocked(fetchSystemRolesApi)
+const mockedUpdateRoles = vi.mocked(updateSystemUserRolesApi)
 
 const sampleStudent: UserSummary = {
   id: '101',
@@ -78,6 +84,8 @@ describe('SystemUsersView', () => {
     vi.mocked(resetSystemUserPasswordApi).mockReset()
     mockedUpdateUser.mockReset()
     mockedUpdateStatus.mockReset()
+    mockedFetchRoles.mockReset()
+    mockedUpdateRoles.mockReset()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -1171,5 +1179,189 @@ describe('SystemUsersView', () => {
     expect(
       document.body.querySelector('[data-testid="toggle-status-error"]')?.textContent,
     ).toContain('用户不存在，请刷新列表。')
+  })
+
+  it('shows assign-role entry only to independent admin on non-self teachers', async () => {
+    const adminRow: UserSummary = {
+      id: '1',
+      username: 'admin_self',
+      realName: '独立管理员',
+      userType: 'admin',
+      avatarUrl: null,
+      college: null,
+      status: 'ENABLED',
+      roles: ['admin'],
+      studentProfile: null,
+      teacherProfile: null,
+      lastLoginAt: null,
+      createTime: '2026-12-20T08:00:00Z',
+    }
+    const teacherRow: UserSummary = {
+      ...sampleStudent,
+      id: '202',
+      username: 'T10002',
+      realName: '李老师',
+      userType: 'teacher',
+      roles: ['teacher'],
+      studentProfile: null,
+      teacherProfile: { professionalTitle: '副教授' },
+    }
+    mockedFetchList.mockResolvedValue({ list: [adminRow, sampleStudent, teacherRow], total: 3 })
+
+    mountView({
+      userId: '1',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:assign-role'],
+    })
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="assign-role-1"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="assign-role-101"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="assign-role-202"]')).not.toBeNull()
+
+    app!.unmount()
+    mountView({
+      userId: '99',
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list', 'system:user:assign-role'],
+    })
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="assign-role-202"]')).toBeNull()
+
+    app!.unmount()
+    mountView({
+      userId: '1',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list'],
+    })
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="assign-role-202"]')).toBeNull()
+  })
+
+  it('loads roles, keeps base role locked, submits complete role set, refreshes views, and preserves session on errors', async () => {
+    const teacherRow: UserSummary = {
+      ...sampleStudent,
+      id: '202',
+      username: 'T10002',
+      realName: '李老师',
+      userType: 'teacher',
+      roles: ['teacher'],
+      studentProfile: null,
+      teacherProfile: { professionalTitle: '副教授' },
+    }
+    const teacherDetail: UserDetail = {
+      ...teacherRow,
+      mobile: null,
+      email: null,
+      mustChangePassword: false,
+      passwordChangedAt: null,
+      updateTime: null,
+      remark: null,
+    }
+    mockedFetchList.mockResolvedValue({ list: [teacherRow], total: 1 })
+    mockedFetchDetail.mockResolvedValue(teacherDetail)
+    mockedFetchRoles.mockResolvedValue([
+      { id: '1', roleCode: 'student', roleName: '学生', description: '学生基础角色' },
+      { id: '2', roleCode: 'teacher', roleName: '教师', description: '教师基础角色' },
+      { id: '3', roleCode: 'admin', roleName: '管理员', description: '平台管理角色' },
+    ])
+
+    const auth = mountView({
+      userId: '1',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:query', 'system:user:assign-role'],
+      token: 'role-keep-alive',
+    })
+    await flushAsync()
+
+    // Open detail drawer and launch dialog
+    ;(container!.querySelector('[data-testid="view-detail-202"]') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(
+      document.body.querySelector('[data-testid="detail-assign-role"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    expect(mockedFetchRoles).toHaveBeenCalledTimes(1)
+    const teacherCb = document.body.querySelector(
+      '[data-testid="role-checkbox-teacher"]',
+    ) as HTMLInputElement
+    const adminCb = document.body.querySelector(
+      '[data-testid="role-checkbox-admin"]',
+    ) as HTMLInputElement
+    const saveBtn = document.body.querySelector(
+      '[data-testid="assign-role-confirm"]',
+    ) as HTMLButtonElement
+    expect(teacherCb.checked).toBe(true)
+    expect(teacherCb.disabled).toBe(true)
+    expect(adminCb.checked).toBe(false)
+    expect(saveBtn.disabled).toBe(true)
+    expect(
+      document.body.querySelector('[data-testid="assign-role-notice"]')?.textContent,
+    ).toContain('重新登录')
+
+    // Toggle admin on and submit with in-flight deduplication
+    adminCb.checked = true
+    adminCb.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(saveBtn.disabled).toBe(false)
+
+    let resolveSave!: () => void
+    mockedUpdateRoles.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve
+        }),
+    )
+    mockedFetchList.mockResolvedValueOnce({
+      list: [{ ...teacherRow, roles: ['teacher', 'admin'] }],
+      total: 1,
+    })
+    mockedFetchDetail.mockResolvedValueOnce({ ...teacherDetail, roles: ['teacher', 'admin'] })
+
+    saveBtn.click()
+    await nextTick()
+    saveBtn.click()
+    await nextTick()
+    expect(mockedUpdateRoles).toHaveBeenCalledTimes(1)
+    expect(mockedUpdateRoles).toHaveBeenCalledWith('202', { roles: ['teacher', 'admin'] })
+    expect(saveBtn.disabled).toBe(true)
+
+    resolveSave()
+    await flushAsync()
+    expect(mockedFetchList).toHaveBeenCalledTimes(2)
+    expect(mockedFetchDetail).toHaveBeenCalledTimes(2)
+
+    // 403 error preserves session (C09) — row now has ['teacher', 'admin'], so uncheck admin to revoke
+    mockedUpdateRoles.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        httpStatus: 403,
+        businessCode: 403,
+        message: '目标账号超出当前管理范围',
+      }),
+    )
+    ;(container!.querySelector('[data-testid="assign-role-202"]') as HTMLButtonElement).click()
+    await flushAsync()
+    const nextAdminCb = document.body.querySelector(
+      '[data-testid="role-checkbox-admin"]',
+    ) as HTMLInputElement
+    expect(nextAdminCb.checked).toBe(true)
+    nextAdminCb.checked = false
+    nextAdminCb.dispatchEvent(new Event('change'))
+    await nextTick()
+    ;(
+      document.body.querySelector('[data-testid="assign-role-confirm"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="assign-role-error"]')?.textContent).toContain(
+      '无权修改该账号的系统角色',
+    )
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('role-keep-alive')
   })
 })

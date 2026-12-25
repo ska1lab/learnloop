@@ -4,13 +4,17 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserRolesBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserStatusBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
 import cn.learnloop.system.system.domain.vo.ResetPasswordVO;
+import cn.learnloop.system.system.domain.vo.RoleVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
 import cn.learnloop.system.system.domain.vo.UserSummaryVO;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
+
+import java.util.List;
 
 /**
  * 平台用户管理服务接口。
@@ -47,4 +51,10 @@ public interface ISystemUserService {
 
     /** 启用或禁用管理范围内的其他账号；禁用时立即撤销全部会话与受限凭据并保护最后一名独立管理员。 */
     void updateUserStatus(LoginUser actor, Long targetUserId, UpdateUserStatusBO bo, HttpRequestMeta meta, String requestPath);
+
+    /** 查询可分配系统角色列表（仅独立管理员）。 */
+    List<RoleVO> listAssignableRoles(LoginUser actor, HttpRequestMeta meta, String requestPath);
+
+    /** 更新用户完整角色集合（仅独立管理员可为教师授予/撤销管理员角色，变更立即撤销目标全部旧会话）。 */
+    void updateUserRoles(LoginUser actor, Long targetUserId, UpdateUserRolesBO bo, HttpRequestMeta meta, String requestPath);
 }
