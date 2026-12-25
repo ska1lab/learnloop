@@ -24,4 +24,11 @@ public final class CourseCoverKey {
     public static boolean isValid(String key) {
         return key != null && WHITELIST.contains(key);
     }
+
+    public static String resolveOrDefault(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT;
+        }
+        return raw.strip();
+    }
 }

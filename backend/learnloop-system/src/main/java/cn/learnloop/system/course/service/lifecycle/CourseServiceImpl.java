@@ -234,11 +234,7 @@ public class CourseServiceImpl implements ICourseService {
         if (idempotencyKey != null) {
             Course existingByKey = courseMapper.selectByOwnerAndIdempotencyKey(actorId, idempotencyKey);
             if (existingByKey != null) {
-                if (!Objects.equals(existingByKey.getCreateRequestHash(), requestHash)) {
-                    throw new ServiceException(CourseErrorCodeConstants.COURSE_IDEMPOTENCY_CONFLICT);
-                }
-                CourseQueryRow existingRow = courseMapper.selectCourseDetailRowById(existingByKey.getId(), true);
-                return toDetailVO(existingRow, actorId);
+                return toIdempotentReplayVO(existingByKey, requestHash, actorId);
             }
         }
 
@@ -332,6 +328,8 @@ public class CourseServiceImpl implements ICourseService {
         courseAccessService.requireAccess(actor, courseId, requirement, meta, requestPath);
         CourseQueryRow row = courseMapper.selectCourseDetailRowById(courseId, false);
         if (row == null) {
+            courseAccessService.recordAccessDenied(
+                    actor, courseId, null, "QUERY_COURSE", CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath, null);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         }
         return toDetailVO(row, actor.getUserId());
@@ -354,7 +352,8 @@ public class CourseServiceImpl implements ICourseService {
                         EnumSet.of(CourseStatus.PREPARING, CourseStatus.ONGOING),
                         "UPDATE_COURSE"
                 );
-                CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(actor, courseId, requirement, meta, requestPath);
+                CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
+                        actor, courseId, requirement, "course:course:update", meta, requestPath);
                 Course current = ctx.course();
                 if (!Objects.equals(current.getVersion(), bo.getVersion())) {
                     throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
@@ -366,12 +365,28 @@ public class CourseServiceImpl implements ICourseService {
                 String mergedTerm = bo.isTermPresent() ? CourseRules.trimToNull(bo.getTerm()) : current.getTerm();
                 String mergedDescription = bo.isDescriptionPresent() ? CourseRules.trimToNull(bo.getDescription()) : current.getDescription();
                 String mergedObjective = bo.isObjectivePresent() ? CourseRules.trimToNull(bo.getObjective()) : current.getObjective();
-                String mergedCoverKey = bo.isCoverKeyPresent() ? CourseRules.trimToNull(bo.getCoverKey()) : current.getCoverKey();
+                String mergedCoverKey = bo.isCoverKeyPresent()
+                        ? CourseCoverKey.resolveOrDefault(bo.getCoverKey())
+                        : current.getCoverKey();
                 LocalDate mergedStartDate = bo.isStartDatePresent() ? bo.getStartDate() : current.getStartDate();
                 LocalDate mergedEndDate = bo.isEndDatePresent() ? bo.getEndDate() : current.getEndDate();
 
                 if (mergedStartDate != null && mergedEndDate != null && mergedStartDate.isAfter(mergedEndDate)) {
                     throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "开课日期不能晚于结课日期");
+                }
+
+                boolean unchanged = Objects.equals(mergedName, current.getName())
+                        && Objects.equals(mergedClassName, current.getClassName())
+                        && Objects.equals(mergedAcademicYear, current.getAcademicYear())
+                        && Objects.equals(mergedTerm, current.getTerm())
+                        && Objects.equals(mergedDescription, current.getDescription())
+                        && Objects.equals(mergedObjective, current.getObjective())
+                        && Objects.equals(mergedCoverKey, current.getCoverKey())
+                        && Objects.equals(mergedStartDate, current.getStartDate())
+                        && Objects.equals(mergedEndDate, current.getEndDate());
+                if (unchanged) {
+                    CourseQueryRow row = courseMapper.selectCourseDetailRowById(current.getId(), false);
+                    return toDetailVO(row, actorId);
                 }
 
                 String dupStatus = courseMapper.selectDuplicateOfferingStatus(
@@ -383,17 +398,8 @@ public class CourseServiceImpl implements ICourseService {
                 LocalDateTime nowUtc = nowUtcMicros();
                 String operationId = UUID.randomUUID().toString();
                 String actorKey = String.valueOf(actorId);
-                List<CourseLifecycleRecordVO> history = appendHistory(
-                        current.getLifecycleHistory(),
-                        new CourseLifecycleRecordVO(
-                                "UPDATE",
-                                current.getStatus(),
-                                current.getStatus(),
-                                actorKey,
-                                operationId,
-                                UtcTimeUtils.formatUtc(nowUtc)
-                        )
-                );
+                // lifecycle_history 仅记录低频状态变更（CREATE/OPEN/ARCHIVE/RESTORE/DELETE），常规编辑只写安全审计。
+                String preservedHistory = current.getLifecycleHistory() != null ? current.getLifecycleHistory() : "[]";
 
                 int updated = courseMapper.updateCourseBasic(
                         current.getId(),
@@ -407,7 +413,7 @@ public class CourseServiceImpl implements ICourseService {
                         mergedCoverKey,
                         mergedStartDate,
                         mergedEndDate,
-                        serializeHistory(history),
+                        preservedHistory,
                         actorKey,
                         nowUtc
                 );
@@ -437,16 +443,19 @@ public class CourseServiceImpl implements ICourseService {
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (DuplicateKeyException ex) {
             Course current = courseMapper.selectActiveById(courseId);
-            if (current != null) {
-                String mergedName = bo.isNamePresent() ? CourseRules.trimToNull(bo.getName()) : current.getName();
-                String mergedClassName = bo.isClassNamePresent() ? CourseRules.trimToNull(bo.getClassName()) : current.getClassName();
-                Integer mergedAcademicYear = bo.isAcademicYearPresent() ? bo.getAcademicYear() : current.getAcademicYear();
-                String mergedTerm = bo.isTermPresent() ? CourseRules.trimToNull(bo.getTerm()) : current.getTerm();
-                String dupStatus = courseMapper.selectDuplicateOfferingStatus(
-                        current.getOwnerUserId(), mergedAcademicYear, mergedTerm, mergedName, mergedClassName, current.getId());
-                if (dupStatus != null) {
-                    throw duplicateOfferingExceptionForStatus(dupStatus);
-                }
+            if (current == null) {
+                courseAccessService.recordAccessDenied(
+                        actor, courseId, null, "UPDATE_COURSE", CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath, null);
+                throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+            }
+            String mergedName = bo.isNamePresent() ? CourseRules.trimToNull(bo.getName()) : current.getName();
+            String mergedClassName = bo.isClassNamePresent() ? CourseRules.trimToNull(bo.getClassName()) : current.getClassName();
+            Integer mergedAcademicYear = bo.isAcademicYearPresent() ? bo.getAcademicYear() : current.getAcademicYear();
+            String mergedTerm = bo.isTermPresent() ? CourseRules.trimToNull(bo.getTerm()) : current.getTerm();
+            String dupStatus = courseMapper.selectDuplicateOfferingStatus(
+                    current.getOwnerUserId(), mergedAcademicYear, mergedTerm, mergedName, mergedClassName, current.getId());
+            if (dupStatus != null) {
+                throw duplicateOfferingExceptionForStatus(dupStatus);
             }
             throw ex;
         }
@@ -529,7 +538,8 @@ public class CourseServiceImpl implements ICourseService {
                         EnumSet.of(CourseStatus.PREPARING),
                         "DELETE_COURSE"
                 );
-                CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(actor, courseId, requirement, meta, requestPath);
+                CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
+                        actor, courseId, requirement, "course:course:delete", meta, requestPath);
                 Course current = ctx.course();
                 if (!Objects.equals(current.getVersion(), version)) {
                     throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
@@ -610,13 +620,19 @@ public class CourseServiceImpl implements ICourseService {
                 CourseAccessRequirement requirement = new CourseAccessRequirement(
                         CourseMemberRole.TEACHER,
                         true,
-                        EnumSet.of(fromStatus),
+                        null,
                         action + "_COURSE"
                 );
-                CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(actor, courseId, requirement, meta, requestPath);
+                String requiredPermission = "course:course:" + action.toLowerCase(Locale.ROOT);
+                CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
+                        actor, courseId, requirement, requiredPermission, meta, requestPath);
                 Course current = ctx.course();
+                // 授权通过后先判定版本，确保旧版本重试已流转状态时返回 200901 而非误报 200002。
                 if (!Objects.equals(current.getVersion(), expectedVersion)) {
                     throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+                }
+                if (!fromStatus.name().equals(current.getStatus())) {
+                    throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED);
                 }
 
                 LocalDateTime nowUtc = nowUtcMicros();
@@ -636,6 +652,7 @@ public class CourseServiceImpl implements ICourseService {
 
                 LocalDateTime openedAt = action.equals("OPEN") ? nowUtc : null;
                 LocalDateTime archivedAt = action.equals("ARCHIVE") ? nowUtc : null;
+                boolean clearArchivedAt = action.equals("RESTORE");
                 int updated = courseMapper.updateCourseStatus(
                         current.getId(),
                         fromStatus.name(),
@@ -643,6 +660,7 @@ public class CourseServiceImpl implements ICourseService {
                         toStatus.name(),
                         openedAt,
                         archivedAt,
+                        clearArchivedAt,
                         serializeHistory(history),
                         actorKey,
                         nowUtc
@@ -688,11 +706,20 @@ public class CourseServiceImpl implements ICourseService {
         if (existing == null) {
             return null;
         }
+        return toIdempotentReplayVO(existing, requestHash, ownerUserId);
+    }
+
+    private CourseDetailVO toIdempotentReplayVO(Course existing, String requestHash, Long ownerUserId) {
         if (!Objects.equals(existing.getCreateRequestHash(), requestHash)) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_IDEMPOTENCY_CONFLICT);
         }
         CourseQueryRow row = courseMapper.selectCourseDetailRowById(existing.getId(), true);
-        return toDetailVO(row, ownerUserId);
+        CourseDetailVO vo = toDetailVO(row, ownerUserId);
+        if (Boolean.TRUE.equals(existing.getDeleted())) {
+            vo.setAllowedActions(new cn.learnloop.system.course.domain.vo.CourseAllowedActionsVO(
+                    false, false, false, false, false));
+        }
+        return vo;
     }
 
     private ServiceException resolveDuplicateOfferingException(Long ownerUserId,
@@ -896,8 +923,8 @@ public class CourseServiceImpl implements ICourseService {
             List<CourseLifecycleRecordVO> parsed = objectMapper.readValue(json, HISTORY_LIST_TYPE);
             return parsed != null ? parsed : List.of();
         } catch (Exception ex) {
-            log.warn("[course][failed to parse lifecycle_history err={}]", ex.getClass().getSimpleName());
-            return List.of();
+            log.error("[course][failed to parse lifecycle_history err={}]", ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR, "课程变更历史解析失败");
         }
     }
 

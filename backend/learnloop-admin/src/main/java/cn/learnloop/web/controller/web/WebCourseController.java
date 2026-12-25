@@ -15,8 +15,10 @@ import cn.learnloop.web.controller.common.AuthControllerSupport;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -32,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Web 端课程管理与生命周期接口（/api/web/courses）。
  */
 @RestController
+@Validated
 @RequestMapping("/api/web/courses")
 @RequiredArgsConstructor
 public class WebCourseController {
@@ -55,7 +58,7 @@ public class WebCourseController {
 
     @PostMapping
     @PreAuthorize("@ss.hasPermission('course:course:create')")
-    public CommonResult<CourseDetailVO> createCourse(@RequestBody CreateCourseBO bo,
+    public CommonResult<CourseDetailVO> createCourse(@Valid @RequestBody CreateCourseBO bo,
                                                      @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
                                                      HttpServletRequest request,
                                                      HttpServletResponse response) {
@@ -88,7 +91,7 @@ public class WebCourseController {
     @PatchMapping("/{courseId}")
     @PreAuthorize("@ss.hasPermission('course:course:update')")
     public CommonResult<CourseDetailVO> updateCourse(@PathVariable("courseId") Long courseId,
-                                                     @RequestBody UpdateCourseBO bo,
+                                                     @Valid @RequestBody UpdateCourseBO bo,
                                                      HttpServletRequest request,
                                                      HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
@@ -105,7 +108,7 @@ public class WebCourseController {
     @PostMapping("/{courseId}/open")
     @PreAuthorize("@ss.hasPermission('course:course:open')")
     public CommonResult<CourseDetailVO> openCourse(@PathVariable("courseId") Long courseId,
-                                                   @RequestBody CourseVersionBO bo,
+                                                   @Valid @RequestBody CourseVersionBO bo,
                                                    HttpServletRequest request,
                                                    HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
@@ -122,7 +125,7 @@ public class WebCourseController {
     @PostMapping("/{courseId}/archive")
     @PreAuthorize("@ss.hasPermission('course:course:archive')")
     public CommonResult<CourseDetailVO> archiveCourse(@PathVariable("courseId") Long courseId,
-                                                      @RequestBody CourseVersionBO bo,
+                                                      @Valid @RequestBody CourseVersionBO bo,
                                                       HttpServletRequest request,
                                                       HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
@@ -139,7 +142,7 @@ public class WebCourseController {
     @PostMapping("/{courseId}/restore")
     @PreAuthorize("@ss.hasPermission('course:course:restore')")
     public CommonResult<CourseDetailVO> restoreCourse(@PathVariable("courseId") Long courseId,
-                                                      @RequestBody CourseVersionBO bo,
+                                                      @Valid @RequestBody CourseVersionBO bo,
                                                       HttpServletRequest request,
                                                       HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
@@ -156,7 +159,7 @@ public class WebCourseController {
     @DeleteMapping("/{courseId}")
     @PreAuthorize("@ss.hasPermission('course:course:delete')")
     public CommonResult<Void> deleteCourse(@PathVariable("courseId") Long courseId,
-                                           @RequestParam("version") Integer version,
+                                           @RequestParam("version") @Min(value = 1, message = "version 必须为正整数") Integer version,
                                            HttpServletRequest request,
                                            HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);

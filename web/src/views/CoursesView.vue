@@ -59,6 +59,7 @@ const courses = ref<CourseCard[]>([])
 const loading = ref(false)
 const errorMessage = ref('')
 const isServiceUnavailable = ref(false)
+const isForbidden = ref(false)
 const createSheetOpen = ref(false)
 
 let abortController: AbortController | null = null
@@ -87,6 +88,7 @@ async function loadCourses() {
   loading.value = true
   errorMessage.value = ''
   isServiceUnavailable.value = false
+  isForbidden.value = false
 
   try {
     const academicYearNum = filters.academicYear ? Number(filters.academicYear) : undefined
@@ -110,7 +112,10 @@ async function loadCourses() {
     if (isApiError(err) && err.kind === 'canceled') return
     courses.value = []
     total.value = 0
-    if (isApiError(err) && err.kind === 'service_unavailable') {
+    if (isApiError(err) && err.kind === 'forbidden') {
+      isForbidden.value = true
+      errorMessage.value = err.message || '当前账号无权查看课程列表，登录会话已保留。'
+    } else if (isApiError(err) && err.kind === 'service_unavailable') {
       isServiceUnavailable.value = true
       errorMessage.value = err.message || '课程服务暂不可用，请稍后重试'
     } else {
@@ -292,10 +297,24 @@ onBeforeUnmount(() => {
     <!-- Error State -->
     <Alert v-if="errorMessage" variant="destructive" data-testid="courses-error-alert">
       <AlertCircle />
-      <AlertTitle>{{ isServiceUnavailable ? '服务暂不可用' : '加载课程列表失败' }}</AlertTitle>
+      <AlertTitle>
+        {{
+          isForbidden
+            ? '无权访问课程列表（403）'
+            : isServiceUnavailable
+              ? '服务暂不可用'
+              : '加载课程列表失败'
+        }}
+      </AlertTitle>
       <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
         <span>{{ errorMessage }}</span>
-        <Button variant="outline" size="sm" data-testid="courses-retry-btn" @click="loadCourses">
+        <Button
+          v-if="!isForbidden"
+          variant="outline"
+          size="sm"
+          data-testid="courses-retry-btn"
+          @click="loadCourses"
+        >
           <RefreshCw />
           <span>重试</span>
         </Button>

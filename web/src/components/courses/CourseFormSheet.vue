@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { AlertCircle, Check, Loader2, RefreshCw, ShieldAlert } from 'lucide-vue-next'
 import { createCourseApi, fetchCourseDetailApi, updateCourseApi } from '@/api/courses'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -14,6 +15,7 @@ import {
   COURSE_DUPLICATE_ARCHIVED_CODE,
   COURSE_DUPLICATE_OFFERING_CODE,
   COURSE_IDEMPOTENCY_CONFLICT_CODE,
+  COURSE_STATUS_NOT_ALLOWED_CODE,
   COURSE_TERM_OPTIONS,
   COURSE_VERSION_CONFLICT_CODE,
   generateIdempotencyKey,
@@ -73,9 +75,9 @@ const submitting = ref(false)
 const refreshingLatest = ref(false)
 const formError = ref('')
 const errorTitle = ref('无法保存课程')
-const errorKind = ref<'generic' | 'duplicate_archived' | 'version_conflict' | 'forbidden'>(
-  'generic',
-)
+const errorKind = ref<
+  'generic' | 'duplicate_archived' | 'version_conflict' | 'status_not_allowed' | 'forbidden'
+>('generic')
 const noticeMessage = ref('')
 const showDiscardConfirm = ref(false)
 const latestFetchedCourse = ref<CourseDetail | null>(null)
@@ -84,6 +86,7 @@ const latestFetchedCourse = ref<CourseDetail | null>(null)
 const idempotencyKey = ref<string | null>(null)
 let lastSubmitPayloadSignature = ''
 let submitSeq = 0
+let refreshSeq = 0
 let unmounted = false
 
 const academicYearOptions = computed(() => {
@@ -310,16 +313,31 @@ watch(
 
 watch(
   [() => props.open, () => props.mode, () => props.course?.id],
-  ([isOpen]) => {
+  ([isOpen, nextMode, nextCourseId], prev) => {
+    const prevOpen = prev?.[0] ?? false
+    const prevCourseId = prev?.[2]
     if (!isOpen) {
       submitSeq += 1
+      refreshSeq += 1
       showDiscardConfirm.value = false
       resetErrors()
       resetIdempotencyKey()
       latestFetchedCourse.value = null
       return
     }
-    if (props.mode === 'edit' && props.course) {
+    // 面板已打开且存在未保存修改时，父层切换课程 ID 不得静默覆盖本地编辑
+    if (
+      prevOpen &&
+      nextMode === 'edit' &&
+      prevCourseId &&
+      nextCourseId &&
+      prevCourseId !== nextCourseId &&
+      isDirty.value
+    ) {
+      showDiscardConfirm.value = true
+      return
+    }
+    if (nextMode === 'edit' && props.course) {
       hydrateFromCourse(props.course)
     } else {
       hydrateFromDefaults()
@@ -424,6 +442,11 @@ async function handleSubmit() {
         formError.value =
           err.message ||
           '该课程信息在您编辑期间已被其他操作修改。您的本地输入已保留，请刷新最新数据后核对再提交。'
+      } else if (err.businessCode === COURSE_STATUS_NOT_ALLOWED_CODE) {
+        errorKind.value = 'status_not_allowed'
+        errorTitle.value = '课程状态已变更，当前不可编辑'
+        formError.value =
+          err.message || '该课程可能已被归档，当前处于只读状态。请刷新最新状态后再查看。'
       } else if (err.kind === 'forbidden') {
         errorKind.value = 'forbidden'
         errorTitle.value = '无权编辑课程（403）'
@@ -454,15 +477,21 @@ async function handleSubmit() {
 
 async function handleRefreshLatest() {
   if (!props.course || refreshingLatest.value) return
+  const requestedCourseId = props.course.id
+  const seq = ++refreshSeq
   refreshingLatest.value = true
   try {
-    const latest = await fetchCourseDetailApi(props.course.id)
-    if (unmounted || !props.open) return
+    const latest = await fetchCourseDetailApi(requestedCourseId)
+    if (unmounted || !props.open || seq !== refreshSeq || props.course?.id !== requestedCourseId) {
+      return
+    }
     latestFetchedCourse.value = latest
     emit('refreshed', latest)
     noticeMessage.value = `已获取最新课程数据（版本 v${latest.version}）。您的本地输入仍已保留，可核对后决定是否加载最新内容。`
   } catch (err) {
-    if (unmounted || !props.open) return
+    if (unmounted || !props.open || seq !== refreshSeq || props.course?.id !== requestedCourseId) {
+      return
+    }
     if (isApiError(err) && err.kind === 'forbidden') {
       errorKind.value = 'forbidden'
       errorTitle.value = '无权访问课程（403）'
@@ -472,7 +501,9 @@ async function handleRefreshLatest() {
         err instanceof Error && err.message ? err.message : '刷新最新数据失败，请稍后重试'
     }
   } finally {
-    refreshingLatest.value = false
+    if (seq === refreshSeq) {
+      refreshingLatest.value = false
+    }
   }
 }
 
@@ -504,9 +535,34 @@ function handleOpenChange(value: boolean) {
   emit('update:open', true)
 }
 
+function handleBeforeUnload(event: BeforeUnloadEvent) {
+  if (props.open && isDirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
+onBeforeRouteLeave(() => {
+  if (props.open && isDirty.value) {
+    showDiscardConfirm.value = true
+    return false
+  }
+  return true
+})
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', handleBeforeUnload)
+  }
+})
+
 onBeforeUnmount(() => {
   unmounted = true
   submitSeq += 1
+  refreshSeq += 1
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('beforeunload', handleBeforeUnload)
+  }
   resetIdempotencyKey()
 })
 </script>
@@ -587,7 +643,10 @@ onBeforeUnmount(() => {
                 <span v-if="errorKind === 'duplicate_archived'" class="text-xs">
                   提示：可前往课程列表将状态筛选为“已归档”，找到原课程后执行恢复操作。
                 </span>
-                <div v-if="errorKind === 'version_conflict'" class="flex flex-wrap gap-2 pt-1">
+                <div
+                  v-if="errorKind === 'version_conflict' || errorKind === 'status_not_allowed'"
+                  class="flex flex-wrap gap-2 pt-1"
+                >
                   <Button
                     type="button"
                     size="sm"

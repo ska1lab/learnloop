@@ -116,13 +116,16 @@ class CourseRulesTest {
                 "{\"name\":\"A\",\"className\":\"B\",\"academicYear\":2026,\"term\":\"FIRST\",\"courseNo\":\"LL-FAKE\"}",
                 CreateCourseBO.class);
         assertTrue(create.hasUnknownFields());
-        assertTrue(create.getUnknownFields().contains("courseNo"));
+
+        CreateCourseBO createUnknownProp = objectMapper.readValue(
+                "{\"name\":\"A\",\"className\":\"B\",\"academicYear\":2026,\"term\":\"FIRST\",\"unknownFields\":[\"x\"]}",
+                CreateCourseBO.class);
+        assertTrue(createUnknownProp.hasUnknownFields());
 
         CourseVersionBO version = objectMapper.readValue(
                 "{\"version\":1,\"status\":\"ONGOING\"}",
                 CourseVersionBO.class);
         assertTrue(version.hasUnknownFields());
-        assertTrue(version.getUnknownFields().contains("status"));
     }
 
     @Test
@@ -145,12 +148,11 @@ class CourseRulesTest {
         assertTrue(bo.isStartDatePresent());
         assertNull(bo.getStartDate());
 
-        for (String forbidden : Set.of("ownerUserId", "status", "courseNo", "id", "deleted")) {
+        for (String forbidden : Set.of("ownerUserId", "status", "courseNo", "id", "deleted", "unknownFields", "namePresent")) {
             UpdateCourseBO bad = objectMapper.readValue(
                     "{\"version\":1,\"" + forbidden + "\":\"x\"}",
                     UpdateCourseBO.class);
             assertTrue(bad.hasUnknownFields(), "expected unknown field captured for: " + forbidden);
-            assertTrue(bad.getUnknownFields().contains(forbidden));
         }
     }
 }

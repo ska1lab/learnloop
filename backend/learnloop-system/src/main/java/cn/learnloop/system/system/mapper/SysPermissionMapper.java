@@ -25,5 +25,6 @@ public interface SysPermissionMapper extends BaseMapper<SysPermission> {
               AND r.deleted = FALSE
             ORDER BY p.permission_code ASC
             """)
+    @org.apache.ibatis.annotations.Options(flushCache = org.apache.ibatis.annotations.Options.FlushCachePolicy.TRUE)
     List<String> selectPermissionCodesByUserId(@Param("userId") Long userId);
 }

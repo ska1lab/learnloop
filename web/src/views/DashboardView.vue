@@ -41,6 +41,7 @@ const overview = ref<TeachingOverview | null>(null)
 const loading = ref(false)
 const errorMessage = ref('')
 const isServiceUnavailable = ref(false)
+const isForbidden = ref(false)
 const createSheetOpen = ref(false)
 
 let abortController: AbortController | null = null
@@ -121,6 +122,7 @@ async function loadOverview() {
   loading.value = true
   errorMessage.value = ''
   isServiceUnavailable.value = false
+  isForbidden.value = false
 
   try {
     const data = await fetchTeachingOverviewApi(controller.signal)
@@ -130,7 +132,10 @@ async function loadOverview() {
     if (seq !== requestSeq) return
     if (isApiError(err) && err.kind === 'canceled') return
     overview.value = null
-    if (isApiError(err) && err.kind === 'service_unavailable') {
+    if (isApiError(err) && err.kind === 'forbidden') {
+      isForbidden.value = true
+      errorMessage.value = err.message || '当前账号无权访问教学工作台，登录会话已保留。'
+    } else if (isApiError(err) && err.kind === 'service_unavailable') {
       isServiceUnavailable.value = true
       errorMessage.value = err.message || '教学工作台服务暂不可用，请稍后重试'
     } else {
@@ -273,10 +278,19 @@ onBeforeUnmount(() => {
     <template v-else>
       <Alert v-if="errorMessage" variant="destructive" data-testid="dashboard-error-alert">
         <AlertCircle />
-        <AlertTitle>{{ isServiceUnavailable ? '服务暂不可用' : '加载工作台数据失败' }}</AlertTitle>
+        <AlertTitle>
+          {{
+            isForbidden
+              ? '无权访问教学工作台（403）'
+              : isServiceUnavailable
+                ? '服务暂不可用'
+                : '加载工作台数据失败'
+          }}
+        </AlertTitle>
         <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
           <span>{{ errorMessage }}</span>
           <Button
+            v-if="!isForbidden"
             variant="outline"
             size="sm"
             data-testid="dashboard-retry-btn"

@@ -94,6 +94,7 @@ public interface CourseMapper extends BaseMapper<Course> {
                            @Param("newStatus") String newStatus,
                            @Param("openedAt") LocalDateTime openedAt,
                            @Param("archivedAt") LocalDateTime archivedAt,
+                           @Param("clearArchivedAt") boolean clearArchivedAt,
                            @Param("lifecycleHistory") String lifecycleHistory,
                            @Param("updater") String updater,
                            @Param("updatedAt") LocalDateTime updatedAt);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import {
   AlertCircle,
   ArrowRight,
@@ -28,6 +28,11 @@ const course = computed(() => courseContext.currentCourse)
 const confirmOpenVisible = ref(false)
 const opening = ref(false)
 const actionError = ref('')
+let unmounted = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+})
 
 const onboardingSteps = computed(() => {
   if (!course.value) return []
@@ -58,13 +63,17 @@ const onboardingSteps = computed(() => {
 
 async function handleOpenCourse() {
   if (!course.value || opening.value) return
+  const targetId = course.value.id
+  const targetVersion = course.value.version
   opening.value = true
   actionError.value = ''
   try {
-    const updated = await openCourseApi(course.value.id, course.value.version)
+    const updated = await openCourseApi(targetId, targetVersion)
+    if (unmounted || courseContext.activeCourseId !== targetId) return
     courseContext.setCourse(updated)
     confirmOpenVisible.value = false
   } catch (err) {
+    if (unmounted || courseContext.activeCourseId !== targetId) return
     if (isApiError(err)) {
       if (err.kind === 'forbidden') {
         courseContext.markForbidden(err.message)
@@ -81,7 +90,9 @@ async function handleOpenCourse() {
       actionError.value = err instanceof Error && err.message ? err.message : '开启课程失败'
     }
   } finally {
-    opening.value = false
+    if (!unmounted && courseContext.activeCourseId === targetId) {
+      opening.value = false
+    }
   }
 }
 </script>

@@ -319,8 +319,9 @@ class CourseLifecyclePostgresTest {
         assertTrue(opened.path("openedAt").asString().endsWith("Z"));
         String openedAt = opened.path("openedAt").asString();
 
-        // 不可重复开启 -> 200002
+        // 不可重复开启（当前版本 v2 -> 200002；过期版本 v1 -> 200901）
         expectCode(postJson("/api/web/courses/" + courseId + "/open", token, null, "{\"version\":2}"), 200002);
+        expectCode(postJson("/api/web/courses/" + courseId + "/open", token, null, "{\"version\":1}"), 200901);
 
         // 归档 ONGOING -> ARCHIVED
         JsonNode archived = expectCode(postJson("/api/web/courses/" + courseId + "/archive", token, null, "{\"version\":2}"), 0).path("data");
@@ -328,19 +329,18 @@ class CourseLifecyclePostgresTest {
         assertEquals(3, archived.path("version").asInt());
         assertTrue(archived.path("archivedAt").asString().endsWith("Z"));
         assertTrue(archived.path("dateReminder").isNull());
-        String archivedAt = archived.path("archivedAt").asString();
 
         // 归档后 PATCH 只读 -> 200002
         expectCode(patchJson("/api/web/courses/" + courseId, token, """
                 {"version":3,"description":"不能改"}
                 """), 200002);
 
-        // 恢复 ARCHIVED -> ONGOING，保留 openedAt / archivedAt 和历史
+        // 恢复 ARCHIVED -> ONGOING，保留 openedAt 和历史，并清空 archivedAt
         JsonNode restored = expectCode(postJson("/api/web/courses/" + courseId + "/restore", token, null, "{\"version\":3}"), 0).path("data");
         assertEquals("ONGOING", restored.path("status").asString());
         assertEquals(4, restored.path("version").asInt());
         assertEquals(openedAt, restored.path("openedAt").asString());
-        assertEquals(archivedAt, restored.path("archivedAt").asString());
+        assertTrue(restored.path("archivedAt").isNull());
         assertEquals(4, restored.path("lifecycleHistory").size());
         assertEquals("CREATE", restored.path("lifecycleHistory").get(0).path("action").asString());
         assertEquals("OPEN", restored.path("lifecycleHistory").get(1).path("action").asString());
@@ -359,8 +359,8 @@ class CourseLifecyclePostgresTest {
         String ownerToken = webLogin("lc_del_owner");
         String adminToken = webLogin("lc_del_admin");
 
-        // 空白筹备课可逻辑删除，删除后释放同名同班槽位
-        JsonNode cEmpty = expectCode(postJson("/api/web/courses", ownerToken, null, """
+        // 空白筹备课可逻辑删除，删除后释放同名同班槽位；幂等重放不返回误导性可执行动作
+        JsonNode cEmpty = expectCode(postJson("/api/web/courses", ownerToken, "idem-del-001", """
                 {"name":"可删课程","className":"1班","academicYear":2026,"term":"FIRST"}
                 """), 0).path("data");
         long emptyId = Long.parseLong(cEmpty.path("id").asString());
@@ -376,6 +376,15 @@ class CourseLifecyclePostgresTest {
         assertTrue(deleted.path("data").isNull());
         assertEquals(1, countAuditByCourse(emptyId, "COURSE_DELETED"));
         assertTrue(isCourseDeletedInDb(emptyId));
+
+        // 重放已删除课程的幂等键 -> 返回原 ID，但 allowedActions 全部为 false
+        JsonNode deletedReplay = expectCode(postJson("/api/web/courses", ownerToken, "idem-del-001", """
+                {"name":"可删课程","className":"1班","academicYear":2026,"term":"FIRST"}
+                """), 0).path("data");
+        assertEquals(String.valueOf(emptyId), deletedReplay.path("id").asString());
+        assertFalse(deletedReplay.path("allowedActions").path("edit").asBoolean());
+        assertFalse(deletedReplay.path("allowedActions").path("open").asBoolean());
+        assertFalse(deletedReplay.path("allowedActions").path("delete").asBoolean());
 
         // 槽位已释放，可再次创建同名同班
         expectCode(postJson("/api/web/courses", ownerToken, null, """
@@ -434,16 +443,27 @@ class CourseLifecyclePostgresTest {
         assertEquals("机器学习 100%_实战", patched.path("name").asString());
         assertEquals("保留目标", patched.path("objective").asString());
         assertTrue(patched.path("description").isNull());
-        assertTrue(patched.path("coverKey").isNull());
+        assertEquals("preset-emerald", patched.path("coverKey").asString());
         assertEquals("2026-09-01", patched.path("startDate").asString());
         assertTrue(patched.path("endDate").isNull());
+        // 常规 UPDATE 不追加到 lifecycle_history
+        assertEquals(1, patched.path("lifecycleHistory").size());
+        assertEquals("CREATE", patched.path("lifecycleHistory").get(0).path("action").asString());
+
+        // 无实质变更的 no-op PATCH 不递增 version
+        JsonNode noop = expectCode(patchJson("/api/web/courses/" + c1Id, ownerToken, """
+                {"version":2,"objective":"保留目标"}
+                """), 0).path("data");
+        assertEquals(2, noop.path("version").asInt());
 
         // 显式 null 在必填字段 -> 400
         expectCode(patchJson("/api/web/courses/" + c1Id, ownerToken, "{\"version\":2,\"name\":null}"), 400);
-        // 禁止字段 -> 400
+        // 禁止字段及内部字段名 -> 400
         expectCode(patchJson("/api/web/courses/" + c1Id, ownerToken, "{\"version\":2,\"courseNo\":\"LL-HACK\"}"), 400);
         expectCode(patchJson("/api/web/courses/" + c1Id, ownerToken, "{\"version\":2,\"status\":\"ONGOING\"}"), 400);
         expectCode(patchJson("/api/web/courses/" + c1Id, ownerToken, "{\"version\":2,\"ownerUserId\":\"" + otherId + "\"}"), 400);
+        expectCode(patchJson("/api/web/courses/" + c1Id, ownerToken, "{\"version\":2,\"unknownFields\":[\"x\"]}"), 400);
+        expectCode(patchJson("/api/web/courses/" + c1Id, ownerToken, "{\"version\":2,\"namePresent\":true}"), 400);
         // 乐观锁版本冲突 -> 200901
         expectCode(patchJson("/api/web/courses/" + c1Id, ownerToken, "{\"version\":1,\"objective\":\"过期覆盖\"}"), 200901);
         // 合并日期非法 -> 400（已有 startDate=2026-09-01）

@@ -4,6 +4,9 @@ import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonSetter;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import lombok.AccessLevel;
 import lombok.Getter;
 
 import java.time.LocalDate;
@@ -20,36 +23,47 @@ import java.util.Set;
 @JsonIgnoreProperties(ignoreUnknown = false)
 public class UpdateCourseBO {
 
+    @NotNull(message = "version 不能为空")
+    @Min(value = 1, message = "version 必须为正整数")
     private Integer version;
 
     private String name;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean namePresent;
 
     private String className;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean classNamePresent;
 
     private Integer academicYear;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean academicYearPresent;
 
     private String term;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean termPresent;
 
     private String description;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean descriptionPresent;
 
     private String objective;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean objectivePresent;
 
     private String coverKey;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean coverKeyPresent;
 
     private LocalDate startDate;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean startDatePresent;
 
     private LocalDate endDate;
+    @Getter(onMethod_ = @JsonIgnore)
     private boolean endDatePresent;
 
-    @JsonIgnore
+    @Getter(AccessLevel.NONE)
     private final Set<String> unknownFields = new LinkedHashSet<>();
 
     @JsonSetter("version")

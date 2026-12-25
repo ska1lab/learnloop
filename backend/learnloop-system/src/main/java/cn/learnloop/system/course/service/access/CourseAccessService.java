@@ -17,6 +17,7 @@ import cn.learnloop.system.system.domain.enums.AuditEventType;
 import cn.learnloop.system.system.domain.enums.ClientType;
 import cn.learnloop.system.system.domain.enums.UserStatus;
 import cn.learnloop.system.system.domain.enums.UserType;
+import cn.learnloop.system.system.mapper.SysPermissionMapper;
 import cn.learnloop.system.system.mapper.SysSessionMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import cn.learnloop.system.system.service.auth.AuditLogService;
@@ -53,9 +54,11 @@ public class CourseAccessService {
     public static final String REASON_OWNER_REQUIRED = "COURSE_OWNER_REQUIRED";
     public static final String REASON_RESOURCE_MISMATCH = "COURSE_RESOURCE_MISMATCH";
     public static final String REASON_SESSION_INVALID = "COURSE_SESSION_INVALID";
+    public static final String REASON_PERMISSION_REVOKED = "COURSE_PERMISSION_REVOKED";
 
     private final SysUserMapper sysUserMapper;
     private final SysSessionMapper sysSessionMapper;
+    private final SysPermissionMapper sysPermissionMapper;
     private final CourseMapper courseMapper;
     private final CourseMemberMapper courseMemberMapper;
     private final AuditLogService auditLogService;
@@ -87,7 +90,7 @@ public class CourseAccessService {
             log.error("[course-access][db error on teacher check err={}]", ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
-        if (!isEnabledUserWithRole(actor, user, CourseMemberRole.TEACHER)) {
+        if (!isEligibleEnabledUserForRole(actor, user, CourseMemberRole.TEACHER)) {
             recordAccessDenied(actor, null, null, action, REASON_USER_NOT_ELIGIBLE, meta, requestPath, null);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         }
@@ -103,7 +106,7 @@ public class CourseAccessService {
                                              HttpRequestMeta meta,
                                              String requestPath) {
         String action = requirement != null ? requirement.action() : "UNKNOWN";
-        if (actor == null || actor.getUserId() == null || courseId == null) {
+        if (requirement == null || actor == null || actor.getUserId() == null || courseId == null) {
             recordAccessDenied(actor, courseId, null, action, REASON_USER_NOT_ELIGIBLE, meta, requestPath, null);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         }
@@ -112,7 +115,7 @@ public class CourseAccessService {
         CourseMember member;
         try {
             user = sysUserMapper.selectById(actor.getUserId());
-            if (!isEnabledUserWithRole(actor, user, requirement.requiredRole())) {
+            if (!isEligibleEnabledUserForRole(actor, user, requirement.requiredRole())) {
                 recordAccessDenied(actor, courseId, null, action, REASON_USER_NOT_ELIGIBLE, meta, requestPath, null);
                 throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
             }
@@ -130,7 +133,7 @@ public class CourseAccessService {
     }
 
     /**
-     * 事务内按标准顺序加锁（{@code sys_user} -> {@code sys_session}）复核创建课程的启用教师身份与当前会话。
+     * 事务内按标准顺序加锁（{@code sys_user} -> {@code sys_session}）复核创建课程的启用教师身份、会话与 RBAC 权限。
      */
     public SysUser lockAndRequireEnabledTeacherForCreateInTx(LoginUser actor,
                                                              HttpRequestMeta meta,
@@ -141,10 +144,11 @@ public class CourseAccessService {
         SysUser user;
         try {
             user = sysUserMapper.selectByIdForUpdate(actor.getUserId());
-            if (!isEnabledUserWithRole(actor, user, CourseMemberRole.TEACHER)) {
+            if (!isEligibleEnabledUserForRole(actor, user, CourseMemberRole.TEACHER)) {
                 throw deniedInTx(actor, null, null, "CREATE_COURSE", REASON_USER_NOT_ELIGIBLE, meta, requestPath, null);
             }
             verifyActiveSessionInTx(actor, null, null, "CREATE_COURSE", meta, requestPath);
+            verifyPermissionInTx(actor, null, null, "CREATE_COURSE", "course:course:create", meta, requestPath);
         } catch (DataAccessException ex) {
             log.error("[course-access][db error on lockAndRequireEnabledTeacherForCreateInTx err={}]", ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
@@ -161,8 +165,17 @@ public class CourseAccessService {
                                                         CourseAccessRequirement requirement,
                                                         HttpRequestMeta meta,
                                                         String requestPath) {
+        return lockAndRequireAccessInTx(actor, courseId, requirement, null, meta, requestPath);
+    }
+
+    public CourseAccessContext lockAndRequireAccessInTx(LoginUser actor,
+                                                        Long courseId,
+                                                        CourseAccessRequirement requirement,
+                                                        String requiredPermission,
+                                                        HttpRequestMeta meta,
+                                                        String requestPath) {
         String action = requirement != null ? requirement.action() : "UNKNOWN";
-        if (actor == null || actor.getUserId() == null || courseId == null) {
+        if (requirement == null || actor == null || actor.getUserId() == null || courseId == null) {
             throw deniedInTx(actor, courseId, null, action, REASON_USER_NOT_ELIGIBLE, meta, requestPath, null);
         }
         SysUser user;
@@ -170,7 +183,7 @@ public class CourseAccessService {
         CourseMember member;
         try {
             user = sysUserMapper.selectByIdForUpdate(actor.getUserId());
-            if (!isEnabledUserWithRole(actor, user, requirement.requiredRole())) {
+            if (!isEligibleEnabledUserForRole(actor, user, requirement.requiredRole())) {
                 throw deniedInTx(actor, courseId, null, action, REASON_USER_NOT_ELIGIBLE, meta, requestPath, null);
             }
             course = courseMapper.selectActiveByIdForUpdate(courseId);
@@ -179,6 +192,9 @@ public class CourseAccessService {
             }
             member = courseMemberMapper.selectMemberForUpdate(courseId, actor.getUserId());
             verifyActiveSessionInTx(actor, course.getId(), course.getCourseNo(), action, meta, requestPath);
+            if (requiredPermission != null && !requiredPermission.isBlank()) {
+                verifyPermissionInTx(actor, course.getId(), course.getCourseNo(), action, requiredPermission, meta, requestPath);
+            }
         } catch (DataAccessException ex) {
             log.error("[course-access][db error on lockAndRequireAccessInTx courseId={} err={}]", courseId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
@@ -194,7 +210,7 @@ public class CourseAccessService {
                                          String requestPath) {
         Long sessionId = actor.getSessionId();
         if (sessionId == null) {
-            return;
+            throw deniedInTx(actor, courseId, courseNo, action, REASON_SESSION_INVALID, meta, requestPath, null);
         }
         SysSession session = sysSessionMapper.selectByIdForUpdate(sessionId);
         LocalDateTime nowUtc = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
@@ -204,6 +220,19 @@ public class CourseAccessService {
                 || session.getExpiresAt() == null
                 || !session.getExpiresAt().isAfter(nowUtc)) {
             throw deniedInTx(actor, courseId, courseNo, action, REASON_SESSION_INVALID, meta, requestPath, null);
+        }
+    }
+
+    private void verifyPermissionInTx(LoginUser actor,
+                                      Long courseId,
+                                      String courseNo,
+                                      String action,
+                                      String requiredPermission,
+                                      HttpRequestMeta meta,
+                                      String requestPath) {
+        var granted = sysPermissionMapper.selectPermissionCodesByUserId(actor.getUserId());
+        if (granted == null || !granted.contains(requiredPermission)) {
+            throw deniedInTx(actor, courseId, courseNo, action, REASON_PERMISSION_REVOKED, meta, requestPath, null);
         }
     }
 
@@ -378,11 +407,14 @@ public class CourseAccessService {
         );
     }
 
-    private boolean isEnabledUserWithRole(LoginUser actor, SysUser user, CourseMemberRole requiredRole) {
+    private boolean isEligibleEnabledUserForRole(LoginUser actor, SysUser user, CourseMemberRole requiredRole) {
         if (user == null || Boolean.TRUE.equals(user.getDeleted())) {
             return false;
         }
         if (!UserStatus.ENABLED.getCode().equals(user.getStatus())) {
+            return false;
+        }
+        if (!Objects.equals(actor.getUserType(), user.getUserType())) {
             return false;
         }
         if (requiredRole == CourseMemberRole.TEACHER) {
@@ -393,6 +425,6 @@ public class CourseAccessService {
             return UserType.STUDENT.getCode().equals(user.getUserType())
                     && ClientType.MOBILE.getCode().equals(actor.getClientType());
         }
-        return true;
+        return false;
     }
 }

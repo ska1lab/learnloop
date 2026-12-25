@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   AlertCircle,
@@ -38,15 +38,43 @@ const workspaceTabs: Array<{ name: AppRouteName; label: string; icon: typeof Boo
   { name: ROUTE_NAMES.courseSettings, label: '课程设置', icon: Settings },
 ]
 
+let lastForegroundRefreshAt = 0
+const FOREGROUND_REFRESH_COOLDOWN_MS = 3000
+
+function refreshCourseOnForeground() {
+  if (!courseId.value || courseContext.loading) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  const now = Date.now()
+  if (now - lastForegroundRefreshAt < FOREGROUND_REFRESH_COOLDOWN_MS) return
+  lastForegroundRefreshAt = now
+  courseContext.loadCourse(courseId.value)
+}
+
 watch(
   courseId,
   (nextId) => {
+    lastForegroundRefreshAt = Date.now()
     courseContext.loadCourse(nextId)
   },
   { immediate: true },
 )
 
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', refreshCourseOnForeground)
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', refreshCourseOnForeground)
+  }
+})
+
 onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', refreshCourseOnForeground)
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', refreshCourseOnForeground)
+  }
   courseContext.reset()
 })
 </script>

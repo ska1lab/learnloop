@@ -13,7 +13,11 @@ import {
 import { ROUTE_NAMES } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
 import { useCourseContextStore } from '@/stores/courseContext'
-import { COURSE_VERSION_CONFLICT_CODE, type CourseDetail } from '@/types/course'
+import {
+  COURSE_STATUS_NOT_ALLOWED_CODE,
+  COURSE_VERSION_CONFLICT_CODE,
+  type CourseDetail,
+} from '@/types/course'
 import { ApiError } from '@/utils/request'
 import CourseMembersView from '@/views/courses/CourseMembersView.vue'
 import CourseModulePlaceholderView from '@/views/courses/CourseModulePlaceholderView.vue'
@@ -339,6 +343,102 @@ describe('Course workspace views', () => {
     expect(container!.querySelector('[data-testid="members-panel-events"]')?.textContent).toContain(
       '变更记录',
     )
+  })
+
+  it('ignores stale lifecycle mutation response after switching active course', async () => {
+    let resolveArchive!: (value: CourseDetail) => void
+    mockedArchive.mockReturnValue(
+      new Promise((resolve) => {
+        resolveArchive = resolve
+      }),
+    )
+
+    const courseA = makeCourse({
+      id: '101',
+      name: '课程A',
+      status: 'ONGOING',
+      allowedActions: { edit: true, open: false, archive: true, restore: false, delete: false },
+    })
+    const courseB = makeCourse({
+      id: '202',
+      name: '课程B',
+      status: 'ONGOING',
+      allowedActions: { edit: true, open: false, archive: true, restore: false, delete: false },
+    })
+    await mountWithCourse(CourseSettingsView, courseA)
+    const courseContext = useCourseContextStore()
+
+    ;(
+      container!.querySelector('[data-testid="lifecycle-trigger-archive"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    ;(
+      container!.querySelector(
+        '[data-testid="lifecycle-confirm-submit-archive"]',
+      ) as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    // Switch active course to B before A's archive settles
+    courseContext.setCourse(courseB)
+    resolveArchive(makeCourse({ id: '101', name: '课程A', status: 'ARCHIVED', version: 2 }))
+    await flushAsync()
+
+    expect(courseContext.currentCourse?.id).toBe('202')
+    expect(courseContext.currentCourse?.name).toBe('课程B')
+    expect(courseContext.currentCourse?.status).toBe('ONGOING')
+  })
+
+  it('shows refresh action and syncs read-only state on 200002 during edit', async () => {
+    const course = makeCourse({ status: 'ONGOING', version: 2 })
+    const archivedLatest = makeCourse({
+      status: 'ARCHIVED',
+      version: 3,
+      allowedActions: { edit: false, open: false, archive: false, restore: true, delete: false },
+    })
+    mockedUpdate.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: COURSE_STATUS_NOT_ALLOWED_CODE,
+        businessCode: COURSE_STATUS_NOT_ALLOWED_CODE,
+        httpStatus: 200,
+        message: '当前课程状态不允许执行该操作',
+      }),
+    )
+    mockedFetchDetail.mockResolvedValueOnce(archivedLatest)
+
+    await mountWithCourse(CourseSettingsView, course)
+    const courseContext = useCourseContextStore()
+
+    ;(
+      container!.querySelector('[data-testid="settings-edit-course-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    const nameInput = document.body.querySelector(
+      '[data-testid="course-name-input"]',
+    ) as HTMLInputElement
+    setInputValue(nameInput, '归档期间的编辑')
+    await flushAsync()
+
+    const form = document.body.querySelector('[data-testid="course-form"]') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushAsync()
+
+    const errorEl = document.body.querySelector('[data-testid="course-form-error"]')
+    expect(errorEl?.textContent).toContain('不可编辑')
+    expect(nameInput.value).toBe('归档期间的编辑')
+
+    const refreshBtn = document.body.querySelector(
+      '[data-testid="course-form-refresh-btn"]',
+    ) as HTMLButtonElement
+    expect(refreshBtn).not.toBeNull()
+    refreshBtn.click()
+    await flushAsync()
+
+    expect(mockedFetchDetail).toHaveBeenCalledWith('101')
+    expect(courseContext.currentCourse?.status).toBe('ARCHIVED')
+    expect(courseContext.currentCourse?.allowedActions.edit).toBe(false)
   })
 
   it('renders honest module placeholder without fake numbers', async () => {

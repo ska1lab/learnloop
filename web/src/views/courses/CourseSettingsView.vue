@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertCircle,
@@ -47,6 +47,11 @@ const actionError = ref('')
 const actionErrorTitle = ref('操作失败')
 const versionConflict = ref(false)
 const actionSuccess = ref('')
+let unmounted = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+})
 
 const isOwner = computed(() => course.value?.myCourseRole === 'OWNER')
 
@@ -126,18 +131,22 @@ async function executeLifecycleAction(action: LifecycleAction) {
   try {
     if (action === 'open') {
       const updated = await openCourseApi(targetId, targetVersion)
+      if (unmounted || courseContext.activeCourseId !== targetId) return
       courseContext.setCourse(updated)
       actionSuccess.value = '课程已开启，当前状态为“进行中”。'
     } else if (action === 'archive') {
       const updated = await archiveCourseApi(targetId, targetVersion)
+      if (unmounted || courseContext.activeCourseId !== targetId) return
       courseContext.setCourse(updated)
       actionSuccess.value = '课程已归档，当前为只读状态。'
     } else if (action === 'restore') {
       const updated = await restoreCourseApi(targetId, targetVersion)
+      if (unmounted || courseContext.activeCourseId !== targetId) return
       courseContext.setCourse(updated)
       actionSuccess.value = '课程已恢复为“进行中”状态（旧邀请码保持关闭）。'
     } else {
       await deleteCourseApi(targetId, targetVersion)
+      if (unmounted || courseContext.activeCourseId !== targetId) return
       confirmingAction.value = null
       courseContext.reset()
       router.replace({ name: ROUTE_NAMES.courses })
@@ -145,6 +154,7 @@ async function executeLifecycleAction(action: LifecycleAction) {
     }
     confirmingAction.value = null
   } catch (err) {
+    if (unmounted || courseContext.activeCourseId !== targetId) return
     if (isApiError(err)) {
       if (err.kind === 'forbidden') {
         confirmingAction.value = null
@@ -171,7 +181,9 @@ async function executeLifecycleAction(action: LifecycleAction) {
       actionError.value = err instanceof Error && err.message ? err.message : '操作失败，请重试'
     }
   } finally {
-    pendingAction.value = null
+    if (!unmounted && courseContext.activeCourseId === targetId) {
+      pendingAction.value = null
+    }
   }
 }
 

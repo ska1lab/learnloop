@@ -134,6 +134,7 @@
         SET status = #{newStatus},
             <if test="openedAt != null">opened_at = #{openedAt},</if>
             <if test="archivedAt != null">archived_at = #{archivedAt},</if>
+            <if test="clearArchivedAt">archived_at = NULL,</if>
             lifecycle_history = #{lifecycleHistory}::jsonb,
             version = version + 1,
             updater = #{updater},
