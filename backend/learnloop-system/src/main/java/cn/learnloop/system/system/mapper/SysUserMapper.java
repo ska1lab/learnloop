@@ -118,6 +118,16 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
                           @Param("updater") String updater,
                           @Param("updatedAt") LocalDateTime updatedAt);
 
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE sys_user
+            SET updater = #{updater},
+                update_time = #{updatedAt}
+            WHERE id = #{userId} AND deleted = FALSE
+            """)
+    int touchUpdatedByAdmin(@Param("userId") Long userId,
+                            @Param("updater") String updater,
+                            @Param("updatedAt") LocalDateTime updatedAt);
+
     long countUserPage(@Param("query") UserPageFilter filter,
                        @Param("scope") String scope);
 

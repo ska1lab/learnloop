@@ -1,6 +1,6 @@
 # M1 用户认证与权限管理交付与验收
 
-> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试（Backend 68/68 为 R10 实测基线，R11 未改后端；Web 138/138 通过、Mobile 40/40 通过；R10 前已通过隔离环境实时浏览器 E2E 冒烟 5/5，R10/R11 提交后待复跑浏览器 E2E）；M1.2 已完成 **#39（T10 用户查询与管理入口权限控制，B04/B06/C09）**、**#40（T11 创建师生及独立管理员账号，B01/B02/A07/A08）**、**#41（T12 管理员维护用户资料与登录名，B02/B06/登录名变更）**、**#42（T13 账号启停与独立管理员保护，B07/B08/C06/D05）**、**#44（T15 管理员重置密码，C07/A07/A08）**、**#45（T16 查看及维护个人资料，B10 资料部分）** 与 **#46（T17 主动修改密码及全会话撤销规则）**，其余 M1.2（#43）与 M1.3（#47–#53）尚未开发。
+> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试（Backend 68/68 为 R10 实测基线，R11 未改后端；Web 138/138 通过、Mobile 40/40 通过；R10 前已通过隔离环境实时浏览器 E2E 冒烟 5/5，R10/R11 提交后待复跑浏览器 E2E）；**M1.2 全部 8 个子任务（#39–#46）已完成实现**（#39 用户查询与权限入口、#40 创建账号、#41 维护资料与登录名、#42 账号启停与独立管理员保护、#43 教师兼任管理员与授权撤销、#44 管理员重置密码、#45 查看及维护个人资料、#46 主动改密与全会话撤销），M1.3（#47–#53）尚未开发。
 
 ## 交付顺序
 
@@ -108,6 +108,11 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 
 - 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `.\backend\mvnw.cmd -f backend/pom.xml test package`。[SystemUserStatusServiceTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/user/SystemUserStatusServiceTest.java) 与 [SystemUserStatusPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserStatusPostgresTest.java) 覆盖 B07 最后一名保护、B08 双独立管理员多轮并发互禁、C06 全会话与受限凭据撤销、D03 Redis 故障恢复不放行、D05 启用直写失败回滚 / 禁用 outbox 失败回滚 / 正式审计失败后并发及重复补写去重，以及 D07 脱敏。
 - 在 `web/` 运行 `pnpm test:unit`。[SystemUsersView.spec.ts](../../web/src/views/__tests__/SystemUsersView.spec.ts) 验证启停按钮权限/范围/本人显隐、二次确认、取消、防重复提交、列表与详情刷新及 `400`/`403`/`101003` 错误处理。
+
+### #43 教师兼任管理员及授权撤销回归
+
+- 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `.\backend\mvnw.cmd -f backend/pom.xml test package`。[SystemUserRoleServiceTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/user/SystemUserRoleServiceTest.java) 与 [SystemUserRolePostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserRolePostgresTest.java) 覆盖 B05 授/撤权前后会话失效与真实接口权限变化、B06 兼管教师越权拒绝、B09 学生/普通教师自改角色拒绝、非法角色组合与伪造请求拒绝、D03 缓存恢复不放行、D05 授权审计失败整事务回滚与收权 outbox 补偿重复去重，以及 D07 脱敏。
+- 在 `web/` 运行 `pnpm test:unit`。[SystemUsersView.spec.ts](../../web/src/views/__tests__/SystemUsersView.spec.ts) 与 [navigation.spec.ts](../../web/src/config/__tests__/navigation.spec.ts) 验证角色入口范围、弹窗角色加载、基础角色锁定、完整集合提交、重登提示、刷新与授/撤权后菜单/快捷入口/身份标签同步。
 
 ### #44 重置密码回归
 

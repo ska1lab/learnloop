@@ -1,6 +1,6 @@
 # 认证与双重权限
 
-> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 用户查询与管理入口权限控制（#39）、创建账号（#40）、管理员维护用户资料与登录名（#41）、账号启停与独立管理员保护（#42）、管理员重置密码（#44）、个人资料查看维护（#45）及双端主动改密（#46）已实现**；#43 角色分配、M1.3 批量开户/头像/在线会话/审计查询/移除预览开关，以及 M2 课程成员校验仍**待实现**。
+> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 全部 8 个子任务（#39–#46）已实现**（用户查询、创建、资料维护、启停保护、教师兼管角色分配与撤销、重置密码、个人资料及主动改密）；M1.3 批量开户/头像/在线会话/审计查询/移除预览开关，以及 M2 课程成员校验仍**待实现**。
 
 ## 职责与边界
 
@@ -161,5 +161,8 @@ Web 使用统一工作台，登录时无需选择角色。前端定义静态路�
 - **已落地（M1.2 #42）**：
   - 后端账号启停与并发独立管理员保护：[UpdateUserStatusBO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/bo/UpdateUserStatusBO.java)、[SysUserMapper.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/mapper/SysUserMapper.java)（`pg_advisory_xact_lock` + `countEnabledIndependentAdmins` 绕过一级缓存 + 禁用递增 `credential_version`）、[AuditLogService.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuditLogService.java)（统一 `scheduleOutboxFlushAfterCommit` 与状态/角色脱敏键）、[SystemUserServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/SystemUserServiceImpl.java)、[WebSystemUserController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebSystemUserController.java)。
   - Web 端启停二次确认弹窗与权限显隐：[ToggleUserStatusDialog.vue](../../web/src/components/users/ToggleUserStatusDialog.vue)、[SystemUsersView.vue](../../web/src/views/SystemUsersView.vue)。
+- **已落地（M1.2 #43）**：
+  - 后端独立管理员专属范围校验、可分配角色查询与教师兼管授权/撤销：[ManagementScopeGuard.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/ManagementScopeGuard.java)（`requireIndependentAdminScope`）、[UpdateUserRolesBO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/bo/UpdateUserRolesBO.java)、[RoleVO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/vo/RoleVO.java)、[SysRoleMapper.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/mapper/SysRoleMapper.java)、[SystemUserServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/SystemUserServiceImpl.java)、[WebSystemRoleController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebSystemRoleController.java)、[WebSystemUserController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebSystemUserController.java)。
+  - Web 端角色分配弹窗与权限显隐：[AssignRoleDialog.vue](../../web/src/components/users/AssignRoleDialog.vue)、[SystemUsersView.vue](../../web/src/views/SystemUsersView.vue)。
 - **已落地（M1.2 #44）** 由 [SystemUserServiceImpl.resetPassword](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/SystemUserServiceImpl.java) 校验管理范围。兼管教师不得重置任何管理员（含本人），越权记 `MANAGEMENT_SCOPE_DENIED` 并保留操作者会话。独立管理员本人须通过个人中心验证旧密码。Web 通过 [ResetPasswordDialog.vue](../../web/src/components/users/ResetPasswordDialog.vue) 二次确认，并与开户共用 [TemporaryPasswordPanel.vue](../../web/src/components/users/TemporaryPasswordPanel.vue)。
 - **待补充**：M1.2 其余用户/角色写操作；M1.3 批量导入、头像、在线会话管理与审计查询接口；`course` 成员校验服务与越权集成测试场景。

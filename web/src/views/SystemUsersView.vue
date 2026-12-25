@@ -13,11 +13,13 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   UserPlus,
   Users,
 } from 'lucide-vue-next'
 import { fetchSystemUserDetailApi, fetchSystemUsersApi } from '@/api/users'
 import ResetPasswordDialog from '@/components/users/ResetPasswordDialog.vue'
+import AssignRoleDialog from '@/components/users/AssignRoleDialog.vue'
 import ToggleUserStatusDialog from '@/components/users/ToggleUserStatusDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import CreateUserSheet from '@/components/users/CreateUserSheet.vue'
@@ -71,11 +73,13 @@ const editInitialDetail = ref<UserDetail | null>(null)
 const auth = useAuthStore()
 const resetTarget = ref<UserSummary | null>(null)
 const statusTarget = ref<UserSummary | null>(null)
+const roleTarget = ref<UserSummary | null>(null)
 
 // 切换账号或重新登录后，旧会话发起的敏感操作弹窗不能交给新会话。
 watch([() => auth.user?.id, () => auth.loginEpoch], () => {
   resetTarget.value = null
   statusTarget.value = null
+  roleTarget.value = null
 })
 
 function isWithinActionScope(user: UserSummary): boolean {
@@ -96,6 +100,16 @@ function canChangeStatus(user: UserSummary) {
   return hasPermission('system:user:change-status') && isWithinActionScope(user)
 }
 
+function canAssignRole(user: UserSummary) {
+  return (
+    isIndependentAdmin.value &&
+    hasPermission('system:user:assign-role') &&
+    Boolean(auth.user?.id) &&
+    auth.user?.id !== user.id &&
+    user.userType === 'teacher'
+  )
+}
+
 function closeReset(completed: boolean) {
   const id = resetTarget.value?.id
   resetTarget.value = null
@@ -105,6 +119,15 @@ function closeReset(completed: boolean) {
 function closeStatus(completed: boolean) {
   const id = statusTarget.value?.id
   statusTarget.value = null
+  if (completed) {
+    void loadUsers()
+    if (detailOpen.value && selectedUserId.value === id) void openDetail(id)
+  }
+}
+
+function closeRole(completed: boolean) {
+  const id = roleTarget.value?.id
+  roleTarget.value = null
   if (completed) {
     void loadUsers()
     if (detailOpen.value && selectedUserId.value === id) void openDetail(id)
@@ -657,6 +680,16 @@ onMounted(() => {
                   <td class="px-4 py-3 text-right whitespace-nowrap">
                     <div class="inline-flex items-center justify-end gap-1">
                       <Button
+                        v-if="canAssignRole(user)"
+                        variant="ghost"
+                        size="sm"
+                        :data-testid="`assign-role-${user.id}`"
+                        @click="roleTarget = user"
+                      >
+                        <ShieldCheck />
+                        <span>分配角色</span>
+                      </Button>
+                      <Button
                         v-if="canChangeStatus(user)"
                         variant="ghost"
                         size="sm"
@@ -843,6 +876,16 @@ onMounted(() => {
               </div>
               <div class="flex flex-wrap gap-2">
                 <Button
+                  v-if="canAssignRole(activeDetail)"
+                  variant="outline"
+                  size="sm"
+                  data-testid="detail-assign-role"
+                  @click="roleTarget = activeDetail"
+                >
+                  <ShieldCheck />
+                  <span>分配角色</span>
+                </Button>
+                <Button
                   v-if="canChangeStatus(activeDetail)"
                   variant="outline"
                   size="sm"
@@ -1006,6 +1049,11 @@ onMounted(() => {
       v-if="statusTarget && canChangeStatus(statusTarget)"
       :target="statusTarget"
       @close="closeStatus"
+    />
+    <AssignRoleDialog
+      v-if="roleTarget && canAssignRole(roleTarget)"
+      :target="roleTarget"
+      @close="closeRole"
     />
   </div>
 </template>

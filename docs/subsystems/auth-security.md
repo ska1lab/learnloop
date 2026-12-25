@@ -1,6 +1,6 @@
 # M1 安全与审计
 
-> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；管理员维护用户资料与登录名（`USER_UPDATED`/`USERNAME_CHANGED` 脱敏审计与改名全会话撤销）已随 **M1.2 #41 实现**；账号启停、独立管理员并发咨询锁保护与统一 outbox 合并补写（`USER_DISABLED` 走 outbox、`USER_ENABLED` 直写回滚）已随 **M1.2 #42 实现**；管理员重置密码与旧凭据撤销已随 **M1.2 #44 实现**；主动改密限流与全会话撤销已随 **M1.2 #46 实现**；审计查询范围隔离（T22）、留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
+> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；M1.2 全部安全审计能力（#41 资料与改名审计、#42 启停并发咨询锁与统一 outbox 合并补写、#43 `ROLE_GRANTED` 直写回滚与 `ROLE_REVOKED` outbox 补写及独立管理员范围拦截、#44 管理员重置密码、#46 主动改密限流与全会话撤销）均已实现；审计查询范围隔离（T22）、留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
 
 ## 密码与登录
 
@@ -54,7 +54,7 @@ Redis 计数随窗口过期。登录成功清除对应账号失败计数。临�
 - 创建用户、授予角色等敏感业务变更与审计同事务，写入失败则回滚。
 - 登录失败和越权拒绝使用独立事务记录；**登录流程不将外层查询/失败判定包入长事务**，避免失败写入（`REQUIRES_NEW`）在小容量数据库连接池下与外层连接形成嵌套死锁，且审计异常不得阻断失败计数与限流。审计不可用仍拒绝访问，并记录脱敏运行异常。
 - 紧急禁用、撤销会话等收权动作与[待补偿事件](auth-database.md#sys_audit_outbox)在同一 PostgreSQL 事务内持久化。提交后撤销立即生效，不等待正式日志写入，并通过 `AuditLogService.scheduleOutboxFlushAfterCommit` 在事务提交后合并触发一次尽力补写。定时任务按 `event_id` 幂等补写，失败保留待处理记录并更新重试次数和时间。已写入后重复投递不得产生第二条日志。M1 不引入消息队列或独立日志平台。
-- 启用账号（`USER_ENABLED`）等非紧急收权操作直写 `sys_audit_log`，写入失败整事务回滚。
+- 启用账号（`USER_ENABLED`）及授予管理员角色（`ROLE_GRANTED`）等非紧急收权操作直写 `sys_audit_log`，写入失败整事务回滚；撤销管理员角色（`ROLE_REVOKED`）与禁用账号（`USER_DISABLED`）同属紧急收权，走 `sys_audit_outbox` 与合并补写。
 - 数据库或补偿写入故障导致事务无法提交时，不得报告撤销成功。无法确认访问有效性时拒绝访问，不能依赖旧缓存放行。
 
 ### 查看范围

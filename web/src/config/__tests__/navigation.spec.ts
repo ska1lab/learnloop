@@ -110,4 +110,47 @@ describe('multi-role workbench navigation and identity', () => {
     expect(shortcutRoutes).toContain(ROUTE_NAMES.systemAudit)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.courses)
   })
+
+  it('synchronizes menus, shortcuts, and identity label across teacher admin role grant and revoke', () => {
+    const baseTeacher: UserInfo = {
+      id: '20',
+      username: 'T10020',
+      realName: '周老师',
+      displayName: '周老师',
+      role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: [],
+    }
+    expect(routeNames(getVisibleNavGroups(baseTeacher))).not.toContain(ROUTE_NAMES.systemUsers)
+    expect(getVisibleWorkbenchShortcuts(baseTeacher).map((s) => s.routeName)).not.toContain(
+      ROUTE_NAMES.systemUsers,
+    )
+    expect(formatIdentityLabel(baseTeacher)).toBe('教师')
+
+    const promotedTeacher: UserInfo = {
+      ...baseTeacher,
+      role: 'admin',
+      roles: ['admin', 'teacher'],
+      permissions: ['system:user:list', 'system:user:assign-role'],
+    }
+    expect(routeNames(getVisibleNavGroups(promotedTeacher))).toContain(ROUTE_NAMES.systemUsers)
+    expect(routeNames(getVisibleNavGroups(promotedTeacher))).toContain(ROUTE_NAMES.courses)
+    expect(getVisibleWorkbenchShortcuts(promotedTeacher).map((s) => s.routeName)).toContain(
+      ROUTE_NAMES.systemUsers,
+    )
+    expect(formatIdentityLabel(promotedTeacher)).toBe('教师 · 兼任管理员')
+
+    const demotedTeacher: UserInfo = {
+      ...baseTeacher,
+      role: 'teacher',
+      roles: ['teacher'],
+      permissions: [],
+    }
+    expect(routeNames(getVisibleNavGroups(demotedTeacher))).not.toContain(ROUTE_NAMES.systemUsers)
+    expect(getVisibleWorkbenchShortcuts(demotedTeacher).map((s) => s.routeName)).not.toContain(
+      ROUTE_NAMES.systemUsers,
+    )
+    expect(formatIdentityLabel(demotedTeacher)).toBe('教师')
+  })
 })

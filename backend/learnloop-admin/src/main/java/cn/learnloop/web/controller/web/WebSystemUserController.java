@@ -6,6 +6,7 @@ import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserRolesBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserStatusBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
@@ -121,6 +122,24 @@ public class WebSystemUserController {
         AuthControllerSupport.setNoStoreHeaders(response);
         LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
         systemUserService.updateUserStatus(
+                actor,
+                id,
+                bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        );
+        return CommonResult.success(null);
+    }
+
+    @PutMapping("/{id}/roles")
+    @PreAuthorize("@ss.hasPermission('system:user:assign-role')")
+    public CommonResult<Void> updateUserRoles(@PathVariable("id") Long id,
+                                              @RequestBody UpdateUserRolesBO bo,
+                                              HttpServletRequest request,
+                                              HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        systemUserService.updateUserRoles(
                 actor,
                 id,
                 bo,

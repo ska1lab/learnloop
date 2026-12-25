@@ -111,6 +111,17 @@ export interface UpdateUserStatusPayload {
   status: UserStatus
 }
 
+export interface SystemRoleItem {
+  id: string
+  roleCode: RoleCode
+  roleName: string
+  description: string | null
+}
+
+export interface UpdateUserRolesPayload {
+  roles: RoleCode[]
+}
+
 export interface UserPageQuery {
   pageNo?: number
   pageSize?: number

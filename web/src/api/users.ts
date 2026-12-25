@@ -1,8 +1,10 @@
 import type { PageResult } from '@/types/api'
 import type {
   CreateUserPayload,
+  SystemRoleItem,
   TemporaryPasswordResult,
   UpdateUserPayload,
+  UpdateUserRolesPayload,
   UpdateUserStatusPayload,
   UserDetail,
   UserPageQuery,
@@ -85,6 +87,24 @@ export async function updateSystemUserStatusApi(
 ): Promise<void> {
   await requestRaw<null>({
     url: `/api/web/system/users/${encodeURIComponent(id)}/status`,
+    method: 'PUT',
+    data: payload,
+  })
+}
+
+export function fetchSystemRolesApi(): Promise<SystemRoleItem[]> {
+  return request<SystemRoleItem[]>({
+    url: '/api/web/system/roles',
+    method: 'GET',
+  })
+}
+
+export async function updateSystemUserRolesApi(
+  id: string,
+  payload: UpdateUserRolesPayload,
+): Promise<void> {
+  await requestRaw<null>({
+    url: `/api/web/system/users/${encodeURIComponent(id)}/roles`,
     method: 'PUT',
     data: payload,
   })

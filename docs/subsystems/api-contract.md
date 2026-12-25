@@ -1,6 +1,6 @@
 # 统一 API 契约与错误码
 
-> 状态：**工程化底座、M1.1 双端认证接口、M1.2 #39 Web 用户查询接口、#40 Web 创建账号接口、#41 Web 维护用户资料与登录名接口、#42 Web 账号启停接口、#44 Web 管理员重置密码接口与 #45/#46 双端个人资料及主动改密接口已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password`、`GET/PATCH /api/{web,mobile}/profile`、`POST /api/{web,mobile}/profile/change-password` 及 `100xxx`/`101001`/`101002`/`101003` 业务错误码已落地；其余管理写接口与课程/RAG/Agent 业务接口待实现）
+> 状态：**工程化底座、M1.1 双端认证接口与 M1.2 全部接口（#39–#46）已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password`、`GET /api/web/system/roles`、`PUT /api/web/system/users/{id}/roles`、`GET/PATCH /api/{web,mobile}/profile`、`POST /api/{web,mobile}/profile/change-password` 及 `100xxx`/`101001`/`101002`/`101003` 业务错误码已落地；其余 M1.3 管理与课程/RAG/Agent 业务接口待实现）
 
 ## 业务接口通用约定（M1.1 起已遵循）
 
@@ -62,7 +62,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 ## 路由前缀与白名单
 
 - `GET /api/health`：服务健康检查（**已实现**，返回 `CommonResult`）。
-- `/api/web/**`：教师 / 管理员 Web 端接口（`cn.learnloop.web.controller.web`，已实现 `/api/web/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password` 与 `/api/web/profile{,/change-password}`，其余管理与业务接口待实现）。
+- `/api/web/**`：教师 / 管理员 Web 端接口（`cn.learnloop.web.controller.web`，已实现 `/api/web/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password`、`GET /api/web/system/roles`、`PUT /api/web/system/users/{id}/roles` 与 `/api/web/profile{,/change-password}`，其余管理与业务接口待实现）。
 - `/api/mobile/**`：学生 Mobile 端接口（`cn.learnloop.web.controller.mobile`，已实现 `/api/mobile/auth/**` 与 `/api/mobile/profile{,/change-password}`，其余个人中心与业务接口待实现）。
 - 当前匿名访问白名单（定义于 `SecurityConfig` 与 `application.yaml`）：
   `/api/health`、`/api/{web,mobile}/auth/{login,logout,refresh,change-required-password,cancel-password-change}`、`/v3/api-docs/**`、`/swagger-ui.html`、`/swagger-ui/**`、`/doc.html`、`/webjars/**`。
