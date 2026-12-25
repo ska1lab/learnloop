@@ -1,6 +1,6 @@
 # M1 用户认证与权限管理交付与验收
 
-> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试；**M1.2 全部 8 个子任务（#39–#46）已完成实现与阶段验收**（`main @ de2e5b8`，Backend **128/128**、Web **178/178**、Mobile H5 **45/45**、后端打包 JAR 冒烟与实时 HTTP 联调通过；浏览器 UI 交互 E2E 因 Chrome 远程调试未开启暂未执行），M1.3 已实现 #47–#52，最终回归待执行。
+> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1 全部 24 个子任务（#30–#53）均已实现完成；M1.2 验收记录见下方（`main @ de2e5b8`），**#53（D07/D08 移除预览认证与生产环境隔离）验证证据见文末**。
 
 ## 交付顺序
 
@@ -162,3 +162,18 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 - [头像入口](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/common/AvatarController.java) 调用 [头像服务](../../backend/learnloop-system/src/main/java/cn/learnloop/system/infra/service/impl/AvatarServiceImpl.java)。在 PostgreSQL、Redis 可用时执行 `.\backend\mvnw.cmd -f backend/pom.xml test -Dtest=ProfilePostgresTest -Dsurefire.failIfNoSpecifiedTests=false`，覆盖资料白名单、图片校验、管理范围、审计和跨端回读。
 - Web 执行 `pnpm test:unit src/views/__tests__/ProfileView.spec.ts src/views/__tests__/SystemUsersView.spec.ts`，Mobile H5 执行 `pnpm test:run src/http/__tests__/http.spec.ts`。
 - 分别用 Web 管理员和 H5 学生进入个人资料。确认首字默认头像，保存邮箱，上传 PNG，刷新后确认邮箱和新头像仍显示。兼管教师只能维护范围内普通师生，越权请求返回 403 并记录审计，原会话仍可读取本人资料。
+
+### #53 移除预览认证与生产环境隔离（D07、D08）
+
+- **代码与配置基线**：已移除 Web / Mobile H5 全部预览登录、角色模拟、历史本地会话兼容回退与 `VITE_ENABLE_DEV_AUTH`（含源码、`.env*`、类型声明、测试、CI 与文档），两端 Store 启动时无条件清除遗留 `learnloop_{web,mobile}_{access_token,user}`；后端新增 [application-prod.yaml](../../backend/learnloop-admin/src/main/resources/application-prod.yaml)、[ProductionEnvironmentGuard.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/config/ProductionEnvironmentGuard.java)（`BeanFactoryPostProcessor` + `Binder`，在 DataSource/Flyway/Redisson 初始化前 fail-fast）、[ApiDocsDisabledFilter.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/ApiDocsDisabledFilter.java)（文档关闭时匿名/已登录均返回 `404`）、[HttpsEnforcementFilter.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/HttpsEnforcementFilter.java)（仅豁免 `/api/health`）与 [LogSanitizer.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/LogSanitizer.java)；`BootstrapConfiguration` 演示数据 Runner 收紧为 `@Profile({"(dev | test) & !prod"})` 并校验密码策略；全环境关闭 `server.error.*` 堆栈与错误详情。
+- **三端自动化与产物扫描**：
+  - Backend：`.\backend\mvnw.cmd -f backend/pom.xml test package` → `BUILD SUCCESS`（`common 4/4`、`framework 8/8`、`system 87/87`、`admin 81/81`，合计 **180/180**，`0 skipped`），包含新增 `ProductionIsolationTest` 与增强的 `GlobalExceptionHandlerTest`；打包 JAR 内含 `application-prod.yaml`、`application.yaml` 与 `V001–V006`。
+  - Web（`web/`）：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（14 文件 **184/184**）、`pnpm build-only` → 全部通过；`web/dist` 预览残留扫描 **0 命中**。
+  - Mobile H5（`mobile/`）：`pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（6 文件 **55/55**） → 全部通过；`mobile/dist/build/h5` 预览残留扫描 **0 命中**。
+  - 源码扫描：`VITE_ENABLE_DEV_AUTH` 全仓 **0 命中**；非测试源码预览认证符号 **0 命中**。
+- **生产 `prod` 实机烟雾、三类真实登录联调与 D07 脱敏审计**（隔离库 `learnloop_t24_verify` + 独立 PG 角色 + 隔离 Redis 前缀，验后已清理）：
+  - 5 项负向 fail-fast 全部在连接 PG/Flyway 前拒绝启动（占位 `DB_PASSWORD`、`LEARNLOOP_DEMO_ENABLED=true`、`prod,dev`、`LEARNLOOP_AUTH_COOKIE_SECURE=false`、`http://` 来源）。
+  - 正向 `prod` 启动：`GET /api/health` → `200 UP`；匿名与已认证访问 `/v3/api-docs`、`/swagger-ui.html`、`/doc.html`、`/webjars/js/app.js` 全部返回 `404`；明文 HTTP `POST /api/web/auth/login` → `403`；`sys_user` 中演示账号计数 `demoCount=0`（`totalUsers=3`）。
+  - 三类真实登录（经 `X-Forwarded-Proto: https`）：独立管理员登录 Web（`200`、`Secure; HttpOnly; SameSite=Lax; Path=/api/web/auth`、`HSTS`、`no-store`，登录 Mobile 返 `100010`）并开户教师与前导零学号学生；教师首登强制改密 → 正式登录 Web → `/system/users` 返 `403`；学生首登强制改密 → 正式登录 Mobile → 刷新轮换 `Secure` Cookie → 退出使旧令牌失效 → 伪造 `ll_mobile_refresh` 返 `401` 且 `Max-Age=0` 清除 → 登录 Web 返 `100010`。
+  - 错误响应（`400`/`403`/`404`）不含 `stackTrace`/`trace`/`exception`/SQL；全量检查运行日志与审计表（`sys_audit_log=11`、`sys_audit_outbox=0`），16 项明文凭据/令牌及其 SHA-256 摘要 **0 泄漏**，且无 SQL 调试日志输出。
+- **未运行项**：未执行真实浏览器 UI 点击 E2E 与移动端原生 App/小程序检查（按仓库约定当前仅验收 H5）；GitHub Actions CI 将在 Draft PR 推送后远程执行。

@@ -35,11 +35,6 @@ export function useMobileDevices() {
   const busy = computed(() => loading.value || Boolean(revokingSessionId.value) || loggingOutAll.value)
 
   async function loadSessions(): Promise<void> {
-    if (authStore.isDevPreviewSession) {
-      sessions.value = []
-      loadError.value = ''
-      return
-    }
     loading.value = true
     loadError.value = ''
     actionError.value = ''
@@ -55,7 +50,7 @@ export function useMobileDevices() {
   }
 
   async function revokeSession(item: MobileMySession): Promise<boolean> {
-    if (revokingSessionId.value || loggingOutAll.value || authStore.isDevPreviewSession) {
+    if (revokingSessionId.value || loggingOutAll.value) {
       return false
     }
     actionError.value = ''
@@ -100,7 +95,7 @@ export function useMobileDevices() {
   }
 
   async function logoutAll(): Promise<boolean> {
-    if (revokingSessionId.value || loggingOutAll.value || authStore.isDevPreviewSession) {
+    if (revokingSessionId.value || loggingOutAll.value) {
       return false
     }
     actionError.value = ''

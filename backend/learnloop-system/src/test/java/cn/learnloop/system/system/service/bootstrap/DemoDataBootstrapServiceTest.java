@@ -9,6 +9,7 @@ import cn.learnloop.system.system.mapper.SysStudentProfileMapper;
 import cn.learnloop.system.system.mapper.SysTeacherProfileMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import cn.learnloop.system.system.mapper.SysUserRoleMapper;
+import cn.learnloop.system.system.service.auth.PasswordPolicyValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -53,6 +54,7 @@ class DemoDataBootstrapServiceTest {
                 sysRoleMapper,
                 sysUserRoleMapper,
                 new BCryptPasswordEncoder(4),
+                new PasswordPolicyValidator(),
                 properties
         );
     }
@@ -61,6 +63,14 @@ class DemoDataBootstrapServiceTest {
     void rejectsBlankPassword() {
         properties.setEnabled(true);
         properties.setPassword("");
+
+        assertThrows(IllegalStateException.class, () -> service.seedDemoUsers());
+    }
+
+    @Test
+    void rejectsWeakDemoPassword() {
+        properties.setEnabled(true);
+        properties.setPassword("short");
 
         assertThrows(IllegalStateException.class, () -> service.seedDemoUsers());
     }

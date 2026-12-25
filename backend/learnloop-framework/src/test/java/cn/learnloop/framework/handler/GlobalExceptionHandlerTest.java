@@ -13,6 +13,8 @@ import java.lang.reflect.Proxy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GlobalExceptionHandlerTest {
 
@@ -49,5 +51,42 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertNotNull(response.getBody());
         assertEquals(503, response.getBody().getCode());
+    }
+
+    @Test
+    void returnsGeneric500WithoutStackTraceOrInternalDetails() {
+        HttpServletRequest request = stubRequest("/api/web/auth/login");
+        RuntimeException ex = new RuntimeException("password=SuperSecretValue123! SELECT * FROM sys_user");
+
+        CommonResult<Void> result = handler.handleUnexpectedException(ex, request);
+
+        assertEquals(500, result.getCode());
+        assertFalse(result.isSuccess());
+        assertNull(result.getData());
+        assertFalse(result.getMsg().contains("SuperSecretValue123"));
+        assertFalse(result.getMsg().contains("SELECT"));
+        assertFalse(result.getMsg().contains("RuntimeException"));
+    }
+
+    @Test
+    void sanitizesCredentialsTokensCookiesAndDigestsInLogs() {
+        String digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        String raw = "login failed password=MySecretPass123! "
+                + "{\"newPassword\":\"NewPass456!\"} "
+                + "Authorization: Bearer opaque-secret-token-xyz "
+                + "Cookie: ll_web_refresh=refresh-cookie-val; "
+                + "X-Password-Change-Token: pwchg-tok-999 "
+                + "hash=" + digest;
+
+        String sanitized = LogSanitizer.sanitize(raw);
+
+        assertFalse(sanitized.contains("MySecretPass123!"));
+        assertFalse(sanitized.contains("NewPass456!"));
+        assertFalse(sanitized.contains("opaque-secret-token-xyz"));
+        assertFalse(sanitized.contains("refresh-cookie-val"));
+        assertFalse(sanitized.contains("pwchg-tok-999"));
+        assertFalse(sanitized.contains(digest));
+        assertTrue(sanitized.contains("[REDACTED]"));
+        assertTrue(sanitized.contains("[REDACTED_DIGEST]"));
     }
 }

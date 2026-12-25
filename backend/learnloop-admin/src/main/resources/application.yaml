@@ -38,6 +38,13 @@ mybatis-plus:
 
 server:
   port: ${SERVER_PORT:8080}
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+    include-exception: false
+    whitelabel:
+      enabled: false
 
 learnloop:
   avatar:
@@ -84,6 +91,9 @@ learnloop:
     batch-size: ${LEARNLOOP_RETENTION_BATCH_SIZE:500}
     max-batches-per-run: ${LEARNLOOP_RETENTION_MAX_BATCHES_PER_RUN:20}
   security:
+    require-https: ${LEARNLOOP_REQUIRE_HTTPS:false}
+    https-exempt-paths:
+      - "/api/health"
     permit-all-urls:
       - "/api/health"
       - "/api/web/auth/login"
@@ -96,12 +106,8 @@ learnloop:
       - "/api/mobile/auth/refresh"
       - "/api/mobile/auth/change-required-password"
       - "/api/mobile/auth/cancel-password-change"
-      - "/v3/api-docs/**"
-      - "/swagger-ui/**"
-      - "/doc.html"
-      - "/webjars/**"
   swagger:
-    enabled: true
+    enabled: ${LEARNLOOP_SWAGGER_ENABLED:true}
     title: LearnLoop API
     description: 基于检索增强生成与智能体的课程智能教学辅助平台接口文档
     version: 1.0.0
@@ -118,6 +124,7 @@ learnloop:
 springdoc:
   api-docs:
     path: /v3/api-docs
+    enabled: ${LEARNLOOP_SWAGGER_ENABLED:true}
   swagger-ui:
     path: /swagger-ui.html
-    enabled: true
+    enabled: ${LEARNLOOP_SWAGGER_ENABLED:true}

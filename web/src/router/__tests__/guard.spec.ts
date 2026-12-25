@@ -9,21 +9,17 @@ import { sanitizeRedirectPath, type UserInfo } from '@/utils/session'
 
 function seedAuthenticatedSession(overrides?: Partial<UserInfo>, token = 'test-token') {
   const auth = useAuthStore()
-  auth.setSession(
-    token,
-    {
-      id: '10',
-      username: 'teacher1',
-      displayName: '测试教师',
-      realName: '测试教师',
-      role: 'teacher',
-      userType: 'teacher',
-      roles: ['teacher'],
-      permissions: [],
-      ...overrides,
-    },
-    'standard',
-  )
+  auth.setSession(token, {
+    id: '10',
+    username: 'teacher1',
+    displayName: '测试教师',
+    realName: '测试教师',
+    role: 'teacher',
+    userType: 'teacher',
+    roles: ['teacher'],
+    permissions: [],
+    ...overrides,
+  })
   return auth
 }
 

@@ -8,10 +8,10 @@
 - **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
-> **当前阶段**：三端已完成工程化底座、**M1.1 真实认证核心链路（#30–#38）**及 **M1.2 用户与权限管理全部 8 个子任务（#39–#46）**；**M1.3（批量开户/头像/在线会话/审计查询/留存清理/移除预览开关，#47–#53）及课程/RAG/Agent 业务尚未开发**。
-> - **后端**：已实现 Flyway 版本化迁移（`sql/migrations/V001–V005`）、平台管理员环境变量初始化、不透明双令牌认证、跨端隔离、强制改密（Redis 受限凭据）、原子轮换与重用检测、并发会话上限淘汰、Redis Lua 原子限流、故障回源/503 降级、定时审计补偿（`sys_audit_outbox`）及 M1.2 全部用户/角色/个人中心与改密接口（含并发独立管理员保护与管理范围隔离）。
-> - **Web 端与学生端**：已接入真实登录、强制改密/取消、内存态访问令牌、HttpOnly Refresh Cookie 自动续期、跨标签页协调、冷启动恢复（H5）、退出确认失败处理、双端个人资料维护与主动改密，以及 Web 用户/角色管理完整流程（查询/创建/编辑/启停/重置密码/教师兼管授权与撤销）；开发预览开关 `VITE_ENABLE_DEV_AUTH` 仍保留待 M1.3（#53）移除。
-> - **待开发**：M1.3 批量开户/头像/在线会话/审计查询与清理、以及后续课程、任务、作业、评价、RAG、Agent 与学习计划。
+> **当前阶段**：三端已完成工程化底座及 **M1 用户认证与权限管理全部 24 个子任务（#30–#53）**；课程/RAG/Agent 业务尚未开发。
+> - **后端**：已实现 Flyway 版本化迁移（`sql/migrations/V001–V006`）、平台管理员环境变量初始化、不透明双令牌认证、跨端隔离、强制改密（Redis 受限凭据）、原子轮换与重用检测、并发会话上限淘汰、Redis Lua 原子限流、故障回源/503 降级、定时审计补偿（`sys_audit_outbox`）、留存清理（`DataRetentionScheduler`）、M1.2/M1.3 全部用户/角色/批量开户/受控头像/在线会话/安全审计查询接口，以及 **#53 生产环境隔离**（`application-prod.yaml`、`ProductionEnvironmentGuard` fail-fast、Swagger/Knife4j `404` 拦截、HTTPS 强制与 `Secure` Cookie、全环境禁响应堆栈与 `LogSanitizer` 日志脱敏）。
+> - **Web 端与学生端**：已接入真实登录、强制改密/取消、内存态访问令牌、HttpOnly Refresh Cookie 自动续期、跨标签页协调、冷启动恢复（H5）、退出确认失败处理、双端个人资料/头像/改密/设备管理及 Web 用户/角色/会话/审计管理；已彻底移除预览登录、角色模拟、历史本地会话恢复与 `VITE_ENABLE_DEV_AUTH`。
+> - **待开发**：课程、任务、作业、评价、RAG、Agent 与学习计划（M2+）。
 
 ## 技术栈
 
@@ -131,20 +131,26 @@ docker compose up -d
 | `SERVER_PORT` | Spring Boot | `8080` | 后端 HTTP 服务端口 |
 | `LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME` | Spring Boot | 未配置（按需） | 首次启动无正式独立管理员时初始化部署管理员用户名 |
 | `LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD` | Spring Boot | 未配置（按需） | 首次启动部署管理员密码（须符合密码策略：>=15 字符、<=72 字节） |
-| `LEARNLOOP_DEMO_ENABLED` | Spring Boot（`dev`/`test`） | `false` | 开发/测试环境可选加载演示教师与学生账号 |
-| `LEARNLOOP_DEMO_PASSWORD` | Spring Boot（`dev`/`test`） | 未配置（启用时必填） | 演示账号初始密码（无硬编码默认密码） |
-| `LEARNLOOP_AUTH_COOKIE_SECURE` | Spring Boot | `false`（生产 HTTPS 应设为 `true`） | Refresh Cookie `Secure` 属性 |
+| `LEARNLOOP_DEMO_ENABLED` | Spring Boot（仅 `dev`/`test` 且不含 `prod`） | `false` | 开发/测试环境可选加载演示教师与学生账号；`prod` 强制为 `false`（开启直接拒绝启动） |
+| `LEARNLOOP_DEMO_PASSWORD` | Spring Boot（仅 `dev`/`test` 且不含 `prod`） | 未配置（启用时必填） | 演示账号初始密码（无硬编码默认密码，须满足密码策略：>=15 字符、<=72 字节） |
+| `LEARNLOOP_AUTH_COOKIE_SECURE` | Spring Boot | `false`（`prod` 锁定 `true`） | Refresh Cookie `Secure` 属性；`prod` 下设为 `false` 将拒绝启动 |
 | `LEARNLOOP_AUTH_COOKIE_SAME_SITE` | Spring Boot | `Lax` | Refresh Cookie `SameSite` 属性 |
+| `LEARNLOOP_REQUIRE_HTTPS` | Spring Boot | `false`（`prod` 锁定 `true`） | 是否强制 HTTPS（配合 `server.forward-headers-strategy: framework`）；`prod` 不可关闭 |
+| `LEARNLOOP_SWAGGER_ENABLED` | Spring Boot | `true`（`prod` 锁定 `false`） | 是否开放 Swagger / Knife4j / `/v3/api-docs`；关闭时统一返回 HTTP `404` |
+| `LEARNLOOP_TRUSTED_ORIGINS` | Spring Boot（`prod` 必填） | 开发态 `localhost:5173/9000`；`prod` 无默认值 | Cookie 会话可信 `Origin` 列表（逗号分隔，`prod` 必须为明确 `https://` 来源且禁 `*`/环回） |
+| `LEARNLOOP_CORS_ALLOWED_ORIGINS` | Spring Boot（`prod` 必填） | 开发态 `localhost:5173/9000`；`prod` 无默认值 | CORS 允许来源列表（逗号分隔，`prod` 必须为明确 `https://` 来源且禁 `*`/环回） |
+| `SPRING_PROFILES_ACTIVE` | Spring Boot | 默认无 profile | 生产部署必须设为 `prod`（且禁止与 `dev`/`test` 混配） |
 
-> **配置差异提示**：`.env.example` 中列出了 `REDIS_PASSWORD=`，但当前 `docker-compose.yml`（Redis 容器无密码配置）和 `application.yaml` **均未读取**该变量，不会生效。如需为后端配置 Redis 密码，请使用 `SPRING_DATA_REDIS_PASSWORD`；同时注意 `.env.example` 中的密码占位值与 `docker-compose.yml` 的回退默认值不同，本地启用 `.env` 时请确保 `POSTGRES_PASSWORD` 与 `DB_PASSWORD` 一致。
+> **配置提示**：如需为后端配置 Redis 密码，请使用 `SPRING_DATA_REDIS_PASSWORD` 环境变量；同时注意 `.env.example` 中的数据库密码占位值与 `docker-compose.yml` 的回退默认值不同，本地启用 `.env` 时请确保 `POSTGRES_PASSWORD` 与 `DB_PASSWORD` 一致。
 
 ### 前端变量
 
 | 变量名 | 适用端 | 说明 |
 | --- | --- | --- |
-| `VITE_ENABLE_DEV_AUTH` | `web/`、`mobile/` | 本地占位登录开关（两端判断逻辑不同，详见下方“快速启动”说明） |
 | `VITE_API_BASE_URL` | `web/` | Axios 请求基础地址；留空时默认走 Vite 开发代理 `/api -> http://127.0.0.1:8080` |
 | `VITE_SERVER_BASEURL` | `mobile/` | 非 H5 端或关闭代理时的后端基础地址；H5 开发态默认开启代理（`VITE_APP_PROXY_ENABLE=true`） |
+
+> 预览登录开关 `VITE_ENABLE_DEV_AUTH` 及前端本地占位会话恢复逻辑已随 **#53** 彻底移除，所有环境（开发、测试、生产）均仅使用真实认证。
 
 ## 快速启动（后端）
 
@@ -170,12 +176,14 @@ chmod +x backend/mvnw
 DB_PASSWORD="learnloop_dev_only" java -jar backend/learnloop-admin/target/learnloop-admin-1.0.0-SNAPSHOT.jar
 ```
 
-启动后可访问：
+启动后（开发态未激活 `prod` 时）可访问：
 - 健康检查：`http://localhost:8080/api/health`
 - OpenAPI JSON：`http://localhost:8080/v3/api-docs`
 - Swagger UI：`http://localhost:8080/swagger-ui.html`
 - Knife4j UI：`http://localhost:8080/doc.html`
 
+> **生产模式启动（`--spring.profiles.active=prod`）**：必须传入强 `DB_PASSWORD`（禁止开发占位值）、HTTPS 域名 `LEARNLOOP_TRUSTED_ORIGINS` 与 `LEARNLOOP_CORS_ALLOWED_ORIGINS` 及按需初始化的 `LEARNLOOP_BOOTSTRAP_ADMIN_*`。生产环境默认强制 HTTPS（除 `/api/health` 探针外）、锁定 `Secure` Cookie、关闭 Swagger/Knife4j/webjars（统一返回 `404`）、关闭 SQL 调试日志并禁止加载演示账号；违规配置会在启动阶段 fail-fast 拒绝启动。
+>
 > **健康检查边界**：当前 `GET /api/health` 仅返回静态应用状态（`status: "UP"`、`service`、`timestamp`），只能证明 HTTP 服务可达，**不能**直接证明 PostgreSQL、`pgvector` 或 Redis 均工作正常。
 
 ## 快速启动（教师与管理员端 `web/`）
@@ -201,7 +209,7 @@ pnpm build
 pnpm build-only
 ```
 
-> **真实认证与开发预览说明**：后端已实现 `POST /api/web/auth/{login,refresh,logout,change-required-password,cancel-password-change}` 与 `GET /api/web/auth/me`（M1.1）。Web 端默认走真实认证；`web/src/utils/session.ts` 与 `web/src/stores/auth.ts` 仅在开发环境（`import.meta.env.DEV === true`）且显式 `VITE_ENABLE_DEV_AUTH === 'true'` 时启用本地占位预览登录（待 M1.3 #53 移除），生产构建默认关闭且不恢复历史 `dev-local-*` 占位会话。
+> **真实认证说明**：后端已实现 `/api/web/auth/{login,refresh,logout,logout-all,me,change-required-password,cancel-password-change}`。Web 端已随 **#53** 移除全部本地预览登录、角色模拟与 `VITE_ENABLE_DEV_AUTH`，启动时无条件清理遗留的 `learnloop_web_access_token` 与 `learnloop_web_user`，仅使用内存态访问令牌与 HttpOnly Refresh Cookie 真实认证。
 
 ## 快速启动（学生端 `mobile/`）
 
@@ -222,7 +230,7 @@ pnpm build:h5
 pnpm type-check
 ```
 
-> **真实认证与开发预览说明**：后端已实现 `POST /api/mobile/auth/{login,refresh,logout,change-required-password,cancel-password-change}` 与 `GET /api/mobile/auth/me`（M1.1）。学生端 `mobile/src/store/auth.ts` 仅在开发环境（`import.meta.env.DEV`）且显式 `VITE_ENABLE_DEV_AUTH === 'true'` 时启用本地占位预览登录（待 M1.3 #53 移除）；仓库受控配置中 `mobile/env/.env.development` 默认 `true`，`mobile/env/.env.production` 为 `false`。联调真实认证时请设置 `VITE_ENABLE_DEV_AUTH=false`。
+> **真实认证说明**：后端已实现 `/api/mobile/auth/{login,refresh,logout,logout-all,me,change-required-password,cancel-password-change}`。学生端已随 **#53** 移除全部本地预览登录与 `VITE_ENABLE_DEV_AUTH`，启动时无条件清理遗留的 `learnloop_mobile_access_token` 与 `learnloop_mobile_user`，仅使用内存态访问令牌与 HttpOnly Refresh Cookie 真实认证。
 
 ## 当前状态
 
@@ -233,8 +241,8 @@ pnpm type-check
 - [x] `web/` 教师与管理员端脚手架与真实认证（M1.1）
 - [x] `mobile/` 学生端脚手架与真实认证/H5 会话恢复（M1.1）
 - [x] M1.1 数据库迁移与真实认证链路（Issues #30–#38，`sql/migrations/V001–V005`）
-- [ ] M1.2 用户与权限管理、个人资料（Issues #39–#46）
-- [ ] M1.3 批量开户、头像、会话/审计管理、清理与移除预览认证（Issues #47–#53）
+- [x] M1.2 用户与权限管理、个人资料（Issues #39–#46）
+- [x] M1.3 批量开户、头像、会话/审计管理、清理与移除预览认证（Issues #47–#53，`V006`）
 - [ ] 课程、RAG 与 Agent 业务表结构及接口实现（`/api/web/**`、`/api/mobile/**`）
 
 ### Web 工程化改进计划

@@ -200,17 +200,17 @@ export function getVisibleWorkbenchShortcuts(user: UserInfo | null): WorkbenchSh
   return WORKBENCH_SHORTCUTS.filter((item) => canAccessEntry(user, item))
 }
 
-export function formatIdentityLabel(user: UserInfo | null, isPreview = false): string {
+export function formatIdentityLabel(user: UserInfo | null): string {
   if (!user) {
     return '未登录'
   }
   const userType = user.userType ?? user.role
   const roles = user.roles ?? [user.role]
-  let label = '教师'
   if (userType === 'admin') {
-    label = '独立管理员'
-  } else if (userType === 'teacher' && roles.includes('admin')) {
-    label = '教师 · 兼任管理员'
+    return '独立管理员'
   }
-  return isPreview ? `${label} · 预览` : label
+  if (userType === 'teacher' && roles.includes('admin')) {
+    return '教师 · 兼任管理员'
+  }
+  return '教师'
 }

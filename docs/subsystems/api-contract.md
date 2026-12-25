@@ -65,7 +65,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 - `/api/web/**`：教师 / 管理员 Web 端接口（`cn.learnloop.web.controller.web`，已实现 `/api/web/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password`、`GET /api/web/system/roles`、`PUT /api/web/system/users/{id}/roles` 与 `/api/web/profile{,/change-password}`，其余管理与业务接口待实现）。
 - `/api/mobile/**`：学生 Mobile 端接口（`cn.learnloop.web.controller.mobile`，已实现 `/api/mobile/auth/**` 与 `/api/mobile/profile{,/change-password}`，其余个人中心与业务接口待实现）。
 - 当前匿名访问白名单（定义于 `SecurityConfig` 与 `application.yaml`）：
-  `/api/health`、`/api/{web,mobile}/auth/{login,logout,refresh,change-required-password,cancel-password-change}`、`/v3/api-docs/**`、`/swagger-ui.html`、`/swagger-ui/**`、`/doc.html`、`/webjars/**`。
+  `/api/health`、`/api/{web,mobile}/auth/{login,logout,refresh,change-required-password,cancel-password-change}`。仅当 `learnloop.swagger.enabled=true`（非生产默认开启）时动态追加 `/v3/api-docs`、`/v3/api-docs/**`、`/swagger-ui.html`、`/swagger-ui/**`、`/doc.html`、`/webjars/**`；关闭时由 `ApiDocsDisabledFilter` 统一返回 HTTP `404`。
 
 ## 健康检查接口
 
@@ -146,7 +146,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
     - **异常分类（`ApiError`）**：通过 `kind` 区分 `business`、`unauthorized`、`forbidden`、`rate_limited`、`service_unavailable`、`network`、`timeout`、`canceled`、`invalid_response`、`http`，并保留 `httpStatus` / `businessCode`；无后端状态或业务码的错误（`network` / `timeout` / `canceled` / `invalid_response`）的 `code` 设为 `null`（不使用与业务成功冲突的 `0`）。异常信息不包含 Token、密码或敏感请求数据。
     - **认证联动**：通过 [web/src/utils/session.ts](../../web/src/utils/session.ts) / `setAccessTokenProvider` 附加有效 Bearer Token；HTTP `401` 或业务 `code === 401` 时携带本次请求发送的 Token 通知未登录回调（由 `stores/auth.ts` 统一去重清理，旧请求延迟 `401` 不影响新会话）；HTTP/业务 `403` 保留当前会话；主动取消（`AbortController`）归类为 `canceled`，不误报断网。
   - 移动端 [mobile/src/http/interceptor.ts](../../mobile/src/http/interceptor.ts) 与 [mobile/src/http/http.ts](../../mobile/src/http/http.ts)：克隆请求头后附加 Bearer Token 并记录 `_dispatchedToken`；`http<T>` 解包 `data`，`httpRaw<T>` 保留完整 `CommonResult<T>`；统一使用 `MobileApiError` 区分 `business`、`auth`、`rate_limited`、`service_unavailable`、`http`、`network`、`timeout`、`canceled`、`invalid_response`；仅在 `100001` 时触发单飞刷新与最多一次重试，`403`/`429`/`503`/网络异常保留会话，延迟 `401` 不会误清新会话。
-- 接口文档由 Springdoc OpenAPI `3.2.0` + Knife4j UI `4.5.0`（`knife4j-openapi3-ui`）自动生成：`/v3/api-docs`、`/swagger-ui.html`、`/doc.html`。
+- 接口文档由 Springdoc OpenAPI `3.2.0` + Knife4j UI `4.5.0`（`knife4j-openapi3-ui`）自动生成：`/v3/api-docs`、`/swagger-ui.html`、`/doc.html`（生产环境 `prod` 默认关闭且经 `ApiDocsDisabledFilter` 拦截返回 `404`）。
 
 ## 关键源码与测试
 

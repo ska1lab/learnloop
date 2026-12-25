@@ -33,7 +33,7 @@ const greeting = computed(() => {
   return '晚上好'
 })
 
-const roleText = computed(() => formatIdentityLabel(authStore.user, authStore.isDevPreviewSession))
+const roleText = computed(() => formatIdentityLabel(authStore.user))
 const displayName = computed(
   () =>
     authStore.user?.realName || authStore.user?.displayName || authStore.user?.username || '用户',

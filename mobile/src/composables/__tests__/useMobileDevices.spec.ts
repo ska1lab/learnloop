@@ -69,7 +69,6 @@ describe('useMobileDevices', () => {
         roles: ['student'],
         permissions: [],
       },
-      'standard',
       null,
       '2001',
     )
@@ -79,7 +78,7 @@ describe('useMobileDevices', () => {
     vi.restoreAllMocks()
   })
 
-  it('loads own sessions and skips loading in dev preview mode', async () => {
+  it('loads own sessions', async () => {
     mockedFetchSessions.mockResolvedValueOnce(studentSessions)
     const devices = useMobileDevices()
     await devices.loadSessions()
@@ -87,13 +86,6 @@ describe('useMobileDevices', () => {
     expect(devices.sessions.value).toHaveLength(2)
     expect(devices.sessions.value[0]!.current).toBe(true)
     expect(devices.sessions.value[1]!.maskedIp).toBe('10.20.*.*')
-
-    const auth = useAuthStore()
-    auth.setSession('dev-local-student', auth.user!, 'dev-preview')
-    mockedFetchSessions.mockClear()
-    await devices.loadSessions()
-    expect(mockedFetchSessions).not.toHaveBeenCalled()
-    expect(devices.sessions.value).toHaveLength(0)
   })
 
   it('revokes non-current session, reloads list, and keeps current session active', async () => {

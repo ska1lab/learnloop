@@ -1,0 +1,40 @@
+# 生产环境专属配置（--spring.profiles.active=prod）
+# 配合 ProductionEnvironmentGuard 执行 fail-fast 启动校验
+
+server:
+  forward-headers-strategy: framework
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+learnloop:
+  web:
+    cors:
+      # 必须通过环境变量注入一个或多个 https:// 可信来源（英文逗号分隔）
+      allowed-origin-patterns: ${LEARNLOOP_CORS_ALLOWED_ORIGINS:}
+  auth:
+    cookie-secure: ${LEARNLOOP_AUTH_COOKIE_SECURE:true}
+    # 必须通过环境变量注入一个或多个 https:// 可信来源（英文逗号分隔）
+    trusted-origins: ${LEARNLOOP_TRUSTED_ORIGINS:}
+  security:
+    require-https: ${LEARNLOOP_REQUIRE_HTTPS:true}
+    https-exempt-paths:
+      - "/api/health"
+  swagger:
+    enabled: ${LEARNLOOP_SWAGGER_ENABLED:false}
+  demo:
+    enabled: ${LEARNLOOP_DEMO_ENABLED:false}
+
+springdoc:
+  api-docs:
+    enabled: ${LEARNLOOP_SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${LEARNLOOP_SWAGGER_ENABLED:false}
+
+logging:
+  level:
+    cn.learnloop: INFO
+    org.springframework.jdbc: WARN
+    org.springframework.security: WARN
+    org.springframework.web: WARN

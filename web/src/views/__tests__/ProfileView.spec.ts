@@ -142,20 +142,16 @@ describe('ProfileView', () => {
     setActivePinia(pinia)
     const testRouter = createTestRouter()
     const auth = useAuthStore()
-    auth.setSession(
-      token,
-      {
-        id: '2',
-        username: 'T10001',
-        displayName: '张老师',
-        realName: '张老师',
-        role: 'teacher',
-        userType: 'teacher',
-        roles: ['teacher'],
-        permissions: [],
-      },
-      'standard',
-    )
+    auth.setSession(token, {
+      id: '2',
+      username: 'T10001',
+      displayName: '张老师',
+      realName: '张老师',
+      role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: [],
+    })
     app = createApp(ProfileView)
     app.use(pinia)
     app.use(testRouter)

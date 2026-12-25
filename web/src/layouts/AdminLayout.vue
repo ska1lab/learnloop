@@ -52,7 +52,7 @@ const displayName = computed(
   () =>
     authStore.user?.realName || authStore.user?.displayName || authStore.user?.username || '用户',
 )
-const roleLabel = computed(() => formatIdentityLabel(authStore.user, authStore.isDevPreviewSession))
+const roleLabel = computed(() => formatIdentityLabel(authStore.user))
 const avatarInitial = computed(() => {
   const name = displayName.value.trim() || 'U'
   return name.slice(0, 1).toUpperCase()

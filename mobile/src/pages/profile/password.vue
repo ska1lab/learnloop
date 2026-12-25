@@ -50,10 +50,6 @@ async function handleSubmit() {
   if (submitting.value) {
     return
   }
-  if (authStore.isDevPreviewSession) {
-    errorMessage.value = '开发预览模式不支持修改密码'
-    return
-  }
   errorMessage.value = ''
 
   if (!oldPassword.value) {
@@ -107,12 +103,6 @@ async function handleSubmit() {
 <template>
   <view class="ll-page px-4 pb-10 pt-4">
     <view class="ll-card p-4">
-      <view
-        v-if="authStore.isDevPreviewSession"
-        class="mb-3 border border-[#c6deda] rounded-10px bg-[#e4eeeb] px-3 py-2.5 text-12px text-[#164442] leading-relaxed"
-      >
-        开发预览模式不支持真实修改密码，请退出后使用正式学生账号登录。
-      </view>
       <view class="mb-1 text-15px text-[#17211f] font-600">
         修改登录密码
       </view>

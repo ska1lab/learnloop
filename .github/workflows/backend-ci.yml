@@ -47,6 +47,23 @@ jobs:
           fi
           echo "OK: no seeded user accounts found in sql/migrations"
 
+      - name: Forbid preview auth and verify prod config guardrails
+        run: |
+          if grep -rnIiE 'VITE_ENABLE_DEV_AUTH' backend/ web/src/ mobile/src/ web/.env.example mobile/env/; then
+            echo "::error::VITE_ENABLE_DEV_AUTH must be completely removed"
+            exit 1
+          fi
+          if grep -rnIiE --exclude-dir='__tests__' 'dev-local-|dev-mobile-|isDevPreviewSession|isDevAuthEnabled' web/src/ mobile/src/; then
+            echo "::error::Preview auth code must not remain in frontend sources"
+            exit 1
+          fi
+          test -f backend/learnloop-admin/src/main/resources/application-prod.yaml
+          if grep -qiE 'StdOutImpl|cookie-secure:[[:space:]]*false' backend/learnloop-admin/src/main/resources/application-prod.yaml; then
+            echo "::error::application-prod.yaml violates production isolation defaults"
+            exit 1
+          fi
+          echo "OK: preview auth removed and application-prod.yaml guardrails passed"
+
   build-and-test:
     name: Build, test & smoke check (JDK 21)
     needs: guardrails
@@ -156,6 +173,78 @@ jobs:
           echo "GET /api/web/protected-check -> HTTP $STATUS | $(cat /tmp/protected.json)"
           test "$STATUS" -eq 401
           grep -q '"code":401' /tmp/protected.json
+
+      - name: Smoke test prod profile isolation and fail-fast
+        env:
+          LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME: ci_prod_admin
+          LEARNLOOP_TRUSTED_ORIGINS: https://web.learnloop.test
+          LEARNLOOP_CORS_ALLOWED_ORIGINS: https://web.learnloop.test
+        run: |
+          set -euo pipefail
+          ADMIN_PW="CI_PROD_$(openssl rand -hex 16)!"
+          echo "::add-mask::$ADMIN_PW"
+          export LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD="$ADMIN_PW"
+          JAR=$(ls backend/learnloop-admin/target/learnloop-admin-*.jar | grep -v '\.original$' | head -n 1)
+
+          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS learnloop_prod_smoke;"
+          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE learnloop_prod_smoke;"
+          PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop_prod_smoke -v ON_ERROR_STOP=1 -f sql/00_init_extensions.sql
+          export DB_URL="jdbc:postgresql://127.0.0.1:5432/learnloop_prod_smoke"
+
+          # Negative check: prod profile must refuse to start when demo accounts are enabled
+          if LEARNLOOP_DEMO_ENABLED=true java -jar "$JAR" --spring.profiles.active=prod --server.port=18081 > /tmp/learnloop-prod-fail.log 2>&1; then
+            echo "::error::prod profile unexpectedly started with LEARNLOOP_DEMO_ENABLED=true"
+            cat /tmp/learnloop-prod-fail.log
+            exit 1
+          fi
+          grep -q "learnloop.demo.enabled must be false in prod" /tmp/learnloop-prod-fail.log
+          echo "OK: prod profile rejected LEARNLOOP_DEMO_ENABLED=true"
+
+          # Positive prod smoke
+          java -jar "$JAR" --spring.profiles.active=prod --server.port=18082 > /tmp/learnloop-prod.log 2>&1 &
+          PROD_PID=$!
+          trap 'kill $PROD_PID 2>/dev/null || true' EXIT
+
+          READY=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18082/api/health > /tmp/prod-health.json 2>/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+          test "$READY" -eq 1
+
+          for path in /v3/api-docs /swagger-ui.html /doc.html /webjars/js/app.js; do
+            CODE=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:18082${path}")
+            echo "prod GET ${path} -> HTTP ${CODE}"
+            test "$CODE" -eq 404
+          done
+
+          PLAIN_CODE=$(curl -sS -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:18082/api/web/auth/login)
+          echo "prod plaintext POST /api/web/auth/login -> HTTP ${PLAIN_CODE}"
+          test "$PLAIN_CODE" -eq 403
+
+          LOGIN_HEADERS=/tmp/prod-login.headers
+          LOGIN_BODY=/tmp/prod-login.json
+          curl -sS -D "$LOGIN_HEADERS" -o "$LOGIN_BODY" \
+            -X POST http://127.0.0.1:18082/api/web/auth/login \
+            -H 'X-Forwarded-Proto: https' \
+            -H 'Origin: https://web.learnloop.test' \
+            -H 'X-LearnLoop-Request: 1' \
+            -H 'Content-Type: application/json' \
+            -d "{\"username\":\"ci_prod_admin\",\"password\":\"$ADMIN_PW\"}"
+          grep -q '"code":0' "$LOGIN_BODY"
+          grep -iq '^Set-Cookie:.*ll_web_refresh=.*;.*HttpOnly' "$LOGIN_HEADERS"
+          grep -iq '^Set-Cookie:.*ll_web_refresh=.*;.*Secure' "$LOGIN_HEADERS"
+          grep -iq '^Strict-Transport-Security:' "$LOGIN_HEADERS"
+          DEMO_COUNT=$(PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop_prod_smoke -t -A -c "SELECT COUNT(*) FROM sys_user WHERE lower(btrim(username)) IN ('demo_admin','t10001','t10002','t10003','2023001001','2023001002','2023001003');")
+          test "$DEMO_COUNT" -eq 0
+          if grep -qF "$ADMIN_PW" /tmp/learnloop-prod.log; then
+            echo "::error::admin password leaked into prod server log"
+            exit 1
+          fi
+          echo "OK: prod profile isolation smoke passed"
 
       - name: Upload server log on failure
         if: failure()

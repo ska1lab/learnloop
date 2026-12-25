@@ -203,7 +203,7 @@ onMounted(() => {
           <view class="flex-1 text-12px text-[#5a6663]">
             JPG、PNG 或 WebP，最大 2 MB
           </view>
-          <button v-if="auth.isAuthenticated && !auth.isDevPreviewSession" size="mini" :disabled="busy" @click="chooseAvatar">
+          <button v-if="auth.isAuthenticated" size="mini" :disabled="busy" @click="chooseAvatar">
             {{ busy ? '上传中…' : '更换头像' }}
           </button>
         </view>

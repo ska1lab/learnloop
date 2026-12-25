@@ -24,7 +24,7 @@ public class BootstrapConfiguration {
 
     @Bean
     @Order(20)
-    @Profile({"dev", "test"})
+    @Profile({"(dev | test) & !prod"})
     @ConditionalOnProperty(prefix = "learnloop.demo", name = "enabled", havingValue = "true")
     public ApplicationRunner demoDataBootstrapRunner(DemoDataBootstrapService demoDataBootstrapService) {
         return args -> demoDataBootstrapService.seedDemoUsers();

@@ -245,7 +245,7 @@ onMounted(() => {
                 size="size-12"
                 :url="auth.user?.avatarUrl"
                 :initial="avatarInitial"
-                :editable="auth.user?.id === profile.id && !auth.isDevPreviewSession"
+                :editable="auth.user?.id === profile.id"
               />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">

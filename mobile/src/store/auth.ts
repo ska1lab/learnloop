@@ -19,7 +19,6 @@ import {
 } from '@/utils/sessionSync'
 
 export type StudentRole = 'student'
-export type AuthSessionKind = 'dev-preview' | 'standard'
 export type AuthStatus = 'initializing' | 'authenticated' | 'unauthenticated' | 'error'
 
 export interface StudentUser {
@@ -39,44 +38,24 @@ export interface LoginPayload {
   password: string
 }
 
-export const ACCESS_TOKEN_STORAGE_KEY = 'learnloop_mobile_access_token'
-export const USER_STORAGE_KEY = 'learnloop_mobile_user'
+export const LEGACY_ACCESS_TOKEN_STORAGE_KEY = 'learnloop_mobile_access_token'
+export const LEGACY_USER_STORAGE_KEY = 'learnloop_mobile_user'
 
 function isH5Runtime(): boolean {
   return typeof window !== 'undefined' && typeof document !== 'undefined'
 }
 
-function readStoredPreviewSession(): { token: string, user: StudentUser } | null {
-  const token = uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY)
-  const raw = uni.getStorageSync(USER_STORAGE_KEY)
-  if (typeof token !== 'string' || !token.startsWith('dev-mobile-') || !raw) {
-    if (token || raw) {
-      uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
-      uni.removeStorageSync(USER_STORAGE_KEY)
-    }
-    return null
-  }
+/**
+ * 无条件清除历史版本遗留的本地会话存储键，确保任何旧占位数据或伪造条目都无法恢复身份。
+ */
+function purgeLegacyStoredSession(): void {
   try {
-    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Partial<StudentUser>
-    if (
-      typeof parsed.username === 'string'
-      && typeof parsed.displayName === 'string'
-      && parsed.role === 'student'
-    ) {
-      return {
-        token,
-        user: {
-          username: parsed.username,
-          displayName: parsed.displayName,
-          role: parsed.role,
-        },
-      }
-    }
+    uni.removeStorageSync(LEGACY_ACCESS_TOKEN_STORAGE_KEY)
+    uni.removeStorageSync(LEGACY_USER_STORAGE_KEY)
   }
   catch {
-    uni.removeStorageSync(USER_STORAGE_KEY)
+    // 存储不可用时忽略
   }
-  return null
 }
 
 function classifyRefreshError(err: unknown): MobileRefreshResult {
@@ -106,29 +85,16 @@ function isSameLoginSession(
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  const isDevAuthEnabled = computed(
-    () => import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEV_AUTH === 'true',
-  )
-  // 真实会话仅存内存；仅开发预览模式允许读取本地占位会话
-  const initialPreview = isDevAuthEnabled.value ? readStoredPreviewSession() : null
-  if (!isDevAuthEnabled.value) {
-    const staleToken = uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY)
-    if (staleToken) {
-      uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
-      uni.removeStorageSync(USER_STORAGE_KEY)
-    }
-  }
+  // 真实会话仅存内存；启动时无条件清除历史遗留的本地存储键，确保无法恢复任何身份
+  purgeLegacyStoredSession()
 
-  const initialAuthStatus: AuthStatus = initialPreview
-    ? 'authenticated'
-    : (!isDevAuthEnabled.value && isH5Runtime() ? 'initializing' : 'unauthenticated')
+  const initialAuthStatus: AuthStatus = isH5Runtime() ? 'initializing' : 'unauthenticated'
 
-  const accessToken = ref<string>(initialPreview?.token ?? '')
-  const user = ref<StudentUser | null>(initialPreview?.user ?? null)
-  const sessionKind = ref<AuthSessionKind | null>(initialPreview ? 'dev-preview' : null)
+  const accessToken = ref<string>('')
+  const user = ref<StudentUser | null>(null)
   const sessionExpiresAt = ref<string | null>(null)
   const sessionId = ref<string | null>(null)
-  const sessionVersion = ref<number>(initialPreview ? 1 : 0)
+  const sessionVersion = ref<number>(0)
   const loginEpoch = ref<number>(0)
   const authStatus = ref<AuthStatus>(initialAuthStatus)
   const restoreError = ref<string | null>(null)
@@ -148,7 +114,6 @@ export const useAuthStore = defineStore('auth', () => {
   let restoreAttempted = false
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
-  const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
   const requiresPasswordChange = computed(() => Boolean(pendingPasswordChangeToken.value))
 
   function isStaleSyncMessage(msg: MobileAuthSyncMessage): boolean {
@@ -193,7 +158,7 @@ export const useAuthStore = defineStore('auth', () => {
     isNewLogin = false,
     nextSessionId?: string,
   ) {
-    const isSameToken = accessToken.value === token && sessionKind.value === 'standard'
+    const isSameToken = accessToken.value === token
     const sameSession = !isNewLogin
       && Boolean(accessToken.value)
       && isSameLoginSession(sessionId.value, user.value, nextSessionId, info)
@@ -203,7 +168,6 @@ export const useAuthStore = defineStore('auth', () => {
       ...(info.roles ? { roles: [...info.roles] } : {}),
       ...(info.permissions ? { permissions: [...info.permissions] } : {}),
     }
-    sessionKind.value = 'standard'
     sessionExpiresAt.value = expiresAt ?? null
     if (isSameToken) {
       if (nextSessionId) {
@@ -231,9 +195,6 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
     if (msg.type === 'SESSION_REFRESHED' || msg.type === 'SESSION_LOGGED_IN') {
-      if (sessionKind.value === 'dev-preview') {
-        return
-      }
       if (msg.accessToken && msg.user) {
         recordSyncOrder(msg.syncOrder, msg.senderId)
         applySyncedSession(
@@ -252,7 +213,7 @@ export const useAuthStore = defineStore('auth', () => {
       const sameSessionId = !msg.sessionId || !sessionId.value || msg.sessionId === sessionId.value
       if (sameToken && sameSessionId) {
         recordSyncOrder(msg.syncOrder, msg.senderId)
-        clearSession(false)
+        clearSession()
       }
     }
   })
@@ -279,7 +240,6 @@ export const useAuthStore = defineStore('auth', () => {
   ) {
     accessToken.value = token
     user.value = info
-    sessionKind.value = 'standard'
     sessionExpiresAt.value = expiresAt
     if (nextSessionId !== null) {
       sessionId.value = nextSessionId
@@ -292,37 +252,26 @@ export const useAuthStore = defineStore('auth', () => {
   function setSession(
     token: string,
     info: StudentUser,
-    kind: AuthSessionKind = 'standard',
     expiresAt: string | null = null,
     nextSessionId: string | null = null,
   ) {
     accessToken.value = token
     user.value = info
-    sessionKind.value = kind
     sessionExpiresAt.value = expiresAt
     sessionId.value = nextSessionId
     sessionVersion.value += 1
     authStatus.value = 'authenticated'
     restoreError.value = null
-    if (kind === 'dev-preview') {
-      uni.setStorageSync(ACCESS_TOKEN_STORAGE_KEY, token)
-      uni.setStorageSync(USER_STORAGE_KEY, JSON.stringify(info))
-    }
   }
 
-  function clearSession(clearStorage = false) {
+  function clearSession() {
     accessToken.value = ''
     user.value = null
-    sessionKind.value = null
     sessionExpiresAt.value = null
     sessionId.value = null
     sessionVersion.value += 1
     authStatus.value = 'unauthenticated'
     restoreError.value = null
-    if (clearStorage) {
-      uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
-      uni.removeStorageSync(USER_STORAGE_KEY)
-    }
   }
 
   function invalidateSession(requestAccessToken?: string): boolean {
@@ -338,7 +287,7 @@ export const useAuthStore = defineStore('auth', () => {
       return false
     }
     lastInvalidatedVersion = sessionVersion.value
-    clearSession(sessionKind.value === 'dev-preview')
+    clearSession()
     return true
   }
 
@@ -357,9 +306,8 @@ export const useAuthStore = defineStore('auth', () => {
       }
       const tokenToClear = accessToken.value
       const activeSessionId = sessionId.value ?? undefined
-      const wasPreview = sessionKind.value === 'dev-preview'
       loginEpoch.value += 1
-      clearSession(wasPreview)
+      clearSession()
       if (tokenToClear) {
         emitSyncMessage({
           type: 'SESSION_LOGGED_OUT',
@@ -384,21 +332,6 @@ export const useAuthStore = defineStore('auth', () => {
 
     if (!username || !password) {
       throw new Error('请输入学号/账号和密码')
-    }
-
-    if (isDevAuthEnabled.value) {
-      await new Promise(resolve => setTimeout(resolve, 120))
-      const mockUser: StudentUser = {
-        username,
-        displayName: `${username}（学生预览）`,
-        role: 'student',
-        userType: 'student',
-        roles: ['student'],
-        permissions: [],
-      }
-      const devPlaceholderToken = `dev-mobile-student-${Date.now()}`
-      setSession(devPlaceholderToken, mockUser, 'dev-preview')
-      return mockUser
     }
 
     const attemptId = ++latestLoginAttemptId
@@ -447,7 +380,7 @@ export const useAuthStore = defineStore('auth', () => {
         pendingPasswordChangeToken.value = ''
         pendingPasswordChangeExpiresIn.value = 0
         loginEpoch.value += 1
-        setSession(token, student, 'standard', res.sessionExpiresAt ?? null, res.sessionId ?? null)
+        setSession(token, student, res.sessionExpiresAt ?? null, res.sessionId ?? null)
         emitSyncMessage({
           type: 'SESSION_LOGGED_IN',
           accessToken: token,
@@ -509,9 +442,6 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function refreshSession(): Promise<MobileRefreshResult> {
-    if (isDevPreviewSession.value) {
-      return { status: 'invalid' }
-    }
     if (refreshPromise) {
       return refreshPromise
     }
@@ -537,9 +467,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
     refreshPromise = withMobileSessionLock(async (): Promise<MobileRefreshResult> => {
       // 获取锁后复检：若等待期间另一标签页已完成轮换/登录/登出，直接复用结果避免重复刷新
-      if (isDevPreviewSession.value) {
-        return { status: 'invalid' }
-      }
       if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
         return resolveChangedSession()
       }
@@ -552,11 +479,7 @@ export const useAuthStore = defineStore('auth', () => {
           return { status: 'invalid' }
         }
         const me = await fetchMobileMeApi(res.accessToken)
-        if (
-          isDevPreviewSession.value
-          || sessionVersion.value !== startVersion
-          || accessToken.value !== startToken
-        ) {
+        if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
           return resolveChangedSession()
         }
         if (me.userType !== 'student') {
@@ -577,7 +500,7 @@ export const useAuthStore = defineStore('auth', () => {
           && !isSameLoginSession(startSessionId, startUser, res.sessionId, student)
         if (ownershipChanged) {
           loginEpoch.value += 1
-          setSession(res.accessToken, student, 'standard', res.sessionExpiresAt ?? null, res.sessionId ?? null)
+          setSession(res.accessToken, student, res.sessionExpiresAt ?? null, res.sessionId ?? null)
           // 发送方切换会话 ≠ 所有接收方均发生新登录：广播 SESSION_REFRESHED，由各接收方按自身 sessionId 独立判定归属
           emitSyncMessage({
             type: 'SESSION_REFRESHED',
@@ -595,7 +518,7 @@ export const useAuthStore = defineStore('auth', () => {
         }
         if (!startToken) {
           loginEpoch.value += 1
-          setSession(res.accessToken, student, 'standard', res.sessionExpiresAt ?? null, res.sessionId ?? null)
+          setSession(res.accessToken, student, res.sessionExpiresAt ?? null, res.sessionId ?? null)
           emitSyncMessage({
             type: 'SESSION_REFRESHED',
             accessToken: res.accessToken,
@@ -639,8 +562,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function restoreSession(): Promise<AuthStatus> {
-    if (isAuthenticated.value || isDevAuthEnabled.value) {
-      authStatus.value = isAuthenticated.value ? 'authenticated' : 'unauthenticated'
+    if (isAuthenticated.value) {
+      authStatus.value = 'authenticated'
       restoreError.value = null
       return authStatus.value
     }
@@ -693,20 +616,11 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout(): Promise<boolean> {
     const startToken = accessToken.value
-    const startVersion = sessionVersion.value
     const startLoginEpoch = loginEpoch.value
     const startSessionId = sessionId.value
     const isSameLogoutTarget = (): boolean =>
       loginEpoch.value === startLoginEpoch
       && (startSessionId ? sessionId.value === startSessionId : !sessionId.value)
-    const wasPreview = sessionKind.value === 'dev-preview'
-    if (wasPreview) {
-      if (accessToken.value === startToken && sessionVersion.value === startVersion) {
-        clearSession(true)
-        return true
-      }
-      return false
-    }
     if (!startToken) {
       return true
     }
@@ -726,9 +640,6 @@ export const useAuthStore = defineStore('auth', () => {
         return true
       }
       if (!isSameLogoutTarget()) {
-        return false
-      }
-      if (sessionKind.value === 'dev-preview') {
         return false
       }
       try {
@@ -760,7 +671,7 @@ export const useAuthStore = defineStore('auth', () => {
       }
       const tokenToClear = accessToken.value || currentToken
       const activeSessionId = sessionId.value ?? undefined
-      clearSession(false)
+      clearSession()
       emitSyncMessage({
         type: 'SESSION_LOGGED_OUT',
         accessToken: tokenToClear,
@@ -789,7 +700,6 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     accessToken,
     user,
-    sessionKind,
     sessionExpiresAt,
     sessionId,
     sessionVersion,
@@ -798,8 +708,6 @@ export const useAuthStore = defineStore('auth', () => {
     restoreError,
     pendingRestoreTargetUrl,
     isAuthenticated,
-    isDevAuthEnabled,
-    isDevPreviewSession,
     pendingPasswordChangeToken,
     pendingPasswordChangeExpiresIn,
     requiresPasswordChange,
