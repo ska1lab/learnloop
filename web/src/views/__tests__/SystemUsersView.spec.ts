@@ -885,6 +885,7 @@ describe('SystemUsersView', () => {
     mockedFetchDetail.mockResolvedValueOnce(sampleDetail)
     ;(container!.querySelector('[data-testid="view-detail-101"]') as HTMLButtonElement).click()
     await flushAsync()
+    expect(document.body.querySelector('[data-testid="avatar-file"]')).toBeNull()
     expect(document.body.querySelector('[data-testid="detail-edit-user-btn"]')).toBeNull()
   })
 

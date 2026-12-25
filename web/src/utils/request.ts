@@ -321,13 +321,22 @@ export async function downloadXlsx(url: string): Promise<Blob> {
   return new Blob([response.data], { type: xlsxMime })
 }
 
+export async function downloadAvatar(url: string): Promise<Blob> {
+  if (!/^\/api\/web\/(profile|system\/users\/\d+)\/avatar\?v=[a-f0-9-]{36}$/.test(url))
+    throw new Error('头像地址无效')
+  const response = await rawClient.get<ArrayBuffer>(url, { responseType: 'arraybuffer' })
+  if (!(response.data instanceof ArrayBuffer) || response.headers['content-type'] !== 'image/png')
+    throw new Error('头像加载失败')
+  return new Blob([response.data], { type: 'image/png' })
+}
+
 rawClient.interceptors.response.use(
   async (response) => {
     const httpStatus = response.status
     if (
       response.config?.responseType === 'arraybuffer' &&
       response.data instanceof ArrayBuffer &&
-      String(response.headers['content-type']).split(';')[0] === xlsxMime
+      [xlsxMime, 'image/png'].includes(String(response.headers['content-type']).split(';')[0] ?? '')
     )
       return response
     const payload = responsePayload(response.data)

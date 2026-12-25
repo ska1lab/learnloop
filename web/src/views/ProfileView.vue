@@ -5,7 +5,7 @@ import { fetchWebProfileApi, updateWebProfileApi } from '@/api/profile'
 import ChangePasswordCard from '@/components/profile/ChangePasswordCard.vue'
 import MyDevicesCard from '@/components/profile/MyDevicesCard.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import UserAvatar from '@/components/profile/UserAvatar.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -227,9 +227,13 @@ onMounted(() => {
         <Card data-testid="profile-readonly-card">
           <CardHeader>
             <div class="flex items-center gap-3.5">
-              <Avatar class="size-12">
-                <AvatarFallback class="text-base font-semibold">{{ avatarInitial }}</AvatarFallback>
-              </Avatar>
+              <UserAvatar
+                size="size-12"
+                :url="profile?.avatarUrl"
+                :initial="avatarInitial"
+                editable
+                @uploaded="profile && (profile.avatarUrl = $event)"
+              />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <CardTitle class="truncate text-lg">{{ profile.realName }}</CardTitle>

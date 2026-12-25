@@ -1,5 +1,6 @@
 package cn.learnloop.system.system.service.user;
 
+import cn.learnloop.system.infra.service.AvatarReference;
 import cn.learnloop.system.system.domain.enums.UserType;
 import cn.learnloop.system.system.domain.vo.StudentProfileVO;
 import cn.learnloop.system.system.domain.vo.TeacherProfileVO;
@@ -24,7 +25,7 @@ public class UserProfileAssembler {
                 .username(row.getUsername())
                 .realName(row.getRealName())
                 .userType(row.getUserType())
-                .avatarUrl(row.getAvatarUrl())
+                .avatarUrl(AvatarReference.managed(row.getId(), row.getAvatarUrl()))
                 .college(row.getCollege())
                 .status(row.getStatus())
                 .roles(roles == null ? List.of() : List.copyOf(roles))
@@ -41,7 +42,7 @@ public class UserProfileAssembler {
                 .username(row.getUsername())
                 .realName(row.getRealName())
                 .userType(row.getUserType())
-                .avatarUrl(row.getAvatarUrl())
+                .avatarUrl(AvatarReference.managed(row.getId(), row.getAvatarUrl()))
                 .mobile(row.getMobile())
                 .email(row.getEmail())
                 .college(row.getCollege())
@@ -64,7 +65,7 @@ public class UserProfileAssembler {
                 .username(row.getUsername())
                 .realName(row.getRealName())
                 .userType(row.getUserType())
-                .avatarUrl(row.getAvatarUrl())
+                .avatarUrl(AvatarReference.personal(row.getUserType(), row.getAvatarUrl()))
                 .mobile(row.getMobile())
                 .email(row.getEmail())
                 .college(row.getCollege())

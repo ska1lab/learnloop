@@ -1,6 +1,6 @@
 # 认证与双重权限
 
-> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 全部 8 个子任务（#39–#46）已实现**（用户查询、创建、资料维护、启停保护、教师兼管角色分配与撤销、重置密码、个人资料及主动改密）；M1.3 已实现批量开户（#47）、会话与审计管理及留存清理（#49–#52）。头像、移除预览开关与 M2 课程成员校验待实现。
+> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 全部 8 个子任务（#39–#46）已实现**（用户查询、创建、资料维护、启停保护、教师兼管角色分配与撤销、重置密码、个人资料及主动改密）；M1.3 已实现批量开户（#47）、受控头像（#48）、会话与审计管理及留存清理（#49–#52）。移除预览开关与 M2 课程成员校验待实现。
 
 ## 职责与边界
 
@@ -176,4 +176,5 @@ Web 使用统一工作台，登录时无需选择角色。前端定义静态路�
   - 后端安全审计只读查询与三维范围隔离：[AuditLogPageQueryBO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/bo/AuditLogPageQueryBO.java)、[AuditLogPageFilter.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/bo/AuditLogPageFilter.java)、[AuditLogSummaryVO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/vo/AuditLogSummaryVO.java)、[AuditLogDetailVO.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/vo/AuditLogDetailVO.java)、[SysAuditMapper.xml](../../backend/learnloop-system/src/main/resources/mapper/system/SysAuditMapper.xml)、[SystemAuditServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/audit/SystemAuditServiceImpl.java)、[WebSystemAuditController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebSystemAuditController.java)。
   - Web 端审计日志只读页面与详情抽屉：[audit.ts](../../web/src/types/audit.ts)、[api/audit.ts](../../web/src/api/audit.ts)、[AuditLogDetailSheet.vue](../../web/src/components/audit/AuditLogDetailSheet.vue)、[SystemAuditView.vue](../../web/src/views/SystemAuditView.vue)、[pages.ts](../../web/src/config/pages.ts)、[navigation.ts](../../web/src/config/navigation.ts)、[router/index.ts](../../web/src/router/index.ts)。
 - **批量开户（#47）**：[SystemUserImportServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/SystemUserImportServiceImpl.java) 与模板下载均要求 `system:user:import` 和有效管理范围。独立管理员与兼管教师只能批量创建普通师生。计算密码哈希后，写入事务锁定并复核操作者、会话及权限。详见[导入契约](auth-api.md#导入与头像)。
-- **待补充**：M1.3 头像；`course` 成员校验服务与越权集成测试场景。
+- **头像（#48）**  本人凭当前会话读写，管理入口分别要求查询与更新权限，并经 ManagementScopeGuard 校验目标。兼管教师通过管理路径不能读写任何管理员头像，含自身。详见[头像契约](auth-api.md#导入与头像)。
+- **待补充**：`course` 成员校验服务与越权集成测试场景。

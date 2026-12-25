@@ -3,6 +3,7 @@
  */
 export type CustomRequestOptions = Omit<UniApp.RequestOptions, 'method'> & {
   method?: UniApp.RequestOptions['method'] | 'PATCH'
+  uploadFile?: File
   query?: Record<string, any>
   /** 出错时是否隐藏默认 Toast 提示 */
   hideErrorToast?: boolean

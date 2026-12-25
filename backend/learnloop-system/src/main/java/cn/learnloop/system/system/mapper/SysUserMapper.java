@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -50,6 +51,10 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     @Select("SELECT * FROM sys_user WHERE id = #{id} AND deleted = FALSE FOR UPDATE")
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     SysUser selectByIdForUpdate(@Param("id") Long id);
+
+    @Update("UPDATE sys_user SET avatar_url=#{key}, updater=#{actor}, update_time=CURRENT_TIMESTAMP "
+            + "WHERE id=#{id} AND deleted=FALSE")
+    int updateAvatar(@Param("id") Long id, @Param("key") String key, @Param("actor") String actor);
 
     @org.apache.ibatis.annotations.Update("""
             UPDATE sys_user
