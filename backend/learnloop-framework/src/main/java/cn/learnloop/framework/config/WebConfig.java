@@ -58,7 +58,7 @@ public class WebConfig {
                     "http://127.0.0.1:9000"
             );
             private List<String> allowedMethods = List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
-            private List<String> allowedHeaders = List.of("Authorization", "Content-Type", "X-LearnLoop-Request", "X-Password-Change-Token");
+            private List<String> allowedHeaders = List.of("Authorization", "Content-Type", "X-LearnLoop-Request", "X-Password-Change-Token", "Idempotency-Key");
             private boolean allowCredentials = true;
             private long maxAge = 3600L;
         }

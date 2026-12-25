@@ -52,9 +52,12 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     SysUser selectByIdForUpdate(@Param("id") Long id);
 
-    @Update("UPDATE sys_user SET avatar_url=#{key}, updater=#{actor}, update_time=CURRENT_TIMESTAMP "
+    @Update("UPDATE sys_user SET avatar_url=#{key}, updater=#{actor}, update_time=#{updatedAt} "
             + "WHERE id=#{id} AND deleted=FALSE")
-    int updateAvatar(@Param("id") Long id, @Param("key") String key, @Param("actor") String actor);
+    int updateAvatar(@Param("id") Long id,
+                     @Param("key") String key,
+                     @Param("actor") String actor,
+                     @Param("updatedAt") LocalDateTime updatedAt);
 
     @org.apache.ibatis.annotations.Update("""
             UPDATE sys_user

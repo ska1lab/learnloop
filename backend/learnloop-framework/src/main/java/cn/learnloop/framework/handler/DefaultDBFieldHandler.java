@@ -4,18 +4,27 @@ import cn.learnloop.common.domain.BaseEntity;
 import com.baomidou.mybatisplus.core.handlers.MetaObjectHandler;
 import org.apache.ibatis.reflection.MetaObject;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
 /**
- * MyBatis-Plus 审计字段自动填充处理器（适配 {@link BaseEntity}）。
+ * MyBatis-Plus 审计字段自动填充处理器（适配 {@link BaseEntity}，统一写入 UTC 微秒精度时间）。
  */
 public class DefaultDBFieldHandler implements MetaObjectHandler {
 
     private final CurrentUserIdSupplier userIdSupplier;
+    private final Clock clock;
 
     public DefaultDBFieldHandler(CurrentUserIdSupplier userIdSupplier) {
+        this(userIdSupplier, Clock.systemUTC());
+    }
+
+    public DefaultDBFieldHandler(CurrentUserIdSupplier userIdSupplier, Clock clock) {
         this.userIdSupplier = userIdSupplier;
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     @Override
@@ -23,7 +32,7 @@ public class DefaultDBFieldHandler implements MetaObjectHandler {
         if (Objects.isNull(metaObject) || !(metaObject.getOriginalObject() instanceof BaseEntity entity)) {
             return;
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = nowUtcMicros();
         if (Objects.isNull(entity.getCreateTime())) {
             entity.setCreateTime(now);
         }
@@ -49,13 +58,17 @@ public class DefaultDBFieldHandler implements MetaObjectHandler {
         }
         Object currentUpdateTime = getFieldValByName("updateTime", metaObject);
         if (Objects.isNull(currentUpdateTime)) {
-            setFieldValByName("updateTime", LocalDateTime.now(), metaObject);
+            setFieldValByName("updateTime", nowUtcMicros(), metaObject);
         }
         Object currentUpdater = getFieldValByName("updater", metaObject);
         String userId = currentUserId();
         if (Objects.nonNull(userId) && Objects.isNull(currentUpdater)) {
             setFieldValByName("updater", userId, metaObject);
         }
+    }
+
+    private LocalDateTime nowUtcMicros() {
+        return LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
     }
 
     private String currentUserId() {

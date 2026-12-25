@@ -19,13 +19,26 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真实 PostgreSQL 迁移与约束集成测试。
+ * 真实 PostgreSQL 迁移与约束集成测试（含 M1 基线与 M2.1 V007–V008 升级/约束验证）。
  * <p>每次创建临时隔离数据库并在测试结束时清理，不污染共享开发库。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 class FlywayMigrationPostgresTest {
 
     private static final String DEFAULT_ADMIN_URL = "jdbc:postgresql://127.0.0.1:5434/postgres";
+
+    private static final Set<String> EXPECTED_M1_ADMIN_PERMISSIONS = Set.of(
+            "system:user:list", "system:user:query", "system:user:create", "system:user:update",
+            "system:user:change-status", "system:user:reset-password", "system:user:assign-role",
+            "system:user:import", "system:session:list", "system:session:revoke",
+            "system:audit:list", "system:audit:query"
+    );
+
+    private static final Set<String> EXPECTED_M2_COURSE_BASE_PERMISSIONS = Set.of(
+            "course:course:list", "course:course:overview", "course:course:create",
+            "course:course:query", "course:course:update", "course:course:open",
+            "course:course:archive", "course:course:restore", "course:course:delete"
+    );
 
     @Test
     void emptyDatabaseMigrationIsIdempotentAndEnforcesConstraints() throws Exception {
@@ -34,7 +47,7 @@ class FlywayMigrationPostgresTest {
         String password = System.getenv("DB_PASSWORD");
 
         String adminUrl = replaceDatabase(dbUrl, "postgres");
-        String tempDb = "learnloop_m1_t01_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String tempDb = "learnloop_m2_t01_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         String tempUrl = replaceDatabase(dbUrl, tempDb);
 
         createDatabase(adminUrl, user, password, tempDb);
@@ -45,7 +58,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(6, first.migrationsExecuted);
+            assertEquals(8, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -57,16 +70,26 @@ class FlywayMigrationPostgresTest {
                 assertTrue(tables.containsAll(Set.of(
                         "sys_user", "sys_student_profile", "sys_teacher_profile",
                         "sys_role", "sys_permission", "sys_user_role", "sys_role_permission",
-                        "sys_session", "sys_session_token", "sys_audit_log", "sys_audit_outbox"
+                        "sys_session", "sys_session_token", "sys_audit_log", "sys_audit_outbox",
+                        "course", "course_member", "course_member_event"
                 )));
+                assertTrue(!tables.contains("course_invitation"), "course_invitation must wait for #74");
 
                 assertEquals(3, queryInt(stmt, "SELECT COUNT(*) FROM sys_role"));
-                assertEquals(12, queryInt(stmt, "SELECT COUNT(*) FROM sys_permission"));
                 assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE '%*%'"));
-                assertEquals(12, queryInt(stmt,
-                        "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id WHERE r.role_code = 'admin'"));
-                assertEquals(0, queryInt(stmt,
-                        "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id WHERE r.role_code IN ('student', 'teacher')"));
+
+                Set<String> adminPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'admin'");
+                assertEquals(EXPECTED_M1_ADMIN_PERMISSIONS, adminPerms);
+
+                Set<String> teacherPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");
+                assertTrue(teacherPerms.containsAll(EXPECTED_M2_COURSE_BASE_PERMISSIONS));
+                assertEquals(0, teacherPerms.stream().filter(c -> c.startsWith("system:")).count());
+
+                Set<String> studentPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
+                assertTrue(studentPerms.isEmpty());
 
                 // Insert user with leading zeros
                 stmt.executeUpdate("""
@@ -74,6 +97,12 @@ class FlywayMigrationPostgresTest {
                         VALUES ('00AbC', '$2a$10$dummyhashvalue000000000000000000000000000000000000000', '测试学生', 'student', 'ENABLED')
                         """);
                 long userId = queryLong(stmt, "SELECT id FROM sys_user WHERE username = '00AbC'");
+
+                stmt.executeUpdate("""
+                        INSERT INTO sys_user (username, password_hash, real_name, user_type, status)
+                        VALUES ('T00999', '$2a$10$dummyhashvalue000000000000000000000000000000000000000', '测试教师', 'teacher', 'ENABLED')
+                        """);
+                long teacherId = queryLong(stmt, "SELECT id FROM sys_user WHERE username = 'T00999'");
 
                 // Normalized case-insensitive + trimmed duplicate must fail
                 assertThrows(SQLException.class, () -> stmt.executeUpdate("""
@@ -115,6 +144,146 @@ class FlywayMigrationPostgresTest {
                         "idx_sys_audit_log_occurred_at_id",
                         "idx_sys_audit_log_target_time"
                 )));
+
+                // V007 course constraints: deferred FK rejects orphan owner on commit
+                assertThrows(SQLException.class, () -> {
+                    conn.setAutoCommit(false);
+                    try (Statement txStmt = conn.createStatement()) {
+                        txStmt.executeUpdate("""
+                                INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id)
+                                VALUES ('LL-2026-ORPHAN', '孤儿课', '1班', 2026, 'FIRST', %d)
+                                """.formatted(teacherId));
+                        conn.commit();
+                    } catch (SQLException ex) {
+                        conn.rollback();
+                        throw ex;
+                    } finally {
+                        conn.setAutoCommit(true);
+                    }
+                });
+
+                // Atomic insert of course + owner member succeeds
+                conn.setAutoCommit(false);
+                long courseId;
+                try (Statement txStmt = conn.createStatement()) {
+                    txStmt.executeUpdate("""
+                            INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id, status)
+                            VALUES ('LL-2026-AAA001', '数据库原理', '软件1班', 2026, 'FIRST', %d, 'ARCHIVED')
+                            """.formatted(teacherId));
+                    courseId = queryLong(txStmt, "SELECT id FROM course WHERE course_no = 'LL-2026-AAA001'");
+                    txStmt.executeUpdate("""
+                            INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                            VALUES (%d, %d, 'TEACHER', 'ACTIVE', 'COURSE_CREATE')
+                            """.formatted(courseId, teacherId));
+                    conn.commit();
+                } finally {
+                    conn.setAutoCommit(true);
+                }
+
+                // Duplicate course_no rejected
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id)
+                        VALUES ('LL-2026-AAA001', '另一门课', '2班', 2026, 'FIRST', %d)
+                        """.formatted(teacherId)));
+
+                // Archived row still occupies offering unique index
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id)
+                        VALUES ('LL-2026-AAA002', '  数据库原理  ', '软件1班', 2026, 'FIRST', %d)
+                        """.formatted(teacherId)));
+
+                // Invalid date range rejected
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id, start_date, end_date)
+                        VALUES ('LL-2026-BADDT1', '日期错', '1班', 2026, 'FIRST', %d, '2026-10-01', '2026-09-01')
+                        """.formatted(teacherId)));
+
+                // Logically deleted row releases offering unique slot
+                stmt.executeUpdate("UPDATE course SET deleted = TRUE WHERE id = " + courseId);
+                conn.setAutoCommit(false);
+                try (Statement txStmt = conn.createStatement()) {
+                    txStmt.executeUpdate("""
+                            INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id)
+                            VALUES ('LL-2026-AAA003', '数据库原理', '软件1班', 2026, 'FIRST', %d)
+                            """.formatted(teacherId));
+                    long newCourseId = queryLong(txStmt, "SELECT id FROM course WHERE course_no = 'LL-2026-AAA003'");
+                    txStmt.executeUpdate("""
+                            INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                            VALUES (%d, %d, 'TEACHER', 'ACTIVE', 'COURSE_CREATE')
+                            """.formatted(newCourseId, teacherId));
+                    conn.commit();
+                } finally {
+                    conn.setAutoCommit(true);
+                }
+            }
+        } finally {
+            dropDatabase(adminUrl, user, password, tempDb);
+        }
+    }
+
+    @Test
+    void upgradeFromV006PreservesM1DataAndGrantsCoursePermissions() throws Exception {
+        String dbUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
+        String user = envOrDefault("DB_USERNAME", "learnloop");
+        String password = System.getenv("DB_PASSWORD");
+
+        String adminUrl = replaceDatabase(dbUrl, "postgres");
+        String tempDb = "learnloop_m2_upg_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String tempUrl = replaceDatabase(dbUrl, tempDb);
+
+        createDatabase(adminUrl, user, password, tempDb);
+        try {
+            Flyway.configure()
+                    .dataSource(tempUrl, user, password)
+                    .locations("classpath:db/migration")
+                    .target("006")
+                    .load()
+                    .migrate();
+
+            try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
+                 Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("""
+                        INSERT INTO sys_user (username, password_hash, real_name, user_type, status)
+                        VALUES ('00123', '$2a$10$dummyhashvalue000000000000000000000000000000000000000', '存量用户', 'student', 'ENABLED')
+                        """);
+                long uid = queryLong(stmt, "SELECT id FROM sys_user WHERE username = '00123'");
+                stmt.executeUpdate("""
+                        INSERT INTO sys_session (user_id, client_type, login_at, last_active_at, expires_at)
+                        VALUES (%d, 'Mobile', '2026-01-01 10:00:00', '2026-01-01 10:05:00', '2026-01-15 10:00:00')
+                        """.formatted(uid));
+                stmt.executeUpdate("""
+                        INSERT INTO sys_audit_log (event_id, event_type, actor_user_id, result, detail, occurred_at)
+                        VALUES ('m1-keep-evt-1', 'LOGIN_SUCCESS', %d, 'SUCCESS', '{}'::jsonb, '2026-01-01 10:00:00')
+                        """.formatted(uid));
+            }
+
+            MigrateResult upgrade = Flyway.configure()
+                    .dataSource(tempUrl, user, password)
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+            assertEquals(2, upgrade.migrationsExecuted);
+
+            MigrateResult rerun = Flyway.configure()
+                    .dataSource(tempUrl, user, password)
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+            assertEquals(0, rerun.migrationsExecuted);
+
+            try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
+                 Statement stmt = conn.createStatement()) {
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM sys_user WHERE username = '00123'"));
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM sys_session"));
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM sys_audit_log WHERE event_id = 'm1-keep-evt-1'"));
+
+                Set<String> adminPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'admin'");
+                assertEquals(EXPECTED_M1_ADMIN_PERMISSIONS, adminPerms);
+
+                Set<String> teacherPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");
+                assertTrue(teacherPerms.containsAll(EXPECTED_M2_COURSE_BASE_PERMISSIONS));
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -153,7 +322,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(5, upgrade.migrationsExecuted);
+            assertEquals(7, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {

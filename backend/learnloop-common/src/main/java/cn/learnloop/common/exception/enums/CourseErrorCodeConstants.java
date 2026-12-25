@@ -1,0 +1,37 @@
+package cn.learnloop.common.exception.enums;
+
+import cn.learnloop.common.exception.ErrorCode;
+
+/**
+ * M2 课程模块六位业务错误码（200xxx，对齐 docs/subsystems/course-api.md）。
+ * <p>普通业务冲突返回 HTTP 200 且 code 非 0；权限不足/跨课访问返回 HTTP 403；依赖不可用返回 HTTP 503。</p>
+ */
+public interface CourseErrorCodeConstants {
+
+    // ========== 2000xx 课程生命周期 ==========
+    ErrorCode COURSE_DUPLICATE_OFFERING = new ErrorCode(200001, "同一学期已存在同名同班课程");
+    ErrorCode COURSE_STATUS_NOT_ALLOWED = new ErrorCode(200002, "当前课程状态不允许执行该操作");
+    ErrorCode COURSE_NOT_EMPTY = new ErrorCode(200003, "课程已包含其他成员或教学数据，不能删除");
+    ErrorCode COURSE_DUPLICATE_ARCHIVED_OFFERING = new ErrorCode(200004, "同一学期已存在同名同班已归档课程，可恢复原课程");
+
+    // ========== 2001xx 成员（供 #72/#73 复用） ==========
+    ErrorCode COURSE_MEMBER_ALREADY_JOINED = new ErrorCode(200101, "该用户已是本课程成员");
+    ErrorCode COURSE_MEMBER_CONDITION_NOT_MET = new ErrorCode(200102, "目标账号不满足添加条件");
+    ErrorCode COURSE_TRANSFER_CONFLICT = new ErrorCode(200103, "课程负责人转让发生冲突");
+
+    // ========== 2002xx 邀请码（供 #74 复用） ==========
+    ErrorCode COURSE_INVITATION_UNAVAILABLE = new ErrorCode(200201, "邀请码不可用");
+
+    // ========== 2007xx 异常交接（供 #72 复用） ==========
+    ErrorCode COURSE_HANDOVER_CONDITION_CHANGED = new ErrorCode(200701, "课程交接条件已变化，请刷新后重试");
+    ErrorCode COURSE_HANDOVER_DUPLICATE_OFFERING = new ErrorCode(200702, "交接会导致目标教师重复开课冲突");
+
+    // ========== 2008xx 导入（供 #73/#76 复用） ==========
+    ErrorCode COURSE_IMPORT_LIMIT_EXCEEDED = new ErrorCode(200801, "导入文件大小或行数超出限制");
+    ErrorCode COURSE_IMPORT_TEMPLATE_INVALID = new ErrorCode(200802, "导入模板无效");
+    ErrorCode COURSE_IMPORT_PREVIEW_CHANGED = new ErrorCode(200803, "导入预览已变化，请重新预览");
+
+    // ========== 2009xx 通用并发与幂等 ==========
+    ErrorCode COURSE_VERSION_CONFLICT = new ErrorCode(200901, "数据已被其他操作修改，请刷新后核对");
+    ErrorCode COURSE_IDEMPOTENCY_CONFLICT = new ErrorCode(200902, "同一请求标识提交了不同参数");
+}
