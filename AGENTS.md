@@ -9,6 +9,7 @@
 - **子系统设计**：修改任一子系统前，先读 [docs/subsystems/README.md](docs/subsystems/README.md) 及对应设计文档，并核对源码实现。
 - **编码与验收规范**：编写和审查代码遵循 [docs/code-standards.md](docs/code-standards.md)。
 - **踩坑记录**：修改代码前先读 [LESSONS.md](LESSONS.md)，避免重复踩已知问题。
+- **并行开发**：分配并行 Issue、使用 Git Worktree、在同一任务内分派子 Agent 或集成并行成果前，先读 [并行开发规则](docs/agents/parallel-development.md)。
 
 ## Agent skills
 
