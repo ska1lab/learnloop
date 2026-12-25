@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { AlertCircle, Loader2, RefreshCw, ShieldAlert } from 'lucide-vue-next'
 import {
   createKnowledgePointApi,
@@ -66,6 +66,7 @@ const emit = defineEmits<{
   refreshed: [detail: KnowledgePointDetail]
   forbidden: [message: string]
   statusChanged: []
+  dirtyChange: [dirty: boolean]
 }>()
 
 const form = reactive<NodeFormSnapshot>({
@@ -208,14 +209,26 @@ watch(
 )
 
 watch(
+  [() => props.open, isDirty],
+  ([isOpen, dirty]) => {
+    emit('dirtyChange', isOpen && dirty)
+  },
+  { immediate: true },
+)
+
+watch(
   [
     () => props.open,
     () => props.mode,
+    () => props.courseId,
     () => props.node?.id,
     () => props.defaultParent?.id,
     () => props.defaultNodeType,
   ],
-  ([isOpen, nextMode]) => {
+  ([isOpen, nextMode, nextCourseId, nextNodeId], prev) => {
+    const prevOpen = prev?.[0] ?? false
+    const prevCourseId = prev?.[2]
+    const prevNodeId = prev?.[3]
     if (!isOpen) {
       submitSeq += 1
       refreshSeq += 1
@@ -223,6 +236,15 @@ watch(
       resetErrors()
       resetIdempotencyKey()
       latestFetched.value = null
+      return
+    }
+    if (
+      prevOpen &&
+      isDirty.value &&
+      ((prevCourseId && nextCourseId && prevCourseId !== nextCourseId) ||
+        (prevNodeId && nextNodeId && prevNodeId !== nextNodeId))
+    ) {
+      showDiscardConfirm.value = true
       return
     }
     if (nextMode === 'edit' && props.node) {
@@ -433,6 +455,13 @@ function applyLatestToForm() {
   hydrateEdit(latestFetched.value)
 }
 
+function rebaseVersionKeepLocalEdits() {
+  if (!latestFetched.value) return
+  baseVersion.value = latestFetched.value.version
+  resetErrors()
+  noticeMessage.value = `已将提交基线更新为最新版本 v${latestFetched.value.version}，您的本地输入已保留，点击“保存修改”即可提交。`
+}
+
 function requestClose() {
   if (submitting.value) return
   if (isDirty.value) {
@@ -445,6 +474,7 @@ function requestClose() {
 function confirmDiscardAndClose() {
   showDiscardConfirm.value = false
   resetIdempotencyKey()
+  emit('dirtyChange', false)
   emit('update:open', false)
 }
 
@@ -456,6 +486,13 @@ function handleOpenChange(value: boolean) {
   emit('update:open', true)
 }
 
+function handleBeforeUnload(event: BeforeUnloadEvent) {
+  if (props.open && isDirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
 onBeforeRouteLeave(() => {
   if (props.open && isDirty.value) {
     showDiscardConfirm.value = true
@@ -464,10 +501,28 @@ onBeforeRouteLeave(() => {
   return true
 })
 
+onBeforeRouteUpdate(() => {
+  if (props.open && isDirty.value) {
+    showDiscardConfirm.value = true
+    return false
+  }
+  return true
+})
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', handleBeforeUnload)
+  }
+})
+
 onBeforeUnmount(() => {
   unmounted = true
   submitSeq += 1
   refreshSeq += 1
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('beforeunload', handleBeforeUnload)
+  }
+  emit('dirtyChange', false)
 })
 </script>
 
@@ -561,6 +616,16 @@ onBeforeUnmount(() => {
                     v-if="latestFetched"
                     type="button"
                     size="sm"
+                    variant="default"
+                    data-testid="kp-form-rebase-version-btn"
+                    @click="rebaseVersionKeepLocalEdits"
+                  >
+                    基于最新 v{{ latestFetched.version }} 保留本地修改
+                  </Button>
+                  <Button
+                    v-if="latestFetched"
+                    type="button"
+                    size="sm"
                     variant="secondary"
                     data-testid="kp-form-apply-latest-btn"
                     @click="applyLatestToForm"
@@ -568,6 +633,16 @@ onBeforeUnmount(() => {
                     加载最新内容（重置表单）
                   </Button>
                 </div>
+                <p
+                  v-if="latestFetched"
+                  class="rounded border border-border/60 bg-background/80 px-2.5 py-1.5 text-xs text-muted-foreground"
+                  data-testid="kp-form-latest-preview"
+                >
+                  服务端最新（v{{ latestFetched.version }}）：名称「{{ latestFetched.name }}」
+                  <template v-if="latestFetched.description">
+                    · 说明「{{ latestFetched.description.slice(0, 60) }}」
+                  </template>
+                </p>
               </AlertDescription>
             </Alert>
 

@@ -26,24 +26,6 @@ public interface KnowledgePointPrerequisiteMapper {
     List<KnowledgePointPrerequisite> selectByCourseId(@Param("courseId") Long courseId);
 
     @Select("""
-            SELECT prerequisite_id
-            FROM knowledge_point_prerequisite
-            WHERE course_id = #{courseId} AND point_id = #{pointId}
-            ORDER BY prerequisite_id ASC
-            """)
-    @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    List<Long> selectPrerequisiteIds(@Param("courseId") Long courseId, @Param("pointId") Long pointId);
-
-    @Select("""
-            SELECT point_id
-            FROM knowledge_point_prerequisite
-            WHERE course_id = #{courseId} AND prerequisite_id = #{prerequisiteId}
-            ORDER BY point_id ASC
-            """)
-    @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    List<Long> selectDependentIds(@Param("courseId") Long courseId, @Param("prerequisiteId") Long prerequisiteId);
-
-    @Select("""
             SELECT COUNT(*)
             FROM knowledge_point_prerequisite
             WHERE course_id = #{courseId}

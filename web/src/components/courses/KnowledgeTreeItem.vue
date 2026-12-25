@@ -32,6 +32,7 @@ const props = defineProps<{
   writable: boolean
   canCreate: boolean
   canMove: boolean
+  disableInlineReorder?: boolean
   draggingNode: KnowledgeTreeNode | null
   allNodesMap: Map<string, KnowledgeTreeNode>
   showFullPath?: boolean
@@ -59,10 +60,13 @@ const canAddChild = computed(
   () => props.writable && props.canCreate && isChapter.value && props.node.depth < 3,
 )
 const isDraggingSelf = computed(() => props.draggingNode?.id === props.node.id)
+const canInlineReorder = computed(
+  () => props.writable && props.canMove && !props.disableInlineReorder,
+)
 
 function isDropAllowed(position: DropPosition): boolean {
   const source = props.draggingNode
-  if (!source || !props.writable || !props.canMove) return false
+  if (!source || !canInlineReorder.value) return false
   if (source.id === props.node.id) return false
 
   if (position === 'inside') {
@@ -75,7 +79,7 @@ function isDropAllowed(position: DropPosition): boolean {
 }
 
 function handleDragStart(event: DragEvent) {
-  if (!props.writable || !props.canMove) {
+  if (!canInlineReorder.value) {
     event.preventDefault()
     return
   }
@@ -138,7 +142,7 @@ function handleDragEnd(event: DragEvent) {
 <template>
   <div class="flex flex-col" :data-testid="`knowledge-tree-branch-${node.id}`">
     <div
-      :draggable="writable && canMove"
+      :draggable="canInlineReorder"
       :data-testid="`knowledge-tree-row-${node.id}`"
       :class="[
         'group relative flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-sm transition-colors',
@@ -160,7 +164,7 @@ function handleDragEnd(event: DragEvent) {
     >
       <!-- Drag grip -->
       <span
-        v-if="writable && canMove"
+        v-if="canInlineReorder"
         class="hidden cursor-grab text-muted-foreground/60 hover:text-foreground sm:inline-flex"
         title="拖拽调整顺序或章节"
         aria-hidden="true"
@@ -263,9 +267,9 @@ function handleDragEnd(event: DragEvent) {
           variant="ghost"
           size="icon"
           class="size-6"
-          title="上移"
+          :title="disableInlineReorder ? '搜索筛选中请清空搜索后再调整顺序' : '上移'"
           :aria-label="`上移${node.name}`"
-          :disabled="siblingIndex <= 0"
+          :disabled="disableInlineReorder || siblingIndex <= 0"
           :data-testid="`tree-move-up-${node.id}`"
           @click.stop="emit('moveStep', node, -1)"
         >
@@ -277,9 +281,9 @@ function handleDragEnd(event: DragEvent) {
           variant="ghost"
           size="icon"
           class="size-6"
-          title="下移"
+          :title="disableInlineReorder ? '搜索筛选中请清空搜索后再调整顺序' : '下移'"
           :aria-label="`下移${node.name}`"
-          :disabled="siblingIndex >= siblingsCount - 1"
+          :disabled="disableInlineReorder || siblingIndex >= siblingsCount - 1"
           :data-testid="`tree-move-down-${node.id}`"
           @click.stop="emit('moveStep', node, 1)"
         >
@@ -314,6 +318,7 @@ function handleDragEnd(event: DragEvent) {
         :writable="writable"
         :can-create="canCreate"
         :can-move="canMove"
+        :disable-inline-reorder="disableInlineReorder"
         :dragging-node="draggingNode"
         :all-nodes-map="allNodesMap"
         :show-full-path="showFullPath"

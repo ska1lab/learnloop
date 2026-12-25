@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertCircle, Loader2, Search, X } from 'lucide-vue-next'
 import { updateKnowledgePointPrerequisitesApi } from '@/api/courseKnowledge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -26,12 +26,38 @@ const emit = defineEmits<{
   cancel: []
   forbidden: [message: string]
   statusChanged: []
+  dirtyChange: [dirty: boolean]
 }>()
 
 const searchKeyword = ref('')
 const selectedIds = ref<string[]>([])
 const saving = ref(false)
 const errorMessage = ref('')
+let saveSeq = 0
+let unmounted = false
+
+const isCurrentArchived = computed(() => props.detail.status === 'ARCHIVED')
+
+const isDirty = computed(() => {
+  const initial = [...props.detail.prerequisites.map((p) => p.id)].sort()
+  const current = [...selectedIds.value].sort()
+  if (initial.length !== current.length) return true
+  return initial.some((id, idx) => id !== current[idx])
+})
+
+watch(
+  isDirty,
+  (dirty) => {
+    emit('dirtyChange', dirty)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  unmounted = true
+  saveSeq += 1
+  emit('dirtyChange', false)
+})
 
 watch(
   () => [props.detail.id, props.detail.version],
@@ -55,6 +81,17 @@ const existingArchivedMap = computed(() => {
 const candidateList = computed<KnowledgePointRef[]>(() => {
   const result: KnowledgePointRef[] = []
   const seen = new Set<string>()
+
+  // 已停用节点本身禁止新增关联，仅允许保留或解除已有前置
+  if (isCurrentArchived.value) {
+    for (const pre of props.detail.prerequisites) {
+      if (!seen.has(pre.id)) {
+        seen.add(pre.id)
+        result.push(pre)
+      }
+    }
+    return result
+  }
 
   // 已有停用前置放在列表前方，允许教师保留或取消，禁止新增其他停用节点
   for (const archivedRef of existingArchivedMap.value.values()) {
@@ -103,15 +140,25 @@ function toggleSelection(id: string) {
 
 async function handleSave() {
   if (saving.value) return
+  const cid = props.courseId
+  const targetId = props.detail.id
+  const seq = ++saveSeq
   saving.value = true
   errorMessage.value = ''
   try {
-    const updated = await updateKnowledgePointPrerequisitesApi(props.courseId, props.detail.id, {
+    const updated = await updateKnowledgePointPrerequisitesApi(cid, targetId, {
       version: props.detail.version,
       pointIds: selectedIds.value,
     })
+    if (unmounted || seq !== saveSeq || props.courseId !== cid || props.detail.id !== targetId) {
+      return
+    }
+    emit('dirtyChange', false)
     emit('saved', updated)
   } catch (err) {
+    if (unmounted || seq !== saveSeq || props.courseId !== cid || props.detail.id !== targetId) {
+      return
+    }
     if (isApiError(err)) {
       if (err.kind === 'forbidden') {
         emit('forbidden', err.message || '无权维护前置知识点（403）')
@@ -132,7 +179,9 @@ async function handleSave() {
       errorMessage.value = err instanceof Error && err.message ? err.message : '保存前置知识点失败'
     }
   } finally {
-    saving.value = false
+    if (seq === saveSeq) {
+      saving.value = false
+    }
   }
 }
 </script>
@@ -146,7 +195,11 @@ async function handleSave() {
       <div>
         <p class="text-sm font-medium text-foreground">编辑前置知识点</p>
         <p class="text-xs text-muted-foreground">
-          前置关系仅用于学习建议，不限制学生浏览顺序；保存时自动校验同课无环。
+          {{
+            isCurrentArchived
+              ? '当前知识点已停用，仅允许保留或解除已有前置关联，恢复使用后可新增前置。'
+              : '前置关系仅用于学习建议，不限制学生浏览顺序；保存时自动校验同课无环。'
+          }}
         </p>
       </div>
       <Button

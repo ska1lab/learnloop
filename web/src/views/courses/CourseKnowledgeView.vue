@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   AlertCircle,
   ChevronsDownUp,
@@ -48,8 +49,9 @@ const course = computed(() => courseContext.currentCourse)
 const courseId = computed(() => course.value?.id ?? '')
 
 const tree = ref<KnowledgeTree | null>(null)
-const unfilteredRootNodes = ref<KnowledgeTreeNode[]>([])
-const unfilteredNodesFlat = ref<KnowledgeTreeNode[]>([])
+// 始终保存未过滤、含已停用节点的全量目录快照，用于准确计算移动序号、移动弹窗选项与前置候选
+const fullRootNodes = ref<KnowledgeTreeNode[]>([])
+const fullNodesFlat = ref<KnowledgeTreeNode[]>([])
 
 const treeLoading = ref(false)
 const treeError = ref('')
@@ -68,6 +70,11 @@ const detailError = ref('')
 // Narrow screen (< lg) single-column pane switching
 const mobilePane = ref<'tree' | 'detail'>('tree')
 
+// Unsaved dirty state tracking across form sheet and prerequisite editor
+const formDirty = ref(false)
+const prereqDirty = ref(false)
+const pendingSwitchNodeId = ref<string | null>(null)
+
 // Drag & Drop state
 const draggingNode = ref<KnowledgeTreeNode | null>(null)
 const rootDropActive = ref(false)
@@ -85,8 +92,10 @@ const moveDialogOpen = ref(false)
 const moveDialogNode = ref<KnowledgeTreeNode | null>(null)
 
 let treeSeq = 0
+let fullSeq = 0
 let detailSeq = 0
 let treeAbort: AbortController | null = null
+let fullAbort: AbortController | null = null
 let detailAbort: AbortController | null = null
 let unmounted = false
 
@@ -97,10 +106,19 @@ const writable = computed(() => {
 })
 
 const canList = computed(() => hasPermission('course:knowledge:list'))
+const canQuery = computed(() => hasPermission('course:knowledge:query'))
 const canCreate = computed(() => writable.value && hasPermission('course:knowledge:create'))
 const canMove = computed(() => writable.value && hasPermission('course:knowledge:move'))
+const hasUnsavedChanges = computed(() => formDirty.value || prereqDirty.value)
 
 const visibleNodesFlat = computed(() => flattenKnowledgeTree(tree.value?.nodes ?? []))
+
+const effectiveFullNodesFlat = computed(() =>
+  fullNodesFlat.value.length > 0 ? fullNodesFlat.value : visibleNodesFlat.value,
+)
+const effectiveFullRootNodes = computed(() =>
+  fullRootNodes.value.length > 0 ? fullRootNodes.value : (tree.value?.nodes ?? []),
+)
 
 const allNodesMap = computed(() => {
   const map = new Map<string, KnowledgeTreeNode>()
@@ -110,15 +128,23 @@ const allNodesMap = computed(() => {
   return map
 })
 
-const availableParentChapters = computed(() => {
-  const source =
-    unfilteredNodesFlat.value.length > 0 ? unfilteredNodesFlat.value : visibleNodesFlat.value
-  return source.filter((n) => n.nodeType === 'CHAPTER')
+const fullNodesMap = computed(() => {
+  const map = new Map<string, KnowledgeTreeNode>()
+  for (const node of effectiveFullNodesFlat.value) {
+    map.set(node.id, node)
+  }
+  return map
 })
+
+const availableParentChapters = computed(() =>
+  effectiveFullNodesFlat.value.filter((n) => n.nodeType === 'CHAPTER'),
+)
 
 function abortRequests() {
   treeAbort?.abort()
   treeAbort = null
+  fullAbort?.abort()
+  fullAbort = null
   detailAbort?.abort()
   detailAbort = null
 }
@@ -133,7 +159,25 @@ function collectAllChapterIds(nodes: KnowledgeTreeNode[]): Set<string> {
   return ids
 }
 
-async function loadTree(preserveSelection = true) {
+async function loadFullCatalog(cid: string): Promise<boolean> {
+  fullAbort?.abort()
+  const controller = new AbortController()
+  fullAbort = controller
+  const seq = ++fullSeq
+  try {
+    const full = await fetchKnowledgeTreeApi(cid, { includeArchived: true }, controller.signal)
+    if (unmounted || seq !== fullSeq || courseId.value !== cid) return false
+    fullRootNodes.value = full.nodes
+    fullNodesFlat.value = flattenKnowledgeTree(full.nodes)
+    return true
+  } catch {
+    return false
+  } finally {
+    if (fullAbort === controller) fullAbort = null
+  }
+}
+
+async function loadTree(preserveSelection = true, options?: { preserveBanner?: boolean }) {
   const cid = courseId.value
   if (!cid || !canList.value) return
 
@@ -144,7 +188,9 @@ async function loadTree(preserveSelection = true) {
 
   treeLoading.value = true
   treeError.value = ''
-  bannerError.value = ''
+  if (!options?.preserveBanner) {
+    bannerError.value = ''
+  }
 
   try {
     const data = await fetchKnowledgeTreeApi(
@@ -158,12 +204,17 @@ async function loadTree(preserveSelection = true) {
     if (unmounted || seq !== treeSeq || courseId.value !== cid) return
     tree.value = data
 
-    if (!appliedKeyword.value) {
-      unfilteredRootNodes.value = data.nodes
-      unfilteredNodesFlat.value = flattenKnowledgeTree(data.nodes)
+    if (!appliedKeyword.value && includeArchived.value) {
+      fullRootNodes.value = data.nodes
+      fullNodesFlat.value = flattenKnowledgeTree(data.nodes)
+    } else if (!appliedKeyword.value && data.archivedCount === 0) {
+      fullRootNodes.value = data.nodes
+      fullNodesFlat.value = flattenKnowledgeTree(data.nodes)
+    } else {
+      // 存在隐藏停用节点或搜索过滤时，同步刷新全量快照，保证移动序号与候选集始终准确
+      void loadFullCatalog(cid)
     }
 
-    // Auto-expand chapters on first load or when searching
     if (appliedKeyword.value || expandedIds.value.size === 0) {
       expandedIds.value = collectAllChapterIds(data.nodes)
     }
@@ -172,13 +223,18 @@ async function loadTree(preserveSelection = true) {
     if (
       preserveSelection &&
       selectedNodeId.value &&
-      flat.some((n) => n.id === selectedNodeId.value)
+      (flat.some((n) => n.id === selectedNodeId.value) ||
+        fullNodesFlat.value.some((n) => n.id === selectedNodeId.value))
     ) {
-      await loadDetail(selectedNodeId.value)
+      if (canQuery.value) {
+        await loadDetail(selectedNodeId.value)
+      }
     } else if (flat.length > 0) {
       const firstId = flat[0]!.id
       selectedNodeId.value = firstId
-      await loadDetail(firstId)
+      if (canQuery.value) {
+        await loadDetail(firstId)
+      }
     } else {
       selectedNodeId.value = null
       selectedDetail.value = null
@@ -204,7 +260,7 @@ async function loadTree(preserveSelection = true) {
 
 async function loadDetail(pointId: string) {
   const cid = courseId.value
-  if (!cid || !pointId) return
+  if (!cid || !pointId || !canQuery.value) return
 
   detailAbort?.abort()
   const controller = new AbortController()
@@ -234,23 +290,34 @@ async function loadDetail(pointId: string) {
   }
 }
 
-async function ensureUnfilteredNodesLoaded() {
-  const cid = courseId.value
-  if (!cid || !appliedKeyword.value) return
-  try {
-    const full = await fetchKnowledgeTreeApi(cid, { includeArchived: includeArchived.value })
-    if (unmounted || courseId.value !== cid) return
-    unfilteredRootNodes.value = full.nodes
-    unfilteredNodesFlat.value = flattenKnowledgeTree(full.nodes)
-  } catch {
-    // fallback to currently visible nodes
+function handleSelectNode(nodeId: string) {
+  if (nodeId === selectedNodeId.value) {
+    mobilePane.value = 'detail'
+    return
+  }
+  if (prereqDirty.value) {
+    pendingSwitchNodeId.value = nodeId
+    return
+  }
+  pendingSwitchNodeId.value = null
+  selectedNodeId.value = nodeId
+  mobilePane.value = 'detail'
+  if (canQuery.value) {
+    loadDetail(nodeId)
   }
 }
 
-function handleSelectNode(nodeId: string) {
-  selectedNodeId.value = nodeId
-  mobilePane.value = 'detail'
-  loadDetail(nodeId)
+function confirmDiscardPrereqAndSwitch() {
+  const nextId = pendingSwitchNodeId.value
+  pendingSwitchNodeId.value = null
+  prereqDirty.value = false
+  if (nextId) {
+    selectedNodeId.value = nextId
+    mobilePane.value = 'detail'
+    if (canQuery.value) {
+      loadDetail(nextId)
+    }
+  }
 }
 
 function handleToggleExpand(nodeId: string) {
@@ -288,10 +355,15 @@ function handleToggleArchived() {
 }
 
 async function openCreateForm(type: KnowledgeNodeType, parent: KnowledgeTreeNode | null = null) {
-  await ensureUnfilteredNodesLoaded()
+  const cid = courseId.value
+  if (!cid) return
+  if (appliedKeyword.value || (!includeArchived.value && (tree.value?.archivedCount ?? 0) > 0)) {
+    await loadFullCatalog(cid)
+    if (unmounted || courseId.value !== cid) return
+  }
   formMode.value = 'create'
   formDefaultType.value = type
-  formDefaultParent.value = parent
+  formDefaultParent.value = parent ? (fullNodesMap.value.get(parent.id) ?? parent) : null
   formEditingNode.value = null
   formOpen.value = true
 }
@@ -304,32 +376,52 @@ function openEditForm(detail: KnowledgePointDetail) {
 }
 
 async function openMoveDialogByNode(node: KnowledgeTreeNode) {
-  await ensureUnfilteredNodesLoaded()
-  const freshNode = unfilteredNodesFlat.value.find((n) => n.id === node.id) ?? node
+  const cid = courseId.value
+  if (!cid) return
+  if (appliedKeyword.value || (!includeArchived.value && (tree.value?.archivedCount ?? 0) > 0)) {
+    await loadFullCatalog(cid)
+    if (unmounted || courseId.value !== cid) return
+  }
+  const freshNode = fullNodesMap.value.get(node.id) ?? node
   moveDialogNode.value = freshNode
   moveDialogOpen.value = true
 }
 
 async function openMoveDialogById(nodeId: string) {
-  await ensureUnfilteredNodesLoaded()
-  const found =
-    unfilteredNodesFlat.value.find((n) => n.id === nodeId) ??
-    visibleNodesFlat.value.find((n) => n.id === nodeId)
+  const cid = courseId.value
+  if (!cid) return
+  if (!fullNodesMap.value.has(nodeId) || appliedKeyword.value) {
+    await loadFullCatalog(cid)
+    if (unmounted || courseId.value !== cid) return
+  }
+  const found = fullNodesMap.value.get(nodeId) ?? allNodesMap.value.get(nodeId)
   if (found) {
     moveDialogNode.value = found
     moveDialogOpen.value = true
   }
 }
 
+function getFullSiblings(parentId: string | null): KnowledgeTreeNode[] {
+  if (!parentId) return effectiveFullRootNodes.value
+  return fullNodesMap.value.get(parentId)?.children ?? []
+}
+
 async function handleMoveStep(node: KnowledgeTreeNode, delta: -1 | 1) {
-  if (!canMove.value || movingBusy.value) return
-  const siblings = node.parentId
+  if (!canMove.value || movingBusy.value || appliedKeyword.value) return
+  const visibleSiblings = node.parentId
     ? (allNodesMap.value.get(node.parentId)?.children ?? [])
     : (tree.value?.nodes ?? [])
-  const idx = siblings.findIndex((s) => s.id === node.id)
-  if (idx < 0) return
-  const targetIndex = idx + delta
-  if (targetIndex < 0 || targetIndex >= siblings.length) return
+  const visibleIdx = visibleSiblings.findIndex((s) => s.id === node.id)
+  if (visibleIdx < 0) return
+  const swapTarget = visibleSiblings[visibleIdx + delta]
+  if (!swapTarget) return
+
+  // 基于全量（含隐藏已停用节点）兄弟列表换算目标序号，防止隐藏停用节点导致“下移无反应”或错位
+  const fullSiblings = getFullSiblings(node.parentId)
+  const remaining = fullSiblings.filter((s) => s.id !== node.id)
+  const swapIdx = remaining.findIndex((s) => s.id === swapTarget.id)
+  if (swapIdx < 0) return
+  const targetIndex = delta > 0 ? swapIdx + 1 : swapIdx
 
   await executeMove(node, node.parentId, targetIndex)
 }
@@ -341,27 +433,30 @@ async function handleDropMove(
 ) {
   draggingNode.value = null
   rootDropActive.value = false
-  if (!canMove.value || movingBusy.value) return
+  if (!canMove.value || movingBusy.value || appliedKeyword.value) return
+
+  const fullSource = fullNodesMap.value.get(sourceNode.id) ?? sourceNode
+  const fullTarget = fullNodesMap.value.get(targetNode.id) ?? targetNode
 
   if (position === 'inside') {
-    if (!canMoveNodeToParent(sourceNode, targetNode)) return
+    if (!canMoveNodeToParent(fullSource, fullTarget)) return
     const nextExpanded = new Set(expandedIds.value)
-    nextExpanded.add(targetNode.id)
+    nextExpanded.add(fullTarget.id)
     expandedIds.value = nextExpanded
-    await executeMove(sourceNode, targetNode.id, targetNode.children.length)
+    await executeMove(fullSource, fullTarget.id, fullTarget.children.length)
     return
   }
 
-  const targetParentId = targetNode.parentId
-  const targetParent = targetParentId ? (allNodesMap.value.get(targetParentId) ?? null) : null
-  if (!canMoveNodeToParent(sourceNode, targetParent)) return
+  const targetParentId = fullTarget.parentId
+  const targetParent = targetParentId ? (fullNodesMap.value.get(targetParentId) ?? null) : null
+  if (!canMoveNodeToParent(fullSource, targetParent)) return
 
-  const siblings = targetParent ? targetParent.children : (tree.value?.nodes ?? [])
-  const remaining = siblings.filter((n) => n.id !== sourceNode.id)
-  const targetIdx = remaining.findIndex((n) => n.id === targetNode.id)
+  const fullSiblings = getFullSiblings(targetParentId)
+  const remaining = fullSiblings.filter((n) => n.id !== fullSource.id)
+  const targetIdx = remaining.findIndex((n) => n.id === fullTarget.id)
   if (targetIdx < 0) return
   const insertIdx = position === 'before' ? targetIdx : targetIdx + 1
-  await executeMove(sourceNode, targetParentId, insertIdx)
+  await executeMove(fullSource, targetParentId, insertIdx)
 }
 
 async function handleRootDrop(event: DragEvent) {
@@ -369,9 +464,9 @@ async function handleRootDrop(event: DragEvent) {
   rootDropActive.value = false
   const source = draggingNode.value
   draggingNode.value = null
-  if (!source || !canMove.value || movingBusy.value) return
-  const rootCount = tree.value?.nodes.length ?? 0
-  await executeMove(source, null, rootCount)
+  if (!source || !canMove.value || movingBusy.value || appliedKeyword.value) return
+  const fullSource = fullNodesMap.value.get(source.id) ?? source
+  await executeMove(fullSource, null, effectiveFullRootNodes.value.length)
 }
 
 async function executeMove(
@@ -409,8 +504,9 @@ async function executeMove(
         await courseContext.loadCourse(cid)
         bannerError.value = err.message || '课程已归档，当前处于只读状态。'
       } else if (err.businessCode === COURSE_VERSION_CONFLICT_CODE) {
-        bannerError.value = err.message || '目录已被其他教师更新，正在为您刷新最新目录。'
-        await loadTree(true)
+        bannerError.value =
+          err.message || '目录已被其他教师更新，已为您刷新最新目录，请核对后重试。'
+        await loadTree(true, { preserveBanner: true })
       } else if (
         err.businessCode === KNOWLEDGE_POINT_DUPLICATE_NAME_CODE ||
         err.businessCode === KNOWLEDGE_POINT_STRUCTURE_CONFLICT_CODE
@@ -454,15 +550,45 @@ async function handleCourseStatusChanged() {
   }
 }
 
+function handleBeforeUnload(event: BeforeUnloadEvent) {
+  if (hasUnsavedChanges.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
+onBeforeRouteLeave(() => {
+  if (prereqDirty.value) {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      const ok = window.confirm('前置知识点修改尚未保存，确定离开当前页面吗？')
+      if (!ok) return false
+      prereqDirty.value = false
+    }
+  }
+  return true
+})
+
+onBeforeRouteUpdate(() => {
+  if (prereqDirty.value) {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      const ok = window.confirm('前置知识点修改尚未保存，确定切换课程吗？')
+      if (!ok) return false
+      prereqDirty.value = false
+    }
+  }
+  return true
+})
+
 watch(
   courseId,
   (nextId) => {
     abortRequests()
     treeSeq += 1
+    fullSeq += 1
     detailSeq += 1
     tree.value = null
-    unfilteredRootNodes.value = []
-    unfilteredNodesFlat.value = []
+    fullRootNodes.value = []
+    fullNodesFlat.value = []
     selectedNodeId.value = null
     selectedDetail.value = null
     searchInput.value = ''
@@ -472,8 +598,12 @@ watch(
     treeError.value = ''
     detailError.value = ''
     bannerError.value = ''
+    pendingSwitchNodeId.value = null
+    prereqDirty.value = false
     mobilePane.value = 'tree'
-    formOpen.value = false
+    if (!formDirty.value) {
+      formOpen.value = false
+    }
     moveDialogOpen.value = false
     if (nextId && canList.value) {
       loadTree(false)
@@ -482,8 +612,17 @@ watch(
   { immediate: true },
 )
 
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', handleBeforeUnload)
+  }
+})
+
 onBeforeUnmount(() => {
   unmounted = true
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('beforeunload', handleBeforeUnload)
+  }
   abortRequests()
 })
 </script>
@@ -505,12 +644,35 @@ onBeforeUnmount(() => {
       <AlertDescription>{{ bannerError }}</AlertDescription>
     </Alert>
 
+    <!-- Unsaved prerequisite switch confirmation -->
+    <Alert v-if="pendingSwitchNodeId" variant="destructive" data-testid="kp-prereq-discard-alert">
+      <AlertCircle />
+      <AlertTitle>前置知识点修改尚未保存</AlertTitle>
+      <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
+        <span>切换节点将丢失当前未保存的前置关系修改，确定放弃并切换吗？</span>
+        <div class="flex items-center gap-2">
+          <Button type="button" size="sm" variant="outline" @click="pendingSwitchNodeId = null">
+            继续编辑
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            data-testid="kp-prereq-confirm-discard"
+            @click="confirmDiscardPrereqAndSwitch"
+          >
+            放弃并切换
+          </Button>
+        </div>
+      </AlertDescription>
+    </Alert>
+
     <Alert v-if="!canList" variant="destructive" data-testid="knowledge-no-permission">
       <AlertCircle />
       <AlertTitle>缺少目录查询权限</AlertTitle>
-      <AlertDescription
-        >当前账号未授予 `course:knowledge:list` 权限，无法查看课程知识点目录。</AlertDescription
-      >
+      <AlertDescription>
+        当前账号未授予 `course:knowledge:list` 权限，无法查看课程知识点目录。
+      </AlertDescription>
     </Alert>
 
     <!-- Master-Detail Layout (desktop: 2 columns; < lg: single-column switch via mobilePane) -->
@@ -658,7 +820,31 @@ onBeforeUnmount(() => {
             </AlertDescription>
           </Alert>
 
-          <!-- Empty directory state -->
+          <!-- All nodes archived & hidden -->
+          <div
+            v-else-if="tree && tree.nodes.length === 0 && !appliedKeyword && tree.archivedCount > 0"
+            class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-8 text-center"
+            data-testid="knowledge-tree-all-archived"
+          >
+            <GitFork class="size-8 text-muted-foreground/50" />
+            <p class="text-sm font-medium text-foreground">
+              当前仅存在 {{ tree.archivedCount }} 个已停用知识点
+            </p>
+            <p class="text-xs text-muted-foreground">
+              已停用节点默认隐藏，可勾选“显示已停用”查看或恢复使用。
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="kp-show-archived-quick-btn"
+              @click="handleToggleArchived"
+            >
+              显示已停用节点
+            </Button>
+          </div>
+
+          <!-- Empty directory / search empty state -->
           <div
             v-else-if="tree && tree.nodes.length === 0"
             class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-8 text-center"
@@ -693,7 +879,8 @@ onBeforeUnmount(() => {
           <!-- Tree nodes -->
           <div v-else-if="tree" class="flex flex-col gap-0.5" data-testid="knowledge-tree-list">
             <p v-if="appliedKeyword" class="mb-1 text-xs text-muted-foreground">
-              共命中 {{ tree.matchedCount }} 个节点（已展开所属路径）
+              共命中
+              {{ tree.matchedCount }} 个节点（搜索筛选时请使用“移动”按钮或清空搜索后拖拽排序）
             </p>
             <KnowledgeTreeItem
               v-for="(rootNode, idx) in tree.nodes"
@@ -706,6 +893,7 @@ onBeforeUnmount(() => {
               :writable="writable"
               :can-create="canCreate"
               :can-move="canMove"
+              :disable-inline-reorder="Boolean(appliedKeyword)"
               :dragging-node="draggingNode"
               :all-nodes-map="allNodesMap"
               :show-full-path="Boolean(appliedKeyword)"
@@ -726,7 +914,7 @@ onBeforeUnmount(() => {
 
             <!-- Drop zone to move nested node to root level -->
             <div
-              v-if="draggingNode && draggingNode.parentId !== null && canMove"
+              v-if="draggingNode && draggingNode.parentId !== null && canMove && !appliedKeyword"
               data-testid="kp-root-dropzone"
               :class="[
                 'mt-2 rounded-lg border border-dashed px-3 py-2 text-center text-xs transition-colors',
@@ -749,8 +937,15 @@ onBeforeUnmount(() => {
         :class="[mobilePane === 'tree' ? 'hidden lg:block' : 'block']"
         data-testid="knowledge-detail-pane"
       >
+        <Alert v-if="!canQuery" variant="destructive" data-testid="knowledge-detail-no-permission">
+          <AlertCircle />
+          <AlertTitle>缺少节点详情查询权限</AlertTitle>
+          <AlertDescription>
+            当前账号未授予 `course:knowledge:query` 权限，无法查看知识点详情。
+          </AlertDescription>
+        </Alert>
         <div
-          v-if="detailLoading && !selectedDetail"
+          v-else-if="detailLoading && !selectedDetail"
           class="h-64 animate-pulse rounded-xl border border-border bg-muted/40"
         />
         <Alert v-else-if="detailError" variant="destructive" data-testid="knowledge-detail-error">
@@ -773,7 +968,7 @@ onBeforeUnmount(() => {
           v-else-if="selectedDetail"
           :course-id="course.id"
           :detail="selectedDetail"
-          :all-nodes-flat="unfilteredNodesFlat.length > 0 ? unfilteredNodesFlat : visibleNodesFlat"
+          :all-nodes-flat="effectiveFullNodesFlat"
           show-back-button
           @back="mobilePane = 'tree'"
           @edit="openEditForm"
@@ -781,6 +976,7 @@ onBeforeUnmount(() => {
           @select-node="handleSelectNode"
           @updated="handleNodeSaved"
           @deleted="handleNodeDeleted"
+          @prereq-dirty-change="(dirty) => (prereqDirty = dirty)"
           @forbidden="(msg) => courseContext.markForbidden(msg)"
           @status-changed="handleCourseStatusChanged"
         />
@@ -807,6 +1003,7 @@ onBeforeUnmount(() => {
       :available-parent-chapters="availableParentChapters"
       @saved="handleNodeSaved"
       @refreshed="(latest) => (selectedDetail = latest)"
+      @dirty-change="(dirty) => (formDirty = dirty)"
       @forbidden="(msg) => courseContext.markForbidden(msg)"
       @status-changed="handleCourseStatusChanged"
     />
@@ -816,8 +1013,8 @@ onBeforeUnmount(() => {
       v-model:open="moveDialogOpen"
       :course-id="course.id"
       :node="moveDialogNode"
-      :all-nodes-flat="unfilteredNodesFlat.length > 0 ? unfilteredNodesFlat : visibleNodesFlat"
-      :root-nodes="unfilteredRootNodes.length > 0 ? unfilteredRootNodes : (tree?.nodes ?? [])"
+      :all-nodes-flat="effectiveFullNodesFlat"
+      :root-nodes="effectiveFullRootNodes"
       @moved="handleNodeSaved"
       @forbidden="(msg) => courseContext.markForbidden(msg)"
       @status-changed="handleCourseStatusChanged"

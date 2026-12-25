@@ -344,6 +344,20 @@ class CourseKnowledgePointPostgresTest {
         assertEquals(403, crossResp.statusCode());
         assertTrue(countCourseAccessDeniedAudit() >= 1);
 
+        // Reject moving node into target chapter that already has a same-name sibling (200301)
+        String dupTargetPointId = postJson(token, "/api/web/courses/" + c1 + "/knowledge-points",
+                "{\"nodeType\":\"POINT\",\"parentId\":\"" + ch2Id + "\",\"name\":\"基础点a\"}", null)
+                .get("data").get("id").asText();
+        assertNotNull(dupTargetPointId);
+        assertEquals(200301, putJson(token, "/api/web/courses/" + c1 + "/knowledge-points/" + pAId + "/position",
+                "{\"version\":1,\"targetParentId\":\"" + ch2Id + "\",\"targetIndex\":0}").get("code").asInt());
+
+        // No-op move keeps version unchanged
+        JsonNode noopMove = putJson(token, "/api/web/courses/" + c1 + "/knowledge-points/" + pBId + "/position",
+                "{\"version\":4,\"targetParentId\":null,\"targetIndex\":0}");
+        assertEquals(0, noopMove.get("code").asInt());
+        assertEquals(4, noopMove.get("data").get("version").asInt());
+
         // Stale version conflict -> 200901
         assertEquals(200901, putJson(token, "/api/web/courses/" + c1 + "/knowledge-points/" + pBId + "/position",
                 "{\"version\":1,\"targetParentId\":null,\"targetIndex\":0}").get("code").asInt());
@@ -412,6 +426,23 @@ class CourseKnowledgePointPostgresTest {
         assertEquals(200302, putJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pC + "/prerequisites",
                 "{\"version\":2,\"pointIds\":[\"" + pB + "\",\"" + pA + "\"]}").get("code").asInt());
 
+        // Archived node pA itself CANNOT add a NEW active prerequisite (200302)
+        String pD = postJson(token, "/api/web/courses/" + courseId + "/knowledge-points",
+                "{\"nodeType\":\"POINT\",\"parentId\":\"" + chId + "\",\"name\":\"自动机基础\"}", null)
+                .get("data").get("id").asText();
+        assertEquals(200302, putJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pA + "/prerequisites",
+                "{\"version\":2,\"pointIds\":[\"" + pD + "\"]}").get("code").asInt());
+
+        // Active node pB CAN retain existing archived prerequisite pA while adding active prerequisite pD
+        JsonNode bRetainedArchived = putJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pB + "/prerequisites",
+                "{\"version\":2,\"pointIds\":[\"" + pA + "\",\"" + pD + "\"]}");
+        assertEquals(0, bRetainedArchived.get("code").asInt());
+        assertEquals(2, bRetainedArchived.get("data").get("prerequisites").size());
+        // Restore pB back to only pA and delete pD before continuing cleanup
+        assertEquals(0, putJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pB + "/prerequisites",
+                "{\"version\":3,\"pointIds\":[\"" + pA + "\"]}").get("code").asInt());
+        assertEquals(0, deleteJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pD + "?version=1").get("code").asInt());
+
         // Restore pA -> now adding pA to pC succeeds (DAG diamond: C requires A & B)
         JsonNode restoredA = putJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pA + "/status",
                 "{\"version\":2,\"status\":\"ACTIVE\"}");
@@ -426,9 +457,9 @@ class CourseKnowledgePointPostgresTest {
         assertEquals(0, putJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pC + "/prerequisites",
                 "{\"version\":3,\"pointIds\":[]}").get("code").asInt());
         assertEquals(0, putJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pB + "/prerequisites",
-                "{\"version\":2,\"pointIds\":[]}").get("code").asInt());
+                "{\"version\":4,\"pointIds\":[]}").get("code").asInt());
         assertEquals(0, deleteJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pC + "?version=4").get("code").asInt());
-        assertEquals(0, deleteJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pB + "?version=3").get("code").asInt());
+        assertEquals(0, deleteJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pB + "?version=5").get("code").asInt());
         assertEquals(0, deleteJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + pA + "?version=3").get("code").asInt());
         assertEquals(0, deleteJson(token, "/api/web/courses/" + courseId + "/knowledge-points/" + chId + "?version=1").get("code").asInt());
 

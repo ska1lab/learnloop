@@ -584,4 +584,173 @@ describe('CourseKnowledgeView', () => {
     expect(container!.textContent).not.toContain('第一章 SQL 基础')
     expect(mockedCreate).not.toHaveBeenCalled()
   })
+
+  it('maps reorder targetIndex across hidden archived siblings and keeps 200901 banner visible', async () => {
+    const pA: KnowledgeTreeNode = {
+      id: '21',
+      parentId: '20',
+      nodeType: 'POINT',
+      name: '节点A',
+      fullPath: '章节 / 节点A',
+      depth: 2,
+      sortOrder: 0,
+      status: 'ACTIVE',
+      difficulty: null,
+      estimatedMinutes: null,
+      isKeyPoint: false,
+      prerequisiteCount: 0,
+      version: 1,
+      matched: false,
+      children: [],
+    }
+    const pBArch: KnowledgeTreeNode = {
+      ...pA,
+      id: '22',
+      name: '停用B',
+      fullPath: '章节 / 停用B',
+      sortOrder: 1,
+      status: 'ARCHIVED',
+    }
+    const pC: KnowledgeTreeNode = {
+      ...pA,
+      id: '23',
+      name: '节点C',
+      fullPath: '章节 / 节点C',
+      sortOrder: 2,
+      status: 'ACTIVE',
+    }
+    const chVisible: KnowledgeTreeNode = {
+      ...pA,
+      id: '20',
+      parentId: null,
+      nodeType: 'CHAPTER',
+      name: '章节',
+      fullPath: '章节',
+      depth: 1,
+      children: [pA, pC],
+    }
+    const chFull: KnowledgeTreeNode = {
+      ...chVisible,
+      children: [pA, pBArch, pC],
+    }
+    const visibleTree: KnowledgeTree = {
+      courseId: '101',
+      courseStatus: 'ONGOING',
+      writable: true,
+      totalCount: 4,
+      chapterCount: 1,
+      pointCount: 3,
+      archivedCount: 1,
+      matchedCount: 0,
+      nodes: [chVisible],
+    }
+    const fullTree: KnowledgeTree = { ...visibleTree, nodes: [chFull] }
+
+    mockedFetchTree.mockImplementation(async (_cid, params) =>
+      params?.includeArchived ? fullTree : visibleTree,
+    )
+    mockedFetchDetail.mockResolvedValue(makeDetail({ id: '20', nodeType: 'CHAPTER', name: '章节' }))
+    mockedMove.mockResolvedValueOnce(makeDetail({ id: '21', sortOrder: 2, version: 2 }))
+
+    await mountView()
+
+    // Click "下移" on pA ('21'): must move past pC ('23') using full-list index 2, NOT visible index 1!
+    ;(container!.querySelector('[data-testid="tree-move-down-21"]') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedMove).toHaveBeenCalledWith('101', '21', {
+      version: 1,
+      targetParentId: '20',
+      targetIndex: 2,
+    })
+
+    // Move 200901 conflict must keep banner visible after tree refresh!
+    mockedMove.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: COURSE_VERSION_CONFLICT_CODE,
+        businessCode: COURSE_VERSION_CONFLICT_CODE,
+        message: '目录版本冲突，请核对',
+      }),
+    )
+    ;(container!.querySelector('[data-testid="tree-move-down-21"]') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(
+      container!.querySelector('[data-testid="knowledge-banner-error"]')?.textContent,
+    ).toContain('目录版本冲突')
+  })
+
+  it('shows accurate all-archived empty state and lets user rebase version on 200901 edit conflict', async () => {
+    const allArchivedTree: KnowledgeTree = {
+      courseId: '101',
+      courseStatus: 'ONGOING',
+      writable: true,
+      totalCount: 2,
+      chapterCount: 0,
+      pointCount: 2,
+      archivedCount: 2,
+      matchedCount: 0,
+      nodes: [],
+    }
+    mockedFetchTree.mockResolvedValueOnce(allArchivedTree)
+    mockedFetchTree.mockResolvedValueOnce(makeSampleTree(true))
+    mockedFetchDetail.mockResolvedValueOnce(makeDetail())
+
+    await mountView()
+    expect(container!.querySelector('[data-testid="knowledge-tree-all-archived"]')).not.toBeNull()
+    expect(container!.querySelector('[data-testid="knowledge-tree-empty"]')).toBeNull()
+
+    // Clicking quick show-archived button loads tree with includeArchived=true
+    ;(
+      container!.querySelector('[data-testid="kp-show-archived-quick-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="knowledge-tree-list"]')).not.toBeNull()
+
+    // Trigger 200901 on edit -> refresh -> rebase version -> resubmit succeeds with v2!
+    mockedUpdate.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: COURSE_VERSION_CONFLICT_CODE,
+        businessCode: COURSE_VERSION_CONFLICT_CODE,
+        message: '版本冲突',
+      }),
+    )
+    mockedFetchDetail.mockResolvedValueOnce(makeDetail({ version: 2, name: '服务端新名称' }))
+    mockedUpdate.mockResolvedValueOnce(makeDetail({ version: 3, name: '我的保留修改' }))
+    mockedFetchTree.mockResolvedValue(makeSampleTree(true))
+
+    ;(container!.querySelector('[data-testid="kp-detail-edit-btn"]') as HTMLButtonElement).click()
+    await flushAsync()
+    const nameInput = document.body.querySelector(
+      '[data-testid="kp-name-input"]',
+    ) as HTMLInputElement
+    setInputValue(nameInput, '我的保留修改')
+    await flushAsync()
+    ;(document.body.querySelector('[data-testid="kp-form"]') as HTMLFormElement).dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    )
+    await flushAsync()
+
+    ;(
+      document.body.querySelector('[data-testid="kp-form-refresh-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(
+      document.body.querySelector('[data-testid="kp-form-latest-preview"]')?.textContent,
+    ).toContain('服务端新名称')
+    ;(
+      document.body.querySelector('[data-testid="kp-form-rebase-version-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(nameInput.value).toBe('我的保留修改')
+
+    ;(document.body.querySelector('[data-testid="kp-form"]') as HTMLFormElement).dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    )
+    await flushAsync()
+    expect(mockedUpdate).toHaveBeenLastCalledWith('101', '12', {
+      version: 2,
+      name: '我的保留修改',
+    })
+  })
 })

@@ -144,6 +144,7 @@ public class KnowledgePointServiceImpl implements IKnowledgePointService {
             }
             allNodes = knowledgePointMapper.selectActiveByCourseId(courseId);
             allEdges = prerequisiteMapper.selectByCourseId(courseId);
+            return buildDetailVO(ctx.course(), target, allNodes, allEdges);
         } catch (ServiceException ex) {
             throw ex;
         } catch (DataAccessException ex) {
@@ -151,8 +152,6 @@ public class KnowledgePointServiceImpl implements IKnowledgePointService {
                     courseId, pointId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
-
-        return buildDetailVO(ctx.course(), target, allNodes, allEdges);
     }
 
     @Override
@@ -322,12 +321,14 @@ public class KnowledgePointServiceImpl implements IKnowledgePointService {
 
                 boolean isChapter = KnowledgeNodeType.CHAPTER.name().equals(current.getNodeType());
                 if (isChapter) {
-                    if ((bo.isLearningObjectivePresent() && KnowledgePointTreeRules.trimToNull(bo.getLearningObjective()) != null)
-                            || (bo.isDifficultyPresent() && KnowledgePointTreeRules.trimToNull(bo.getDifficulty()) != null)
-                            || (bo.isEstimatedMinutesPresent() && bo.getEstimatedMinutes() != null)
-                            || (bo.isKeyPointPresent() && Boolean.TRUE.equals(bo.getIsKeyPoint()))) {
+                    if (bo.isLearningObjectivePresent()
+                            || bo.isDifficultyPresent()
+                            || bo.isEstimatedMinutesPresent()
+                            || bo.isKeyPointPresent()) {
                         throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "章节仅允许维护名称与说明");
                     }
+                } else if (bo.isKeyPointPresent() && bo.getIsKeyPoint() == null) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "isKeyPoint 不能为空");
                 }
 
                 String mergedName = bo.isNamePresent()
@@ -496,6 +497,12 @@ public class KnowledgePointServiceImpl implements IKnowledgePointService {
                 List<Long> newTargetOrder = KnowledgePointTreeRules.reorderSiblings(
                         targetSiblingIds, current.getId(), bo.getTargetIndex());
                 int newMovingSortOrder = newTargetOrder.indexOf(current.getId());
+                int currentSortOrder = current.getSortOrder() == null ? 0 : current.getSortOrder();
+
+                if (!crossParent && targetSiblingIds.equals(newTargetOrder) && newMovingSortOrder == currentSortOrder) {
+                    List<KnowledgePointPrerequisite> allEdges = prerequisiteMapper.selectByCourseId(courseId);
+                    return buildDetailVO(ctx.course(), current, allNodes, allEdges);
+                }
 
                 LocalDateTime nowUtc = nowUtcMicros();
                 int updated = knowledgePointMapper.updatePositionAndVersion(
@@ -617,9 +624,13 @@ public class KnowledgePointServiceImpl implements IKnowledgePointService {
                     }
                 }
 
-                // 停用节点允许保留既有前置关联，但禁止新增停用节点作为前置知识点
+                // 停用节点允许保留或解除既有前置关联，但禁止新增任何前置关联（两端均适用）
+                boolean currentArchived = !KnowledgePointStatus.ACTIVE.name().equals(current.getStatus());
                 for (Long reqId : targetPrereqIds) {
                     if (!existingPrereqIds.contains(reqId)) {
+                        if (currentArchived) {
+                            throw new ServiceException(CourseErrorCodeConstants.KNOWLEDGE_POINT_STRUCTURE_CONFLICT, "已停用的知识点不能新增前置关系");
+                        }
                         KnowledgePoint targetNode = requestedById.get(reqId);
                         if (targetNode == null || !KnowledgePointStatus.ACTIVE.name().equals(targetNode.getStatus())) {
                             throw new ServiceException(CourseErrorCodeConstants.KNOWLEDGE_POINT_STRUCTURE_CONFLICT, "已停用的知识点不能新增为前置知识点");

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertCircle, Loader2, X } from 'lucide-vue-next'
 import { moveKnowledgePointApi } from '@/api/courseKnowledge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -34,6 +34,13 @@ const targetParentId = ref('')
 const targetIndex = ref(0)
 const submitting = ref(false)
 const errorMessage = ref('')
+let submitSeq = 0
+let unmounted = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+  submitSeq += 1
+})
 
 const validParentChapters = computed(() => {
   if (!props.node) return []
@@ -54,7 +61,8 @@ const positionOptions = computed(() => {
     if (idx === 0) return { index: 0, label: '第 1 位（最前）' }
     if (idx === count - 1) return { index: idx, label: `第 ${idx + 1} 位（末尾）` }
     const before = targetSiblings.value[idx - 1]
-    return { index: idx, label: `第 ${idx + 1} 位（在「${before?.name ?? ''}」之后）` }
+    const suffix = before?.status === 'ARCHIVED' ? '（已停用）' : ''
+    return { index: idx, label: `第 ${idx + 1} 位（在「${before?.name ?? ''}${suffix}」之后）` }
   })
 })
 
@@ -66,7 +74,14 @@ watch(
       return
     }
     targetParentId.value = props.node.parentId ?? ''
-    targetIndex.value = props.node.sortOrder
+    const fullList = targetParentId.value
+      ? (props.allNodesFlat.find((n) => n.id === targetParentId.value)?.children ?? [])
+      : props.rootNodes
+    const currentPos = fullList.findIndex((n) => n.id === props.node!.id)
+    targetIndex.value =
+      currentPos >= 0
+        ? Math.min(currentPos, targetSiblings.value.length)
+        : Math.min(props.node.sortOrder, targetSiblings.value.length)
     errorMessage.value = ''
   },
   { immediate: true },
@@ -80,17 +95,26 @@ watch(targetParentId, () => {
 
 async function handleSubmit() {
   if (!props.node || submitting.value) return
+  const cid = props.courseId
+  const movingId = props.node.id
+  const seq = ++submitSeq
   submitting.value = true
   errorMessage.value = ''
   try {
-    const moved = await moveKnowledgePointApi(props.courseId, props.node.id, {
+    const moved = await moveKnowledgePointApi(cid, movingId, {
       version: props.node.version,
       targetParentId: targetParentId.value ? targetParentId.value : null,
       targetIndex: targetIndex.value,
     })
+    if (unmounted || seq !== submitSeq || props.courseId !== cid || props.node?.id !== movingId) {
+      return
+    }
     emit('moved', moved)
     emit('update:open', false)
   } catch (err) {
+    if (unmounted || seq !== submitSeq || props.courseId !== cid || props.node?.id !== movingId) {
+      return
+    }
     if (isApiError(err)) {
       if (err.kind === 'forbidden') {
         emit('forbidden', err.message || '无权移动该节点（403）')
@@ -113,7 +137,9 @@ async function handleSubmit() {
       errorMessage.value = err instanceof Error && err.message ? err.message : '移动节点失败'
     }
   } finally {
-    submitting.value = false
+    if (seq === submitSeq) {
+      submitting.value = false
+    }
   }
 }
 </script>

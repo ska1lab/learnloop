@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   AlertCircle,
   Archive,
@@ -51,6 +51,7 @@ const emit = defineEmits<{
   deleted: [nodeId: string]
   forbidden: [message: string]
   statusChanged: []
+  prereqDirtyChange: [dirty: boolean]
 }>()
 
 const { hasPermission } = usePermission()
@@ -59,6 +60,14 @@ const editingPrereqs = ref(false)
 const confirmAction = ref<'delete' | 'archive' | 'restore' | null>(null)
 const actionBusy = ref(false)
 const actionError = ref('')
+let actionSeq = 0
+let unmounted = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+  actionSeq += 1
+  emit('prereqDirtyChange', false)
+})
 
 const isPoint = computed(() => props.detail.nodeType === 'POINT')
 const canEdit = computed(
@@ -82,44 +91,68 @@ const canDelete = computed(
 )
 
 watch(
-  () => props.detail.id,
+  () => [props.courseId, props.detail.id],
   () => {
     editingPrereqs.value = false
+    emit('prereqDirtyChange', false)
     confirmAction.value = null
     actionError.value = ''
+    actionSeq += 1
   },
 )
 
 async function executeStatusChange(nextStatus: 'ACTIVE' | 'ARCHIVED') {
   if (actionBusy.value) return
+  const cid = props.courseId
+  const targetId = props.detail.id
+  const seq = ++actionSeq
   actionBusy.value = true
   actionError.value = ''
   try {
-    const updated = await updateKnowledgePointStatusApi(props.courseId, props.detail.id, {
+    const updated = await updateKnowledgePointStatusApi(cid, targetId, {
       version: props.detail.version,
       status: nextStatus,
     })
+    if (unmounted || seq !== actionSeq || props.courseId !== cid || props.detail.id !== targetId) {
+      return
+    }
     confirmAction.value = null
     emit('updated', updated)
   } catch (err) {
+    if (unmounted || seq !== actionSeq || props.courseId !== cid || props.detail.id !== targetId) {
+      return
+    }
     handleActionError(err, nextStatus === 'ARCHIVED' ? '停用知识点失败' : '恢复知识点失败')
   } finally {
-    actionBusy.value = false
+    if (seq === actionSeq) {
+      actionBusy.value = false
+    }
   }
 }
 
 async function executeDelete() {
   if (actionBusy.value) return
+  const cid = props.courseId
+  const targetId = props.detail.id
+  const seq = ++actionSeq
   actionBusy.value = true
   actionError.value = ''
   try {
-    await deleteKnowledgePointApi(props.courseId, props.detail.id, props.detail.version)
+    await deleteKnowledgePointApi(cid, targetId, props.detail.version)
+    if (unmounted || seq !== actionSeq || props.courseId !== cid || props.detail.id !== targetId) {
+      return
+    }
     confirmAction.value = null
-    emit('deleted', props.detail.id)
+    emit('deleted', targetId)
   } catch (err) {
+    if (unmounted || seq !== actionSeq || props.courseId !== cid || props.detail.id !== targetId) {
+      return
+    }
     handleActionError(err, '删除节点失败')
   } finally {
-    actionBusy.value = false
+    if (seq === actionSeq) {
+      actionBusy.value = false
+    }
   }
 }
 
@@ -408,10 +441,17 @@ function handleActionError(err: unknown, fallback: string) {
             @saved="
               (updated) => {
                 editingPrereqs = false
+                emit('prereqDirtyChange', false)
                 emit('updated', updated)
               }
             "
-            @cancel="editingPrereqs = false"
+            @cancel="
+              () => {
+                editingPrereqs = false
+                emit('prereqDirtyChange', false)
+              }
+            "
+            @dirty-change="emit('prereqDirtyChange', $event)"
             @forbidden="emit('forbidden', $event)"
             @status-changed="emit('statusChanged')"
           />

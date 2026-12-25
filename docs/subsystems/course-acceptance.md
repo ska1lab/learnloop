@@ -193,7 +193,7 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | 范围 | 2026-12-26 命令与结果（#75） |
 | --- | --- |
 | 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package` 通过。四模块分别 4、11、144、136，共 295 项，0 失败，0 跳过；JAR 含完整 `V001–V014`。 |
-| Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（24 文件，226 项）、`pnpm build-only` 均通过。 |
+| Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（24 文件，228 项）、`pnpm build-only` 均通过。 |
 | Mobile H5 | 本任务未修改 `mobile/`，未运行移动端检查。 |
 | 真实浏览器联调 | 未运行（M2.2 双端浏览器联调 H03 留待 T06 #76 合并后执行）。 |
 

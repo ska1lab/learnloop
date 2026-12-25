@@ -25,6 +25,7 @@ public class UpdateKnowledgePointPrerequisitesBO {
 
     /** 完整前置知识点 ID 列表，空列表清空前置关系 */
     @NotNull(message = "pointIds 不能为空")
+    @jakarta.validation.constraints.Size(max = 200, message = "前置知识点数量不能超过 200 个")
     private List<String> pointIds;
 
     @Getter(AccessLevel.NONE)
