@@ -1,7 +1,10 @@
+import { strFromU8, unzipSync } from 'fflate'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import {
+  downloadUserTemplateApi,
+  importSystemUsersApi,
   createSystemUserApi,
   fetchSystemRolesApi,
   fetchSystemUserDetailApi,
@@ -17,6 +20,8 @@ import { ApiError } from '@/utils/request'
 import SystemUsersView from '@/views/SystemUsersView.vue'
 
 vi.mock('@/api/users', () => ({
+  downloadUserTemplateApi: vi.fn(),
+  importSystemUsersApi: vi.fn(),
   fetchSystemUsersApi: vi.fn(),
   fetchSystemUserDetailApi: vi.fn(),
   createSystemUserApi: vi.fn(),
@@ -133,6 +138,144 @@ describe('SystemUsersView', () => {
   function button(id: string) {
     return document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!
   }
+
+  it('downloads an authenticated template, validates selection and displays row errors', async () => {
+    mockedFetchList.mockResolvedValue({ total: 0, list: [] })
+    vi.mocked(downloadUserTemplateApi).mockResolvedValue(new Blob(['xlsx']))
+    vi.mocked(importSystemUsersApi).mockResolvedValue({
+      imported: false,
+      total: 2,
+      successCount: 0,
+      errors: [{ row: 5, field: 'username', message: '登录名已存在' }],
+    })
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:import'],
+    })
+    await flushAsync()
+    button('open-import').click()
+    await flushAsync()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const revoke = vi.fn()
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL = () => 'blob:test'
+        static override revokeObjectURL = revoke
+      },
+    )
+    try {
+      button('download-template').click()
+      await flushAsync()
+      expect(downloadUserTemplateApi).toHaveBeenCalledOnce()
+      expect(click).toHaveBeenCalledOnce()
+      const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+      for (const filename of ['bad.xls', 'valid.xlsx']) {
+        Object.defineProperty(input, 'files', {
+          configurable: true,
+          value: [new File(['abc'], filename)],
+        })
+        input.dispatchEvent(new Event('change'))
+        await flushAsync()
+        if (filename === 'bad.xls') expect(button('submit-import').disabled).toBe(true)
+      }
+      const reset = vi.spyOn(input, 'value', 'set')
+      button('submit-import').click()
+      await vi.waitFor(() => expect(document.body.textContent).toContain('登录名已存在'))
+      expect(document.body.textContent).toContain('第 5 行')
+      expect(document.body.textContent).toContain('登录名')
+      expect(button('download-credentials')).toBeNull()
+      expect(reset).toHaveBeenCalledWith('')
+      reset.mockRestore()
+      expect(button('submit-import').disabled).toBe(true)
+      Object.defineProperty(input, 'files', { value: [new File(['corrected'], 'valid.xlsx')] })
+      input.dispatchEvent(new Event('change'))
+      await flushAsync()
+      expect(button('submit-import').disabled).toBe(false)
+      expect(document.body.textContent).not.toContain('登录名已存在')
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('downloads one real XLSX with literal text cells and discards credentials', async () => {
+    mockedFetchList.mockResolvedValue({ total: 0, list: [] })
+    const password = 'ExampleOnlyTest9876X'
+    vi.mocked(importSystemUsersApi).mockResolvedValue({
+      imported: true,
+      total: 1,
+      successCount: 1,
+      errors: [],
+      credentials: [
+        {
+          row: 2,
+          username: '001234',
+          realName: '=1+2',
+          userType: 'student',
+          temporaryPassword: password,
+        },
+      ],
+    })
+    mountView({
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:import'],
+    })
+    await flushAsync()
+    button('open-import').click()
+    await flushAsync()
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+    Object.defineProperty(input, 'files', { value: [new File(['data'], 'users.xlsx')] })
+    input.dispatchEvent(new Event('change'))
+    await flushAsync()
+    button('submit-import').click()
+    await vi.waitFor(() => expect(button('download-credentials')).toBeTruthy())
+    expect(document.body.textContent).not.toContain(password)
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    let blob: Blob | undefined
+    const revoke = vi.fn()
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL = (value: Blob | MediaSource) => {
+          blob = value as Blob
+          return 'blob:credentials'
+        }
+        static override revokeObjectURL = revoke
+      },
+    )
+    try {
+      const download = button('download-credentials')
+      download.click()
+      download.click()
+      await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:credentials'))
+      expect(click).toHaveBeenCalledOnce()
+      expect(button('download-credentials')).toBeNull()
+      const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as ArrayBuffer)
+        reader.onerror = () => reject(reader.error)
+        reader.readAsArrayBuffer(blob!)
+      })
+      const parts = unzipSync(new Uint8Array(bytes))
+      const sheet = strFromU8(parts['xl/worksheets/sheet1.xml'])
+      const content =
+        sheet + (parts['xl/sharedStrings.xml'] ? strFromU8(parts['xl/sharedStrings.xml']) : '')
+      for (const text of ['001234', '=1+2', 'student', password]) expect(content).toContain(text)
+      expect(sheet).not.toContain('<f>')
+      expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).not.toContain(password)
+      button('close-import').click()
+      await flushAsync()
+      button('open-import').click()
+      await flushAsync()
+      expect(button('download-credentials')).toBeNull()
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('requires confirmation, prevents repeat submission and clears the one-time password on close', async () => {
     const password = 'AbcDefGhjKmnPqrs2345'

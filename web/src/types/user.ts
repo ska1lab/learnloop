@@ -164,3 +164,20 @@ export function formatRoleLabel(role: RoleCode | string): string {
 export function formatUserStatusLabel(status: UserStatus | string): string {
   return USER_STATUS_LABELS[status] ?? status
 }
+
+export interface ImportCredential {
+  row: number
+  username: string
+  realName: string
+  userType: 'student' | 'teacher'
+  temporaryPassword: string
+}
+
+export interface ImportRowError {
+  row: number
+  field: string
+  message: string
+}
+export type UserImportResult = { total: number; successCount: number; errors: ImportRowError[] } & (
+  { imported: false } | { imported: true; credentials: ImportCredential[] }
+)

@@ -22,6 +22,7 @@ import ResetPasswordDialog from '@/components/users/ResetPasswordDialog.vue'
 import AssignRoleDialog from '@/components/users/AssignRoleDialog.vue'
 import ToggleUserStatusDialog from '@/components/users/ToggleUserStatusDialog.vue'
 import { useAuthStore } from '@/stores/auth'
+import ImportUsersDialog from '@/components/users/ImportUsersDialog.vue'
 import CreateUserSheet from '@/components/users/CreateUserSheet.vue'
 import EditUserSheet from '@/components/users/EditUserSheet.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -65,6 +66,7 @@ const canListUsers = computed(() => hasPermission('system:user:list'))
 const canQueryUserDetail = computed(() => hasPermission('system:user:query'))
 const canCreateUser = computed(() => hasPermission('system:user:create'))
 const canUpdateUser = computed(() => hasPermission('system:user:update'))
+const importOpen = ref(false)
 const createOpen = ref(false)
 const editOpen = ref(false)
 const editUserId = ref('')
@@ -77,6 +79,7 @@ const roleTarget = ref<UserSummary | null>(null)
 
 // 切换账号或重新登录后，旧会话发起的敏感操作弹窗不能交给新会话。
 watch([() => auth.user?.id, () => auth.loginEpoch], () => {
+  importOpen.value = false
   resetTarget.value = null
   statusTarget.value = null
   roleTarget.value = null
@@ -412,6 +415,14 @@ onMounted(() => {
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <Button
+          v-if="hasPermission('system:user:import')"
+          size="sm"
+          variant="outline"
+          data-testid="open-import"
+          @click="importOpen = true"
+          >批量导入</Button
+        >
         <Button
           v-if="canCreateUser"
           size="sm"
@@ -783,6 +794,11 @@ onMounted(() => {
       </Card>
     </template>
 
+    <ImportUsersDialog
+      v-if="importOpen && hasPermission('system:user:import')"
+      @close="importOpen = false"
+      @imported="loadUsers"
+    />
     <CreateUserSheet
       v-model:open="createOpen"
       :can-create-admin="isIndependentAdmin"

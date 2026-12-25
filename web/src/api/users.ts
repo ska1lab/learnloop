@@ -1,5 +1,6 @@
 import type { PageResult } from '@/types/api'
 import type {
+  UserImportResult,
   CreateUserPayload,
   SystemRoleItem,
   TemporaryPasswordResult,
@@ -10,7 +11,7 @@ import type {
   UserPageQuery,
   UserSummary,
 } from '@/types/user'
-import { request, requestRaw } from '@/utils/request'
+import { downloadXlsx, request, requestRaw } from '@/utils/request'
 
 function sanitizeQuery(query: UserPageQuery): Record<string, string | number> {
   const params: Record<string, string | number> = {}
@@ -107,5 +108,21 @@ export async function updateSystemUserRolesApi(
     url: `/api/web/system/users/${encodeURIComponent(id)}/roles`,
     method: 'PUT',
     data: payload,
+  })
+}
+
+export function downloadUserTemplateApi() {
+  return downloadXlsx('/api/web/system/users/import-template')
+}
+
+export function importSystemUsersApi(file: File) {
+  const data = new FormData()
+  data.append('file', file)
+  return request<UserImportResult>({
+    url: '/api/web/system/users/import',
+    method: 'POST',
+    data,
+    headers: { 'Content-Type': undefined },
+    timeout: 180000,
   })
 }

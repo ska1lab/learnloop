@@ -94,7 +94,9 @@ class SystemUserServiceImplTest {
                 guard,
                 assembler,
                 userSessionRevocationService,
-                transactionManager
+                transactionManager,
+                new UserCreationSupport(sysUserMapper, sysStudentProfileMapper, sysTeacherProfileMapper,
+                        sysUserRoleMapper, passwordEncoder, temporaryPasswordGenerator)
         );
     }
 

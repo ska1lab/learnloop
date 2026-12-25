@@ -18,6 +18,15 @@ import java.util.List;
 @Mapper
 public interface SysUserMapper extends BaseMapper<SysUser> {
 
+    // 与 uk_sys_user_username_norm 保持一致，禁用和软删除账号仍占用登录名。
+    @Select("""
+            <script>
+            SELECT lower(btrim(username)) FROM sys_user WHERE lower(btrim(username)) IN
+            <foreach collection="names" item="name" open="(" separator="," close=")">#{name}</foreach>
+            </script>
+            """)
+    List<String> selectOccupiedUsernames(@Param("names") java.util.Set<String> names);
+
     @Select("SELECT * FROM sys_user WHERE lower(btrim(username)) = lower(btrim(#{username})) AND deleted = FALSE LIMIT 1")
     SysUser selectByNormalizedUsername(@Param("username") String username);
 

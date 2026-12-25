@@ -38,6 +38,7 @@ public class AuditLogService {
     private static final Set<String> ALLOWED_DETAIL_KEYS = Set.of(
             "username", "reason", "clientType", "path", "origin", "evictedSessionId",
             "revokedSessionId", "roleCode", "oldUsername", "newUsername", "count",
+            "total", "successCount", "errorCount", "studentCount", "teacherCount",
             "updatedFields", "userType", "oldStatus", "newStatus", "roles"
     );
 

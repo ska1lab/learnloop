@@ -301,10 +301,36 @@ async function handleUnauthorizedResponse(
   })
 }
 
+const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+function responsePayload(data: unknown) {
+  if (data instanceof ArrayBuffer) {
+    try {
+      return parseCommonResult(JSON.parse(new TextDecoder().decode(data)))
+    } catch {
+      return null
+    }
+  }
+  return parseCommonResult(data)
+}
+
+export async function downloadXlsx(url: string): Promise<Blob> {
+  const response = await rawClient.get<ArrayBuffer>(url, { responseType: 'arraybuffer' })
+  if (!(response.data instanceof ArrayBuffer))
+    throw new ApiError({ kind: 'invalid_response', code: null, message: '模板下载失败' })
+  return new Blob([response.data], { type: xlsxMime })
+}
+
 rawClient.interceptors.response.use(
   async (response) => {
     const httpStatus = response.status
-    const payload = parseCommonResult(response.data)
+    if (
+      response.config?.responseType === 'arraybuffer' &&
+      response.data instanceof ArrayBuffer &&
+      String(response.headers['content-type']).split(';')[0] === xlsxMime
+    )
+      return response
+    const payload = responsePayload(response.data)
     if (!payload) {
       throw new ApiError({
         kind: 'invalid_response',
@@ -384,7 +410,7 @@ rawClient.interceptors.response.use(
     const response = axiosError?.response
     if (response) {
       const status = response.status
-      const parsedBody = parseCommonResult(response.data)
+      const parsedBody = responsePayload(response.data)
 
       if (status === 401 || (parsedBody && AUTH_UNAUTHORIZED_CODES.has(parsedBody.code))) {
         return handleUnauthorizedResponse(axiosError.config, status, parsedBody)

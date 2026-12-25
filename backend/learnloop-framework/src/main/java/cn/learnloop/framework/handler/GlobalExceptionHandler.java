@@ -44,6 +44,11 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(CommonResult.error(ex));
     }
 
+    @ExceptionHandler(org.springframework.web.multipart.MultipartException.class)
+    public CommonResult<Void> handleInvalidUpload() {
+        return CommonResult.error(GlobalErrorCodeConstants.BAD_REQUEST, "请检查上传格式，文件不能超过 2 MB");
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public CommonResult<Void> handleNotReadable(HttpMessageNotReadableException ex) {
         return CommonResult.error(GlobalErrorCodeConstants.BAD_REQUEST, "请求体格式不正确");

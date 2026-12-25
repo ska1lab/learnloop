@@ -33,6 +33,8 @@
 
 - **一次性密码面板卸载时主动清空输入框**：仅移除 DOM 节点后，持有原节点引用仍能读取 `input.value`。卸载前清除值和 `value` 属性，测试保留节点引用并验证关闭后为空。（证据：`web/src/components/users/TemporaryPasswordPanel.vue`、`web/src/views/__tests__/SystemUsersView.spec.ts`，Seen: 1）
 
+- **XLSX 预检与工作簿读取共用 ZIP 目录解析器**：JDK 21 的 `ZipInputStream` 读取 FastExcel 0.20.4 生成的模板时可能报 `invalid entry size`，导致有效文件被拒绝。#47 使用 FastExcel 已依赖的 Commons Compress `ZipFile` 做内存预检，按实际解压字节限制总量，并在 `SystemUserCreatePostgresTest.templateRequiresImportPermission` 中回传下载的空模板验证可读性。（Seen: 1）
+
 ## 已迁入 `docs/code-standards.md`
 
 - （暂无）
