@@ -6,6 +6,7 @@ import {
 } from '@/api/courseInvitations'
 import { useCourseInvitationJoin } from '@/composables/useCourseInvitationJoin'
 import { HttpErrorType, MobileApiError } from '@/http/tools/enum'
+import { useAuthStore } from '@/store/auth'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 
 vi.mock('@/api/courseInvitations', async () => {
@@ -24,6 +25,48 @@ describe('useCourseInvitationJoin', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+  })
+
+  it('discards pending previews when another tab clears the session', async () => {
+    const auth = useAuthStore()
+    auth.sessionId = 'old-session'
+    const joiner = useCourseInvitationJoin()
+    mockedPreview.mockResolvedValueOnce({
+      courseName: '数据库原理',
+      className: '1班',
+      academicYear: 2026,
+      term: 'FIRST',
+      ownerName: '教师',
+    })
+    joiner.updateCode('AB23CD89')
+    const pending = joiner.requestPreview()
+    auth.clearSession()
+    expect(await pending).toBe(false)
+    expect(joiner.codeInput.value).toBe('')
+    expect(joiner.preview.value).toBeNull()
+  })
+
+  it('invalidates preview after a forbidden join', async () => {
+    const joiner = useCourseInvitationJoin()
+    mockedPreview.mockResolvedValueOnce({
+      courseName: '数据库原理',
+      className: '1班',
+      academicYear: 2026,
+      term: 'FIRST',
+      ownerName: '教师',
+    })
+    mockedJoin.mockRejectedValueOnce(new MobileApiError({
+      type: HttpErrorType.Http,
+      statusCode: 403,
+      code: 403,
+      message: '无权加入',
+    }))
+    joiner.updateCode('AB23CD89')
+    await joiner.requestPreview()
+    await joiner.confirmJoin()
+    expect(joiner.preview.value).toBeNull()
+    expect(joiner.canJoin.value).toBe(false)
+    expect(joiner.errorMessage.value).toContain('无权加入')
   })
 
   it('normalizes input, ignores stale preview responses, and clears preview on code edit', async () => {

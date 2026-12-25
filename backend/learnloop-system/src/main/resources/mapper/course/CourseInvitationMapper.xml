@@ -24,6 +24,7 @@
             flushCache="true">
         SELECT
             ci.course_id,
+            ci.version,
             c.name AS course_name,
             c.class_name,
             c.academic_year,

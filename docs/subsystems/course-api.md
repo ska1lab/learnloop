@@ -38,7 +38,7 @@
 | `POST W/invitation/reset` | `course:invitation:reset` | 传当前 `version` 更换邀请码，旧码立即失效。 |
 | `DELETE W/invitation?version={version}` | `course:invitation:close` | 关闭当前邀请码。 |
 
-[Web 邀请码接口](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseInvitationController.java)仅供本课负责人和协作教师使用。开启与重置可传 `validForSeconds`（86400、604800、2592000，默认 604800）。版本独立于课程版本，首次发放前为 null，首次成功为 1。修改冲突返回 `200901`，须重新查询。查询和关闭返回 `courseId`、`state`（`OPEN`、`CLOSED` 或派生的 `EXPIRED`）、`codeHint`、`expiresAt`、`issuedAt`、`version`、`canManage`。时间均为 UTC ISO 8601。关闭后掩码与到期时间为空。
+[Web 邀请码接口](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseInvitationController.java)仅供本课负责人和协作教师使用。开启与重置可传 `validForSeconds`（86400、604800、2592000，默认 604800）。版本独立于课程版本，首次发放前为 null，首次成功为 1。首次开启传非空版本或后续使用旧版本均返回 `200901`。Web 在版本冲突或提交结果不确定时提示并重新查询状态。查询和关闭返回 `courseId`、`state`（`OPEN`、`CLOSED` 或派生的 `EXPIRED`）、`codeHint`、`expiresAt`、`issuedAt`、`version`、`canManage`。时间均为 UTC ISO 8601。关闭后掩码与到期时间为空。
 
 成员导入结果包含 `total`、`successCount`、`skippedCount`、`failedCount` 和非成功行 `rows`（Excel 实际行号、状态、原因码及提示）。三类数量之和等于总数。Web 可用当次结果生成失败明细，不为下载重复导入。文件级错误不写入。邀请码只有开启和重置成功响应可额外包含 `code` 明文，见[邀请码保护](course-security.md#邀请码保护)。
 

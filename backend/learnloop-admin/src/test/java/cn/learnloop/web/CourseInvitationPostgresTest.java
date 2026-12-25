@@ -11,7 +11,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -56,7 +56,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -328,6 +328,9 @@ class CourseInvitationPostgresTest {
         assertEquals(403, teacherPreview.statusCode());
 
         // Student previews using lowercase code -> returns strictly 5 fields, grants NO course access
+        assertEquals(400, body(sendJson("POST", "/api/mobile/course-invitations/preview",
+                s1Token, MOBILE_ORIGIN, "{\"code\":\"" + code1 + "\",\"courseId\":7,\"unknownFields\":false}"))
+                .path("code").asInt());
         HttpResponse<String> previewResp = sendJson("POST", "/api/mobile/course-invitations/preview",
                 s1Token, MOBILE_ORIGIN, "{\"code\":\"" + code1.toLowerCase(Locale.ROOT) + "\"}");
         assertEquals(200, previewResp.statusCode());
@@ -460,6 +463,20 @@ class CourseInvitationPostgresTest {
         HttpResponse<String> eleventh = sendJson("POST", "/api/mobile/course-invitations/preview",
                 s0Token, MOBILE_ORIGIN, "{\"code\":\"" + validCode + "\"}");
         assertEquals(429, eleventh.statusCode());
+        RedissonClient redis = TestRedisClientFactory.create();
+        try {
+            for (String scope : List.of("acct", "ip")) {
+                int count = 0;
+                for (String key : redis.getKeys().getKeysByPattern(REDIS_PREFIX + "rl:course:invite:" + scope + ":*")) {
+                    long ttl = redis.getKeys().remainTimeToLive(key);
+                    assertTrue(ttl > 540_000 && ttl <= 600_000, scope + " budget must expire in 10 minutes");
+                    count++;
+                }
+                assertEquals(1, count);
+            }
+        } finally {
+            redis.shutdown();
+        }
 
         // IP budget: reset keys and exhaust 60 allowed failures across 7 students on same IP (127.0.0.1); 61st hits 429
         clearInvitationRateLimitKeys();
@@ -504,12 +521,13 @@ class CourseInvitationPostgresTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"reset", "close", "archive"})
-    void concurrentRevocationAndJoinRemainConsistent(String action) throws Exception {
-        seedUser("cc_t1_" + action, "并发师", "teacher", "teacher", "ENABLED");
-        seedUser("cc_s1_" + action, "并发学生", "student", "student", "ENABLED");
-        String tToken = login("/api/web/auth/login", WEB_ORIGIN, "cc_t1_" + action);
-        String sToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "cc_s1_" + action);
+    @CsvSource({"reset,true", "reset,false", "close,true", "close,false", "archive,true", "archive,false"})
+    void concurrentRevocationAndJoinRemainConsistent(String action, boolean joinFirst) throws Exception {
+        String suffix = action + (joinFirst ? "_j" : "_r");
+        long teacher = seedUser("cc_t1_" + suffix, "并发师", "teacher", "teacher", "ENABLED");
+        long student = seedUser("cc_s1_" + suffix, "并发学生", "student", "student", "ENABLED");
+        String tToken = login("/api/web/auth/login", WEB_ORIGIN, "cc_t1_" + suffix);
+        String sToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "cc_s1_" + suffix);
 
         long courseId = createCourse(tToken, "编译原理", "1班");
         sendJson("POST", "/api/web/courses/" + courseId + "/open", tToken, WEB_ORIGIN, "{\"version\":1}");
@@ -522,44 +540,56 @@ class CourseInvitationPostgresTest {
         String payload = "{\"code\":\"" + oldCode + "\"}";
         assertEquals(0, body(sendJson("POST", "/api/mobile/course-invitations/preview",
                 sToken, MOBILE_ORIGIN, payload)).path("code").asInt());
-        CyclicBarrier barrier = new CyclicBarrier(2);
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            Future<HttpResponse<String>> revocationFuture = pool.submit(() -> {
-                barrier.await(5, TimeUnit.SECONDS);
-                if ("close".equals(action)) {
-                    return sendDelete(path + "/invitation?version=" + ver, tToken, WEB_ORIGIN);
-                }
-                if ("archive".equals(action)) {
-                    return sendJson("POST", path + "/archive", tToken, WEB_ORIGIN, "{\"version\":2}");
-                }
-                return sendJson("POST", path + "/invitation/reset",
-                        tToken, WEB_ORIGIN, "{\"version\":" + ver + "}");
-            });
-            Future<HttpResponse<String>> joinFuture = pool.submit(() -> {
-                barrier.await(5, TimeUnit.SECONDS);
-                return sendJson("POST", "/api/mobile/course-invitations/join",
-                        sToken, MOBILE_ORIGIN, "{\"code\":\"" + oldCode + "\"}");
-            });
+        Callable<HttpResponse<String>> revoke = () -> switch (action) {
+            case "close" -> sendDelete(path + "/invitation?version=" + ver, tToken, WEB_ORIGIN);
+            case "archive" -> sendJson("POST", path + "/archive", tToken, WEB_ORIGIN, "{\"version\":2}");
+            case "reset" -> sendJson("POST", path + "/invitation/reset", tToken, WEB_ORIGIN,
+                    "{\"version\":" + ver + "}");
+            default -> throw new IllegalArgumentException(action);
+        };
+        Callable<HttpResponse<String>> join = () -> sendJson("POST", "/api/mobile/course-invitations/join",
+                sToken, MOBILE_ORIGIN, payload);
 
-            HttpResponse<String> resetResp = revocationFuture.get(15, TimeUnit.SECONDS);
-            HttpResponse<String> joinResp = joinFuture.get(15, TimeUnit.SECONDS);
-
-            assertEquals(0, body(resetResp).path("code").asInt());
-            int joinCode = body(joinResp).path("code").asInt();
-            assertTrue(joinCode == 0 || joinCode == 200201, "Unexpected join code: " + joinCode);
-
+        // 先让后提交者停在首个用户行锁，再放行另一请求。加入被阻塞时已完成候选码查询。
+        try (ExecutorService pool = Executors.newSingleThreadExecutor();
+             Connection gate = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement lock = gate.prepareStatement("SELECT pg_backend_pid() FROM sys_user WHERE id = ? FOR UPDATE")) {
+            gate.setAutoCommit(false);
+            lock.setLong(1, joinFirst ? teacher : student);
+            int gatePid;
+            try (ResultSet row = lock.executeQuery()) {
+                assertTrue(row.next());
+                gatePid = row.getInt(1);
+            }
+            Future<HttpResponse<String>> late = pool.submit(joinFirst ? revoke : join);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (queryLong("SELECT COUNT(*) FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))", gatePid) == 0) {
+                assertFalse(late.isDone(), "请求未等待用户行锁");
+                assertTrue(System.nanoTime() < deadline, "等待用户行锁超时");
+                Thread.sleep(10);
+            }
+            HttpResponse<String> early = (joinFirst ? join : revoke).call();
+            gate.commit();
+            assertEquals(0, body(early).path("code").asInt());
+            assertEquals(joinFirst ? 0 : 200201, body(late.get(15, TimeUnit.SECONDS)).path("code").asInt());
             long activeCount = queryLong("SELECT COUNT(*) FROM course_member WHERE course_id = ? AND member_role = 'STUDENT' AND member_status = 'ACTIVE'", courseId);
-            assertEquals(joinCode == 0 ? 1L : 0L, activeCount);
+            assertEquals(joinFirst ? 1L : 0L, activeCount);
 
             // 先提交的加入可以成功，收权提交后的旧码一律不可用。
             assertEquals(200201, body(sendJson("POST", "/api/mobile/course-invitations/join",
                     sToken, MOBILE_ORIGIN, payload)).path("code").asInt());
             assertEquals(200201, body(sendJson("POST", "/api/mobile/course-invitations/preview",
                     sToken, MOBILE_ORIGIN, "{\"code\":\"" + oldCode + "\"}")).path("code").asInt());
-        } finally {
-            pool.shutdownNow();
         }
+    }
+
+    @Test
+    void deniedInvitationPermissionRecordsCourseAudit() throws Exception {
+        long adminId = seedUser("inv_admin", "管理员", "admin", "admin", "ENABLED");
+        String token = login("/api/web/auth/login", WEB_ORIGIN, "inv_admin");
+        assertEquals(403, sendGet("/api/web/courses/1/invitation", token, WEB_ORIGIN).statusCode());
+        assertEquals(1L, queryLong("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ACCESS_DENIED' "
+                + "AND actor_user_id = ? AND reason_code = 'PERMISSION_DENIED'", adminId));
     }
 
     @Test
@@ -571,6 +601,9 @@ class CourseInvitationPostgresTest {
 
         long courseId = createCourse(tToken, "软件工程", "1班");
         sendJson("POST", "/api/web/courses/" + courseId + "/open", tToken, WEB_ORIGIN, "{\"version\":1}");
+
+        assertEquals(200901, body(sendJson("POST", "/api/web/courses/" + courseId + "/invitation/open",
+                tToken, WEB_ORIGIN, "{\"version\":1}")).path("code").asInt());
 
         // Open audit failure rolls back completely
         FAIL_INVITATION_AUDIT.set(true);
@@ -627,6 +660,8 @@ class CourseInvitationPostgresTest {
         HttpResponse<String> closeResp = sendDelete("/api/web/courses/" + courseId + "/invitation?version=" + ver,
                 tToken, WEB_ORIGIN);
         assertEquals(0, body(closeResp).path("code").asInt());
+        assertEquals(200901, body(sendJson("POST", "/api/web/courses/" + courseId + "/invitation/reset",
+                tToken, WEB_ORIGIN, "{\"version\":" + ver + "}")).path("code").asInt());
         assertEquals(200201, body(sendJson("POST", "/api/mobile/course-invitations/join",
                 sToken, MOBILE_ORIGIN, "{\"code\":\"" + code + "\"}")).path("code").asInt());
         auditLogService.flushOutboxBatch(20);

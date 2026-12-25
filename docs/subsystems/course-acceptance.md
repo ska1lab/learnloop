@@ -141,14 +141,14 @@ G 组随相关能力逐阶段执行，H 组覆盖 Web 与 Mobile H5，不要求�
 | B07–B08 | 通过。[邀请码 HTTP 测试](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseInvitationPostgresTest.java)与下方浏览器记录覆盖默认关闭、三种期限、单次返回、预览无权读详情、加入、主动退出重入、移除后拒绝预览和确认、教师明确恢复。 | 无 |
 | B09 | 当前权限通过。#73 成员测试与 [H5 课程测试](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MobileCoursePostgresTest.java)验证禁用失效、重启用及移除后资格。 | M2.3 启用时任务补分配 |
 | G01 | 通过。[迁移测试](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java)覆盖空库 12 次、V001 后 11 次、V006 后 6 次、重跑 0 次及存量数据。管理员 14、教师 21、学生 5 项，管理员无课程权限。 | 后续新增迁移 |
-| G02–G03 | 已交付接口通过。[访问控制测试](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseAccessSecurityPostgresTest.java)与 H02 覆盖操作权限、成员资格、跨课 403、移出单课保留会话和数据库故障 503。 | 知识点、任务和快照隔离 |
-| G04 | 已交付并发场景通过。教师转让只保留一个负责人。邀请码 HTTP 测试并发执行加入与重置、关闭、归档，核对实际成员数及收权后再用旧码均被拒绝。 | 目录前置关系并发防环 |
+| G02–G03 | 已交付接口通过。[访问控制测试](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseAccessSecurityPostgresTest.java)与 H02 覆盖操作权限、成员资格、跨课 403、移出单课保留会话和数据库故障 503。管理员访问邀请码接口被拒后核对课程审计事件 `COURSE_ACCESS_DENIED`。 | 知识点、任务和快照隔离 |
+| G04 | 已交付并发场景通过。教师转让只保留一个负责人。邀请码 HTTP 测试用 PostgreSQL 用户行锁分别控制加入与重置、关闭、归档的提交顺序。六种组合中，加入先提交则保留成员，收权先提交则加入被拒。收权后再用旧码均被拒绝。 | 目录前置关系并发防环 |
 | G05 | 未运行。 | M2.3–M2.4 发布、分配、完成与归档并发 |
-| G06 | 通过。真实 Redis 下预览与确认交替耗尽账号 10 次预算，7 个账号累计耗尽同 IP 60 次预算，下一次即使码有效也返回 429。注入 Redis 客户端故障，两入口 503，已入课列表仍有数据。捕获运行日志并核对审计、补偿载荷与成员事件，不含发放的完整码或对应校验值。 | 无 |
+| G06 | 通过。真实 Redis 分别核对账号与 IP 计数键的 10 分钟过期时间。预览与确认交替耗尽账号 10 次预算，7 个账号累计耗尽同 IP 60 次预算，下一次即使码有效也返回 429。注入 Redis 客户端故障，两入口 503，已入课列表仍有数据。捕获运行日志并核对审计、补偿载荷与成员事件，不含发放的完整码或对应校验值。 | 无 |
 | G07 | 通过。开启和加入直写审计失败回滚，重置、关闭及归档关码补偿入库失败回滚。关码后重复补写仅一条。[审计补偿测试](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/AuditOutboxPostgresTest.java)覆盖失败重试、并发去重。 | 无 |
 | G08 | 名单与 M1 上传限制通过，详见 #73 真实 HTTP 边界记录。 | M2.2 目录 500/501 行 |
 | G09 | 通过。#71 时区矩阵与邀请码 UTC 可控时钟回归，恰到 `expiresAt` 即不可用，教师查询显示 `EXPIRED`。 | 无 |
-| G10 | 通过。开发 JAR 两次启动的新增账号数为 10、0，新增课程数为 4、0。生产隔离由 [ProductionIsolationTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/ProductionIsolationTest.java) 覆盖。 | 大样本、章节、任务和快照数据 |
+| G10 | 通过。开发 JAR 两次启动的新增账号数为 10、0，新增课程数为 4、0。[同名账号回归](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/bootstrap/CourseDemoDataBootstrapServiceTest.java)验证非演示账号不会被加入虚构课程。生产隔离由 [ProductionIsolationTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/ProductionIsolationTest.java) 覆盖。 | 大样本、章节、任务和快照数据 |
 | H01–H02 | 通过。下方为真实浏览器过程。组件回归见 [Web 弹窗](../../web/src/components/courses/__tests__/CourseInvitationDialog.spec.ts)、[H5 预览与确认](../../mobile/src/composables/__tests__/useCourseInvitationJoin.spec.ts) 与 #73 的课程切换测试。 | H03–H06 |
 
 #### 开发数据与真实浏览器
@@ -162,14 +162,16 @@ Playwright 无头 Chromium 使用独立登录上下文，访问 Web 5173、H5 90
 3. **交接**　联调课与 C1、C2 分别正常转让给 T10004。兼管教师 T10002 看不到异常交接入口。独立管理员禁用 T10002 后填写原因，将 C3 交给 T10003，课程仍进行中。
 4. **H02**　2023001001 查看 C1、C2。在浏览器暂缓 C1 的真实详情响应，切到 C2 后放行，仍只显示软件 2 班。教师从 C1 移除该生，原会话再进 C1 显示 403，返回列表仅余 C2，仍可查看详情。Web 分别查询两班成员，C1 显示移除，C2 仍在课。
 
+审查补修后用新打包的 JAR 和独立空库复跑了邀请码主流程。T10001 在 C1 发码，2023001004 在 H5 预览。重置后关闭弹窗再打开只显示新码掩码，旧预览确认返回 `200201`，用小写新码重新预览、确认后进入 C1 详情。教师关码成功，开启和重置响应均为 `no-store`，运行日志未发现两次发放的完整码。团队、交接与同名课隔离沿用上方首次联调记录。
+
 #### 完整检查
 
 | 范围 | 2026-12-25 命令与结果 |
 | --- | --- |
-| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package` 通过。四模块分别 4、11、140、122，共 277 项，0 失败，0 跳过。真实 PostgreSQL 与 Redis，邀请码 HTTP 测试 7 项。 |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package` 通过。四模块分别 4、11、140、126，共 281 项，0 失败，0 跳过。真实 PostgreSQL 与 Redis，邀请码 HTTP 测试 11 项。 |
 | JAR | 解包比对 V001–V012 与仓库脚本一致。开发库重启无新增迁移。临时 pgvector 空库中启用 `prod`，缺少邀请码密钥或启用演示开关分别拒绝启动。配置随机密钥后健康检查 200，用户、课程与成员数均为 0，日志无该密钥。 |
-| Web | `pnpm lint`（0 错误，13 条测试组件告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（23 文件，219 项）、`pnpm build-only` 均通过。 |
-| H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（10 文件，67 项），均通过。 |
+| Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（23 文件，221 项）、`pnpm build-only` 均通过。 |
+| H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（10 文件，69 项），均通过。 |
 
 M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端仅验收 H5，未运行 App 或小程序。
 

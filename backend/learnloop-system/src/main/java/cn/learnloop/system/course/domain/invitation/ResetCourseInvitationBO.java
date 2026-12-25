@@ -17,6 +17,8 @@ public class ResetCourseInvitationBO {
     @Min(value = 1, message = "版本号不合法")
     private Integer version;
 
+    @lombok.Getter(lombok.AccessLevel.NONE)
+    @lombok.Setter(lombok.AccessLevel.NONE)
     private boolean unknownFields;
 
     @JsonAnySetter

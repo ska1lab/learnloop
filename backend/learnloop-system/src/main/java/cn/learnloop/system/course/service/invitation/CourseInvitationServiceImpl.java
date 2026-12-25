@@ -60,6 +60,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * 课程邀请码管理与学生凭码预览/加入服务实现（Issue #74）。
@@ -116,37 +117,52 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "版本号不合法");
         }
 
+        return issueWithRetry(code -> openInTx(
+                actor, courseId, expectedVersion, validSeconds, code, meta, requestPath));
+    }
+
+    private record IssuedCode(String raw, String verifier, String hint) {
+        @Override
+        public String toString() {
+            return "IssuedCode[redacted]";
+        }
+    }
+
+    private CourseInvitationIssuedVO issueWithRetry(Function<IssuedCode, CourseInvitationIssuedVO> operation) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        for (int attempt = 1; attempt <= MAX_CODE_GENERATION_ATTEMPTS; attempt++) {
-            String rawCode = codeCodec.generateCode();
-            String verifier = codeCodec.computeVerifier(rawCode);
-            String hint = codeCodec.mask(rawCode);
+        for (int attempt = 0; attempt < MAX_CODE_GENERATION_ATTEMPTS; attempt++) {
+            String raw = codeCodec.generateCode();
+            IssuedCode code = new IssuedCode(raw, codeCodec.computeVerifier(raw), codeCodec.mask(raw));
             try {
-                return tx.execute(status -> openInTx(
-                        actor, courseId, expectedVersion, validSeconds, rawCode, verifier, hint, meta, requestPath));
+                return tx.execute(status -> operation.apply(code));
             } catch (CourseAccessDeniedInTxException ex) {
                 courseAccessService.recordAccessDenied(ex);
                 throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
             } catch (DuplicateKeyException ex) {
-                if (isVerifierCollision(ex) && attempt < MAX_CODE_GENERATION_ATTEMPTS) {
-                    continue;
+                if (!isVerifierCollision(ex)) {
+                    throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
                 }
-                if (isVerifierCollision(ex)) {
-                    throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "邀请码生成繁忙，请重试");
-                }
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+                // PostgreSQL 唯一冲突后需换新事务重试。
             }
         }
         throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "邀请码生成繁忙，请重试");
+    }
+
+    private static void checkIssuance(CourseInvitation existing, Integer expectedVersion, IssuedCode code) {
+        if (!Objects.equals(existing == null ? null : existing.getVersion(), expectedVersion)) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+        }
+        // 同一行的重置不触发唯一索引，仍需防止随机生成原码。
+        if (existing != null && Objects.equals(existing.getCodeVerifier(), code.verifier())) {
+            throw new DuplicateKeyException("uk_course_invitation_verifier_open");
+        }
     }
 
     private CourseInvitationIssuedVO openInTx(LoginUser actor,
                                               Long courseId,
                                               Integer expectedVersion,
                                               long validSeconds,
-                                              String rawCode,
-                                              String verifier,
-                                              String hint,
+                                              IssuedCode code,
                                               HttpRequestMeta meta,
                                               String requestPath) {
         CourseAccessRequirement requirement = new CourseAccessRequirement(
@@ -155,12 +171,13 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
                 actor, courseId, requirement, "course:invitation:open", meta, requestPath);
         Course course = ctx.course();
         CourseInvitation existing = invitationMapper.selectByCourseIdForUpdate(courseId);
+        checkIssuance(existing, expectedVersion, code);
         LocalDateTime nowUtc = nowUtcMicros();
         LocalDateTime expiresAt = nowUtc.plusSeconds(validSeconds);
 
         int newVersion;
         if (existing == null) {
-            invitationMapper.insertOpenInvitation(courseId, verifier, hint, expiresAt, actor.getUserId(), nowUtc);
+            invitationMapper.insertOpenInvitation(courseId, code.verifier(), code.hint(), expiresAt, actor.getUserId(), nowUtc);
             newVersion = 1;
         } else {
             boolean currentlyActive = CourseInvitationState.OPEN.name().equals(existing.getState())
@@ -170,11 +187,8 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
                 throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED,
                         "邀请码已开启，如需更换请使用重置功能");
             }
-            if (expectedVersion == null || !Objects.equals(existing.getVersion(), expectedVersion)) {
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
-            }
             int updated = invitationMapper.updateOpenInvitation(
-                    courseId, expectedVersion, verifier, hint, expiresAt, actor.getUserId(), nowUtc);
+                    courseId, expectedVersion, code.verifier(), code.hint(), expiresAt, actor.getUserId(), nowUtc);
             if (updated != 1) {
                 throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
             }
@@ -197,7 +211,7 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
                 detail
         );
 
-        return toIssuedVO(courseId, rawCode, hint, expiresAt, nowUtc, newVersion);
+        return toIssuedVO(courseId, code.raw(), code.hint(), expiresAt, nowUtc, newVersion);
     }
 
     @Override
@@ -215,37 +229,15 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
         long validSeconds = resolveValidSeconds(bo.getValidForSeconds());
         Integer expectedVersion = bo.getVersion();
 
-        TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        for (int attempt = 1; attempt <= MAX_CODE_GENERATION_ATTEMPTS; attempt++) {
-            String rawCode = codeCodec.generateCode();
-            String verifier = codeCodec.computeVerifier(rawCode);
-            String hint = codeCodec.mask(rawCode);
-            try {
-                return tx.execute(status -> resetInTx(
-                        actor, courseId, expectedVersion, validSeconds, rawCode, verifier, hint, meta, requestPath));
-            } catch (CourseAccessDeniedInTxException ex) {
-                courseAccessService.recordAccessDenied(ex);
-                throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-            } catch (DuplicateKeyException ex) {
-                if (isVerifierCollision(ex) && attempt < MAX_CODE_GENERATION_ATTEMPTS) {
-                    continue;
-                }
-                if (isVerifierCollision(ex)) {
-                    throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "邀请码生成繁忙，请重试");
-                }
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
-            }
-        }
-        throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "邀请码生成繁忙，请重试");
+        return issueWithRetry(code -> resetInTx(
+                actor, courseId, expectedVersion, validSeconds, code, meta, requestPath));
     }
 
     private CourseInvitationIssuedVO resetInTx(LoginUser actor,
                                                Long courseId,
                                                Integer expectedVersion,
                                                long validSeconds,
-                                               String rawCode,
-                                               String verifier,
-                                               String hint,
+                                               IssuedCode code,
                                                HttpRequestMeta meta,
                                                String requestPath) {
         CourseAccessRequirement requirement = new CourseAccessRequirement(
@@ -254,18 +246,16 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
                 actor, courseId, requirement, "course:invitation:reset", meta, requestPath);
         Course course = ctx.course();
         CourseInvitation existing = invitationMapper.selectByCourseIdForUpdate(courseId);
+        checkIssuance(existing, expectedVersion, code);
         if (existing == null || !CourseInvitationState.OPEN.name().equals(existing.getState())) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED,
                     "当前邀请码未开启，请先开启邀请码");
-        }
-        if (!Objects.equals(existing.getVersion(), expectedVersion)) {
-            throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
         }
 
         LocalDateTime nowUtc = nowUtcMicros();
         LocalDateTime expiresAt = nowUtc.plusSeconds(validSeconds);
         int updated = invitationMapper.updateOpenInvitation(
-                courseId, expectedVersion, verifier, hint, expiresAt, actor.getUserId(), nowUtc);
+                courseId, expectedVersion, code.verifier(), code.hint(), expiresAt, actor.getUserId(), nowUtc);
         if (updated != 1) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
         }
@@ -288,7 +278,7 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
         );
         auditLogService.scheduleOutboxFlushAfterCommit(OUTBOX_FLUSH_BATCH_SIZE);
 
-        return toIssuedVO(courseId, rawCode, hint, expiresAt, nowUtc, newVersion);
+        return toIssuedVO(courseId, code.raw(), code.hint(), expiresAt, nowUtc, newVersion);
     }
 
     @Override
@@ -449,10 +439,9 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_INVITATION_UNAVAILABLE);
         }
 
-        Long targetCourseId = candidate.getCourseId();
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         try {
-            return tx.execute(status -> joinInTx(actor, targetCourseId, verifier, meta, requestPath));
+            return tx.execute(status -> joinInTx(actor, candidate, verifier, meta, requestPath));
         } catch (InvitationUnavailableInTxException ex) {
             // 事务释放后再记录失败预算，避免持有 DB 连接等待 Redis
             rateLimiter.recordFailure(actor.getUserId(), clientIp);
@@ -464,10 +453,11 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
     }
 
     private MobileCourseInvitationJoinVO joinInTx(LoginUser actor,
-                                                  Long courseId,
+                                                  InvitationLookupRow candidate,
                                                   String verifier,
                                                   HttpRequestMeta meta,
                                                   String requestPath) {
+        Long courseId = candidate.getCourseId();
         Long studentId = actor.getUserId();
         // 严格锁序：sys_user -> course -> course_member -> sys_session -> course_invitation
         SysUser user = sysUserMapper.selectByIdForUpdate(studentId);
@@ -488,6 +478,7 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
         LocalDateTime nowUtc = nowUtcMicros();
         if (invitation == null
                 || !CourseInvitationState.OPEN.name().equals(invitation.getState())
+                || !Objects.equals(candidate.getVersion(), invitation.getVersion())
                 || !Objects.equals(verifier, invitation.getCodeVerifier())
                 || invitation.getExpiresAt() == null
                 || !invitation.getExpiresAt().isAfter(nowUtc)) {

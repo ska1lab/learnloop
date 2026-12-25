@@ -37,8 +37,12 @@ public class SystemSecurityAuditPublisher implements SecurityAuditPublisher {
             detail.put("clientType", clientType);
         }
 
+        boolean courseDenied = "PERMISSION_DENIED".equals(safeReason) && path != null
+                && (path.equals("/api/web/courses") || path.startsWith("/api/web/courses/")
+                || path.equals("/api/mobile/courses") || path.startsWith("/api/mobile/courses/")
+                || path.startsWith("/api/mobile/course-invitations/"));
         auditLogService.recordIndependent(
-                AuditEventType.ACCESS_DENIED,
+                courseDenied ? AuditEventType.COURSE_ACCESS_DENIED : AuditEventType.ACCESS_DENIED,
                 actorUserId,
                 null,
                 sessionId,

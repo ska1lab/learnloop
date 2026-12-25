@@ -15,6 +15,7 @@ import cn.learnloop.system.course.mapper.CourseMapper;
 import cn.learnloop.system.course.mapper.CourseMemberEventMapper;
 import cn.learnloop.system.course.mapper.CourseMemberMapper;
 import cn.learnloop.system.system.domain.entity.SysUser;
+import cn.learnloop.system.system.domain.enums.UserType;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -53,14 +54,14 @@ public class CourseDemoDataBootstrapService {
 
     @Transactional(rollbackFor = Exception.class)
     public int seedDemoCourses() {
-        SysUser t1 = findUser("T10001");
-        SysUser t2 = findUser("T10002");
-        SysUser t3 = findUser("T10003");
-        SysUser t4 = findUser("T10004");
-        SysUser s1 = findUser("2023001001");
-        SysUser s2 = findUser("2023001002");
-        SysUser s3Disabled = findUser("2023001003");
-        SysUser sLeadingZero = findUser("0020231001");
+        SysUser t1 = findUser("T10001", UserType.TEACHER);
+        SysUser t2 = findUser("T10002", UserType.TEACHER);
+        SysUser t3 = findUser("T10003", UserType.TEACHER);
+        SysUser t4 = findUser("T10004", UserType.TEACHER);
+        SysUser s1 = findUser("2023001001", UserType.STUDENT);
+        SysUser s2 = findUser("2023001002", UserType.STUDENT);
+        SysUser s3Disabled = findUser("2023001003", UserType.STUDENT);
+        SysUser sLeadingZero = findUser("0020231001", UserType.STUDENT);
 
         if (t1 == null || t2 == null || t3 == null || t4 == null) {
             log.info("Skipping demo course seeding: required demo teacher accounts are missing.");
@@ -132,8 +133,12 @@ public class CourseDemoDataBootstrapService {
                 .last("LIMIT 1"));
     }
 
-    private SysUser findUser(String username) {
-        return sysUserMapper.selectByNormalizedUsername(username.toLowerCase());
+    private SysUser findUser(String username, UserType expectedType) {
+        SysUser user = sysUserMapper.selectByNormalizedUsername(username.toLowerCase(java.util.Locale.ROOT));
+        if (user == null || !"demo-seed".equals(user.getCreator()) || !expectedType.getCode().equals(user.getUserType())) {
+            return null;
+        }
+        return user;
     }
 
     private int ensureCourse(String courseNo,

@@ -14,6 +14,8 @@ public class MobileInvitationCodeBO {
     @lombok.ToString.Exclude
     private String code;
 
+    @lombok.Getter(lombok.AccessLevel.NONE)
+    @lombok.Setter(lombok.AccessLevel.NONE)
     private boolean unknownFields;
 
     @JsonAnySetter

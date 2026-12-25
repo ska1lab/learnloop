@@ -3,7 +3,6 @@ import type { MobileInvitationJoinResult } from '@/api/courseInvitations'
 import { onBeforeUnmount, watch } from 'vue'
 import { formatMobileCourseSemester } from '@/api/courses'
 import { useCourseInvitationJoin } from '@/composables/useCourseInvitationJoin'
-import { useAuthStore } from '@/store/auth'
 
 const props = defineProps<{
   visible: boolean
@@ -14,13 +13,7 @@ const emit = defineEmits<{
   'joined': [result: MobileInvitationJoinResult]
 }>()
 
-const joiner = useCourseInvitationJoin()
-const auth = useAuthStore()
-
-watch(() => auth.loginEpoch, () => {
-  joiner.reset()
-  emit('update:visible', false)
-}, { flush: 'sync' })
+const joiner = useCourseInvitationJoin(() => emit('update:visible', false))
 onBeforeUnmount(joiner.reset)
 
 function handleClose() {

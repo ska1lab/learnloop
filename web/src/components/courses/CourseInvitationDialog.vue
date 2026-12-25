@@ -71,18 +71,17 @@ const invitationTime = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 })
 
-const stateLabel = computed(() => {
-  if (!info.value) return loading.value ? '查询中' : '状态未知'
-  if (info.value.state === 'CLOSED') return '未开启'
-  if (info.value.state === 'EXPIRED') return '已过期'
-  return '生效中'
-})
+const stateBadges = {
+  CLOSED: { label: '未开启', variant: 'outline' },
+  EXPIRED: { label: '已过期', variant: 'destructive' },
+  OPEN: { label: '生效中', variant: 'accent' },
+} as const
 
-const stateVariant = computed(() => {
-  if (!info.value || info.value.state === 'CLOSED') return 'outline' as const
-  if (info.value.state === 'EXPIRED') return 'destructive' as const
-  return 'accent' as const
-})
+const stateBadge = computed(() =>
+  info.value
+    ? stateBadges[info.value.state]
+    : { label: loading.value ? '查询中' : '状态未知', variant: 'outline' as const },
+)
 
 const canOpen = computed(
   () => isOngoing.value && info.value?.canManage && info.value.state !== 'OPEN' && !busy.value,
@@ -143,7 +142,7 @@ function resetState() {
   selectedValidSeconds.value = COURSE_INVITATION_DEFAULT_VALID_SECONDS
 }
 
-async function loadInvitation() {
+async function loadInvitation(notice = '') {
   if (!props.open || !props.courseId) return
   if (loadAbort) {
     loadAbort.abort()
@@ -154,7 +153,7 @@ async function loadInvitation() {
   const token = contextToken
   loading.value = true
   info.value = null
-  errorMessage.value = ''
+  errorMessage.value = notice
 
   try {
     const res = await fetchCourseInvitationApi(props.courseId, controller.signal)
@@ -179,74 +178,30 @@ async function loadInvitation() {
   }
 }
 
-async function handleOpenInvitation() {
-  if (!canOpen.value) return
+async function issueInvitation(reset: boolean) {
+  const version = info.value?.version ?? null
+  if (reset ? !canReset.value || version === null : !canOpen.value) return
   const token = contextToken
   const courseId = props.courseId
+  const validForSeconds = selectedValidSeconds.value
   busy.value = true
   errorMessage.value = ''
   confirmClose.value = false
   clearPlainCode()
 
   try {
-    const res = await openCourseInvitationApi(courseId, {
-      validForSeconds: selectedValidSeconds.value,
-      version: info.value?.version ?? null,
-    })
+    const { code, ...status } =
+      reset && version !== null
+        ? await resetCourseInvitationApi(courseId, { version, validForSeconds })
+        : await openCourseInvitationApi(courseId, { version, validForSeconds })
     if (disposed || token !== contextToken) return
-    plainCode.value = res.code
-    info.value = {
-      courseId: res.courseId,
-      state: res.state,
-      codeHint: res.codeHint,
-      expiresAt: res.expiresAt,
-      issuedAt: res.issuedAt,
-      version: res.version,
-      canManage: res.canManage,
-    }
+    plainCode.value = code
+    info.value = status
   } catch (err) {
     if (disposed || token !== contextToken) return
-    handleActionError(err, '开启邀请码失败')
+    handleActionError(err, reset ? '重置邀请码失败' : '开启邀请码失败')
   } finally {
-    if (!disposed && token === contextToken) {
-      busy.value = false
-    }
-  }
-}
-
-async function handleResetInvitation() {
-  if (!canReset.value || info.value?.version == null) return
-  const token = contextToken
-  const courseId = props.courseId
-  const version = info.value.version
-  busy.value = true
-  errorMessage.value = ''
-  confirmClose.value = false
-  clearPlainCode()
-
-  try {
-    const res = await resetCourseInvitationApi(courseId, {
-      version,
-      validForSeconds: selectedValidSeconds.value,
-    })
-    if (disposed || token !== contextToken) return
-    plainCode.value = res.code
-    info.value = {
-      courseId: res.courseId,
-      state: res.state,
-      codeHint: res.codeHint,
-      expiresAt: res.expiresAt,
-      issuedAt: res.issuedAt,
-      version: res.version,
-      canManage: res.canManage,
-    }
-  } catch (err) {
-    if (disposed || token !== contextToken) return
-    handleActionError(err, '重置邀请码失败')
-  } finally {
-    if (!disposed && token === contextToken) {
-      busy.value = false
-    }
+    if (!disposed && token === contextToken) busy.value = false
   }
 }
 
@@ -283,19 +238,20 @@ function handleActionError(err: unknown, fallback: string) {
       return
     }
     if (err.businessCode === COURSE_VERSION_CONFLICT_CODE) {
-      errorMessage.value = err.message || '邀请码状态已被其他教师修改，请刷新后核对'
-      void loadInvitation()
+      void loadInvitation(`${err.message || '版本冲突'}。其他教师已修改邀请码，请核对最新状态。`)
       return
     }
     if (err.businessCode === COURSE_STATUS_NOT_ALLOWED_CODE) {
-      errorMessage.value = err.message || '当前课程或邀请码状态不允许执行该操作'
-      void loadInvitation()
+      void loadInvitation(err.message || '当前课程或邀请码状态不允许执行该操作')
       return
     }
-    errorMessage.value = err.message || fallback
-    return
+    if (err.kind === 'business') {
+      errorMessage.value = err.message || fallback
+      return
+    }
   }
-  errorMessage.value = err instanceof Error && err.message ? err.message : fallback
+  const message = err instanceof Error && err.message ? err.message : fallback
+  void loadInvitation(`${message}。提交结果不确定，请核对最新状态后再操作。`)
 }
 
 async function copyInvitationCode() {
@@ -380,8 +336,8 @@ onBeforeUnmount(() => {
               当前课程：{{ courseName }}（{{ className }}）。每门进行中课程最多同时有一个有效码。
             </DialogDescription>
           </div>
-          <Badge :variant="stateVariant" data-testid="invitation-state-badge">
-            {{ stateLabel }}
+          <Badge :variant="stateBadge.variant" data-testid="invitation-state-badge">
+            {{ stateBadge.label }}
           </Badge>
         </div>
 
@@ -529,7 +485,7 @@ onBeforeUnmount(() => {
           </Alert>
         </template>
 
-        <Button v-else variant="outline" @click="loadInvitation">重新查询</Button>
+        <Button v-else variant="outline" @click="loadInvitation()">重新查询</Button>
         <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
           <div class="flex flex-wrap items-center gap-2">
             <Button
@@ -537,7 +493,7 @@ onBeforeUnmount(() => {
               size="sm"
               :disabled="busy || loading"
               data-testid="invitation-open-btn"
-              @click="handleOpenInvitation"
+              @click="issueInvitation(false)"
             >
               <Loader2 v-if="busy" class="animate-spin" />
               <KeyRound v-else />
@@ -549,7 +505,7 @@ onBeforeUnmount(() => {
               variant="secondary"
               :disabled="busy || loading"
               data-testid="invitation-reset-btn"
-              @click="handleResetInvitation"
+              @click="issueInvitation(true)"
             >
               <Loader2 v-if="busy" class="animate-spin" />
               <RefreshCw v-else />

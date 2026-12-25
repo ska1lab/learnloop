@@ -12,6 +12,8 @@ public class InvitationLookupRow {
 
     private Long courseId;
 
+    private Integer version;
+
     private String courseName;
 
     private String className;

@@ -1,5 +1,5 @@
 import type { MobileInvitationJoinResult, MobileInvitationPreview } from '@/api/courseInvitations'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   COURSE_INVITATION_UNAVAILABLE_CODE,
   COURSE_MEMBER_ALREADY_JOINED_CODE,
@@ -8,6 +8,7 @@ import {
   previewCourseInvitationApi,
 } from '@/api/courseInvitations'
 import { isMobileApiError } from '@/http/tools/enum'
+import { useAuthStore } from '@/store/auth'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 
 export function normalizeInvitationCodeInput(raw: string): string {
@@ -39,7 +40,8 @@ function mapInvitationError(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback
 }
 
-export function useCourseInvitationJoin() {
+export function useCourseInvitationJoin(onSessionChange?: () => void) {
+  const auth = useAuthStore()
   const courseStore = useMobileCourseStore()
 
   const codeInput = ref('')
@@ -84,6 +86,12 @@ export function useCourseInvitationJoin() {
     joining.value = false
     errorMessage.value = ''
   }
+
+  // 其他标签页退出时只清除会话，不一定推进 loginEpoch。
+  watch([() => auth.loginEpoch, () => auth.sessionId, () => auth.user?.id], () => {
+    reset()
+    onSessionChange?.()
+  }, { flush: 'sync' })
 
   async function requestPreview(): Promise<boolean> {
     if (previewing.value || joining.value)
@@ -147,7 +155,12 @@ export function useCourseInvitationJoin() {
       if (seq !== previewSeq)
         return null
       // 加入前失效或已被重置/关闭/归档：清除旧预览要求重新预览
-      if (isMobileApiError(err) && [COURSE_INVITATION_UNAVAILABLE_CODE, COURSE_MEMBER_ALREADY_JOINED_CODE, COURSE_MEMBER_CONDITION_NOT_MET_CODE].includes(err.code ?? 0)) {
+      if (isMobileApiError(err) && (err.statusCode === 403 || [
+        403,
+        COURSE_INVITATION_UNAVAILABLE_CODE,
+        COURSE_MEMBER_ALREADY_JOINED_CODE,
+        COURSE_MEMBER_CONDITION_NOT_MET_CODE,
+      ].includes(err.code ?? 0))) {
         preview.value = null
         previewedCode.value = ''
       }

@@ -50,6 +50,8 @@ class CourseDemoDataBootstrapServiceTest {
             SysUser u = new SysUser();
             u.setId(uid++);
             u.setUsername(name);
+            u.setCreator(name.equals("2023001002") ? "registrar" : "demo-seed");
+            u.setUserType(name.startsWith("T") ? "teacher" : "student");
             users.put(name.toLowerCase(), u);
         }
         when(sysUserMapper.selectByNormalizedUsername(any())).thenAnswer(inv -> {
@@ -114,6 +116,9 @@ class CourseDemoDataBootstrapServiceTest {
         Long t10003Id = users.get("t10003").getId();
         Long t10004Id = users.get("t10004").getId();
         Long nonMemberId = users.get("2023001004").getId();
+        Long realStudentId = users.get("2023001002").getId();
+        assertFalse(members.values().stream().anyMatch(m -> realStudentId.equals(m.getUserId())),
+                "Matching a demo username must never enroll a real student");
         assertFalse(members.containsKey(c1.getId() + ":" + t10003Id), "T10003 must NOT be member of C1");
         assertTrue(members.containsKey(c1.getId() + ":" + t10004Id), "T10004 must collaborate on C1");
         assertFalse(members.containsKey(c1.getId() + ":" + nonMemberId), "2023001004 must remain non-member");

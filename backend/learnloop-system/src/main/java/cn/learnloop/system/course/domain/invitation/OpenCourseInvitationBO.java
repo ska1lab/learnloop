@@ -13,6 +13,8 @@ public class OpenCourseInvitationBO {
 
     private Integer version;
 
+    @lombok.Getter(lombok.AccessLevel.NONE)
+    @lombok.Setter(lombok.AccessLevel.NONE)
     private boolean unknownFields;
 
     @JsonAnySetter

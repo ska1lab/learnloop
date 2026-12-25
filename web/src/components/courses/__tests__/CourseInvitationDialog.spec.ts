@@ -34,11 +34,34 @@ describe('CourseInvitationDialog', () => {
   let host: HTMLDivElement
   let app: App<Element> | null = null
 
+  function mountDialog(onForbidden?: (message: string) => void) {
+    const cid = ref('101')
+    const open = ref(true)
+    app = createApp({
+      setup() {
+        return () =>
+          h(CourseInvitationDialog, {
+            open: open.value,
+            'onUpdate:open': (v: boolean) => {
+              open.value = v
+            },
+            courseId: cid.value,
+            onForbidden,
+            courseName: '数据库原理',
+            className: '软件1班',
+            courseStatus: 'ONGOING',
+          })
+      },
+    })
+    app.mount(host)
+    return { open, cid }
+  }
+
   beforeEach(() => {
     setActivePinia(createPinia())
     host = document.createElement('div')
     document.body.appendChild(host)
-    vi.clearAllMocks()
+    vi.resetAllMocks()
   })
 
   afterEach(() => {
@@ -68,23 +91,7 @@ describe('CourseInvitationDialog', () => {
       canManage: true,
     })
 
-    const open = ref(true)
-    app = createApp({
-      setup() {
-        return () =>
-          h(CourseInvitationDialog, {
-            open: open.value,
-            'onUpdate:open': (v: boolean) => {
-              open.value = v
-            },
-            courseId: '101',
-            courseName: '数据库原理',
-            className: '软件1班',
-            courseStatus: 'ONGOING',
-          })
-      },
-    })
-    app.mount(host)
+    const { open } = mountDialog()
     await flushAsync()
 
     expect(document.body.querySelector('[data-testid="invitation-plain-code-input"]')).toBeNull()
@@ -129,24 +136,7 @@ describe('CourseInvitationDialog', () => {
       canManage: true,
     })
 
-    const cid = ref('101')
-    const open = ref(true)
-    app = createApp({
-      setup() {
-        return () =>
-          h(CourseInvitationDialog, {
-            open: open.value,
-            'onUpdate:open': (v: boolean) => {
-              open.value = v
-            },
-            courseId: cid.value,
-            courseName: '数据库原理',
-            className: '软件1班',
-            courseStatus: 'ONGOING',
-          })
-      },
-    })
-    app.mount(host)
+    const { open, cid } = mountDialog()
     await flushAsync()
     ;(
       document.body.querySelector('[data-testid="invitation-reset-btn"]') as HTMLButtonElement
@@ -171,19 +161,45 @@ describe('CourseInvitationDialog', () => {
 
   it('does not treat an unavailable invitation status as a closed code', async () => {
     mockedFetch.mockRejectedValueOnce(new Error('查询失败'))
-    app = createApp(CourseInvitationDialog, {
-      open: true,
-      courseId: '101',
-      courseName: '数据库原理',
-      className: '软件1班',
-      courseStatus: 'ONGOING',
-    })
-    app.mount(host)
+    mountDialog()
     await flushAsync()
     expect(document.body.textContent).toContain('查询失败')
     expect(document.body.querySelector('[data-testid="invitation-open-btn"]')).toBeNull()
     expect(document.body.textContent).not.toContain('未开启')
   })
+
+  it.each([
+    new ApiError({ kind: 'business', code: 200901, businessCode: 200901, message: '版本冲突' }),
+    new ApiError({ kind: 'timeout', code: null, message: '请求超时' }),
+  ])(
+    'rechecks uncertain writes and keeps the error visible after refresh ($kind)',
+    async (error) => {
+      const original = {
+        courseId: '101',
+        state: 'OPEN' as const,
+        codeHint: 'AB****89',
+        expiresAt: '2026-09-17T08:00:00Z',
+        issuedAt: '2026-09-10T08:00:00Z',
+        version: 1,
+        canManage: true,
+      }
+      mockedFetch.mockResolvedValueOnce(original).mockResolvedValueOnce({
+        ...original,
+        codeHint: 'CD****23',
+        version: 2,
+      })
+      mockedReset.mockRejectedValueOnce(error)
+      mountDialog()
+      await flushAsync()
+      document.body
+        .querySelector<HTMLButtonElement>('[data-testid="invitation-reset-btn"]')!
+        .click()
+      await flushAsync()
+      expect(mockedReset).toHaveBeenCalledTimes(1)
+      expect(document.body.textContent).toContain(error.message)
+      expect(document.body.textContent).toContain('CD****23')
+    },
+  )
 
   it('requires confirm before closing and emits forbidden on 403', async () => {
     const onForbidden = vi.fn()
@@ -200,15 +216,7 @@ describe('CourseInvitationDialog', () => {
       new ApiError({ kind: 'forbidden', code: 403, httpStatus: 403, message: '无权管理邀请码' }),
     )
 
-    app = createApp(CourseInvitationDialog, {
-      open: true,
-      courseId: '101',
-      courseName: '数据库原理',
-      className: '软件1班',
-      courseStatus: 'ONGOING',
-      onForbidden,
-    })
-    app.mount(host)
+    mountDialog(onForbidden)
     await flushAsync()
     ;(
       document.body.querySelector('[data-testid="invitation-close-btn"]') as HTMLButtonElement
