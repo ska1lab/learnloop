@@ -1,0 +1,280 @@
+package cn.learnloop.web;
+
+import cn.learnloop.web.support.TestRedisClientFactory;
+import org.dhatim.fastexcel.Workbook;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * M2.1 T03 学生成员导入 5 MiB/1000 行真实 HTTP 上传边界与 M1 2 MiB 回归集成测试（覆盖 B05–B06、G08）。
+ * <p>并行阶段仅编译，不执行；主会话串行接入 WebCourseMemberController 后配合 DB_PASSWORD 运行。</p>
+ */
+@EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class CourseStudentMemberImportPostgresTest {
+
+    private static final String TEST_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    private static final String TEMP_DB = "learnloop_m2_stuimp_" + TEST_ID;
+    private static final String REDIS_PREFIX = "learnloop:it:m2stuimp:" + TEST_ID + ":";
+    private static final String WEB_ORIGIN = "http://localhost:5173";
+    private static final String PASS = "StuImpPass-2026!";
+
+    private static String dbUrl;
+    private static String dbUser;
+    private static String dbPassword;
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
+        dbPassword = System.getenv("DB_PASSWORD");
+        String baseUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
+        dbUser = envOrDefault("DB_USERNAME", "learnloop");
+        String adminUrl = replaceDatabase(baseUrl, "postgres");
+        dbUrl = replaceDatabase(baseUrl, TEMP_DB);
+
+        try (Connection conn = DriverManager.getConnection(adminUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate("CREATE DATABASE \"" + TEMP_DB + "\"");
+        }
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate("CREATE EXTENSION IF NOT EXISTS vector");
+        }
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try (Connection conn = DriverManager.getConnection(adminUrl, dbUser, dbPassword);
+                 Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"
+                        + TEMP_DB + "' AND pid <> pg_backend_pid()");
+                stmt.executeUpdate("DROP DATABASE IF EXISTS \"" + TEMP_DB + "\"");
+            } catch (Exception ignored) {
+            }
+        }));
+
+        registry.add("spring.datasource.url", () -> dbUrl);
+        registry.add("spring.datasource.username", () -> dbUser);
+        registry.add("spring.datasource.password", () -> dbPassword);
+        registry.add("learnloop.bootstrap.admin.username", () -> "");
+        registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
+    }
+
+    @AfterAll
+    static void tearDownRedis() {
+        try {
+            RedissonClient client = TestRedisClientFactory.create();
+            try {
+                client.getKeys().deleteByPattern(REDIS_PREFIX + "*");
+            } finally {
+                client.shutdown();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Test
+    void g08RealHttpImportSupports5MiBAnd1000RowsWhileKeepingM1TwoMiBLimit() throws Exception {
+        seedUser("imp_teacher", "导入老师", "teacher", "ENABLED", "teacher");
+        seedUser("imp_admin", "导入管理", "admin", "ENABLED", "admin");
+        seedUser("001001", "前导零学生", "student", "ENABLED", "student");
+        seedUser("001002", "禁用学生", "student", "DISABLED", "student");
+
+        String teacherToken = loginWeb("imp_teacher");
+        String adminToken = loginWeb("imp_admin");
+        long courseId = createCourse(teacherToken, "数据库原理", "软件1班");
+
+        // 1) Template download returns valid xlsx
+        HttpResponse<byte[]> tplResp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/web/courses/" + courseId + "/members/import-template")))
+                .header("Authorization", "Bearer " + teacherToken)
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, tplResp.statusCode());
+        assertTrue(tplResp.body().length > 0);
+
+        // 2) Mixed import preserves leading zeros and classifies disabled / missing rows
+        byte[] mixed = buildWorkbook(List.of(
+                new String[]{"001001", "前导零学生"},
+                new String[]{"001001", "前导零学生"},
+                new String[]{"001002", "禁用学生"},
+                new String[]{"009999", "不存在"}
+        ));
+        JsonNode mixedRes = uploadFile("/api/web/courses/" + courseId + "/members/import", teacherToken, "students.xlsx", mixed);
+        assertEquals(0, mixedRes.get("code").asInt());
+        JsonNode data = mixedRes.get("data");
+        assertEquals(4, data.get("total").asInt());
+        assertEquals(1, data.get("successCount").asInt());
+        assertEquals(1, data.get("skippedCount").asInt());
+        assertEquals(2, data.get("failedCount").asInt());
+
+        // 3) 1001 rows rejected with 200801
+        List<String[]> rows1001 = new java.util.ArrayList<>(1001);
+        for (int i = 1; i <= 1001; i++) {
+            rows1001.add(new String[]{String.format("%06d", i), "S" + i});
+        }
+        JsonNode overRowsRes = uploadFile("/api/web/courses/" + courseId + "/members/import",
+                teacherToken, "over1000.xlsx", buildWorkbook(rows1001));
+        assertEquals(200801, overRowsRes.get("code").asInt());
+
+        // 4) > 5 MiB course import rejected with 200801
+        byte[] over5MiB = new byte[5 * 1024 * 1024 + 4096];
+        JsonNode over5Res = uploadFile("/api/web/courses/" + courseId + "/members/import",
+                teacherToken, "over5m.xlsx", over5MiB);
+        assertEquals(200801, over5Res.get("code").asInt());
+
+        // 5) M1 regression: 2.1 MiB rejected by M1 user import & avatar endpoints
+        byte[] over2MiB = new byte[2 * 1024 * 1024 + 65536];
+        JsonNode m1ImportRes = uploadFile("/api/web/system/users/import", adminToken, "users.xlsx", over2MiB);
+        assertEquals(400, m1ImportRes.get("code").asInt());
+        assertTrue(m1ImportRes.get("msg").asString().contains("2 MB"));
+
+        JsonNode m1AvatarRes = uploadFile("/api/web/profile/avatar", teacherToken, "avatar.png", over2MiB);
+        assertEquals(400, m1AvatarRes.get("code").asInt());
+        assertTrue(m1AvatarRes.get("msg").asString().contains("2 MB"));
+    }
+
+    private JsonNode uploadFile(String path, String token, String filename, byte[] content) throws Exception {
+        String boundary = "----LearnLoopBoundary" + UUID.randomUUID().toString().replace("-", "");
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(("Content-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write("Content-Type: application/octet-stream\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+        body.write(content);
+        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+        HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url(path)))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        return objectMapper.readTree(resp.body());
+    }
+
+    private long createCourse(String token, String name, String className) throws Exception {
+        String json = """
+                {"name":"%s","className":"%s","academicYear":2026,"term":"FIRST"}
+                """.formatted(name, className);
+        HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/web/courses")))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        JsonNode node = objectMapper.readTree(resp.body());
+        assertEquals(0, node.get("code").asInt());
+        return Long.parseLong(node.get("data").get("id").asString());
+    }
+
+    private String loginWeb(String username) throws Exception {
+        String json = """
+                {"username":"%s","password":"%s"}
+                """.formatted(username, PASS);
+        HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/web/auth/login")))
+                .header("Origin", WEB_ORIGIN)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        JsonNode node = objectMapper.readTree(resp.body());
+        assertEquals(0, node.get("code").asInt());
+        return node.get("data").get("accessToken").asString();
+    }
+
+    private long seedUser(String username, String realName, String userType, String status, String roleCode) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
+            long uid;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO sys_user (username, password_hash, real_name, user_type, status, must_change_password)
+                    VALUES (?, ?, ?, ?, ?, FALSE)
+                    RETURNING id
+                    """)) {
+                ps.setString(1, username);
+                ps.setString(2, passwordEncoder.encode(PASS));
+                ps.setString(3, realName);
+                ps.setString(4, userType);
+                ps.setString(5, status);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    uid = rs.getLong(1);
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO sys_user_role (user_id, role_id)
+                    SELECT ?, id FROM sys_role WHERE role_code = ?
+                    """)) {
+                ps.setLong(1, uid);
+                ps.setString(2, roleCode);
+                ps.executeUpdate();
+            }
+            return uid;
+        }
+    }
+
+    private static byte[] buildWorkbook(List<String[]> data) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (Workbook book = new Workbook(out, "LearnLoop", "1.0")) {
+            var sheet = book.newWorksheet("学生入课");
+            sheet.value(0, 0, "学号");
+            sheet.value(0, 1, "姓名");
+            for (int i = 0; i < data.size(); i++) {
+                sheet.value(i + 1, 0, data.get(i)[0]);
+                sheet.value(i + 1, 1, data.get(i)[1]);
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private String url(String path) {
+        return "http://127.0.0.1:" + port + path;
+    }
+
+    private static String envOrDefault(String key, String fallback) {
+        String val = System.getenv(key);
+        return (val == null || val.isBlank()) ? fallback : val;
+    }
+
+    private static String replaceDatabase(String jdbcUrl, String dbName) {
+        int lastSlash = jdbcUrl.lastIndexOf('/');
+        int queryIdx = jdbcUrl.indexOf('?', lastSlash);
+        String suffix = queryIdx >= 0 ? jdbcUrl.substring(queryIdx) : "";
+        return jdbcUrl.substring(0, lastSlash + 1) + dbName + suffix;
+    }
+}

@@ -1,9 +1,9 @@
 spring:
   servlet:
     multipart:
-      max-file-size: 2MB
-      max-request-size: 3MB
-      file-size-threshold: 3MB
+      max-file-size: 6MB
+      max-request-size: 8MB
+      file-size-threshold: 1MB
   application:
     name: learnloop-admin
   jackson:
@@ -49,6 +49,14 @@ server:
 learnloop:
   avatar:
     storage-dir: ${AVATAR_STORAGE_DIR:${user.home}/.learnloop/avatars}
+  course:
+    student-import:
+      max-file-bytes: ${LEARNLOOP_COURSE_STUDENT_IMPORT_MAX_FILE_BYTES:5242880}
+      max-rows: ${LEARNLOOP_COURSE_STUDENT_IMPORT_MAX_ROWS:1000}
+      max-uncompressed-bytes: ${LEARNLOOP_COURSE_STUDENT_IMPORT_MAX_UNCOMPRESSED_BYTES:67108864}
+    lookup:
+      student-max-per-window: ${LEARNLOOP_COURSE_STUDENT_LOOKUP_MAX:30}
+      student-window: ${LEARNLOOP_COURSE_STUDENT_LOOKUP_WINDOW:PT1M}
   web:
     cors:
       enabled: true
