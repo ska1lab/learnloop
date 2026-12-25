@@ -164,8 +164,9 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
   createShortcut(
     ROUTE_NAMES.systemAudit,
     '系统与审计',
-    '用户角色配置、权限拒绝记录与关键操作留痕。',
+    '按管理范围只读追溯安全事件与脱敏详情，不含编辑、删除和导出。',
     ShieldCheck,
+    true,
   ),
 ]
 

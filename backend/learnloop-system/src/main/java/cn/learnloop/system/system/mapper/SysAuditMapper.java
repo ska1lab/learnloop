@@ -1,5 +1,7 @@
 package cn.learnloop.system.system.mapper;
 
+import cn.learnloop.system.system.domain.bo.AuditLogPageFilter;
+import cn.learnloop.system.system.domain.vo.AuditLogQueryRow;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -73,4 +75,21 @@ public interface SysAuditMapper {
             WHERE id = #{id}
             """)
     int markOutboxRetry(@Param("id") Long id, @Param("nextRetryAt") LocalDateTime nextRetryAt);
+
+    long countManagedAuditLogs(@Param("query") AuditLogPageFilter filter,
+                               @Param("scope") String scope,
+                               @Param("currentUserId") Long currentUserId,
+                               @Param("allowedEventTypes") List<String> allowedEventTypes);
+
+    List<AuditLogQueryRow> selectManagedAuditLogPage(@Param("query") AuditLogPageFilter filter,
+                                                     @Param("scope") String scope,
+                                                     @Param("currentUserId") Long currentUserId,
+                                                     @Param("allowedEventTypes") List<String> allowedEventTypes,
+                                                     @Param("offset") long offset,
+                                                     @Param("limit") int limit);
+
+    AuditLogQueryRow selectManagedAuditLogById(@Param("id") Long id,
+                                               @Param("scope") String scope,
+                                               @Param("currentUserId") Long currentUserId,
+                                               @Param("allowedEventTypes") List<String> allowedEventTypes);
 }

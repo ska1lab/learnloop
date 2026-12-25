@@ -89,6 +89,7 @@ describe('multi-role workbench navigation and identity', () => {
     expect(shortcuts.find((s) => s.routeName === ROUTE_NAMES.systemSessions)?.implemented).toBe(
       true,
     )
+    expect(shortcuts.find((s) => s.routeName === ROUTE_NAMES.systemAudit)?.implemented).toBe(true)
   })
 
   it('shows only management entries for independent admin without teaching permissions', () => {

@@ -150,9 +150,9 @@ export const APP_PAGES = {
     title: '审计日志',
     group: '系统管理',
     requiredPermission: 'system:audit:list',
-    apiPrefix: '/api/web/system/audit',
-    constraint: '敏感字段不入日志，权限拒绝行为须留痕',
-    summary: '追踪关键管理操作、权限拒绝事件与智能体确认记录。',
+    apiPrefix: '/api/web/system/audit-logs',
+    constraint: '按操作者、目标用户和事件类型三维隔离，只读且脱敏，无编辑、删除与导出入口',
+    summary: '追溯管理范围内的安全操作与异常事件详情，绝不泄露凭据或其摘要。',
   },
   [ROUTE_NAMES.profile]: {
     path: 'profile',
