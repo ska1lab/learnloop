@@ -1,6 +1,6 @@
 # M1 认证与用户管理 API
 
-> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/logout-all`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）与 M1.3（#49）实现**；Web 用户管理、角色、在线会话与安全审计查询接口（`GET/POST /system/users`、`GET/PATCH /system/users/{id}`、`PUT /system/users/{id}/status`、`POST /system/users/{id}/reset-password`、`GET /system/roles`、`PUT /system/users/{id}/roles`、`GET /system/sessions`、`DELETE /system/sessions/{id}`、`DELETE /system/users/{id}/sessions`、`GET /system/audit-logs`、`GET /system/audit-logs/{id}`）及双端个人中心接口（`GET/PATCH /profile`、`POST /profile/change-password`、`GET /profile/sessions`、`DELETE /profile/sessions/{id}`）已随 **M1.2（#39–#46）与 M1.3（#49–#51）实现**（批量导入、头像与留存清理待 M1.3 后续任务实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/logout-all`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）与 M1.3（#49）实现**；Web 用户管理、角色、在线会话与安全审计查询接口（`GET/POST /system/users`、`GET/PATCH /system/users/{id}`、`PUT /system/users/{id}/status`、`POST /system/users/{id}/reset-password`、`GET /system/roles`、`PUT /system/users/{id}/roles`、`GET /system/sessions`、`DELETE /system/sessions/{id}`、`DELETE /system/users/{id}/sessions`、`GET /system/audit-logs`、`GET /system/audit-logs/{id}`）及双端个人中心接口（`GET/PATCH /profile`、`POST /profile/change-password`、`GET /profile/sessions`、`DELETE /profile/sessions/{id}`）已随 **M1.2（#39–#46）与 M1.3（#49–#51）实现**。Web 批量开户已随 #47 实现，头像待 #48 实现。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
 
 ## 调用约定
 
@@ -119,13 +119,24 @@ GET /auth/me 的 data 示例，权限集合已简化。
 
 Excel 与头像均使用 `multipart/form-data`，文件字段名为 `file`。
 
-同步导入仅接受 .xlsx，最多 500 行数据。模板列为登录名、姓名、用户类型、学院、专业、年级、行政班级、职称。仅导入普通师生。校验完成但行内容不合格时返回以下结构，客户端须检查 imported，整批零写入。
+**批量开户（#47）** 由 [WebSystemUserImportController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebSystemUserImportController.java) 提供。模板下载成功返回 XLSX 附件，失败返回统一 JSON。导入使用同步请求，Web 超时 180 秒，超时后先核对用户列表与审计，禁止自动重放。
+
+| 固定表头顺序 | 填写规则 |
+| --- | --- |
+| 登录名、姓名、用户类型 | 必填。登录名用文本保存，保留前导零。用户类型填 `student` 或 `teacher` |
+| 学院 | 师生均可选填 |
+| 专业、年级、行政班级 | 仅学生选填 |
+| 职称 | 仅教师选填 |
+
+使用一个工作表，首行为表头，跳过全空行。只接受 1–500 行数据的 `.xlsx`，文件最大 2 MiB，压缩包最多 256 项，解压合计最多 32 MiB。禁止公式、宏和模板外数据。字段长度和账号规则同单用户创建。表内及库内按规范化登录名查重，停用和软删除账号仍占用登录名。
+
+文件或表头无效、行数超限返回业务码 `400`。行校验失败或并发唯一冲突返回以下结构，客户端须检查 `imported`。整批零开户，无 `credentials`。错误中的 `row` 为 Excel 实际行号，`field` 为列对应的字段名。
 
 ```json
 {"code":0,"data":{"imported":false,"total":60,"successCount":0,"errors":[{"row":5,"field":"username","message":"登录名已存在"}]},"msg":"","success":true}
 ```
 
-成功时 imported 为 true，successCount 等于 total，errors 为空数组。仅当次成功响应交付初始凭据，由 Web 在本地生成 XLSX 供一次性下载，服务端不留存明文文件。丢失后通过重置恢复。开户、导入或重置的凭据响应禁止缓存与日志记录。无法解析文件、权限不足和系统异常按失败处理。
+成功时 `imported=true`，`successCount=total`，`errors=[]`。`credentials` 按原始行序返回，每项包含 `row`、`username`、`realName`、`userType` 和 `temporaryPassword`。仅当次成功响应交付初始凭据，由 Web 在本地生成 XLSX 供一次性下载，服务端不留存明文文件。丢失后通过重置恢复。开户、导入或重置的凭据响应禁止缓存与日志记录。无法解析文件、权限不足和系统异常按失败处理。
 
 头像仅接受 JPG、PNG、WebP，最大 2 MB，校验实际图片内容。服务端生成文件标识，配置存储目录，数据库只保存受控引用。头像与课程资料的访问规则分开设计。
 

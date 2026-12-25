@@ -1,6 +1,6 @@
 # M1 用户认证与权限管理交付与验收
 
-> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试；**M1.2 全部 8 个子任务（#39–#46）已完成实现与阶段验收**（`main @ de2e5b8`，Backend **128/128**、Web **178/178**、Mobile H5 **45/45**、后端打包 JAR 冒烟与实时 HTTP 联调通过；浏览器 UI 交互 E2E 因 Chrome 远程调试未开启暂未执行），M1.3（#47–#53）尚未开发。
+> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试；**M1.2 全部 8 个子任务（#39–#46）已完成实现与阶段验收**（`main @ de2e5b8`，Backend **128/128**、Web **178/178**、Mobile H5 **45/45**、后端打包 JAR 冒烟与实时 HTTP 联调通过；浏览器 UI 交互 E2E 因 Chrome 远程调试未开启暂未执行），M1.3 已实现 #47 和 #49–#52。
 
 ## 交付顺序
 
@@ -103,6 +103,11 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 - 每个 Issue 运行相关测试。阶段结束执行[编码与验收规范](../code-standards.md)中涉及端的完整检查，移动端另执行 `pnpm test:run`。M1 最终执行三端构建与测试，逐项记录场景编号、实际结果、证据和未运行项。
 - 以 M1 规格为父 Issue，三个阶段分别组织可独立验收的子任务。按 [GitHub Issues 约定](../agents/issue-tracker.md)记录原生阻塞关系。独立工程准备工作可作为前置任务。
 - 每个任务使用独立会话，通常对应一个功能分支及一个 Draft PR。先读规格和子系统文档，编写失败测试、实现行为、验证并审查，同步文档，遵循 magpie 提交规范。审查合并并关闭前置任务后解锁后续工作。
+
+### #47 批量开户与初始凭据交付（B03、A07、A08）
+
+- [SystemUserCreatePostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserCreatePostgresTest.java) 使用独立 PG 数据库与 Redis 前缀。设置 `DB_PASSWORD` 后运行后端测试，确认用例未跳过。校验模板权限、伪装格式、500/501 行边界、混合错误、重复账号、并发回滚、审计及师生首登改密。
+- [SystemUsersView.spec.ts](../../web/src/views/__tests__/SystemUsersView.spec.ts) 与 [userImport.spec.ts](../../web/src/api/__tests__/userImport.spec.ts) 覆盖二进制模板下载与续期、上传、错误行、凭据文件内容及一次性清除。人工联调时用模板填写普通师生，修复错误行后重试，下载凭据并分别登录 Web 和 H5。测试证据禁止附明文文件。
 
 ### #42 账号启停与独立管理员保护回归
 

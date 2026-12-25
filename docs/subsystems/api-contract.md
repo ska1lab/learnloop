@@ -1,6 +1,6 @@
 # 统一 API 契约与错误码
 
-> 状态：**工程化底座、M1.1 双端认证接口与 M1.2 全部接口（#39–#46）已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password`、`GET /api/web/system/roles`、`PUT /api/web/system/users/{id}/roles`、`GET/PATCH /api/{web,mobile}/profile`、`POST /api/{web,mobile}/profile/change-password` 及 `100xxx`/`101001`/`101002`/`101003` 业务错误码已落地；其余 M1.3 管理与课程/RAG/Agent 业务接口待实现）
+> 状态：**工程化底座、M1.1 双端认证接口与 M1.2 全部接口（#39–#46）已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password`、`GET /api/web/system/roles`、`PUT /api/web/system/users/{id}/roles`、`GET/PATCH /api/{web,mobile}/profile`、`POST /api/{web,mobile}/profile/change-password` 及 `100xxx`/`101001`/`101002`/`101003` 业务错误码已落地；M1.3 [批量开户与模板下载](auth-api.md#导入与头像)已实现，课程/RAG/Agent 业务接口待实现）
 
 ## 业务接口通用约定（M1.1 起已遵循）
 

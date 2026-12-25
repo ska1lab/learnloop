@@ -1,6 +1,5 @@
 package cn.learnloop.system.system.service.user;
 
-import cn.learnloop.common.domain.BaseEntity;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.AuthErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
@@ -172,43 +171,24 @@ public class SystemUserServiceImpl implements ISystemUserService {
         managementScopeGuard.assertCanCreateUserType(scope, actor, userType, meta, requestPath);
 
         String username = UsernameNormalizer.validateAndNormalizeForStorage(bo.getUsername());
-        String realName = requireNonBlankWithMaxLength(bo.getRealName(), MAX_REAL_NAME_LENGTH, "真实姓名不能为空",
-                "真实姓名长度不能超过 64 个字符");
-        String college = normalizeOptionalWithMaxLength(bo.getCollege(), MAX_COLLEGE_LENGTH, "学院长度不能超过 128 个字符");
-        String remark = normalizeOptionalWithMaxLength(bo.getRemark(), MAX_REMARK_LENGTH, "管理员备注长度不能超过 500 个字符");
-        String mobile = ContactFieldValidator.normalizeAndValidateMobile(bo.getMobile());
-        String email = ContactFieldValidator.normalizeAndValidateEmail(bo.getEmail());
-
-        NormalizedProfiles profiles = validateAndNormalizeProfiles(userType, bo);
+        String realName = UserCreationSupport.realName(bo.getRealName());
+        String college = UserCreationSupport.college(bo.getCollege());
+        var profiles = UserCreationSupport.validateAndNormalizeProfiles(userType, bo);
 
         if (sysUserMapper.selectByNormalizedUsername(username) != null) {
             throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
         }
 
-        RoleCode baseRoleCode = resolveBaseRoleCode(userType);
+        RoleCode baseRoleCode = UserCreationSupport.resolveBaseRoleCode(userType);
         SysRole baseRole = sysRoleMapper.selectByRoleCode(baseRoleCode.getCode());
         if (baseRole == null) {
             throw new IllegalStateException("Preset base role not found: " + baseRoleCode.getCode());
         }
 
-        String tempPassword = temporaryPasswordGenerator.generate();
-        String passwordHash = passwordEncoder.encode(tempPassword);
-        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-        String operator = String.valueOf(actor.getUserId());
-
-        SysUser user = new SysUser();
-        user.setUsername(username);
-        user.setPasswordHash(passwordHash);
-        user.setRealName(realName);
-        user.setUserType(userType.getCode());
-        user.setCollege(college);
-        user.setMobile(mobile);
-        user.setEmail(email);
-        user.setRemark(remark);
-        user.setStatus(UserStatus.ENABLED.getCode());
-        user.setMustChangePassword(Boolean.TRUE);
-        user.setCredentialVersion(1L);
-        stampAuditFields(user, operator, nowUtc);
+        var creation = new UserCreationSupport(sysUserMapper, sysStudentProfileMapper, sysTeacherProfileMapper,
+                sysUserRoleMapper, passwordEncoder, temporaryPasswordGenerator);
+        var prepared = creation.prepare(actor, userType, bo, username, realName, college, profiles);
+        SysUser user = prepared.user();
 
         TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
         return txTemplate.execute(status -> {
@@ -223,23 +203,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
                 throw ex;
             }
 
-            if (profiles.hasStudentProfile()) {
-                SysStudentProfile studentProfile = new SysStudentProfile();
-                studentProfile.setUserId(user.getId());
-                studentProfile.setMajor(profiles.major());
-                studentProfile.setGrade(profiles.grade());
-                studentProfile.setClassName(profiles.className());
-                stampAuditFields(studentProfile, operator, nowUtc);
-                sysStudentProfileMapper.insert(studentProfile);
-            } else if (profiles.hasTeacherProfile()) {
-                SysTeacherProfile teacherProfile = new SysTeacherProfile();
-                teacherProfile.setUserId(user.getId());
-                teacherProfile.setProfessionalTitle(profiles.professionalTitle());
-                stampAuditFields(teacherProfile, operator, nowUtc);
-                sysTeacherProfileMapper.insert(teacherProfile);
-            }
-
-            sysUserRoleMapper.insertIgnore(user.getId(), baseRole.getId());
+            creation.insertProfileAndRole(prepared, baseRole);
 
             Map<String, Object> detail = new LinkedHashMap<>();
             detail.put("username", user.getUsername());
@@ -265,7 +229,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
             return CreateUserVO.builder()
                     .id(String.valueOf(user.getId()))
                     .username(user.getUsername())
-                    .temporaryPassword(tempPassword)
+                    .temporaryPassword(prepared.password())
                     .build();
         });
     }
@@ -426,7 +390,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
                             studentProfile.setMajor(nextMajor);
                             studentProfile.setGrade(nextGrade);
                             studentProfile.setClassName(nextClassName);
-                            stampAuditFields(studentProfile, operator, nowUtc);
+                            UserCreationSupport.stampAuditFields(studentProfile, operator, nowUtc);
                             sysStudentProfileMapper.insert(studentProfile);
                         }
                     } else {
@@ -450,7 +414,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
                             SysTeacherProfile teacherProfile = new SysTeacherProfile();
                             teacherProfile.setUserId(targetUserId);
                             teacherProfile.setProfessionalTitle(profilePatch.professionalTitle());
-                            stampAuditFields(teacherProfile, operator, nowUtc);
+                            UserCreationSupport.stampAuditFields(teacherProfile, operator, nowUtc);
                             sysTeacherProfileMapper.insert(teacherProfile);
                         }
                     } else {
@@ -887,58 +851,6 @@ public class SystemUserServiceImpl implements ISystemUserService {
                 .build();
     }
 
-    private NormalizedProfiles validateAndNormalizeProfiles(UserType userType, CreateUserBO bo) {
-        CreateUserBO.StudentProfileInput stu = bo.getStudentProfile();
-        CreateUserBO.TeacherProfileInput tch = bo.getTeacherProfile();
-        return switch (userType) {
-            case STUDENT -> {
-                if (tch != null) {
-                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "学生账号不能填写教师资料");
-                }
-                if (stu == null) {
-                    yield NormalizedProfiles.empty();
-                }
-                String major = normalizeOptionalWithMaxLength(stu.getMajor(), MAX_MAJOR_LENGTH, "专业长度不能超过 128 个字符");
-                String grade = normalizeOptionalWithMaxLength(stu.getGrade(), MAX_GRADE_LENGTH, "年级长度不能超过 32 个字符");
-                String className = normalizeOptionalWithMaxLength(stu.getClassName(), MAX_CLASS_NAME_LENGTH, "行政班级长度不能超过 128 个字符");
-                yield NormalizedProfiles.student(major, grade, className);
-            }
-            case TEACHER -> {
-                if (stu != null) {
-                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "教师账号不能填写学生资料");
-                }
-                if (tch == null) {
-                    yield NormalizedProfiles.empty();
-                }
-                String title = normalizeOptionalWithMaxLength(tch.getProfessionalTitle(), MAX_PROFESSIONAL_TITLE_LENGTH,
-                        "职称长度不能超过 64 个字符");
-                yield NormalizedProfiles.teacher(title);
-            }
-            case ADMIN -> {
-                if (stu != null || tch != null) {
-                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "独立管理员账号不能填写师生专属资料");
-                }
-                yield NormalizedProfiles.empty();
-            }
-        };
-    }
-
-    private static RoleCode resolveBaseRoleCode(UserType userType) {
-        return switch (userType) {
-            case STUDENT -> RoleCode.STUDENT;
-            case TEACHER -> RoleCode.TEACHER;
-            case ADMIN -> RoleCode.ADMIN;
-        };
-    }
-
-    private static void stampAuditFields(BaseEntity entity, String operator, LocalDateTime nowUtc) {
-        entity.setCreator(operator);
-        entity.setUpdater(operator);
-        entity.setCreateTime(nowUtc);
-        entity.setUpdateTime(nowUtc);
-        entity.setDeleted(Boolean.FALSE);
-    }
-
     private static boolean isPgUniqueViolation(Throwable ex) {
         Throwable current = ex;
         while (current != null) {
@@ -1109,25 +1021,4 @@ public class SystemUserServiceImpl implements ISystemUserService {
         }
     }
 
-    private record NormalizedProfiles(String major, String grade, String className, String professionalTitle) {
-        static NormalizedProfiles empty() {
-            return new NormalizedProfiles(null, null, null, null);
-        }
-
-        static NormalizedProfiles student(String major, String grade, String className) {
-            return new NormalizedProfiles(major, grade, className, null);
-        }
-
-        static NormalizedProfiles teacher(String professionalTitle) {
-            return new NormalizedProfiles(null, null, null, professionalTitle);
-        }
-
-        boolean hasStudentProfile() {
-            return major != null || grade != null || className != null;
-        }
-
-        boolean hasTeacherProfile() {
-            return professionalTitle != null;
-        }
-    }
 }

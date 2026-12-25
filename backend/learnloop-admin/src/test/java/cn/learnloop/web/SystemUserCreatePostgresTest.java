@@ -2,6 +2,8 @@ package cn.learnloop.web;
 
 import cn.learnloop.system.system.service.auth.TemporaryPasswordGenerator;
 import cn.learnloop.web.support.TestRedisClientFactory;
+import org.dhatim.fastexcel.Workbook;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -13,7 +15,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -415,6 +419,253 @@ class SystemUserCreatePostgresTest {
                             + " OR detail::text LIKE '%stu1@example.edu.cn%'"
                             + " OR detail::text LIKE '%开户备注%'"));
             assertTrue(stuDisabledId > 0);
+        }
+    }
+
+    @Test
+    void templateRequiresImportPermission() throws Exception {
+        seedUser("template_admin", "管理员", "admin", "ENABLED", new String[]{"admin"});
+        seedUser("template_teacher", "教师", "teacher", "ENABLED", new String[]{"teacher"});
+        HttpClient client = HttpClient.newHttpClient();
+        String url = "http://localhost:" + port + "/api/web/system/users/import-template";
+        var request = HttpRequest.newBuilder(URI.create(url)).GET();
+        assertEquals(401, client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+        String teacher = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "template_teacher", SEED_PASS);
+        request.setHeader("Authorization", "Bearer " + teacher);
+        assertEquals(403, client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+        String admin = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "template_admin", SEED_PASS);
+        request.setHeader("Authorization", "Bearer " + admin);
+        var template = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, template.statusCode());
+        assertTrue(template.headers().firstValue("Content-Disposition").orElseThrow().contains(".xlsx"));
+        try (var book = new org.dhatim.fastexcel.reader.ReadableWorkbook(new java.io.ByteArrayInputStream(template.body()));
+             var rows = book.getFirstSheet().openStream()) {
+            assertEquals(List.of("登录名", "姓名", "用户类型", "学院", "专业", "年级", "行政班级", "职称"),
+                    rows.findFirst().orElseThrow().stream().map(cell -> cell.getText()).toList());
+        }
+        var blank = new JsonMapper().readTree(upload(admin, "blank.xlsx", template.body()).body());
+        assertEquals(400, blank.path("code").asInt());
+        assertTrue(blank.path("msg").asString().contains("至少一行"));
+    }
+
+    private static byte[] workbook(String[]... rows) throws Exception {
+        var out = new ByteArrayOutputStream();
+        try (Workbook book = new Workbook(out, "IT", "1.0")) {
+            var sheet = book.newWorksheet("导入");
+            String[] header = {"登录名", "姓名", "用户类型", "学院", "专业", "年级", "行政班级", "职称"};
+            for (int i = 0; i < header.length; i++) {
+                sheet.value(0, i, header[i]);
+            }
+            for (int row = 0; row < rows.length; row++) {
+                for (int col = 0; col < rows[row].length; col++) {
+                    sheet.value(row + 1, col, rows[row][col]);
+                }
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private HttpResponse<String> upload(String token, String filename, byte[] file) throws Exception {
+        String part = "--LL47\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename
+                + "\"\r\nContent-Type: application/octet-stream\r\n\r\n";
+        var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(part),
+                HttpRequest.BodyPublishers.ofByteArray(file), HttpRequest.BodyPublishers.ofString("\r\n--LL47--\r\n"));
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/web/system/users/import"))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "multipart/form-data; boundary=LL47")
+                .POST(body).build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void invalidRowsReportPhysicalCoordinatesAndWriteNothing() throws Exception {
+        seedUser("batch_mgr", "兼管", "teacher", "ENABLED", new String[]{"admin", "teacher"});
+        seedUser("batch_disabled", "停用", "student", "DISABLED", new String[]{"student"});
+        String token = loginAuthenticated(HttpClient.newHttpClient(), "/api/web/auth/login", TRUSTED_WEB_ORIGIN,
+                "batch_mgr", SEED_PASS);
+        byte[] file = workbook(new String[]{"00123", "甲", "student"}, new String[]{},
+                new String[]{"00124", "乙", "admin"}, new String[]{"AbC001", "丙", "student"},
+                new String[]{" abc001 ", "丁", "teacher"}, new String[]{"BATCH_DISABLED", "戊", "student"},
+                new String[]{"00125", "", "student"}, new String[]{"00126", "己", "teacher", "", "专业"});
+        var data = new JsonMapper().readTree(upload(token, "users.xlsx", file).body()).path("data");
+        assertTrue(data.path("imported").isBoolean());
+        assertFalse(data.path("imported").asBoolean());
+        assertEquals(7, data.path("total").asInt());
+        assertEquals(0, data.path("successCount").asInt());
+        assertFalse(data.has("credentials"));
+        var errors = data.path("errors");
+        assertEquals(6, errors.size());
+        var fields = List.of("userType", "username", "username", "username", "realName", "major");
+        for (int i = 0; i < errors.size(); i++) {
+            assertEquals(i + 4, errors.get(i).path("row").asInt());
+            assertEquals(fields.get(i), errors.get(i).path("field").asString());
+            assertFalse(errors.get(i).path("message").asString().isBlank());
+        }
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(0, queryInt(stmt, "SELECT count(*) FROM sys_user WHERE username IN ('00123','00124','00125','00126','AbC001')"));
+        }
+    }
+
+    @Test
+    void rejectsInvalidFormatsOversizedBatchesAndUnauthorizedImports() throws Exception {
+        seedUser("format_admin", "管理员", "admin", "ENABLED", new String[]{"admin"});
+        seedUser("format_teacher", "教师", "teacher", "ENABLED", new String[]{"teacher"});
+        var client = HttpClient.newHttpClient();
+        String admin = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "format_admin", SEED_PASS);
+        String teacher = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "format_teacher", SEED_PASS);
+        byte[] valid = workbook(new String[]{"format001", "甲", "student"});
+        assertEquals(403, upload(teacher, "users.xlsx", valid).statusCode());
+        var mapper = new JsonMapper();
+        assertEquals(400, mapper.readTree(upload(admin, "users.xls", valid).body()).path("code").asInt());
+        assertEquals(400, mapper.readTree(upload(admin, "users.xlsx", new byte[]{80, 75, 3, 4, 1}).body()).path("code").asInt());
+        String[][] rows = new String[501][];
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = new String[]{"format" + i, "甲", "student"};
+        }
+        var rejected = mapper.readTree(upload(admin, "users.xlsx", workbook(rows)).body());
+        assertEquals(400, rejected.path("code").asInt());
+        assertTrue(rejected.path("msg").asString().contains("500"));
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(0, queryInt(stmt, "SELECT count(*) FROM sys_user WHERE username ~ '^format[0-9]'"));
+            assertEquals(3, queryInt(stmt, "SELECT count(*) FROM sys_audit_log a JOIN sys_user u ON a.actor_user_id=u.id "
+                    + "WHERE event_type='USER_IMPORTED' AND result='FAILURE' AND u.username='format_admin'"));
+        }
+    }
+
+    @Test
+    void deliversCredentialsOnceAndRequiresFirstPasswordChangeOnBothClients() throws Exception {
+        seedUser("delivery_admin", "管理员", "admin", "ENABLED", new String[]{"admin"});
+        var client = HttpClient.newHttpClient();
+        String admin = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "delivery_admin", SEED_PASS);
+        var response = upload(admin, "users.xlsx", workbook(
+                new String[]{" 000492 ", "甲", "student", "学院", "软件", "2026", "一班"},
+                new String[]{"BTe492", "乙", "teacher", "学院", "", "", "", "教授"}));
+        assertTrue(response.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        var data = new JsonMapper().readTree(response.body()).path("data");
+        assertTrue(data.path("imported").asBoolean());
+        assertEquals(2, data.path("successCount").asInt());
+        var credentials = data.path("credentials");
+        assertEquals(2, credentials.size());
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(2, queryInt(stmt, "SELECT count(*) FROM sys_user u JOIN sys_user_role ur ON u.id=ur.user_id "
+                    + "JOIN sys_role r ON ur.role_id=r.id WHERE username IN ('000492','BTe492') "
+                    + "AND r.role_code=u.user_type AND must_change_password AND credential_version=1"));
+            assertEquals(1, queryInt(stmt, "SELECT count(*) FROM sys_student_profile p JOIN sys_user u ON p.user_id=u.id "
+                    + "WHERE username='000492' AND p.major='软件' AND p.class_name='一班'"));
+            assertEquals(1, queryInt(stmt, "SELECT count(*) FROM sys_teacher_profile p JOIN sys_user u ON p.user_id=u.id "
+                    + "WHERE username='BTe492' AND p.professional_title='教授'"));
+            String detail = querySingleString(stmt, "SELECT detail::text FROM sys_audit_log a JOIN sys_user u ON a.actor_user_id=u.id "
+                    + "WHERE event_type='USER_IMPORTED' AND result='SUCCESS' AND target_user_id IS NULL AND u.username='delivery_admin'");
+            assertEquals(2, new JsonMapper().readTree(detail).path("successCount").asInt());
+            for (int i = 0; i < 2; i++) {
+                String username = i == 0 ? "000492" : "BTe492";
+                String prefix = i == 0 ? "/api/mobile/auth/" : "/api/web/auth/";
+                String origin = i == 0 ? TRUSTED_MOBILE_ORIGIN : TRUSTED_WEB_ORIGIN;
+                String newPassword = i == 0 ? NEW_PASS_STUDENT : NEW_PASS_TEACHER;
+                assertEquals(username, credentials.get(i).path("username").asString());
+                String temp = credentials.get(i).path("temporaryPassword").asString();
+                assertEquals(20, temp.length());
+                assertFalse(detail.contains(temp) || detail.contains(username) || detail.contains("password"));
+                var first = loginRaw(client, prefix + "login", origin, username, temp);
+                assertTrue(first.body().contains("PASSWORD_CHANGE_REQUIRED"));
+                assertTrue(first.headers().allValues("Set-Cookie").isEmpty());
+                String restricted = extractJsonString(first.body(), "changePasswordToken");
+                assertEquals(401, get(client, prefix + "me", restricted).statusCode());
+                var changed = postChangePassword(client, prefix + "change-required-password", restricted, newPassword);
+                assertEquals(0, new JsonMapper().readTree(changed.body()).path("code").asInt());
+                assertTrue(loginRaw(client, prefix + "login", origin, username, temp).body().contains("100010"));
+                assertNotNull(loginAuthenticated(client, prefix + "login", origin, username, newPassword));
+            }
+        }
+    }
+
+    @Test
+    void competingBatchesBothPassPreflightAndLosingTransactionLeavesNoPartialAccounts() throws Exception {
+        var client = HttpClient.newHttpClient();
+        seedUser("race_mgr_a", "管理员甲", "admin", "ENABLED", new String[]{"admin"});
+        seedUser("race_mgr_b", "管理员乙", "admin", "ENABLED", new String[]{"admin"});
+        String tokenA = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "race_mgr_a", SEED_PASS);
+        String tokenB = loginAuthenticated(client, "/api/web/auth/login", TRUSTED_WEB_ORIGIN, "race_mgr_b", SEED_PASS);
+        byte[] a = workbook(new String[]{"a_47", "甲", "student", "", "专业"}, new String[]{"z_47", "丙", "teacher"});
+        byte[] b = workbook(new String[]{"b_47", "乙", "student", "", "专业"}, new String[]{"Z_47", "丁", "teacher"});
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement();
+             var pool = Executors.newFixedThreadPool(2)) {
+            // SHARE 允许预检及行锁，但阻塞 INSERT。看到两个事务等待写锁后才放行。
+            conn.setAutoCommit(false);
+            stmt.execute("LOCK TABLE sys_user IN SHARE MODE");
+            var first = pool.submit(() -> upload(tokenA, "a.xlsx", a));
+            var second = pool.submit(() -> upload(tokenB, "b.xlsx", b));
+            try {
+                long deadline = System.nanoTime() + java.time.Duration.ofSeconds(15).toNanos();
+                while (queryInt(stmt, "SELECT count(*) FROM pg_locks WHERE relation='sys_user'::regclass "
+                        + "AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) "
+                        + "AND mode='RowExclusiveLock' AND NOT granted") < 2) {
+                    assertTrue(System.nanoTime() < deadline, "both batches must reach INSERT");
+                    Thread.sleep(20);
+                }
+            } finally {
+                conn.commit();
+            }
+            var mapper = new JsonMapper();
+            var left = mapper.readTree(first.get().body()).path("data");
+            var right = mapper.readTree(second.get().body()).path("data");
+            boolean won = left.path("imported").asBoolean();
+            assertTrue(won != right.path("imported").asBoolean());
+            var loser = won ? right : left;
+            assertFalse(loser.has("credentials"));
+            assertEquals(0, loser.path("successCount").asInt());
+            assertEquals(3, loser.path("errors").get(0).path("row").asInt());
+            assertEquals("username", loser.path("errors").get(0).path("field").asString());
+            assertEquals(2, queryInt(stmt, "SELECT count(*) FROM sys_user WHERE lower(username) IN ('a_47','b_47','z_47')"));
+            assertEquals(won ? "a_47" : "b_47", querySingleString(stmt, "SELECT username FROM sys_user WHERE username IN ('a_47','b_47')"));
+            assertEquals(1, queryInt(stmt, "SELECT count(*) FROM sys_student_profile p JOIN sys_user u ON u.id=p.user_id "
+                    + "WHERE u.username IN ('a_47','b_47')"));
+        }
+    }
+
+    @Test
+    void acceptsExactlyFiveHundredRows() throws Exception {
+        seedUser("limit_mgr", "兼管", "teacher", "ENABLED", new String[]{"teacher", "admin"});
+        String token = loginAuthenticated(HttpClient.newHttpClient(), "/api/web/auth/login", TRUSTED_WEB_ORIGIN,
+                "limit_mgr", SEED_PASS);
+        String[][] rows = new String[500][];
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = new String[]{"limit" + i, "甲", i % 2 == 0 ? "student" : "teacher"};
+        }
+        var data = new JsonMapper().readTree(upload(token, "users.xlsx", workbook(rows)).body()).path("data");
+        assertTrue(data.path("imported").asBoolean());
+        assertEquals(500, data.path("successCount").asInt());
+        assertEquals(500, data.path("credentials").size());
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(500, queryInt(stmt, "SELECT count(*) FROM sys_user WHERE username ~ '^limit[0-9]' AND must_change_password"));
+        }
+    }
+
+    @Test
+    void failedSuccessAuditRollsBackTheEntireImport() throws Exception {
+        long actorId = seedUser("audit47", "管理员", "admin", "ENABLED", new String[]{"admin"});
+        String token = loginAuthenticated(HttpClient.newHttpClient(), "/api/web/auth/login", TRUSTED_WEB_ORIGIN,
+                "audit47", SEED_PASS);
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("ALTER TABLE sys_audit_log ADD CONSTRAINT fail_import_audit CHECK (NOT "
+                    + "(actor_user_id=" + actorId + " AND event_type='USER_IMPORTED' AND result='SUCCESS'))");
+            try {
+                var response = upload(token, "users.xlsx", workbook(new String[]{"fail471", "甲", "student"},
+                        new String[]{"fail472", "乙", "teacher"}));
+                assertEquals(500, new JsonMapper().readTree(response.body()).path("code").asInt());
+                assertFalse(response.body().contains("credentials"));
+                assertEquals(0, queryInt(stmt, "SELECT count(*) FROM sys_user WHERE username IN ('fail471','fail472')"));
+                assertEquals(1, queryInt(stmt, "SELECT count(*) FROM sys_audit_log WHERE event_type='USER_IMPORTED' "
+                        + "AND result='FAILURE' AND actor_user_id=" + actorId));
+            } finally {
+                stmt.execute("ALTER TABLE sys_audit_log DROP CONSTRAINT fail_import_audit");
+            }
         }
     }
 
