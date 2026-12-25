@@ -102,11 +102,14 @@ class DemoDataBootstrapServiceTest {
         int firstRun = service.seedDemoUsers();
         int secondRun = service.seedDemoUsers();
 
-        assertEquals(7, firstRun);
+        assertEquals(10, firstRun);
         assertEquals(0, secondRun);
         assertEquals("DISABLED", stored.get("2023001003").getStatus());
         assertEquals("ENABLED", stored.get("demo_admin").getStatus());
         assertEquals("teacher", stored.get("t10002").getUserType());
+        assertEquals("teacher", stored.get("t10004").getUserType());
+        assertEquals("ENABLED", stored.get("0020231001").getStatus());
+        assertEquals("ENABLED", stored.get("2023001004").getStatus());
     }
 
     private SysRole role(Long id, String code) {

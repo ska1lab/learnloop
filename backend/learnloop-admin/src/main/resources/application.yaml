@@ -57,6 +57,17 @@ learnloop:
     lookup:
       student-max-per-window: ${LEARNLOOP_COURSE_STUDENT_LOOKUP_MAX:30}
       student-window: ${LEARNLOOP_COURSE_STUDENT_LOOKUP_WINDOW:PT1M}
+    invitation:
+      verifier-secret: ${LEARNLOOP_COURSE_INVITATION_SECRET:learnloop_dev_only_invitation_verifier_secret_key_2026}
+      default-valid-seconds: ${LEARNLOOP_COURSE_INVITATION_DEFAULT_VALID_SECONDS:604800}
+      allowed-valid-seconds:
+        - 86400
+        - 604800
+        - 2592000
+      account-max-failures: ${LEARNLOOP_COURSE_INVITATION_ACCOUNT_MAX_FAILURES:10}
+      account-window: ${LEARNLOOP_COURSE_INVITATION_ACCOUNT_WINDOW:PT10M}
+      ip-max-failures: ${LEARNLOOP_COURSE_INVITATION_IP_MAX_FAILURES:60}
+      ip-window: ${LEARNLOOP_COURSE_INVITATION_IP_WINDOW:PT10M}
   web:
     cors:
       enabled: true

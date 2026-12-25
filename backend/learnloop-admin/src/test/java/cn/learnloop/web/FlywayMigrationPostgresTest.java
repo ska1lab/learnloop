@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真实 PostgreSQL 迁移与约束集成测试（含 M1 基线与 M2.1 V007–V008 升级/约束验证）。
+ * 真实 PostgreSQL 迁移与约束集成测试（含 M1 基线与 M2.1 V007–V012 升级/约束验证）。
  * <p>每次创建临时隔离数据库并在测试结束时清理，不污染共享开发库。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
@@ -41,11 +41,14 @@ class FlywayMigrationPostgresTest {
             "course:course:archive", "course:course:restore", "course:course:delete",
             "course:member:list", "course:member:history", "course:member:lookup",
             "course:member:add", "course:member:remove", "course:member:leave",
-            "course:member:import", "course:course:transfer"
+            "course:member:import", "course:course:transfer",
+            "course:invitation:query", "course:invitation:open",
+            "course:invitation:reset", "course:invitation:close"
     );
 
     private static final Set<String> EXPECTED_M2_STUDENT_PERMISSIONS = Set.of(
-            "course:course:list", "course:course:query", "course:member:leave"
+            "course:course:list", "course:course:query", "course:member:leave",
+            "course:invitation:preview", "course:invitation:join"
     );
 
     @Test
@@ -66,7 +69,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(10, first.migrationsExecuted);
+            assertEquals(12, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -79,9 +82,11 @@ class FlywayMigrationPostgresTest {
                         "sys_user", "sys_student_profile", "sys_teacher_profile",
                         "sys_role", "sys_permission", "sys_user_role", "sys_role_permission",
                         "sys_session", "sys_session_token", "sys_audit_log", "sys_audit_outbox",
-                        "course", "course_member", "course_member_event"
+                        "course", "course_member", "course_member_event", "course_invitation"
                 )));
-                assertTrue(!tables.contains("course_invitation"), "course_invitation must wait for #74");
+                assertTrue(!tables.contains("knowledge_point"), "knowledge_point must wait for M2.2");
+                assertTrue(!tables.contains("course_task"), "course_task must wait for M2.3");
+                assertTrue(!tables.contains("course_analytics_snapshot"), "course_analytics_snapshot must wait for M2.4");
 
                 assertEquals(3, queryInt(stmt, "SELECT COUNT(*) FROM sys_role"));
                 assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE '%*%'"));
@@ -209,21 +214,65 @@ class FlywayMigrationPostgresTest {
 
                 // Logically deleted row releases offering unique slot
                 stmt.executeUpdate("UPDATE course SET deleted = TRUE WHERE id = " + courseId);
+                long newCourseId;
+                long secondCourseId;
                 conn.setAutoCommit(false);
                 try (Statement txStmt = conn.createStatement()) {
                     txStmt.executeUpdate("""
                             INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id)
                             VALUES ('LL-2026-AAA003', '数据库原理', '软件1班', 2026, 'FIRST', %d)
                             """.formatted(teacherId));
-                    long newCourseId = queryLong(txStmt, "SELECT id FROM course WHERE course_no = 'LL-2026-AAA003'");
+                    newCourseId = queryLong(txStmt, "SELECT id FROM course WHERE course_no = 'LL-2026-AAA003'");
                     txStmt.executeUpdate("""
                             INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
                             VALUES (%d, %d, 'TEACHER', 'ACTIVE', 'COURSE_CREATE')
                             """.formatted(newCourseId, teacherId));
+                    txStmt.executeUpdate("""
+                            INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id)
+                            VALUES ('LL-2026-AAA004', '数据库原理', '软件2班', 2026, 'FIRST', %d)
+                            """.formatted(teacherId));
+                    secondCourseId = queryLong(txStmt, "SELECT id FROM course WHERE course_no = 'LL-2026-AAA004'");
+                    txStmt.executeUpdate("""
+                            INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                            VALUES (%d, %d, 'TEACHER', 'ACTIVE', 'COURSE_CREATE')
+                            """.formatted(secondCourseId, teacherId));
                     conn.commit();
                 } finally {
                     conn.setAutoCommit(true);
                 }
+
+                // V011 course_invitation constraints
+                String dummyVerifier = "a".repeat(64);
+                // OPEN without required fields must fail
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course_invitation (course_id, state)
+                        VALUES (%d, 'OPEN')
+                        """.formatted(newCourseId)));
+                // CLOSED with leftover verifier must fail
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course_invitation (course_id, code_verifier, state)
+                        VALUES (%d, '%s', 'CLOSED')
+                        """.formatted(newCourseId, dummyVerifier)));
+                // Valid OPEN row succeeds
+                stmt.executeUpdate("""
+                        INSERT INTO course_invitation (course_id, code_verifier, code_hint, state, expires_at, issued_by, issued_at, version)
+                        VALUES (%d, '%s', 'AB****89', 'OPEN', CURRENT_TIMESTAMP AT TIME ZONE 'UTC' + INTERVAL '7 days', %d, CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 1)
+                        """.formatted(newCourseId, dummyVerifier, teacherId));
+                // Duplicate OPEN verifier across courses must fail
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course_invitation (course_id, code_verifier, code_hint, state, expires_at, issued_by, issued_at, version)
+                        VALUES (%d, '%s', 'AB****89', 'OPEN', CURRENT_TIMESTAMP AT TIME ZONE 'UTC' + INTERVAL '7 days', %d, CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 1)
+                        """.formatted(secondCourseId, dummyVerifier, teacherId)));
+                // CLOSED rows with NULL verifier coexist without conflict
+                stmt.executeUpdate("""
+                        UPDATE course_invitation
+                        SET state = 'CLOSED', code_verifier = NULL, code_hint = NULL, expires_at = NULL, version = version + 1
+                        WHERE course_id = %d
+                        """.formatted(newCourseId));
+                stmt.executeUpdate("""
+                        INSERT INTO course_invitation (course_id, state, issued_by, issued_at, version)
+                        VALUES (%d, 'CLOSED', %d, CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 1)
+                        """.formatted(secondCourseId, teacherId));
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -271,7 +320,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(4, upgrade.migrationsExecuted);
+            assertEquals(6, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -336,7 +385,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(9, upgrade.migrationsExecuted);
+            assertEquals(11, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {

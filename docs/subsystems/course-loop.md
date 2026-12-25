@@ -1,6 +1,6 @@
 # 课程业务与知识点学习闭环
 
-> **M2 需求已冻结；M2.1 T01（#71：课程管理、生命周期与双重权限基础）已实现**，T02–T04 及 M2.2–M2.4 待实现。具体接口命名和数据库实现建议可在不改变已确认行为的前提下细化。业务规则见下文及各阶段专题。实现与验收入口：[双端交互](course-interaction.md) · [数据模型与迁移](course-database.md) · [接口与权限](course-api.md) · [安全与事务](course-security.md) · [验收矩阵](course-acceptance.md)。
+> **M2.1 课程生命周期、团队与交接、学生成员及邀请码（#71–#74）已实现**，M2.2–M2.4 待实现。具体接口命名和数据库实现建议可在不改变已确认行为的前提下细化。业务规则见下文及各阶段专题。实现与验收入口：[双端交互](course-interaction.md) · [数据模型与迁移](course-database.md) · [接口与权限](course-api.md) · [安全与事务](course-security.md) · [验收矩阵](course-acceptance.md)。
 
 ## 职责与边界
 
@@ -106,7 +106,7 @@
 - 计划调整后向教师反馈学习进展须遵守课程权限和**最小必要原则**，不得默认向教师开放学生的全部私人学习记录（如个人笔记等）。
 - 计划调整日志需保存触发依据、变更前后内容与操作时间，支撑可解释性与论文测试。
 
-## 源码位置与当前实现（#71 已落地）
+## 源码位置与当前实现（M2.1）
 
 - 迁移脚本：[V007__create_course_core_tables.sql](../../sql/migrations/V007__create_course_core_tables.sql)、[V008__seed_course_base_permissions.sql](../../sql/migrations/V008__seed_course_base_permissions.sql)
 - 错误码：[CourseErrorCodeConstants.java](../../backend/learnloop-common/src/main/java/cn/learnloop/common/exception/enums/CourseErrorCodeConstants.java)
@@ -115,6 +115,8 @@
 - 控制器：[WebCourseController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseController.java)、[WebTeachingOverviewController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebTeachingOverviewController.java)
 - Web 页面与状态：`web/src/types/course.ts`、`web/src/api/courses.ts`、`web/src/stores/courseContext.ts`、`web/src/components/courses/`、`web/src/views/DashboardView.vue`、`web/src/views/CoursesView.vue`、`web/src/views/courses/`
 
+- [成员与入课](course-members.md)记录团队、学生与 H5 入口，[迁移](course-database.md)和[邀请码保护](course-security.md#邀请码保护)记录后续脚本、源码及部署配置。
+
 ## 后续待补充
 
-- T02–T04 及 M2.2–M2.4 落地后分阶段补充实际 Flyway 脚本、实现与测试路径；按[编号场景](course-acceptance.md)登记结果、证据及未运行原因。
+- M2.2–M2.4 落地后分阶段补充实际 Flyway 脚本、实现与测试路径；按[编号场景](course-acceptance.md)登记结果、证据及未运行原因。

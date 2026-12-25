@@ -16,6 +16,7 @@ import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +37,10 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
             "learnloop_dev_only",
             "change_me_local_dev_only"
     );
+
+    private static final String DISALLOWED_DEV_INVITATION_SECRET =
+            "learnloop_dev_only_invitation_verifier_secret_key_2026";
+    private static final int MIN_INVITATION_SECRET_BYTES = 32;
 
     private static final Set<String> LOOPBACK_HOSTS = Set.of(
             "localhost",
@@ -136,6 +141,15 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
                 webProperties.getCors() == null ? List.of() : webProperties.getCors().getAllowedOriginPatterns(),
                 violations
         );
+
+        String invitationSecret = environment.getProperty("learnloop.course.invitation.verifier-secret", "");
+        if (invitationSecret.isBlank()) {
+            violations.add("learnloop.course.invitation.verifier-secret must not be blank in prod");
+        } else if (DISALLOWED_DEV_INVITATION_SECRET.equals(invitationSecret.strip())) {
+            violations.add("learnloop.course.invitation.verifier-secret must not use the development placeholder value in prod");
+        } else if (invitationSecret.strip().getBytes(StandardCharsets.UTF_8).length < MIN_INVITATION_SECRET_BYTES) {
+            violations.add("learnloop.course.invitation.verifier-secret must be at least 32 bytes in prod");
+        }
 
         return violations;
     }

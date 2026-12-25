@@ -9,6 +9,10 @@ mybatis-plus:
     log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
 
 learnloop:
+  course:
+    invitation:
+      # 生产环境必须通过环境变量注入至少 32 字节的高熵 HMAC 密钥
+      verifier-secret: ${LEARNLOOP_COURSE_INVITATION_SECRET:}
   web:
     cors:
       # 必须通过环境变量注入一个或多个 https:// 可信来源（英文逗号分隔）

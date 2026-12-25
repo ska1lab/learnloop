@@ -1,0 +1,242 @@
+package cn.learnloop.system.course.service.bootstrap;
+
+import cn.learnloop.system.course.domain.entity.Course;
+import cn.learnloop.system.course.domain.entity.CourseMember;
+import cn.learnloop.system.course.domain.entity.CourseMemberEvent;
+import cn.learnloop.system.course.domain.enums.CourseCoverKey;
+import cn.learnloop.system.course.domain.enums.CourseMemberEventSource;
+import cn.learnloop.system.course.domain.enums.CourseMemberEventType;
+import cn.learnloop.system.course.domain.enums.CourseMemberJoinSource;
+import cn.learnloop.system.course.domain.enums.CourseMemberRole;
+import cn.learnloop.system.course.domain.enums.CourseMemberStatus;
+import cn.learnloop.system.course.domain.enums.CourseStatus;
+import cn.learnloop.system.course.domain.enums.CourseTerm;
+import cn.learnloop.system.course.mapper.CourseMapper;
+import cn.learnloop.system.course.mapper.CourseMemberEventMapper;
+import cn.learnloop.system.course.mapper.CourseMemberMapper;
+import cn.learnloop.system.system.domain.entity.SysUser;
+import cn.learnloop.system.system.mapper.SysUserMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 开发与测试环境虚构演示课程与成员幂等初始化服务（C1–C4 的 M2.1 部分）。
+ * <p>独立于正式 Flyway 迁移，仅在 {@code (dev | test) & !prod} 且 {@code learnloop.demo.enabled=true} 时运行。</p>
+ * <p>不预置固定密码或明文邀请码，重复启动不重复插入、不覆盖真实修改。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class CourseDemoDataBootstrapService {
+
+    public static final String DEMO_C1_NO = "LL-DEMO-C1";
+    public static final String DEMO_C2_NO = "LL-DEMO-C2";
+    public static final String DEMO_C3_NO = "LL-DEMO-C3";
+    public static final String DEMO_C4_NO = "LL-DEMO-C4";
+
+    private final SysUserMapper sysUserMapper;
+    private final CourseMapper courseMapper;
+    private final CourseMemberMapper courseMemberMapper;
+    private final CourseMemberEventMapper courseMemberEventMapper;
+    private final Clock clock;
+
+    @Transactional(rollbackFor = Exception.class)
+    public int seedDemoCourses() {
+        SysUser t1 = findUser("T10001");
+        SysUser t2 = findUser("T10002");
+        SysUser t3 = findUser("T10003");
+        SysUser t4 = findUser("T10004");
+        SysUser s1 = findUser("2023001001");
+        SysUser s2 = findUser("2023001002");
+        SysUser s3Disabled = findUser("2023001003");
+        SysUser sLeadingZero = findUser("0020231001");
+
+        if (t1 == null || t2 == null || t3 == null || t4 == null) {
+            log.info("Skipping demo course seeding: required demo teacher accounts are missing.");
+            return 0;
+        }
+
+        LocalDateTime nowUtc = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
+        LocalDate start = nowUtc.toLocalDate().minusDays(30);
+        LocalDate end = nowUtc.toLocalDate().plusDays(90);
+        int year = nowUtc.getYear();
+
+        int created = 0;
+
+        // C1: T10001 主演示课（T10004 协作，T10003 严格非成员）
+        created += ensureCourse(
+                DEMO_C1_NO, "数据库原理", "软件1班", year, CourseTerm.FIRST.name(),
+                "关系模型、SQL、事务与索引基础（演示课程 C1）。",
+                "掌握关系数据库建模、规范化与并发控制。",
+                CourseCoverKey.DEFAULT, start, end,
+                t1, CourseStatus.ONGOING.name(), nowUtc.minusDays(25), null,
+                List.of(t4),
+                nonNullList(s1, s2, sLeadingZero, s3Disabled),
+                nowUtc
+        );
+
+        // C2: T10003 同名平行班（与 C1 严格隔离）
+        created += ensureCourse(
+                DEMO_C2_NO, "数据库原理", "软件2班", year, CourseTerm.FIRST.name(),
+                "同名平行教学班，用于跨课程隔离验证（演示课程 C2）。",
+                "掌握数据库设计与查询优化。",
+                "preset-ocean", start, end,
+                t3, CourseStatus.ONGOING.name(), nowUtc.minusDays(20), null,
+                List.of(),
+                nonNullList(s1),
+                nowUtc
+        );
+
+        // C3: T10002 兼任管理员授课
+        created += ensureCourse(
+                DEMO_C3_NO, "Java 程序设计", "软工1班", year, CourseTerm.FIRST.name(),
+                "兼任管理员教师授课示例，验证教学与系统权限分离（演示课程 C3）。",
+                "掌握面向对象设计与集合并发基础。",
+                "preset-indigo", start, end,
+                t2, CourseStatus.ONGOING.name(), nowUtc.minusDays(18), null,
+                List.of(),
+                nonNullList(s2),
+                nowUtc
+        );
+
+        // C4: T10001 归档课程（只读与恢复验证）
+        created += ensureCourse(
+                DEMO_C4_NO, "数据结构", "计算机1班", year - 1, CourseTerm.SECOND.name(),
+                "已归档历史课程，用于验证归档只读与恢复不复活旧码（演示课程 C4）。",
+                "掌握线性表、树、图与基础算法分析。",
+                "preset-slate", start.minusDays(180), start.minusDays(60),
+                t1, CourseStatus.ARCHIVED.name(), nowUtc.minusDays(200), nowUtc.minusDays(50),
+                List.of(),
+                nonNullList(s1),
+                nowUtc
+        );
+
+        log.info("Demo course initialization completed (createdCourses={}).", created);
+        return created;
+    }
+
+    protected Course findExistingCourseByNo(String courseNo) {
+        return courseMapper.selectOne(new LambdaQueryWrapper<Course>()
+                .eq(Course::getCourseNo, courseNo)
+                .last("LIMIT 1"));
+    }
+
+    private SysUser findUser(String username) {
+        return sysUserMapper.selectByNormalizedUsername(username.toLowerCase());
+    }
+
+    private int ensureCourse(String courseNo,
+                             String name,
+                             String className,
+                             int academicYear,
+                             String term,
+                             String description,
+                             String objective,
+                             String coverKey,
+                             LocalDate startDate,
+                             LocalDate endDate,
+                             SysUser owner,
+                             String status,
+                             LocalDateTime openedAt,
+                             LocalDateTime archivedAt,
+                             List<SysUser> collaborators,
+                             List<SysUser> students,
+                             LocalDateTime nowUtc) {
+        if (findExistingCourseByNo(courseNo) != null) {
+            return 0;
+        }
+        String opId = UUID.randomUUID().toString();
+
+        Course course = new Course();
+        course.setCourseNo(courseNo);
+        course.setName(name);
+        course.setClassName(className);
+        course.setAcademicYear(academicYear);
+        course.setTerm(term);
+        course.setDescription(description);
+        course.setObjective(objective);
+        course.setCoverKey(coverKey);
+        course.setStartDate(startDate);
+        course.setEndDate(endDate);
+        course.setOwnerUserId(owner.getId());
+        course.setStatus(status);
+        course.setOpenedAt(openedAt);
+        course.setArchivedAt(archivedAt);
+        course.setLifecycleHistory("[]");
+        course.setVersion(1);
+        course.setCreator("demo-seed");
+        course.setCreateTime(nowUtc);
+        course.setUpdater("demo-seed");
+        course.setUpdateTime(nowUtc);
+        courseMapper.insertCourse(course);
+
+        ensureMember(course.getId(), owner.getId(), owner.getId(),
+                CourseMemberRole.TEACHER, CourseMemberJoinSource.COURSE_CREATE,
+                CourseMemberEventType.COURSE_OWNER_INIT, CourseMemberEventSource.COURSE_CREATE,
+                opId, nowUtc);
+
+        for (SysUser collab : collaborators) {
+            ensureMember(course.getId(), collab.getId(), owner.getId(),
+                    CourseMemberRole.TEACHER, CourseMemberJoinSource.TEACHER_ADD,
+                    CourseMemberEventType.TEACHER_ADDED, CourseMemberEventSource.TEACHER_MANAGE,
+                    UUID.randomUUID().toString(), nowUtc);
+        }
+
+        for (SysUser student : students) {
+            ensureMember(course.getId(), student.getId(), owner.getId(),
+                    CourseMemberRole.STUDENT, CourseMemberJoinSource.STUDENT_SINGLE_ADD,
+                    CourseMemberEventType.STUDENT_ADDED, CourseMemberEventSource.STUDENT_SINGLE_ADD,
+                    UUID.randomUUID().toString(), nowUtc);
+        }
+        return 1;
+    }
+
+    private void ensureMember(Long courseId,
+                              Long userId,
+                              Long actorUserId,
+                              CourseMemberRole role,
+                              CourseMemberJoinSource joinSource,
+                              CourseMemberEventType eventType,
+                              CourseMemberEventSource eventSource,
+                              String operationId,
+                              LocalDateTime nowUtc) {
+        if (courseMemberMapper.selectMember(courseId, userId) != null) {
+            return;
+        }
+        CourseMember member = new CourseMember();
+        member.setCourseId(courseId);
+        member.setUserId(userId);
+        member.setMemberRole(role.name());
+        member.setMemberStatus(CourseMemberStatus.ACTIVE.name());
+        member.setJoinedAt(nowUtc);
+        member.setJoinSource(joinSource.name());
+        courseMemberMapper.insertMember(member);
+
+        CourseMemberEvent event = new CourseMemberEvent();
+        event.setCourseId(courseId);
+        event.setUserId(userId);
+        event.setActorUserId(actorUserId);
+        event.setOperationId(operationId);
+        event.setEventType(eventType.name());
+        event.setBeforeStatus(null);
+        event.setAfterStatus(CourseMemberStatus.ACTIVE.name());
+        event.setSource(eventSource.name());
+        event.setOccurredAt(nowUtc);
+        courseMemberEventMapper.insertEvent(event);
+    }
+
+    private static List<SysUser> nonNullList(SysUser... items) {
+        return java.util.Arrays.stream(items).filter(java.util.Objects::nonNull).toList();
+    }
+}

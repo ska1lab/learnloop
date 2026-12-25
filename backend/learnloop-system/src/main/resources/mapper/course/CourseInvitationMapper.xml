@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseInvitationMapper">
+
+    <select id="selectByCourseId"
+            resultType="cn.learnloop.system.course.domain.entity.CourseInvitation"
+            flushCache="true">
+        SELECT course_id, code_verifier, code_hint, state, expires_at, issued_by, issued_at, version, update_time
+        FROM course_invitation
+        WHERE course_id = #{courseId}
+    </select>
+
+    <select id="selectByCourseIdForUpdate"
+            resultType="cn.learnloop.system.course.domain.entity.CourseInvitation"
+            flushCache="true">
+        SELECT course_id, code_verifier, code_hint, state, expires_at, issued_by, issued_at, version, update_time
+        FROM course_invitation
+        WHERE course_id = #{courseId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectOpenByVerifier"
+            resultType="cn.learnloop.system.course.domain.invitation.InvitationLookupRow"
+            flushCache="true">
+        SELECT
+            ci.course_id,
+            c.name AS course_name,
+            c.class_name,
+            c.academic_year,
+            c.term,
+            c.status AS course_status,
+            c.deleted AS course_deleted,
+            u.real_name AS owner_real_name,
+            ci.state AS invitation_state,
+            ci.expires_at
+        FROM course_invitation ci
+        INNER JOIN course c ON c.id = ci.course_id
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        WHERE ci.code_verifier = #{codeVerifier}
+          AND ci.state = 'OPEN'
+        LIMIT 1
+    </select>
+
+    <insert id="insertOpenInvitation">
+        INSERT INTO course_invitation (
+            course_id, code_verifier, code_hint, state, expires_at, issued_by, issued_at, version, update_time
+        ) VALUES (
+            #{courseId}, #{codeVerifier}, #{codeHint}, 'OPEN', #{expiresAt}, #{issuedBy}, #{issuedAt}, 1, #{issuedAt}
+        )
+    </insert>
+
+    <update id="updateOpenInvitation">
+        UPDATE course_invitation
+        SET code_verifier = #{codeVerifier},
+            code_hint = #{codeHint},
+            state = 'OPEN',
+            expires_at = #{expiresAt},
+            issued_by = #{issuedBy},
+            issued_at = #{issuedAt},
+            version = version + 1,
+            update_time = #{issuedAt}
+        WHERE course_id = #{courseId}
+          AND version = #{expectedVersion}
+    </update>
+
+    <update id="closeInvitation">
+        UPDATE course_invitation
+        SET code_verifier = NULL,
+            code_hint = NULL,
+            state = 'CLOSED',
+            expires_at = NULL,
+            version = version + 1,
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND state = 'OPEN'
+          AND version = #{expectedVersion}
+    </update>
+
+    <insert id="insertStudentMemberFromInvitation">
+        INSERT INTO course_member (course_id, user_id, member_role, member_status, joined_at, ended_at, join_source)
+        VALUES (#{courseId}, #{userId}, 'STUDENT', 'ACTIVE', #{joinedAt}, NULL, 'INVITATION_CODE')
+    </insert>
+
+    <update id="rejoinLeftStudentMemberFromInvitation">
+        UPDATE course_member
+        SET member_status = 'ACTIVE',
+            joined_at = #{joinedAt},
+            ended_at = NULL,
+            join_source = 'INVITATION_CODE'
+        WHERE course_id = #{courseId}
+          AND user_id = #{userId}
+          AND member_role = 'STUDENT'
+          AND member_status = 'LEFT'
+    </update>
+
+</mapper>

@@ -301,4 +301,37 @@ describe('CourseStudentMembersPanel', () => {
     expect(resultText).toContain('此前由教师移除')
     expect(resultText).toContain('009999')
   })
+
+  it('disables invitation button for preparing course and enables for ongoing course', async () => {
+    mockedList.mockResolvedValue({ list: [], total: 0 })
+
+    app = createApp(CourseStudentMembersPanel, {
+      courseId: '101',
+      courseName: '数据库原理',
+      className: '软件1班',
+      courseStatus: 'PREPARING',
+    })
+    app.mount(host)
+    await flushAsync()
+
+    const prepBtn = host.querySelector(
+      '[data-testid="student-open-invitation-btn"]',
+    ) as HTMLButtonElement
+    expect(prepBtn.disabled).toBe(true)
+
+    app.unmount()
+    app = createApp(CourseStudentMembersPanel, {
+      courseId: '101',
+      courseName: '数据库原理',
+      className: '软件1班',
+      courseStatus: 'ONGOING',
+    })
+    app.mount(host)
+    await flushAsync()
+
+    const ongoingBtn = host.querySelector(
+      '[data-testid="student-open-invitation-btn"]',
+    ) as HTMLButtonElement
+    expect(ongoingBtn.disabled).toBe(false)
+  })
 })

@@ -1,6 +1,6 @@
 # M2 课程 API 与权限清单
 
-> **M2.1 T01（#71）课程生命周期、T02（#72）教师团队管理与独立管理员异常交接（`V009`）及 T03（#73）学生成员管理、成员变更记录、5 MiB/1000 行 Excel 批量入课与 Mobile H5 课程接口（`V010`）已全部实现**；邀请码（`#74`）及 M2.2–M2.4 接口仍待实现。前端占位页中的旧路径不作为兼容接口。
+> **M2.1（#71–#74）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码和 H5 课程接口。M2.2–M2.4 为契约草案。
 
 ## 通用契约
 
@@ -33,10 +33,12 @@
 | `POST W/transfer` | `course:course:transfer` | 负责人提交 `targetUserId`、版本，转让给启用的协作教师。 |
 | `GET W/members/import-template` | `course:member:import` | 下载学生入课模板。 |
 | `POST W/members/import` | `course:member:import` | `.xlsx` 单文件 `file`，按[批量入课规则](course-members.md#批量导入)逐行处理。 |
-| `GET W/invitation` | `course:invitation:query` | 仅状态、掩码、有效期和版本。 |
-| `POST W/invitation/open` | `course:invitation:open` | `validForSeconds` 可选，首次开启或关闭后新开。 |
-| `POST W/invitation/reset` | `course:invitation:reset` | 更换邀请码，旧码立即失效。 |
-| `DELETE W/invitation` | `course:invitation:close` | 关闭当前邀请码。 |
+| `GET W/invitation` | `course:invitation:query` | 状态、掩码、发放与到期时间、版本和管理条件。 |
+| `POST W/invitation/open` | `course:invitation:open` | 首次开启可省略请求体，关闭或过期后重新开启须传当前 `version`。 |
+| `POST W/invitation/reset` | `course:invitation:reset` | 传当前 `version` 更换邀请码，旧码立即失效。 |
+| `DELETE W/invitation?version={version}` | `course:invitation:close` | 关闭当前邀请码。 |
+
+[Web 邀请码接口](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseInvitationController.java)仅供本课负责人和协作教师使用。开启与重置可传 `validForSeconds`（86400、604800、2592000，默认 604800）。版本独立于课程版本，首次发放前为 null，首次成功为 1。修改冲突返回 `200901`，须重新查询。查询和关闭返回 `courseId`、`state`（`OPEN`、`CLOSED` 或派生的 `EXPIRED`）、`codeHint`、`expiresAt`、`issuedAt`、`version`、`canManage`。时间均为 UTC ISO 8601。关闭后掩码与到期时间为空。
 
 成员导入结果包含 `total`、`successCount`、`skippedCount`、`failedCount` 和非成功行 `rows`（Excel 实际行号、状态、原因码及提示）。三类数量之和等于总数。Web 可用当次结果生成失败明细，不为下载重复导入。文件级错误不写入。邀请码只有开启和重置成功响应可额外包含 `code` 明文，见[邀请码保护](course-security.md#邀请码保护)。
 
@@ -84,8 +86,8 @@
 | 方法与路径 | 操作权限 | 输入与结果 |
 | --- | --- | --- |
 | `GET /api/mobile/courses` | `course:course:list` | 本人可见课程分页，区分进行中和已归档。 |
-| `POST /api/mobile/course-invitations/preview` | `course:invitation:preview` | JSON 请求体 `code`，仅返回课程名称、教学班、学期与负责人。 |
-| `POST /api/mobile/course-invitations/join` | `course:invitation:join` | 请求体再次提交 `code`，复核资格后返回 `courseId`。 |
+| `POST /api/mobile/course-invitations/preview` | `course:invitation:preview` | JSON 请求体 `code`，仅返回 `courseName`、`className`、`academicYear`、`term`、`ownerName`。 |
+| `POST /api/mobile/course-invitations/join` | `course:invitation:join` | 请求体再次提交 `code`，锁内复核后返回 `courseId`、`courseName`、`className`。 |
 | `GET M` | `course:course:query` | 课程信息、教师团队与本人可见内容，不返回学生名单。 |
 | `POST M/leave` | `course:member:leave` | 本人主动退课。 |
 | `GET M/knowledge-points` | `course:knowledge:list` | 本课目录和名称搜索。 |
@@ -124,7 +126,7 @@
 | --- | --- | --- |
 | `2000xx` 课程 | `200001` 重复开课、`200002` 状态不允许、`200003` 非空课程、`200004` 重复归档课程（提示可恢复原课程） | 核对原课程或刷新状态 |
 | `2001xx` 成员 | `200101` 已加入、`200102` 不满足添加条件、`200103` 转让冲突 | 刷新名单或重选目标 |
-| `2002xx` 邀请 | `200201` 邀请码不可用 | 统一提示，不区分失效原因 |
+| `2002xx` 邀请 | `200201` 邀请码不可用 | [预览和加入](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileCourseInvitationController.java)仅收 `code`。空白或额外业务字段返回 `400`。非空无效码统一计次。有效码遇已加入、被移除分别返回 `200101`、`200102`。 |
 | `2003xx` 知识点 | `200301` 同级重名、`200302` 结构冲突、`200303` 已引用 | 纠正目录或改为停用 |
 | `2004xx` 任务 | `200401` 发布条件不足、`200402` 已撤回、`200403` 不允许的修改 | 核对知识点或刷新任务 |
 | `2005xx` 进度 | `200501` 当前进度不可更改 | 刷新本人进度 |
