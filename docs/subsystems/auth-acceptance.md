@@ -1,6 +1,6 @@
 # M1 用户认证与权限管理交付与验收
 
-> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1 全部 24 个子任务（#30–#53）已合并至 `main`（`95727e0`）并关闭，**已完成最终阶段验收（见文末），准备进入 M2 课程业务**。
+> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1 全部 24 个子任务（#30–#53）已合并至 `main`（`95727e0`）并关闭，**已完成最终阶段验收（含 37 项基线矩阵与真实浏览器点击式 E2E，见文末），准备进入 M2 课程业务**。
 
 ## 交付顺序
 
@@ -193,5 +193,69 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
   - D08/D04/B07：Swagger/Knife4j/webjars 返回 `404`、明文 HTTP 登录返回 `403`、不可信 Origin 返回 `403`、禁用最后独立管理员返回 `400`、`demoCount=0`。
   - A01–A08 / B01–B02 / B04–B06 / B09–B10 / C01 / C04 / C06–C07 / C09 / D01 / D06 及补充场景（改登录名保留前导零、个人设备列表、管理端在线会话查询与强退）全部通过。
   - D07 全量脱敏审计：`sys_audit_log=38`、`sys_audit_outbox=0`，26 项明文凭据/令牌及其 SHA-256 摘要在运行日志与审计表中 **0 泄漏**，无 SQL 调试日志。
-- **未运行项**：真实浏览器登录表单交互与 `localStorage` DevTools 现场注入回读（内置浏览器不支持页面脚本写入 `localStorage`，已由 Web/Mobile 单测覆盖）；原生 App 与微信小程序（按约定仅验收 H5）。
-- **结论**：M1 全部 37 项基线均具备自动化与/或实机证据，可关闭父 Issue `#29` 并进入 M2 课程业务。
+- **未运行项**：内置浏览器 DevTools `localStorage` 现场注入与回读（当前环境不支持页面脚本直接读写 `localStorage`，已由 Web `auth.spec.ts` 与 Mobile `auth.spec.ts` 的启动无条件清除测试覆盖）；移动端原生 App 与微信小程序（按仓库约定当前仅验收 H5）。
+- **结论**：M1 全部 37 项基线与补充验收场景均已完成验证，具备自动化测试、实机 `prod` 联调及真实浏览器点击式 E2E 证据，可关闭父 Issue `#29` 并进入 M2 课程业务。
+
+#### 真实浏览器点击式 E2E 验收（2026-12-25，隔离库 `learnloop_m1_browser_e2e`，验后已清理）
+
+- **环境**：基于 `main @ 95727e0` 打包 JAR（端口 `8080`，隔离 PG 库与 Redis 前缀 `learnloop:m1browser:`）、Web Vite 开发服务（`http://localhost:5173`）、Mobile H5 开发服务（`http://localhost:9000`），通过真实浏览器 UI 点击与输入完成四条主链路。
+- **Flow 1 — Web 管理员登录与开户（PASS）**：`http://localhost:5173/login` 无预览登录/演示账号/角色模拟入口；`e2e_admin` 登录后跳转 `/dashboard`（显示 `独立管理员`）；进入 `/system/users`（菜单 `用户与角色`）分别创建教师 `T50001`（`张联调`，`计算机学院`）与前导零学号学生 `0020265001`（`李联调`，`计算机学院`），均一次性展示 20 位临时密码并在后续首登改密中一次生效，列表中 `0020265001` 前导零完整保留；退出后回到 `/login`。
+- **Flow 2 — Web 教师首登改密、正式登录与 403 拦截（PASS）**：`T50001` 使用临时密码登录停留在 `/login` 并弹出强制改密表单，无法进入 `/dashboard`；改密完成后返回登录页并预填 `T50001`；使用新密码正式登录进入 `/dashboard`（显示 `教师`，侧边栏与卡片均无 `用户与角色`/`在线会话`/`安全审计` 等管理入口）；手动访问 `/system/users` 被重定向至 `/403?from=/system/users`（显示 `无权访问` / `403`）且会话未清除；返回 `/dashboard` 整页刷新仍保持登录。
+- **Flow 3 — Mobile H5 跨端拒绝、学生首登改密与个人中心（PASS）**：`http://localhost:9000/#/pages/login/index` 无预览登录/演示账号/角色模拟入口；教师 `T50001` 尝试登录 H5（A04）被拒绝并统一提示 `账号或密码错误`；学生 `0020265001` 使用临时密码登录进入 `请先设置新密码` 界面，完成改密后提示 `密码已更新，请重新登录` 并预填学号；新密码正式登录跳转首页 `http://localhost:9000/#/`（`LearnLoop 学生端`、`李联调`），刷新保持登录；切换 `我的`（`/#/pages/profile/index`）正确展示 `李联调`、`学生`、`学号：0020265001`（前导零保留）与 `计算机学院`。
+- **Flow 4 — 同浏览器双端隔离（C10）与 Web 学生拒绝（A03）（PASS）**：回到 `http://localhost:5173/dashboard` 刷新后教师 `T50001` 仍保持登录；退出 `T50001` 后尝试用学生 `0020265001` 登录 Web 被拒绝并统一提示 `账号或密码错误`；切回 `http://localhost:9000/#/pages/profile/index` 刷新后学生 `0020265001` 仍保持登录，不受 Web 退出与失败登录影响。
+- **控制台、数据库与 D07 核验（PASS）**：除未登录打开登录页时预期的 `POST /api/{web,mobile}/auth/refresh -> 401` 探针外无控制台错误或异常网络失败；`sys_user` 含 3 条 `ENABLED` 账号（`e2e_admin` `credential_version=1`，`T50001` 与 `0020265001` `must_change_password=false`、`credential_version=2`）；`sys_audit_log` 共 11 条（`USER_CREATED=2`、`PASSWORD_CHANGED/REQUIRED_PASSWORD_CHANGE=2`、`LOGIN_FAILURE/CLIENT_NOT_ALLOWED=2`、`LOGIN_SUCCESS=3`、`LOGOUT=2`），`sys_audit_outbox=0`；后端日志与 `sys_audit_log.detail` 对全部测试明文密码扫描 **0 泄漏**。
+
+#### 37 项核心验收基线矩阵
+
+| 编号 | 场景 | 验证方式 | 结果与证据 |
+| --- | --- | --- | --- |
+| A01 | 教师登录 Web | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#54`（`TeacherMultiRolePostgresTest`）、`prod` 联调、浏览器 Flow 2 |
+| A02 | 学生登录 Mobile H5 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#54`（`MobileAuthIsolationPostgresTest`）、`prod` 联调、浏览器 Flow 3 |
+| A03 | 学生登录 Web 拒绝 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#54`（`WebAuthPostgresTest`）、`prod` 联调（`100010`）、浏览器 Flow 4（`账号或密码错误` + `CLIENT_NOT_ALLOWED` 审计） |
+| A04 | 教师登录 Mobile 拒绝 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#54`（`MobileAuthIsolationPostgresTest`）、`prod` 联调（`100010`）、浏览器 Flow 3（`账号或密码错误` + `CLIENT_NOT_ALLOWED` 审计） |
+| A05 | 输入错误密码统一提示 | 自动化 + `prod` 联调 | PASS — PR `#54`（`WebAuthPostgresTest` / `MobileAuthIsolationPostgresTest`）、`prod` 联调 |
+| A06 | 禁用账号登录拒绝且不暴露状态 | 自动化 + `prod` 联调 | PASS — PR `#54`、`#61`（`SystemUserStatusPostgresTest`）、`prod` 联调（统一 `100010`） |
+| A07 | 首次使用临时密码受限改密 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#54`（`ForcedPasswordChangePostgresTest`）、`prod` 联调、浏览器 Flow 2/3 |
+| A08 | 完成强制改密后原凭据失效、新密码可登录 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#54`（`ForcedPasswordChangePostgresTest`）、`prod` 联调（`401/100005`）、浏览器 Flow 2/3（`credential_version=2`） |
+| B01 | 管理员创建师生账号自动分配基础角色 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#57`（`SystemUserCreatePostgresTest`、`SystemUserCreateServiceTest`）、浏览器 Flow 1 |
+| B02 | 重复登录名（含大小写变体）拒绝 | 自动化 + `prod` 联调 | PASS — PR `#57`（`SystemUserCreatePostgresTest`）、M1.2/M1 `prod` 联调（`101001`） |
+| B03 | Excel 导入含错整批零写入并指明错误行 | 自动化 | PASS — PR `#67`（`SystemUserCreatePostgresTest`、`SystemUsersView.spec.ts`、`userImport.spec.ts`） |
+| B04 | 普通教师直接请求用户管理接口返 403 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#55`（`SystemUserQueryPostgresTest`）、`prod` 联调（`403`）、浏览器 Flow 2（`/403`） |
+| B05 | 教师授予管理员角色旧会话失效，重登生效 | 自动化 + `prod` 联调 | PASS — PR `#62`（`SystemUserRolePostgresTest`、`SystemUserRoleServiceTest`）、`prod` 联调 |
+| B06 | 兼管教师管理其他管理员拒绝并审计 | 自动化 + `prod` 联调 | PASS — PR `#62`（`ManagementScopeGuardTest`、`SystemUserRolePostgresTest`）、`prod` 联调 |
+| B07 | 尝试禁用最后一名独立管理员拒绝 | 自动化 + `prod` 联调 | PASS — PR `#61`（`SystemUserStatusPostgresTest`、`SystemUserStatusServiceTest`）、`prod` 联调（`400`） |
+| B08 | 最后两名独立管理员并发互禁至少保留一名 | 自动化 | PASS — PR `#61`（`SystemUserStatusPostgresTest` 多轮并发互禁） |
+| B09 | 学生尝试修改本人角色拒绝 | 自动化 + `prod` 联调 | PASS — PR `#62`（`SystemUserRolePostgresTest`）、`prod` 联调（`403`） |
+| B10 | 修改个人资料和受控头像并一致回读 | 自动化 + `prod` 联调 | PASS — PR `#56`、`#68`（`ProfilePostgresTest`、`ProfileServiceImplTest`、`ProfileView.spec.ts`、`profile.spec.ts`）、`prod` 联调（邮箱 + PNG 头像） |
+| C01 | 访问令牌到期自动续期 | 自动化 + `prod` 联调 | PASS — PR `#54`（`TokenRotationPostgresTest`、`request.spec.ts`、`http.spec.ts`）、`prod` 联调 |
+| C02 | 同页多请求同时过期共享一次刷新 | 自动化 | PASS — PR `#54`（Web `request.spec.ts`、`auth.spec.ts`；Mobile `http.spec.ts`、`auth.spec.ts`） |
+| C03 | 多标签页同时刷新避免重复轮换误撤销 | 自动化 | PASS — PR `#54`（Web `auth.spec.ts`、`request.spec.ts` 跨标签页锁） |
+| C04 | 再次提交已消费刷新令牌撤销所属会话并审计 | 自动化 + `prod` 联调 | PASS — PR `#54`、`#66`（`TokenRotationPostgresTest`、`DataRetentionPostgresTest`）、`prod` 联调 |
+| C05 | 主动退出立即失效访问和刷新资格 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#54`（`WebAuthPostgresTest`、`MobileAuthIsolationPostgresTest`）、`prod` 联调、浏览器 Flow 1/4 |
+| C06 | 管理员禁用用户全部会话立即失效 | 自动化 + `prod` 联调 | PASS — PR `#61`（`SystemUserStatusPostgresTest`）、`prod` 联调 |
+| C07 | 管理员重置密码交付临时密码并撤销旧凭据 | 自动化 + `prod` 联调 | PASS — PR `#60`（`SystemUserUpdatePostgresTest`）、`prod` 联调 |
+| C08 | 超过会话上限淘汰最早创建会话 | 自动化 | PASS — PR `#54`（`ConcurrentSessionLimitPostgresTest`） |
+| C09 | 接口返回 403 保留当前登录状态 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#54`、`#55`（`guard.spec.ts`、`request.spec.ts`、`http.spec.ts`）、`prod` 联调、浏览器 Flow 2 |
+| C10 | 同浏览器同时登录 Web 与 Mobile H5 互不覆盖 | 自动化 + 浏览器 E2E | PASS — PR `#54`（双端独立 Cookie 与路径）、浏览器 Flow 4（Web/H5 并行保持） |
+| C11 | 新登录后旧会话延迟返回 401 不影响新会话 | 自动化 | PASS — PR `#54`（Web `auth.spec.ts`、`request.spec.ts`；Mobile `auth.spec.ts`、`http.spec.ts` 会话世代保护） |
+| D01 | 连续登录失败触发临时限流且账号状态不变 | 自动化 + `prod` 联调 | PASS — PR `#54`（`WebAuthPostgresTest`）、`prod` 联调（`429`，保持 `ENABLED`） |
+| D02 | Redis 故障时已登录受控回源、依赖流程受控暂停 | 自动化 | PASS — PR `#54`（`RedisOutageConsistencyPostgresTest`、`DatabaseTokenAuthenticatorTest`） |
+| D03 | 缓存故障期撤销会话，恢复后旧缓存不可放行 | 自动化 | PASS — PR `#54`、`#61`、`#62`、`#64`（`RedisOutageConsistencyPostgresTest` 等 PG 测试） |
+| D04 | 不可信来源 Cookie 认证请求拒绝且会话不变 | 自动化 + `prod` 联调 | PASS — PR `#54`（`CookieRequestGuardTest`）、`prod` 联调（`403`） |
+| D05 | 敏感操作审计失败回滚 / outbox 补偿重复去重 | 自动化 | PASS — PR `#54`、`#61`、`#62`、`#66`（`AuditOutboxPostgresTest`、`SystemUserStatusPostgresTest`、`SystemUserRolePostgresTest`、`DataRetentionPostgresTest`） |
+| D06 | 兼管教师查询受限审计无泄露（列表/筛选/总数/详情） | 自动化 + `prod` 联调 | PASS — PR `#65`（`SystemAuditPostgresTest`、`SystemAuditServiceTest`、`SystemAuditView.spec.ts`）、`prod` 联调 |
+| D07 | 运行日志与审计记录无密码/令牌/摘要泄露 | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#69`（`GlobalExceptionHandlerTest`）、`prod` 联调（26 项 + SHA-256 **0 泄漏**）、浏览器 E2E（**0 泄漏**） |
+| D08 | 生产构建无预览登录入口和演示账号自动加载 | 自动化 + 产物扫描 + `prod` 联调 | PASS — PR `#69`（`ProductionIsolationTest`、`DemoDataBootstrapServiceTest`）、`web/dist` 与 `mobile/dist/build/h5` **0 命中**、`prod` 联调（`demoCount=0`、文档 `404`、HTTP `403`） |
+
+#### 补充场景验收矩阵
+
+| 场景 | 验证方式 | 结果与证据 |
+| --- | --- | --- |
+| 初始管理员与演示数据隔离 | 自动化 + 空库重启幂等 + `prod` 联调 | PASS — PR `#54`、`#69`（`AdminBootstrapServiceTest`、`DemoDataBootstrapServiceTest`）；同库重启 `adminCnt=1`、`prod` 演示账号 `0` |
+| 维护用户资料与登录名（保留前导零） | 自动化 + `prod` 联调 + 浏览器 E2E | PASS — PR `#59`（`SystemUserUpdatePostgresTest`、`SystemUserUpdateServiceTest`）；`prod` 改名 `0020260099 → 0020260100`、浏览器 Flow 1/3 `0020265001` 完整保留 |
+| 用户验证原密码主动改密 | 自动化 | PASS — PR `#58`（`ChangePasswordPostgresTest`、`ChangePasswordServiceTest`、`ProfileView.spec.ts`、`profile.spec.ts`） |
+| 个人登录设备查询与撤销（含 `logout-all`） | 自动化 + `prod` 联调 | PASS — PR `#63`（`MySessionPostgresTest`、`MySessionServiceTest`、`SessionDisplaySanitizerTest`、`MyDevicesCard.spec.ts`、`useMobileDevices.spec.ts`）、`prod` 联调 |
+| 在线会话查询与管理员强制下线 | 自动化 + `prod` 联调 | PASS — PR `#64`（`SystemSessionPostgresTest`、`SystemSessionServiceTest`、`SystemSessionsView.spec.ts`）、`prod` 联调 |
+| 历史令牌/会话/审计留存清理与 `V006` 增量迁移 | 自动化 + 空库/增量升级 | PASS — PR `#66`（`DataRetentionPostgresTest`、`DataRetentionServiceTest`、`FlywayMigrationPostgresTest`）；`V005 → V006` 升级 0.026s 且数据无损 |
+| Excel 批量开户模板与一次性凭据交付 | 自动化 | PASS — PR `#67`（`SystemUserCreatePostgresTest`、`SystemUsersView.spec.ts`、`userImport.spec.ts`） |
+| 遗留本地预览会话键启动无条件清除 | 自动化 | PASS — PR `#69`（Web `auth.spec.ts`、Mobile `auth.spec.ts`；DevTools 现场注入回读未运行） |
