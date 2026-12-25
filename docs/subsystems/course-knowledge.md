@@ -1,6 +1,6 @@
 # M2 知识点体系
 
-> **第四轮访谈已确认，尚未实现**。M2 交付知识点树、前置关系、Excel 导入、学生浏览和任务关联。后续教学资料、RAG、学习记录及智能体仅在此约定衔接规则。
+> **M2.2 T05（#75）已实现 Web 知识点目录树、前置关系、引用保护与课程删除保护扩展**（见 [WebKnowledgePointController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebKnowledgePointController.java)、[KnowledgePointServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointServiceImpl.java)、[KnowledgePointTreeRules](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointTreeRules.java)、[KnowledgePointReferenceChecker](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointReferenceChecker.java)、[KnowledgePointCourseDeletableChecker](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointCourseDeletableChecker.java) 及 [CourseKnowledgeView.vue](../../web/src/views/courses/CourseKnowledgeView.vue)）。Excel 批量导入与 Mobile H5 浏览待 T06（#76），任务草稿引用与发布复核待 T07（#77）。后续教学资料、RAG、学习记录及智能体仅在此约定衔接规则。
 
 ## 课程目录
 
