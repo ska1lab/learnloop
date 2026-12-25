@@ -65,12 +65,18 @@ public class DemoDataBootstrapService {
                 List.of(teacherRole, adminRole), null, null, null, "教授", rawPassword);
         created += createIfAbsent("T10003", "演示教师乙", UserType.TEACHER, UserStatus.ENABLED,
                 List.of(teacherRole), null, null, null, "讲师", rawPassword);
+        created += createIfAbsent("T10004", "演示协作教师", UserType.TEACHER, UserStatus.ENABLED,
+                List.of(teacherRole), null, null, null, "讲师", rawPassword);
         created += createIfAbsent("2023001001", "演示学生甲", UserType.STUDENT, UserStatus.ENABLED,
                 List.of(studentRole), "软件工程", "2023", "一班", null, rawPassword);
         created += createIfAbsent("2023001002", "演示学生乙", UserType.STUDENT, UserStatus.ENABLED,
                 List.of(studentRole), "软件工程", "2023", "一班", null, rawPassword);
         created += createIfAbsent("2023001003", "演示禁用学生", UserType.STUDENT, UserStatus.DISABLED,
                 List.of(studentRole), "软件工程", "2023", "二班", null, rawPassword);
+        created += createIfAbsent("0020231001", "演示前导零学生", UserType.STUDENT, UserStatus.ENABLED,
+                List.of(studentRole), "软件工程", "2023", "一班", null, rawPassword);
+        created += createIfAbsent("2023001004", "演示未入课学生", UserType.STUDENT, UserStatus.ENABLED,
+                List.of(studentRole), "计算机科学", "2023", "三班", null, rawPassword);
 
         log.info("Demo data initialization completed (created={}).", created);
         return created;

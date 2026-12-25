@@ -131,7 +131,8 @@ docker compose up -d
 | `SERVER_PORT` | Spring Boot | `8080` | 后端 HTTP 服务端口 |
 | `LEARNLOOP_BOOTSTRAP_ADMIN_USERNAME` | Spring Boot | 未配置（按需） | 首次启动无正式独立管理员时初始化部署管理员用户名 |
 | `LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD` | Spring Boot | 未配置（按需） | 首次启动部署管理员密码（须符合密码策略：>=15 字符、<=72 字节） |
-| `LEARNLOOP_DEMO_ENABLED` | Spring Boot（仅 `dev`/`test` 且不含 `prod`） | `false` | 开发/测试环境可选加载演示教师与学生账号；`prod` 强制为 `false`（开启直接拒绝启动） |
+| `LEARNLOOP_COURSE_INVITATION_SECRET` | Spring Boot | 开发占位值，生产必填 | [邀请码校验密钥](docs/subsystems/course-security.md#邀请码保护)，至少 32 字节，所有实例一致 |
+| `LEARNLOOP_DEMO_ENABLED` | Spring Boot（仅 `dev`/`test` 且不含 `prod`） | `false` | 开发/测试环境可选加载虚构师生及 C1–C4 课程与成员；`prod` 强制为 `false`（开启直接拒绝启动） |
 | `LEARNLOOP_DEMO_PASSWORD` | Spring Boot（仅 `dev`/`test` 且不含 `prod`） | 未配置（启用时必填） | 演示账号初始密码（无硬编码默认密码，须满足密码策略：>=15 字符、<=72 字节） |
 | `LEARNLOOP_AUTH_COOKIE_SECURE` | Spring Boot | `false`（`prod` 锁定 `true`） | Refresh Cookie `Secure` 属性；`prod` 下设为 `false` 将拒绝启动 |
 | `LEARNLOOP_AUTH_COOKIE_SAME_SITE` | Spring Boot | `Lax` | Refresh Cookie `SameSite` 属性 |
@@ -182,7 +183,7 @@ DB_PASSWORD="learnloop_dev_only" java -jar backend/learnloop-admin/target/learnl
 - Swagger UI：`http://localhost:8080/swagger-ui.html`
 - Knife4j UI：`http://localhost:8080/doc.html`
 
-> **生产模式启动（`--spring.profiles.active=prod`）**：必须传入强 `DB_PASSWORD`（禁止开发占位值）、HTTPS 域名 `LEARNLOOP_TRUSTED_ORIGINS` 与 `LEARNLOOP_CORS_ALLOWED_ORIGINS` 及按需初始化的 `LEARNLOOP_BOOTSTRAP_ADMIN_*`。生产部署**必须在可信反向代理处终结 TLS 并强制覆盖 `X-Forwarded-Proto`，后端端口不得直接暴露于公网**。生产环境默认强制 HTTPS（除 `/api/health` 探针外）、锁定 `Secure` Cookie、关闭 Swagger/Knife4j/webjars（统一返回 `404`）、关闭 SQL 调试日志（锁定 `NoLoggingImpl`）并禁止加载演示账号；违规配置会在连接数据库前 fail-fast 拒绝启动。
+> **生产模式启动（`--spring.profiles.active=prod`）**：必须传入 `LEARNLOOP_COURSE_INVITATION_SECRET`、强 `DB_PASSWORD`（禁止开发占位值）、HTTPS 域名 `LEARNLOOP_TRUSTED_ORIGINS` 与 `LEARNLOOP_CORS_ALLOWED_ORIGINS` 及按需初始化的 `LEARNLOOP_BOOTSTRAP_ADMIN_*`。生产部署**必须在可信反向代理处终结 TLS 并强制覆盖 `X-Forwarded-Proto`，后端端口不得直接暴露于公网**。生产环境默认强制 HTTPS（除 `/api/health` 探针外）、锁定 `Secure` Cookie、关闭 Swagger/Knife4j/webjars（统一返回 `404`）、关闭 SQL 调试日志（锁定 `NoLoggingImpl`）并禁止加载演示账号；违规配置会在连接数据库前 fail-fast 拒绝启动。
 >
 > **健康检查边界**：当前 `GET /api/health` 仅返回静态应用状态（`status: "UP"`、`service`、`timestamp`），只能证明 HTTP 服务可达，**不能**直接证明 PostgreSQL、`pgvector` 或 Redis 均工作正常。
 

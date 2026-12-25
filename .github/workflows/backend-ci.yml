@@ -130,6 +130,8 @@ jobs:
           JAR=$(ls backend/learnloop-admin/target/learnloop-admin-*.jar | grep -v '\.original$' | head -n 1)
           jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V001__create_user_and_profile_tables.sql$'
           jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V003__seed_rbac.sql$'
+          jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V011__create_course_invitation_table.sql$'
+          jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V012__seed_course_invitation_permissions.sql$'
           echo "OK: Flyway SQL migrations packaged in $JAR"
 
       - name: Smoke test packaged server
@@ -183,6 +185,9 @@ jobs:
         run: |
           set -euo pipefail
           ADMIN_PW="CI_PROD_$(openssl rand -hex 16)!"
+          LEARNLOOP_COURSE_INVITATION_SECRET=$(openssl rand -hex 32)
+          echo "::add-mask::$LEARNLOOP_COURSE_INVITATION_SECRET"
+          export LEARNLOOP_COURSE_INVITATION_SECRET
           echo "::add-mask::$ADMIN_PW"
           export LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD="$ADMIN_PW"
           JAR=$(ls backend/learnloop-admin/target/learnloop-admin-*.jar | grep -v '\.original$' | head -n 1)
@@ -239,8 +244,9 @@ jobs:
           grep -iq '^Set-Cookie:.*ll_web_refresh=.*;.*HttpOnly' "$LOGIN_HEADERS"
           grep -iq '^Set-Cookie:.*ll_web_refresh=.*;.*Secure' "$LOGIN_HEADERS"
           grep -iq '^Strict-Transport-Security:' "$LOGIN_HEADERS"
-          DEMO_COUNT=$(PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop_prod_smoke -t -A -c "SELECT COUNT(*) FROM sys_user WHERE lower(btrim(username)) IN ('demo_admin','t10001','t10002','t10003','2023001001','2023001002','2023001003');")
+          DEMO_COUNT=$(PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop_prod_smoke -t -A -c "SELECT COUNT(*) FROM sys_user WHERE lower(btrim(username)) IN ('demo_admin','t10001','t10002','t10003','t10004','0020231001','2023001001','2023001002','2023001003','2023001004');")
           test "$DEMO_COUNT" -eq 0
+          test "$(PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$DB_USERNAME" -d learnloop_prod_smoke -t -A -c 'SELECT COUNT(*) FROM course;')" -eq 0
           if grep -qF "$ADMIN_PW" /tmp/learnloop-prod.log; then
             echo "::error::admin password leaked into prod server log"
             exit 1

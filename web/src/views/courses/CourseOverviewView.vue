@@ -40,7 +40,7 @@ const onboardingSteps = computed(() => {
     {
       key: 'members',
       title: '组织教师团队与学生成员',
-      detail: '添加协作教师、导入学生名单或配置邀请码（待 M2.1 T02/T03 接入）。',
+      detail: '添加协作教师、批量导入学生名单，或在开课后开启限时邀请码供学生自助加入。',
       to: { name: ROUTE_NAMES.courseMembers, params: { courseId: course.value.id } },
       icon: Users,
     },

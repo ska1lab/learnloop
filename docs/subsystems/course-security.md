@@ -1,6 +1,6 @@
 # M2 课程访问、安全与事务
 
-> **M2.1 T01（#71）核心访问控制 `CourseAccessService`、锁序复核（`sys_user -> course -> course_member -> sys_session`）、事务外独立 `COURSE_ACCESS_DENIED` 审计与 `AuditEventType`/`ALLOWED_DETAIL_KEYS` 扩展已实现**；限流、邀请码保护与 multipart 5 MiB 仍待后续任务实现。接口和权限标识见[课程 API](course-api.md)，数据约束见[课程数据模型](course-database.md)。
+> **M2.1 已实现**，覆盖双重权限、锁内复核、独立拒绝审计、上传限制与邀请码保护。接口见[课程 API](course-api.md)，约束见[数据模型](course-database.md)。
 
 ## 课程访问与资源归属
 
@@ -37,6 +37,10 @@
 状态转换按原状态与版本判定。已经成功的操作因网络重试不能重复生成分配、成员事件、快照或审计。创建、复制等不能仅靠目标状态去重的请求应绑定用户、课程、操作与请求标识，重试先核对既有结果；涉及一次性明文时不得重发。提交结果不明时客户端先刷新核实，不盲目重复导入或重置。M2 不引入分布式锁框架。
 
 ## 邀请码保护
+
+[邀请码服务](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/invitation/CourseInvitationServiceImpl.java)在事务外校验学生资格和预算，按校验值定位候选课程。确认时依次锁定 `sys_user → course → course_member → sys_session → course_invitation`，复核账号、权限、会话、课程、成员、当前校验值和 UTC 到期边界。锁内失败先释放事务再记次数。教师写操作与[归档关码](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/invitation/CourseInvitationArchiveHook.java)共用课程锁。归档关码与归档共用操作标识，补偿入库失败时一起回滚。
+
+[发码与校验](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/invitation/CourseInvitationCodeCodec.java)使用 `SecureRandom` 和带用途前缀的 HMAC-SHA256。所有实例须使用同一个 `LEARNLOOP_COURSE_INVITATION_SECRET`。生产启动拒绝空值、开发占位值及不足 32 字节的密钥。轮换密钥会使旧码无法校验，须同步重置仍需使用的邀请码。[限流器](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/invitation/CourseInvitationRateLimiter.java)读取 `learnloop.course.invitation` 下的 `account-max-failures`、`account-window`、`ip-max-failures`、`ip-window`。每个窗口从该维度首次失败起算，Redis Lua 同时更新两维。生产反向代理须覆盖客户端转发的来源地址。
 
 - 生成规则及期限见[课程邀请码](course-members.md#学生凭邀请码加入)。使用安全随机源，输入统一大小写后校验。数据库只保存受保护的校验值、展示掩码与生命周期信息，不存可恢复的完整码。有效码唯一，碰撞时重新生成。有效期按实际经过时间判断，到期立即不可用。
 - 仅开启或重置成功时返回一次完整码，响应 `Cache-Control: no-store`。关闭弹窗、切换课程或会话后清除明文。后续只能查掩码和有效期，丢失须重置。不放在 URL、持久化客户端存储、审计、日志或异常上下文中。

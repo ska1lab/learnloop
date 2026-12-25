@@ -238,24 +238,65 @@ class ProductionIsolationTest {
     }
 
     @Test
+    void productionGuardRejectsUnsafeInvitationSecretWithoutLeakingIt() {
+        MockEnvironment blankEnv = validProdEnv();
+        blankEnv.setProperty("learnloop.course.invitation.verifier-secret", "");
+        IllegalStateException blankEx = assertThrows(
+                IllegalStateException.class,
+                () -> ProductionEnvironmentGuard.validate(blankEnv)
+        );
+        assertTrue(blankEx.getMessage().contains("learnloop.course.invitation.verifier-secret"));
+
+        String devPlaceholder = "learnloop_dev_only_invitation_verifier_secret_key_2026";
+        MockEnvironment placeholderEnv = validProdEnv();
+        placeholderEnv.setProperty("learnloop.course.invitation.verifier-secret", devPlaceholder);
+        IllegalStateException placeholderEx = assertThrows(
+                IllegalStateException.class,
+                () -> ProductionEnvironmentGuard.validate(placeholderEnv)
+        );
+        assertTrue(placeholderEx.getMessage().contains("placeholder"));
+        assertFalse(placeholderEx.getMessage().contains(devPlaceholder));
+
+        String shortSecret = "too-short-secret-value";
+        MockEnvironment shortEnv = validProdEnv();
+        shortEnv.setProperty("learnloop.course.invitation.verifier-secret", shortSecret);
+        IllegalStateException shortEx = assertThrows(
+                IllegalStateException.class,
+                () -> ProductionEnvironmentGuard.validate(shortEnv)
+        );
+        assertTrue(shortEx.getMessage().contains("32 bytes"));
+        assertFalse(shortEx.getMessage().contains(shortSecret));
+    }
+
+    @Test
     void demoBootstrapRunnerIsNeverRegisteredWhenProdProfileIsActive() {
         ApplicationContextRunner runner = new ApplicationContextRunner()
                 .withUserConfiguration(BootstrapConfiguration.class)
                 .withBean(AdminBootstrapService.class, () -> mock(AdminBootstrapService.class))
                 .withBean(DemoDataBootstrapService.class, () -> mock(DemoDataBootstrapService.class))
+                .withBean(cn.learnloop.system.course.service.bootstrap.CourseDemoDataBootstrapService.class,
+                        () -> mock(cn.learnloop.system.course.service.bootstrap.CourseDemoDataBootstrapService.class))
                 .withPropertyValues("learnloop.demo.enabled=true");
 
-        runner.withPropertyValues("spring.profiles.active=prod").run(ctx ->
-                assertFalse(ctx.containsBean("demoDataBootstrapRunner")));
+        runner.withPropertyValues("spring.profiles.active=prod").run(ctx -> {
+            assertFalse(ctx.containsBean("demoDataBootstrapRunner"));
+            assertFalse(ctx.containsBean("courseDemoDataBootstrapRunner"));
+        });
 
-        runner.withPropertyValues("spring.profiles.active=prod,dev").run(ctx ->
-                assertFalse(ctx.containsBean("demoDataBootstrapRunner")));
+        runner.withPropertyValues("spring.profiles.active=prod,dev").run(ctx -> {
+            assertFalse(ctx.containsBean("demoDataBootstrapRunner"));
+            assertFalse(ctx.containsBean("courseDemoDataBootstrapRunner"));
+        });
 
-        runner.withPropertyValues("spring.profiles.active=dev").run(ctx ->
-                assertTrue(ctx.containsBean("demoDataBootstrapRunner")));
+        runner.withPropertyValues("spring.profiles.active=dev").run(ctx -> {
+            assertTrue(ctx.containsBean("demoDataBootstrapRunner"));
+            assertTrue(ctx.containsBean("courseDemoDataBootstrapRunner"));
+        });
 
-        runner.withPropertyValues("spring.profiles.active=test").run(ctx ->
-                assertTrue(ctx.containsBean("demoDataBootstrapRunner")));
+        runner.withPropertyValues("spring.profiles.active=test").run(ctx -> {
+            assertTrue(ctx.containsBean("demoDataBootstrapRunner"));
+            assertTrue(ctx.containsBean("courseDemoDataBootstrapRunner"));
+        });
     }
 
     private static MockEnvironment validProdEnv() {
@@ -271,6 +312,7 @@ class ProductionIsolationTest {
         env.setProperty("learnloop.auth.trusted-origins", "https://web.learnloop.edu.cn,https://m.learnloop.edu.cn");
         env.setProperty("learnloop.web.cors.allowed-origin-patterns", "https://web.learnloop.edu.cn,https://m.learnloop.edu.cn");
         env.setProperty("learnloop.security.require-https", "true");
+        env.setProperty("learnloop.course.invitation.verifier-secret", "Prod-Only-Invitation-Hmac-Secret-2026-Minimum-32-Bytes!");
         return env;
     }
 }

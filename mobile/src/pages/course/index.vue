@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { MobileCourseCard, MobileCourseStatus } from '@/api/courses'
-import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
-import { computed } from 'vue'
+import type { MobileInvitationJoinResult } from '@/api/courseInvitations'
+import { onHide, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { computed, ref } from 'vue'
 import {
   formatMobileCourseSemester,
   formatMobileCourseStatus,
   resolveMobileCoverGradient,
 } from '@/api/courses'
+import CourseJoinModal from '@/components/CourseJoinModal.vue'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 
 definePage({
@@ -18,6 +20,10 @@ definePage({
 })
 
 const courseStore = useMobileCourseStore()
+const joinModalVisible = ref(false)
+onHide(() => {
+  joinModalVisible.value = false
+})
 
 const filterTabs: Array<{ key: MobileCourseStatus, label: string }> = [
   { key: 'ONGOING', label: '进行中' },
@@ -48,12 +54,17 @@ function openCourseDetail(course: MobileCourseCard) {
 }
 
 function handleJoinCourseEntry() {
-  uni.showModal({
-    title: '邀请码加入课程',
-    content: '凭 8 位邀请码预览并加入课程功能将在 M2.1 T04（#74）开放，当前请联系授课教师添加学号入课。',
-    showCancel: false,
-    confirmText: '知道了',
-    confirmColor: '#1f5e5b',
+  joinModalVisible.value = true
+}
+
+function handleJoinedCourse(result: MobileInvitationJoinResult) {
+  uni.showToast({
+    title: `已加入「${result.courseName}」`,
+    icon: 'success',
+  })
+  courseStore.clearCourseDetail()
+  uni.navigateTo({
+    url: `/pages/course/detail?courseId=${encodeURIComponent(result.courseId)}`,
   })
 }
 
@@ -151,7 +162,7 @@ onPullDownRefresh(async () => {
       <view class="mt-1.5 text-12px text-[#5a6663] leading-relaxed">
         {{
           courseStore.activeFilter === 'ONGOING'
-            ? '联系授课教师按学号添加入课，或等待 M2.1 T04 邀请码入课开放。'
+            ? '点击右上角“加入课程”输入教师发放的 8 位邀请码，或联系授课教师按学号添加入课。'
             : '历史归档课程仅支持只读查阅，不会出现在进行中列表。'
         }}
       </view>
@@ -190,5 +201,10 @@ onPullDownRefresh(async () => {
         </view>
       </view>
     </view>
+
+    <CourseJoinModal
+      v-model:visible="joinModalVisible"
+      @joined="handleJoinedCourse"
+    />
   </view>
 </template>

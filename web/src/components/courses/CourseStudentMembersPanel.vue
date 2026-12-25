@@ -11,6 +11,7 @@ import {
 import {
   AlertCircle,
   Download,
+  KeyRound,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -29,6 +30,7 @@ import {
   removeCourseStudentApi,
 } from '@/api/courseStudents'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import CourseInvitationDialog from '@/components/courses/CourseInvitationDialog.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -98,6 +100,9 @@ const importError = ref('')
 const importResult = ref<CourseStudentImportResult | null>(null)
 const downloadBusy = ref(false)
 
+// Invitation code dialog state
+const invitationOpen = ref(false)
+
 let listSeq = 0
 let listAbort: AbortController | null = null
 let activeCourseToken = 0
@@ -139,6 +144,7 @@ function resetAllForCourseSwitch() {
   importResult.value = null
   importBusy.value = false
   downloadBusy.value = false
+  invitationOpen.value = false
   if (importPicker.value) {
     importPicker.value.value = ''
   }
@@ -606,6 +612,17 @@ onBeforeUnmount(() => {
         >
           <RefreshCw :class="loading ? 'animate-spin' : ''" />
           <span>刷新</span>
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          :disabled="courseStatus === 'PREPARING'"
+          :title="courseStatus === 'PREPARING' ? '课程开启后可启用邀请码' : undefined"
+          data-testid="student-open-invitation-btn"
+          @click="invitationOpen = true"
+        >
+          <KeyRound />
+          <span>邀请码</span>
         </Button>
         <Button
           v-if="!isReadOnly"
@@ -1101,5 +1118,14 @@ onBeforeUnmount(() => {
         </DialogContent>
       </DialogPortal>
     </DialogRoot>
+
+    <CourseInvitationDialog
+      v-model:open="invitationOpen"
+      :course-id="courseId"
+      :course-name="courseName"
+      :class-name="className"
+      :course-status="courseStatus"
+      @forbidden="emit('forbidden', $event)"
+    />
   </div>
 </template>

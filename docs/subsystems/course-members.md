@@ -1,6 +1,6 @@
 # M2 课程成员与权限
 
-> **M2.1 T02（#72）教师团队与异常交接及 T03（#73）学生成员管理、5 MiB/1000 行 Excel 批量入课、成员变更记录与 Mobile H5 课程/主动退课已全部实现**（源码：`cn.learnloop.system.course.service.{team,student,mobile}.*`、`WebCourseMemberController`、`WebCourseTeacherController`、`WebCourseHandoverController`、`WebCourseStudentImportController`、`MobileCourseController`、Web `CourseMembersView.vue` 三页签与 `SystemCourseHandoversView.vue`、Mobile `pages/course/{index,detail}.vue` & `store/mobileCourse.ts`）；邀请码入课待 `#74`（T04）接入。课程状态允许的操作见[课程生命周期](course-loop.md#课程生命周期)，系统角色与操作权限见[双重权限判定](auth-permission.md#双重权限判定)。
+> **M2.1 T02（#72）教师团队与异常交接及 T03（#73）学生成员管理、5 MiB/1000 行 Excel 批量入课、成员变更记录与 Mobile H5 课程/主动退课已全部实现**（源码：`cn.learnloop.system.course.service.{team,student,mobile}.*`、`WebCourseMemberController`、`WebCourseTeacherController`、`WebCourseHandoverController`、`WebCourseStudentImportController`、`MobileCourseController`、Web `CourseMembersView.vue` 三页签与 `SystemCourseHandoversView.vue`、Mobile `pages/course/{index,detail}.vue` & `store/mobileCourse.ts`）；[邀请码入课](#学生凭邀请码加入)已在 #74 接入。课程状态允许的操作见[课程生命周期](course-loop.md#课程生命周期)，系统角色与操作权限见[双重权限判定](auth-permission.md#双重权限判定)。
 
 ## 成员资格与账号状态
 
@@ -64,7 +64,7 @@ Excel 模板要求学号，可选姓名用于核对。导入仅关联已有学�
 
 ### 学生凭邀请码加入
 
-- 邀请码默认关闭，仅进行中的课程可以开启。一门课程同时最多有一个有效码。使用 8 位大写字母和数字，排除易混淆字符，输入不区分大小写。
+- 邀请码默认关闭，仅进行中的课程可以开启。一门课程同时最多有一个有效码。使用 8 位大写字母和数字，排除 `0/O/1/I/L`，输入不区分大小写。
 - 有效期可选 24 小时、7 天或 30 天，默认 7 天。教师可关闭或重置，旧码立即失效。归档及恢复对邀请码的影响见[归档与恢复](course-loop.md#归档与恢复)。
 - 已登录且启用的学生输入有效码后，仅预览课程名称、教学班、学期与负责人。学生确认后直接加入，无须审批。加入前不开放教学内容。M2 不提供二维码入课。
 - 过期、已撤销或不存在的码统一提示不可用。一次性展示、存储与失败次数限制见[邀请码保护](course-security.md#邀请码保护)。
