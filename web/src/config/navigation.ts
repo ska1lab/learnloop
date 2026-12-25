@@ -134,6 +134,7 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
     '课程管理',
     '课程、成员关系与学习任务管理（双重权限校验）。',
     BookOpen,
+    true,
   ),
   createShortcut(
     ROUTE_NAMES.ragSandbox,

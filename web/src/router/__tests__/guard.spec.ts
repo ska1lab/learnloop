@@ -17,7 +17,7 @@ function seedAuthenticatedSession(overrides?: Partial<UserInfo>, token = 'test-t
     role: 'teacher',
     userType: 'teacher',
     roles: ['teacher'],
-    permissions: [],
+    permissions: ['course:course:list', 'course:course:query'],
     ...overrides,
   })
   return auth
@@ -67,6 +67,8 @@ describe('navigation and shortcut route resolution', () => {
 
   it('resolves every workbench shortcut to a valid non-fallback route', () => {
     expect(WORKBENCH_SHORTCUTS.length).toBeGreaterThan(0)
+
+    expect(APP_PAGES[ROUTE_NAMES.tasks].title).toBe('教学任务')
 
     for (const shortcut of WORKBENCH_SHORTCUTS) {
       const resolved = router.resolve({ name: shortcut.routeName })
@@ -182,11 +184,19 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
       role: 'admin',
       userType: 'teacher',
       roles: ['teacher', 'admin'],
-      permissions: ['system:user:list', 'system:user:query'],
+      permissions: [
+        'course:course:list',
+        'course:course:query',
+        'system:user:list',
+        'system:user:query',
+      ],
     })
 
     expect(await router.push('/courses?view=dual')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courses)
+
+    expect(await router.push('/courses/42/overview')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courseOverview)
 
     expect(await router.push('/system/users?view=dual')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.systemUsers)
@@ -211,6 +221,11 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
     expect(await router.push('/courses?view=admin')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
     expect(router.currentRoute.value.query.from).toBe('/courses?view=admin')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('admin-token')
+
+    expect(await router.push('/courses/42/overview')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
     expect(auth.isAuthenticated).toBe(true)
     expect(auth.accessToken).toBe('admin-token')
   })

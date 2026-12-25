@@ -1,6 +1,6 @@
 # M2 交付与验收
 
-> **验收计划，尚未实现或执行**。以下均为预期行为，不是测试通过记录。分期范围见[课程总览](course-loop.md#m2-交付范围)。按可独立验证的师生行为拆分任务，每项包含必要的迁移、接口、页面、测试和文档。权限、安全与隐私随功能一起交付。
+> **M2.1 T01（#71）核心验收（A01–A05、G01、G02、G07、G09）已通过自动化单测、PG/Redis 集成测试及 JAR 双启验证；T02–T04 及 M2.2–M2.4、真实浏览器端到端联调尚未执行。** 分期范围见[课程总览](course-loop.md#m2-交付范围)。按可独立验证的师生行为拆分任务，每项包含必要的迁移、接口、页面、测试和文档。权限、安全与隐私随功能一起交付。
 
 ## 阶段门槛
 
@@ -128,8 +128,16 @@ G 组随相关能力逐阶段执行，H 组覆盖 Web 与 Mobile H5，不要求�
 
 - 后端单测覆盖规则、时间与统计计算。API 使用真实授权上下文验证外部行为。PG、Redis 采用隔离数据库与键前缀，按 [M1 集成测试](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 的运行条件准备 `DB_PASSWORD` 等环境，检查跳过数。并发测试控制提交次序，不靠固定等待。
 - Web 与 H5 Vitest 覆盖状态、课程切换、失败与权限变化。浏览器使用真实登录、后台和数据库联调。只记录脱敏日志、测试报告、截图或文件核对结果。自动化与真实浏览器证据分开，不能互相冒充。
-- 当前所有编号统一为**未运行：M2 尚未实现**。交付时按以下格式为每个编号登记，引用具体测试名、命令及提交号；未运行项写原因。不得以设计文档检查代替业务验收。
+- `#71` 已验证的编号及真实证据如下（基线 `656fe35`，分支 `issue-71-course-lifecycle`）；其余编号（B/C/D/E/F/G03–G06/G08/G10/H）当前仍为**未运行：对应子任务尚未实现**。
 
 | 场景编号 | 环境与提交 | 对应测试或操作 | 实际结果 | 证据链接 | 未运行项及原因 |
 | --- | --- | --- | --- | --- | --- |
-| 待执行时逐项填写 | — | — | 未运行 | — | 尚未实现 |
+| A01 | PG 17.12 + Redis 7 + JDK 21 / `issue-71-course-lifecycle` | `CourseLifecyclePostgresTest`、`CoursesView.spec.ts` | 通过（教师与兼管教师建课、唯一编号、负责人与正常教师成员原子落库、幂等重放与冲突；学生与独立管理员 403） | [CourseLifecyclePostgresTest.java](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseLifecyclePostgresTest.java)、[CoursesView.spec.ts](../../web/src/views/__tests__/CoursesView.spec.ts) | 真实浏览器联调未运行（留待 M2.1 T04 阶段联调） |
+| A02 | PG 17.12 + Redis 7 + JDK 21 / `issue-71-course-lifecycle` | `CourseLifecyclePostgresTest`、`FlywayMigrationPostgresTest`、`CoursesView.spec.ts` | 通过（同负责人同学期同名同班拒建 `200001`、归档占用 `200004`；跨学期/班级/负责人可建） | [CourseLifecyclePostgresTest.java](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseLifecyclePostgresTest.java) | 无 |
+| A03 | PG 17.12 + Redis 7 + JDK 21 / `issue-71-course-lifecycle` | `CourseRulesTest`、`CourseLifecyclePostgresTest`、`CourseWorkspace.spec.ts` | 通过（北京时间日期提醒不自动改状态，手动开启后不可退回筹备 `200002`） | [CourseRulesTest.java](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/CourseRulesTest.java)、[CourseWorkspace.spec.ts](../../web/src/views/__tests__/CourseWorkspace.spec.ts) | 学生可见性部分待 `#73`（T03）复验 |
+| A04 | PG 17.12 + Redis 7 + JDK 21 / `issue-71-course-lifecycle` | `CourseLifecyclePostgresTest`、`CourseWorkspace.spec.ts` | 通过（归档只读拒绝编辑 `200002`，恢复保留历史与版本） | [CourseLifecyclePostgresTest.java](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseLifecyclePostgresTest.java) | 邀请码、任务与归档快照部分待 `#74`、`#77`、`#81` 复验 |
+| A05 | PG 17.12 + Redis 7 + JDK 21 / `issue-71-course-lifecycle` | `CourseLifecyclePostgresTest`、`CourseAccessSecurityPostgresTest`、`CourseWorkspace.spec.ts` | 通过（仅空白筹备课可逻辑删除并释放开课槽位；含其他成员 `200003`、已开启/归档 `200002`、独立管理员 `403`） | [CourseLifecyclePostgresTest.java](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseLifecyclePostgresTest.java) | 知识点/任务/资料资源删除保护待 `#75`/`#77` 扩充 `CourseDeletableChecker` |
+| G01 | PG 17.12 + JAR 双启（`18073`/`18074`） / `issue-71-course-lifecycle` | `FlywayMigrationPostgresTest`、JAR 包资源检查与双启冒烟（`learnloop_i71`） | 通过（空库 8 迁移至 `v008`、重迁 0、二启 `up to date`；`V006 -> V008` 保留 M1 数据；`admin` 仅 12 项、`teacher` 仅 9 项课程权限、`student` 0 项；JAR 含 `V001–V008`） | [FlywayMigrationPostgresTest.java](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) | 无 |
+| G02 | PG 17.12 + Redis 7 + JDK 21 / `issue-71-course-lifecycle` | `CourseAccessSecurityPostgresTest`、`courseContext.spec.ts`、`guard.spec.ts` | 通过（缺权限/非成员/跨课/协作教师调用负责人专属操作均 403 且保会话，写 `COURSE_ACCESS_DENIED`；DB 故障 503；兼管教师审计查询仍限 M1 7 项） | [CourseAccessSecurityPostgresTest.java](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseAccessSecurityPostgresTest.java)、[courseContext.spec.ts](../../web/src/stores/__tests__/courseContext.spec.ts) | 跨课知识点/快照防越权待 `#75`/`#80` 复验 |
+| G07 | PG 17.12 + Hikari `maxPool=2` / `issue-71-course-lifecycle` | `CourseAccessSecurityPostgresTest` | 通过（普通敏感变更审计失败整笔回滚；403 独立审计在小连接池下无嵌套锁死） | [CourseAccessSecurityPostgresTest.java](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseAccessSecurityPostgresTest.java) | 紧急收权与 `sys_audit_outbox` 补偿部分待 `#72`/`#73`/`#74` 复验 |
+| G09 | PG 17.12 + 多 JVM/PG 时区矩阵 / `issue-71-course-lifecycle` | `DefaultDBFieldHandlerTest`、`TimeZoneSemanticsPostgresTest` | 通过（M1 存量时间 3×3 时区矩阵零漂移；`DefaultDBFieldHandler` 与 `updateAvatar` 新增写入统一 UTC 微秒精度；未平移存量数据） | [DefaultDBFieldHandlerTest.java](../../backend/learnloop-framework/src/test/java/cn/learnloop/framework/handler/DefaultDBFieldHandlerTest.java)、[TimeZoneSemanticsPostgresTest.java](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/TimeZoneSemanticsPostgresTest.java) | 无 |

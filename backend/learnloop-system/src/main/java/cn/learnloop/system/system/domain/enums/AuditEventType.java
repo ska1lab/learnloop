@@ -1,7 +1,7 @@
 package cn.learnloop.system.system.domain.enums;
 
 /**
- * M1 安全审计事件编码（对齐 docs/subsystems/auth-security.md）。
+ * 安全审计事件编码（对齐 docs/subsystems/auth-security.md 与 docs/subsystems/course-security.md）。
  */
 public enum AuditEventType {
     LOGIN_SUCCESS,
@@ -21,5 +21,30 @@ public enum AuditEventType {
     ROLE_GRANTED,
     ROLE_REVOKED,
     ACCESS_DENIED,
-    MANAGEMENT_SCOPE_DENIED
+    MANAGEMENT_SCOPE_DENIED,
+
+    // M2.1 课程生命周期与访问拒绝（#71）
+    COURSE_ACCESS_DENIED,
+    COURSE_CREATED,
+    COURSE_UPDATED,
+    COURSE_OPENED,
+    COURSE_ARCHIVED,
+    COURSE_RESTORED,
+    COURSE_DELETED,
+
+    // M2.1 预留枚举（供 #72-#74 复用，避免并发修改共享枚举）
+    COURSE_TEACHER_ADDED,
+    COURSE_TEACHER_REMOVED,
+    COURSE_TEACHER_LEFT,
+    COURSE_OWNER_TRANSFERRED,
+    COURSE_OWNER_HANDOVER,
+    COURSE_STUDENT_ADDED,
+    COURSE_STUDENT_IMPORTED,
+    COURSE_STUDENT_REMOVED,
+    COURSE_STUDENT_LEFT,
+    COURSE_MEMBER_LOOKUP_DENIED,
+    COURSE_INVITATION_OPENED,
+    COURSE_INVITATION_RESET,
+    COURSE_INVITATION_CLOSED,
+    COURSE_STUDENT_JOINED_BY_CODE
 }

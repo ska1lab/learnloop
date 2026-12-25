@@ -32,6 +32,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.UUID;
 
@@ -102,7 +103,8 @@ public class AvatarServiceImpl implements IAvatarService {
                 SysUser user = lockAndAuthorize(target);
                 save(key, png, user.getAvatarUrl());
                 var actor = target.actor();
-                if (users.updateAvatar(target.id(), key, actor.getUserId().toString()) != 1) {
+                LocalDateTime updatedAt = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+                if (users.updateAvatar(target.id(), key, actor.getUserId().toString(), updatedAt) != 1) {
                     throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
                 }
                 audit.recordInCurrentTx(AuditEventType.USER_UPDATED, actor.getUserId(), target.id(),

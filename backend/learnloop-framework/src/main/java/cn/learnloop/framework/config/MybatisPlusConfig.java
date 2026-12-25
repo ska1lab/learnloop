@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.time.Clock;
 import java.util.Optional;
 
 /**
@@ -23,6 +24,12 @@ public class MybatisPlusConfig {
 
     @Bean
     @ConditionalOnMissingBean
+    public Clock learnLoopUtcClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
@@ -31,8 +38,10 @@ public class MybatisPlusConfig {
 
     @Bean
     @ConditionalOnMissingBean
-    public MetaObjectHandler defaultDBFieldHandler(ObjectProvider<CurrentUserIdSupplier> userIdSupplierProvider) {
+    public MetaObjectHandler defaultDBFieldHandler(ObjectProvider<CurrentUserIdSupplier> userIdSupplierProvider,
+                                                   ObjectProvider<Clock> clockProvider) {
         CurrentUserIdSupplier supplier = userIdSupplierProvider.getIfAvailable(() -> Optional::empty);
-        return new DefaultDBFieldHandler(supplier);
+        Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
+        return new DefaultDBFieldHandler(supplier, clock);
     }
 }

@@ -127,8 +127,8 @@ class TeacherMultiRolePostgresTest {
         assertTrue(me1.body().contains("\"realName\":\"张老师\""), me1.body());
         assertTrue(me1.body().contains("\"userType\":\"teacher\""), me1.body());
         assertTrue(me1.body().contains("\"roles\":[\"teacher\"]"), me1.body());
-        assertTrue(me1.body().contains("\"permissions\":[]"), me1.body());
-        assertFalse(me1.body().contains("system:user:list"), me1.body());
+        assertFalse(me1.body().contains("system:"), me1.body());
+        assertTrue(me1.body().contains("\"course:course:create\""), me1.body());
 
         // Normal teacher denied admin-permission endpoint -> 403
         HttpResponse<String> probe1 = get(client, "/api/web/test-probe/admin-users", token1);
@@ -147,6 +147,7 @@ class TeacherMultiRolePostgresTest {
         assertTrue(me2.body().contains("\"admin\""), me2.body());
         assertTrue(me2.body().contains("\"teacher\""), me2.body());
         assertTrue(me2.body().contains("\"system:user:list\""), me2.body());
+        assertTrue(me2.body().contains("\"course:course:create\""), me2.body());
 
         // Dual-role teacher allowed admin-permission endpoint -> 200
         HttpResponse<String> probe2 = get(client, "/api/web/test-probe/admin-users", token2);

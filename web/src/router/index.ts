@@ -28,8 +28,56 @@ const routes: RouteRecordRaw[] = [
       {
         path: APP_PAGES[ROUTE_NAMES.courses].path,
         name: ROUTE_NAMES.courses,
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/CoursesView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.courses),
+      },
+      {
+        path: APP_PAGES[ROUTE_NAMES.courseWorkspace].path,
+        name: ROUTE_NAMES.courseWorkspace,
+        component: () => import('@/views/courses/CourseWorkspaceLayout.vue'),
+        meta: toRouteMeta(ROUTE_NAMES.courseWorkspace),
+        redirect: (to) => ({
+          name: ROUTE_NAMES.courseOverview,
+          params: { courseId: to.params.courseId },
+        }),
+        children: [
+          {
+            path: APP_PAGES[ROUTE_NAMES.courseOverview].path,
+            name: ROUTE_NAMES.courseOverview,
+            component: () => import('@/views/courses/CourseOverviewView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseOverview),
+          },
+          {
+            path: APP_PAGES[ROUTE_NAMES.courseMembers].path,
+            name: ROUTE_NAMES.courseMembers,
+            component: () => import('@/views/courses/CourseMembersView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseMembers),
+          },
+          {
+            path: APP_PAGES[ROUTE_NAMES.courseKnowledge].path,
+            name: ROUTE_NAMES.courseKnowledge,
+            component: () => import('@/views/courses/CourseModulePlaceholderView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseKnowledge),
+          },
+          {
+            path: APP_PAGES[ROUTE_NAMES.courseTasks].path,
+            name: ROUTE_NAMES.courseTasks,
+            component: () => import('@/views/courses/CourseModulePlaceholderView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseTasks),
+          },
+          {
+            path: APP_PAGES[ROUTE_NAMES.courseAnalytics].path,
+            name: ROUTE_NAMES.courseAnalytics,
+            component: () => import('@/views/courses/CourseModulePlaceholderView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseAnalytics),
+          },
+          {
+            path: APP_PAGES[ROUTE_NAMES.courseSettings].path,
+            name: ROUTE_NAMES.courseSettings,
+            component: () => import('@/views/courses/CourseSettingsView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseSettings),
+          },
+        ],
       },
       {
         path: APP_PAGES[ROUTE_NAMES.tasks].path,

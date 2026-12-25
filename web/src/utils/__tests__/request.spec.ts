@@ -364,6 +364,9 @@ describe('request authentication invalidation lifecycle', () => {
       username: 'teacher_1',
       displayName: '教师1',
       role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:list'],
     })
 
     logoutApiSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()

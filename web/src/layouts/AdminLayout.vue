@@ -105,7 +105,7 @@ async function handleLogout() {
 
       <div v-if="!collapsed" class="border-t border-sidebar-border px-4 py-3">
         <div class="flex items-center justify-between text-xs text-muted-foreground">
-          <span>工程化底座阶段</span>
+          <span>教学辅助平台</span>
           <Badge variant="outline" class="font-mono text-[11px]">v0.1</Badge>
         </div>
       </div>

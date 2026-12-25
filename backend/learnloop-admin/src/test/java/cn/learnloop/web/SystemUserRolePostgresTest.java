@@ -320,7 +320,9 @@ class SystemUserRolePostgresTest {
             HttpResponse<String> demotedMe = get(client, "/api/web/auth/me", demotedSession.accessToken());
             assertEquals(200, demotedMe.statusCode());
             assertTrue(demotedMe.body().contains("\"roles\":[\"teacher\"]"), demotedMe.body());
-            assertTrue(demotedMe.body().contains("\"permissions\":[]"), demotedMe.body());
+            assertFalse(demotedMe.body().contains("system:"), demotedMe.body());
+            assertTrue(demotedMe.body().contains("\"course:course:create\""), demotedMe.body());
+            assertTrue(demotedMe.body().contains("\"course:course:list\""), demotedMe.body());
             assertEquals(403, get(client, "/api/web/system/users", demotedSession.accessToken()).statusCode());
 
             try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
