@@ -1,161 +1,216 @@
 <script setup lang="ts">
-import type { HealthPayload } from '@/api/health'
-import { computed, ref } from 'vue'
-import { fetchHealth } from '@/api/health'
+import type { MobileCourseCard } from '@/api/courses'
+import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { ref } from 'vue'
+import {
+  fetchMobileCoursesApi,
+  formatMobileCourseSemester,
+  resolveMobileCoverGradient,
+} from '@/api/courses'
+import { isMobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
+import { useMobileCourseStore } from '@/store/mobileCourse'
 
 definePage({
   type: 'home',
   style: {
     navigationStyle: 'custom',
     navigationBarTitleText: '首页',
+    enablePullDownRefresh: true,
   },
 })
 
 const authStore = useAuthStore()
+const courseStore = useMobileCourseStore()
 
-const loopStages = [
-  { step: '01', title: '任务发布', desc: '接收教师发布的课程与知识点任务' },
-  { step: '02', title: '学习执行', desc: '查看资料并按课程范围提问答疑' },
-  { step: '03', title: '评价反馈', desc: '沉淀作业结果、薄弱点与错题记录' },
-  { step: '04', title: '计划调整', desc: '确认个性化学习计划与复习节奏' },
-]
+const loading = ref(false)
+const errorMessage = ref('')
+const ongoingCount = ref<number | null>(null)
+const archivedCount = ref<number | null>(null)
+const recentCourses = ref<MobileCourseCard[]>([])
+let homeSeq = 0
 
-type HealthState = 'idle' | 'loading' | 'success' | 'error'
-
-const healthState = ref<HealthState>('idle')
-const healthCode = ref<number | null>(null)
-const healthMsg = ref('')
-const healthDetail = ref('')
-
-const statusText = computed(() => {
-  if (healthState.value === 'loading')
-    return '检测中…'
-  if (healthState.value === 'success')
-    return '连通正常'
-  if (healthState.value === 'error')
-    return '暂未连通'
-  return '未检测'
-})
-
-async function checkBackendHealth() {
-  healthState.value = 'loading'
-  healthCode.value = null
-  healthMsg.value = ''
-  healthDetail.value = ''
-
+async function loadHomeSummary() {
+  const seq = ++homeSeq
+  loading.value = true
+  errorMessage.value = ''
   try {
-    const res = await fetchHealth()
-    healthState.value = 'success'
-    healthCode.value = res.code
-    healthMsg.value = res.msg || '服务响应正常'
-    healthDetail.value = typeof res.data === 'string'
-      ? res.data
-      : JSON.stringify(res.data as HealthPayload)
+    const [ongoingRes, archivedRes] = await Promise.all([
+      fetchMobileCoursesApi({ pageNo: 1, pageSize: 4, status: 'ONGOING' }),
+      fetchMobileCoursesApi({ pageNo: 1, pageSize: 1, status: 'ARCHIVED' }),
+    ])
+    if (seq !== homeSeq)
+      return
+    ongoingCount.value = ongoingRes.total
+    archivedCount.value = archivedRes.total
+    recentCourses.value = ongoingRes.list
   }
-  catch (err: any) {
-    healthState.value = 'error'
-    healthCode.value = typeof err?.code === 'number' ? err.code : null
-    healthMsg.value = err?.message || '无法连接后端服务，请确认后端已启动（默认端口 8080）'
+  catch (err) {
+    if (seq !== homeSeq)
+      return
+    ongoingCount.value = null
+    archivedCount.value = null
+    recentCourses.value = []
+    if (isMobileApiError(err) && err.statusCode === 403) {
+      errorMessage.value = '当前账号无权读取课程信息，登录会话保持有效'
+    }
+    else {
+      errorMessage.value = err instanceof Error && err.message ? err.message : '加载首页数据失败，请稍后重试'
+    }
+  }
+  finally {
+    if (seq === homeSeq) {
+      loading.value = false
+    }
   }
 }
+
+function goCourseList() {
+  uni.switchTab({
+    url: '/pages/course/index',
+  })
+}
+
+function openCourseDetail(course: MobileCourseCard) {
+  courseStore.clearCourseDetail()
+  uni.navigateTo({
+    url: `/pages/course/detail?courseId=${encodeURIComponent(course.id)}`,
+  })
+}
+
+onShow(() => {
+  void loadHomeSummary()
+})
+
+onPullDownRefresh(async () => {
+  try {
+    await loadHomeSummary()
+  }
+  finally {
+    uni.stopPullDownRefresh()
+  }
+})
 </script>
 
 <template>
-  <view class="ll-page px-4 pb-8 pt-12">
+  <view class="ll-page px-4 pb-10 pt-12">
     <!-- 顶部问候 -->
-    <view class="mb-5 flex items-start justify-between">
+    <view class="mb-5 flex items-start justify-between gap-3">
       <view>
         <view class="text-12px text-[#5a6663]">
-          LearnLoop 学生端
+          LearnLoop 学习端
         </view>
         <view class="mt-1 text-22px text-[#17211f] font-600 leading-tight">
-          {{ authStore.user?.displayName || '未登录访客' }}
+          {{ authStore.user?.displayName || authStore.user?.username || '同学' }}
         </view>
       </view>
-      <view class="ll-badge">
-        工程化底座
-      </view>
-    </view>
-
-    <!-- 教学闭环概览 -->
-    <view class="ll-card mb-4 p-4">
-      <view class="mb-3 flex items-center justify-between">
-        <view class="text-15px text-[#17211f] font-600">
-          学习闭环架构
-        </view>
-        <view class="text-12px text-[#5a6663]">
-          4 个阶段
-        </view>
-      </view>
-      <view class="grid grid-cols-2 gap-2.5">
-        <view
-          v-for="stage in loopStages"
-          :key="stage.step"
-          class="border border-[#e4ebe8] rounded-12px bg-[#f7f8f6] p-3"
-        >
-          <view class="text-11px text-[#1f5e5b] font-600">
-            {{ stage.step }}
-          </view>
-          <view class="mt-1 text-14px text-[#17211f] font-600">
-            {{ stage.title }}
-          </view>
-          <view class="mt-1 text-12px text-[#5a6663] leading-snug">
-            {{ stage.desc }}
-          </view>
-        </view>
-      </view>
-    </view>
-
-    <!-- 后端连通性检测 -->
-    <view class="ll-card mb-4 p-4">
-      <view class="mb-2 flex items-center justify-between">
-        <view class="text-15px text-[#17211f] font-600">
-          后端连通性检测
-        </view>
-        <view
-          class="ll-badge"
-          :class="healthState === 'error' ? '!bg-[#fdf2f0] !text-[#b43e32]' : healthState === 'success' ? '!bg-[#e4eeeb] !text-[#1f5e5b]' : 'll-badge-muted'"
-        >
-          {{ statusText }}
-        </view>
-      </view>
-      <view class="mb-3 text-12px text-[#5a6663] leading-relaxed">
-        调用 <text class="font-500">GET /api/health</text>（H5 开发态经 Vite 代理至 <text class="font-500">http://127.0.0.1:8080</text>），校验统一 <text class="font-500">CommonResult</text> 响应契约。
-      </view>
-
-      <view
-        v-if="healthState === 'success' || healthState === 'error'"
-        class="mb-3 border rounded-10px px-3 py-2.5 text-12px leading-relaxed"
-        :class="healthState === 'success' ? 'border-[#c6deda] bg-[#f2f8f7] text-[#164442]' : 'border-[#eccdc9] bg-[#fdf2f0] text-[#8d2f25]'"
-      >
-        <view v-if="healthCode !== null">
-          code: {{ healthCode }}
-        </view>
-        <view>{{ healthMsg }}</view>
-        <view v-if="healthDetail" class="mt-1 break-all opacity-85">
-          data: {{ healthDetail }}
-        </view>
-      </view>
-
       <button
-        class="h-40px w-full center rounded-10px border-none bg-[#1f5e5b] text-14px text-[#f7fbf9] font-500"
-        :disabled="healthState === 'loading'"
-        :class="healthState === 'loading' ? 'opacity-70' : ''"
-        @click="checkBackendHealth"
+        class="m-0 border border-[#cfd8d4] rounded-8px bg-white px-3 py-1.5 text-12px text-[#17211f] leading-none"
+        :disabled="loading"
+        @click="loadHomeSummary"
       >
-        <view class="i-carbon-renew mr-1.5 text-15px" />
-        {{ healthState === 'loading' ? '正在检测…' : '检测 /api/health' }}
+        刷新
       </button>
     </view>
 
-    <!-- 当前阶段说明 -->
-    <view class="ll-card p-4">
-      <view class="text-14px text-[#17211f] font-600">
-        当前阶段说明
+    <!-- 错误提示 -->
+    <view v-if="errorMessage" class="ll-card mb-4 p-4">
+      <view class="text-13px text-[#b43e32] leading-relaxed">
+        {{ errorMessage }}
+      </view>
+      <button
+        class="mt-3 h-36px w-full center border border-[#cfd8d4] rounded-9px bg-white text-12px text-[#17211f]"
+        @click="loadHomeSummary"
+      >
+        重试
+      </button>
+    </view>
+
+    <!-- 关键计数 -->
+    <view class="grid grid-cols-3 mb-4 gap-2.5">
+      <view class="ll-card p-3.5 text-center">
+        <view class="text-11px text-[#5a6663]">
+          进行中课程
+        </view>
+        <view class="mt-1 text-20px text-[#1f5e5b] font-600">
+          {{ ongoingCount === null ? '—' : ongoingCount }}
+        </view>
+      </view>
+      <view class="ll-card p-3.5 text-center">
+        <view class="text-11px text-[#5a6663]">
+          已归档课程
+        </view>
+        <view class="mt-1 text-20px text-[#17211f] font-600">
+          {{ archivedCount === null ? '—' : archivedCount }}
+        </view>
+      </view>
+      <view class="ll-card p-3.5 text-center">
+        <view class="text-11px text-[#5a6663]">
+          待完成任务
+        </view>
+        <view class="mt-1 text-13px text-[#5a6663] font-500">
+          待接入
+        </view>
+      </view>
+    </view>
+
+    <!-- 待办任务占位 -->
+    <view class="ll-card mb-4 p-4">
+      <view class="flex items-center justify-between">
+        <view class="text-15px text-[#17211f] font-600">
+          待办任务
+        </view>
+        <view class="ll-badge ll-badge-muted">
+          M2.3 待接入
+        </view>
       </view>
       <view class="mt-2 text-12px text-[#5a6663] leading-relaxed">
-        本阶段已完成工程底座、双端真实认证与 4 个基础导航页面，课程、任务与答疑业务将在后续阶段逐步开放。
+        进行中课程的逾期必做、近期截止任务将在 M2.3 教学任务接入后汇总展示。当前不展示虚构任务或逾期数字。
+      </view>
+    </view>
+
+    <!-- 我的进行中课程 -->
+    <view class="ll-card p-4">
+      <view class="mb-3 flex items-center justify-between">
+        <view class="text-15px text-[#17211f] font-600">
+          我的课程
+        </view>
+        <text class="text-12px text-[#1f5e5b] font-500" @click="goCourseList">
+          查看全部 →
+        </text>
+      </view>
+
+      <view v-if="loading && recentCourses.length === 0" class="py-6 text-center text-12px text-[#5a6663]">
+        正在加载课程…
+      </view>
+
+      <view v-else-if="recentCourses.length === 0" class="py-6 text-center text-12px text-[#5a6663]">
+        暂无进行中的课程，可点击“查看全部”查阅已归档课程。
+      </view>
+
+      <view v-else class="flex flex-col gap-2.5">
+        <view
+          v-for="course in recentCourses"
+          :key="course.id"
+          class="flex items-center gap-3 border border-[#e4ebe8] rounded-12px bg-[#f7f8f6] p-3"
+          @click="openCourseDetail(course)"
+        >
+          <view
+            class="h-42px w-42px center shrink-0 rounded-10px text-13px text-white font-600"
+            :style="{ background: resolveMobileCoverGradient(course.coverKey) }"
+          >
+            {{ course.name.slice(0, 1) }}
+          </view>
+          <view class="min-w-0 flex-1">
+            <view class="truncate text-14px text-[#17211f] font-600">
+              {{ course.name }}
+            </view>
+            <view class="mt-0.5 truncate text-12px text-[#5a6663]">
+              {{ course.className }} · {{ formatMobileCourseSemester(course.academicYear, course.term) }}
+            </view>
+          </view>
+          <view class="i-carbon-chevron-right shrink-0 text-16px text-[#9aa5a2]" />
+        </view>
       </view>
     </view>
   </view>
