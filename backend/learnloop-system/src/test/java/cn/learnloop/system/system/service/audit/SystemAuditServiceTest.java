@@ -202,7 +202,7 @@ class SystemAuditServiceTest {
         assertFalse(detail.getDetail().containsKey("clientSecret"));
         assertFalse(detail.getDetail().containsKey("unknownKey"));
 
-        AuditLogQueryRow loopbackRow = sampleRow(202L, "::1", "not-valid-json");
+        AuditLogQueryRow loopbackRow = sampleRow(202L, "::1", "{}");
         when(sysAuditMapper.selectManagedAuditLogById(eq(202L), eq("ALL"), eq(1L), eq(List.of())))
                 .thenReturn(loopbackRow);
         AuditLogDetailVO loopbackDetail = serviceWithRealSanitizer.getAuditLogDetail(
@@ -210,6 +210,15 @@ class SystemAuditServiceTest {
         assertEquals("::*", loopbackDetail.getMaskedIp());
         assertEquals(Map.of(), loopbackDetail.getDetail());
         assertNull(loopbackDetail.getSessionId());
+
+        // Malformed detail JSON must surface explicit error instead of returning an empty map
+        AuditLogQueryRow corruptRow = sampleRow(203L, "::1", "not-valid-json");
+        when(sysAuditMapper.selectManagedAuditLogById(eq(203L), eq("ALL"), eq(1L), eq(List.of())))
+                .thenReturn(corruptRow);
+        ServiceException parseEx = assertThrows(ServiceException.class,
+                () -> serviceWithRealSanitizer.getAuditLogDetail(
+                        adminActor, 203L, meta, "/api/web/system/audit-logs/203"));
+        assertEquals(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR.code(), parseEx.getCode());
     }
 
     @Test

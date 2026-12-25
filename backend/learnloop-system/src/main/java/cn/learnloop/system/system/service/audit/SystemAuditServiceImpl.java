@@ -100,8 +100,6 @@ public class SystemAuditServiceImpl implements ISystemAuditService {
                 list.add(toSummaryVO(row));
             }
             return new PageResult<>(list, total);
-        } catch (ServiceException ex) {
-            throw ex;
         } catch (DataAccessException ex) {
             log.warn("[audit][postgres unavailable during pageAuditLogs err={}]", ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
@@ -258,7 +256,7 @@ public class SystemAuditServiceImpl implements ISystemAuditService {
             return auditLogService.sanitizeDetail(parsed);
         } catch (Exception ex) {
             log.warn("[audit][failed to parse audit detail json err={}]", ex.getClass().getSimpleName());
-            return Map.of();
+            throw new ServiceException(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR, "审计详情数据解析失败");
         }
     }
 

@@ -84,19 +84,29 @@ const filters = reactive<{
 })
 
 const selectedAuditId = ref<string | null>(null)
+let listRequestSeq = 0
 
-// 切换账号或重新登录后，关闭旧会话打开的详情抽屉
+// 切换账号或重新登录后，关闭旧会话打开的详情抽屉并清空旧列表防止串号
 watch([() => auth.user?.id, () => auth.loginEpoch], () => {
+  listRequestSeq++
   selectedAuditId.value = null
+  logs.value = []
+  total.value = 0
+  if (viewState.value !== 'forbidden') {
+    viewState.value = 'idle'
+  }
 })
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
-function toIsoUtc(localValue: string): string | undefined {
+function toIsoUtc(localValue: string, endOfMinute = false): string | undefined {
   const trimmed = localValue.trim()
   if (!trimmed) return undefined
   const date = new Date(trimmed)
   if (Number.isNaN(date.getTime())) return undefined
+  if (endOfMinute && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) {
+    date.setSeconds(59, 999)
+  }
   return date.toISOString()
 }
 
@@ -113,7 +123,7 @@ function validateFilters(): boolean {
     return false
   }
   const fromIso = toIsoUtc(filters.occurredFrom)
-  const toIso = toIsoUtc(filters.occurredTo)
+  const toIso = toIsoUtc(filters.occurredTo, true)
   if (filters.occurredFrom.trim() && !fromIso) {
     filterError.value = '发生开始时间格式不正确'
     return false
@@ -138,6 +148,7 @@ async function loadAuditLogs() {
   if (!validateFilters()) {
     return
   }
+  const seq = ++listRequestSeq
   viewState.value = 'loading'
   errorMessage.value = ''
   try {
@@ -151,12 +162,14 @@ async function loadAuditLogs() {
       eventType: filters.eventType || undefined,
       result: filters.result || undefined,
       occurredFrom: toIsoUtc(filters.occurredFrom),
-      occurredTo: toIsoUtc(filters.occurredTo),
+      occurredTo: toIsoUtc(filters.occurredTo, true),
     })
+    if (seq !== listRequestSeq) return
     logs.value = res.list
     total.value = res.total
     viewState.value = res.list.length > 0 ? 'ready' : 'empty'
   } catch (err) {
+    if (seq !== listRequestSeq) return
     if (isApiError(err) && err.kind === 'forbidden') {
       viewState.value = 'forbidden'
       errorMessage.value = '无权查询安全审计日志，当前登录状态已保留。'

@@ -139,7 +139,7 @@ Excel 与头像均使用 `multipart/form-data`，文件字段名为 `file`。
 | DELETE | /system/sessions/{id} | system:session:revoke | 会话 ID → null（已实现 #50：与查询权限分离；先校验管理范围，兼管教师操作任何管理员会话含已失效会话均返 HTTP `403` + 事务外 `MANAGEMENT_SCOPE_DENIED`；独立管理员操作本人返 `400`；不存在返 `404`；已失效幂等成功；有效撤销记 `SESSION_REVOKED` / `ADMIN_FORCE_LOGOUT` 并驱动缓存失效，`no-store`） |
 | DELETE | /system/users/{id}/sessions | system:session:revoke | 用户 ID → null（已实现 #50：先校验管理范围，目标不存在返 `101003`；独立管理员操作本人返 `400`；事务内锁用户行并复核范围，批量撤销该用户全部有效会话并记 `SESSION_REVOKED` / `ADMIN_FORCE_LOGOUT_ALL`，不影响其他用户，`no-store`） |
 | GET | /system/audit-logs | system:audit:list | 分页及事件筛选 → 审计摘要分页（已实现 #51：支持 `actorUserId`/`actorKeyword`/`targetUserId`/`targetKeyword`/`eventType`/`result`/`occurredFrom`/`occurredTo` UTC 筛选，先按操作者/目标/事件类型三维度过滤再统计总数与分页，默认 `occurred_at DESC, id DESC`；不返回 `detail`、原始 IP 或凭据摘要，`no-store`） |
-| GET | /system/audit-logs/{id} | system:audit:query | 事件 ID → 脱敏审计详情（已实现 #51：与列表权限分离，复用同一三维可见范围校验；独立管理员查不存在返 `404`；兼管教师查超范围或不存在统一返 HTTP `403` + 事务外 `MANAGEMENT_SCOPE_DENIED` 且不泄露 `targetUserId` 并保留会话；读取端二次白名单脱敏 `detail` 与 `maskedIp`，`no-store`） |
+| GET | /system/audit-logs/{id} | system:audit:query | 事件 ID → 脱敏审计详情（已实现 #51：与列表权限分离，复用同一三维可见范围校验；独立管理员查不存在返业务码 `404`；兼管教师查超范围或不存在统一返 HTTP `403` + 事务外 `MANAGEMENT_SCOPE_DENIED` 且不泄露 `targetUserId` 并保留会话；读取端二次白名单脱敏 `detail` 与 `maskedIp`，`no-store`） |
 
 ## 失败响应与客户端动作
 

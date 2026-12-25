@@ -65,7 +65,7 @@ Redis 计数随窗口过期。登录成功清除对应账号失败计数。临�
 - **事件类型白名单（7 项）**：仅允许 `USER_CREATED`、`USER_IMPORTED`、`USER_UPDATED`、`USERNAME_CHANGED`、`USER_ENABLED`、`USER_DISABLED`、`PASSWORD_RESET`；`SESSION_REVOKED`、管理员授权变化（`ROLE_GRANTED` / `ROLE_REVOKED`）、登录事件与全平台安全异常均不可见。
 - **目标用户维度**：目标须为未删除且不持有 `admin` 角色的普通师生（自动排除本人及后续升权为兼管者的教师）；仅对 `USER_IMPORTED` 兼容 `target_user_id IS NULL`（批次汇总）。
 
-筛选、分页总数和详情执行相同限制。兼管教师直接查询越权或不存在的事件 ID 均统一返回 HTTP `403`（事务外记录 `MANAGEMENT_SCOPE_DENIED`，不泄露 `targetUserId`，保留会话）以防存在性探测；独立管理员查不存在 ID 返回 `404`。读取端再次经白名单过滤 `detail` 并复用 `SessionDisplaySanitizer.maskIp` 脱敏 IP。普通教师与学生仅可查看本人有效会话，无审计查询权限。M1 严格只读，不提供编辑、任意删除或审计导出。
+筛选、分页总数和详情执行相同限制。兼管教师直接查询越权或不存在的事件 ID 均统一返回 HTTP `403`（事务外记录 `MANAGEMENT_SCOPE_DENIED`，不泄露 `targetUserId`，保留会话）以防存在性探测；独立管理员查不存在 ID 返回业务码 `404`。读取端再次经白名单过滤 `detail` 并复用 `SessionDisplaySanitizer.maskIp` 脱敏 IP。普通教师与学生仅可查看本人有效会话，无审计查询权限。M1 严格只读，不提供编辑、任意删除或审计导出。
 
 ## 留存与环境
 

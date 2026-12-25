@@ -107,6 +107,11 @@ class SystemAuditPostgresTest {
         long promotedTeacherId = seedUser("T70004", "升权教师", "teacher", new String[]{"teacher", "admin"});
         long stu1Id = seedUser("2026007001", "学生甲", "student", new String[]{"student"});
         long stu2Id = seedUser("2026007002", "学生乙", "student", new String[]{"student"});
+        long deletedStuId = seedUser("2026007003", "已删学生", "student", new String[]{"student"});
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate("UPDATE sys_user SET deleted = TRUE WHERE id = " + deletedStuId);
+        }
 
         LocalDateTime base = LocalDateTime.of(2026, 12, 24, 1, 0, 0);
 
@@ -132,6 +137,10 @@ class SystemAuditPostgresTest {
                 "SELF_PROFILE_UPDATED", "{\"reason\":\"SELF_PROFILE_UPDATED\"}", base.plusMinutes(8));
         long hidOtherDualTeacher = insertAudit("USER_CREATED", dualT2Id, stu2Id, "Web", "10.20.30.48", "SUCCESS",
                 null, "{\"username\":\"2026007002\"}", base.plusMinutes(9));
+        long hidOtherImportNullTarget = insertAudit("USER_IMPORTED", dualT2Id, null, "Web", "10.20.30.48", "SUCCESS",
+                "BATCH_IMPORT", "{\"count\":5}", base.plusMinutes(9).plusSeconds(10));
+        long hidDeletedTarget = insertAudit("USER_UPDATED", dualT1Id, deletedStuId, "Web", "10.20.30.48", "SUCCESS",
+                "ADMIN_USER_UPDATED", "{\"reason\":\"ADMIN_USER_UPDATED\"}", base.plusMinutes(9).plusSeconds(20));
         long hidAdminCreate = insertAudit("USER_CREATED", adminAId, plainTeacherId, "Web", "10.20.30.49", "SUCCESS",
                 null, "{\"username\":\"T70003\"}", base.plusMinutes(10));
         long hidRoleGranted = insertAudit("ROLE_GRANTED", adminAId, promotedTeacherId, "Web", "10.20.30.50", "SUCCESS",
@@ -227,6 +236,8 @@ class SystemAuditPostgresTest {
         assertFalse(dualPage.body().contains("\"id\":\"" + hidPromotedTarget + "\""), dualPage.body());
         assertFalse(dualPage.body().contains("\"id\":\"" + hidSelfProfile + "\""), dualPage.body());
         assertFalse(dualPage.body().contains("\"id\":\"" + hidOtherDualTeacher + "\""), dualPage.body());
+        assertFalse(dualPage.body().contains("\"id\":\"" + hidOtherImportNullTarget + "\""), dualPage.body());
+        assertFalse(dualPage.body().contains("\"id\":\"" + hidDeletedTarget + "\""), dualPage.body());
         assertFalse(dualPage.body().contains("\"id\":\"" + hidAdminCreate + "\""), dualPage.body());
         assertFalse(dualPage.body().contains("\"id\":\"" + hidRoleGranted + "\""), dualPage.body());
         assertFalse(dualPage.body().contains("\"id\":\"" + hidSessionRevoked + "\""), dualPage.body());

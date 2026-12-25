@@ -239,6 +239,13 @@ describe('SystemAuditView', () => {
       .querySelector<HTMLFormElement>('[data-testid="audit-filter-form"]')!
       .dispatchEvent(new Event('submit', { cancelable: true }))
     await flushAsync()
+    expect(mockedList).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pageNo: 1,
+        pageSize: 10,
+        occurredTo: expect.stringMatching(/:59\.999Z$/),
+      }),
+    )
     expect(container!.querySelector('[data-testid="audit-total"]')?.textContent).toContain(
       '共 15 条 · 第 1 / 2 页',
     )
@@ -289,7 +296,24 @@ describe('SystemAuditView', () => {
     expect(sheet?.textContent).not.toContain('导出')
     expect(sheet?.textContent).not.toContain('删除')
 
-    // Session switch closes sheet
+    // Detail 403 preserves session (tested while row 101 is still in the active session's list)
+    document.body.querySelector<HTMLButtonElement>('[data-testid="audit-detail-close"]')!.click()
+    await flushAsync()
+    mockedDetail.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        message: '目标记录超出可见范围',
+        httpStatus: 403,
+        businessCode: 403,
+      }),
+    )
+    container!.querySelector<HTMLButtonElement>('[data-testid="audit-view-detail-101"]')!.click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="audit-detail-forbidden"]')).not.toBeNull()
+    expect(auth.isAuthenticated).toBe(true)
+
+    // Session switch closes sheet AND clears stale list rows from previous session
     auth.setSession(
       'tok-other',
       {
@@ -308,20 +332,6 @@ describe('SystemAuditView', () => {
     )
     await flushAsync()
     expect(document.body.querySelector('[data-testid="audit-detail-sheet"]')).toBeNull()
-
-    // Detail 403 preserves session
-    mockedDetail.mockRejectedValueOnce(
-      new ApiError({
-        kind: 'forbidden',
-        code: 403,
-        message: '目标记录超出可见范围',
-        httpStatus: 403,
-        businessCode: 403,
-      }),
-    )
-    container!.querySelector<HTMLButtonElement>('[data-testid="audit-view-detail-101"]')!.click()
-    await flushAsync()
-    expect(document.body.querySelector('[data-testid="audit-detail-forbidden"]')).not.toBeNull()
-    expect(auth.isAuthenticated).toBe(true)
+    expect(container!.querySelector('[data-testid="audit-row-101"]')).toBeNull()
   })
 })
