@@ -2,6 +2,7 @@ package cn.learnloop.web;
 
 import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.retention.DataRetentionProperties;
+import cn.learnloop.system.system.service.retention.DataRetentionScheduler;
 import cn.learnloop.system.system.service.retention.IDataRetentionService;
 import cn.learnloop.system.system.service.retention.RetentionCleanupResult;
 import cn.learnloop.web.support.TestRedisClientFactory;
@@ -9,8 +10,10 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -40,6 +43,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -264,14 +268,14 @@ class DataRetentionPostgresTest {
         assertEquals(0, countTokensBySession(expBeforeTSid));
         assertTrue(sessionExists(natKeepSid));
         assertEquals(0, countTokensBySession(natKeepSid));
-        assertTrue(!sessionExists(natDelSid));
+        assertFalse(sessionExists(natDelSid));
         assertTrue(sessionExists(revKeepSid));
         assertEquals(0, countTokensBySession(revKeepSid));
-        assertTrue(!sessionExists(revDelSid));
+        assertFalse(sessionExists(revDelSid));
         assertTrue(sessionExists(extremeSid));
         assertEquals(1, countTokensBySession(extremeSid));
         assertTrue(auditExists(keepAuditId));
-        assertTrue(!auditExists(exactAuditId));
+        assertFalse(auditExists(exactAuditId));
 
         // Verify idempotent re-run at same instant
         long auditCountBeforeRepeat = countTable("sys_audit_log");
@@ -298,7 +302,7 @@ class DataRetentionPostgresTest {
         RetentionCleanupResult afterAdvance = dataRetentionService.cleanupAll();
         assertTrue(afterAdvance.tokensDeleted() >= 1);
         assertTrue(afterAdvance.sessionsDeleted() >= 1);
-        assertTrue(!sessionExists(extremeSid));
+        assertFalse(sessionExists(extremeSid));
         assertEquals(0, countTokensBySession(extremeSid));
 
         // --- N. Partial token batch FK safety (maxBatchesPerRun=1, batchSize=2, 3 overdue tokens on 1 overdue session) ---
@@ -319,7 +323,7 @@ class DataRetentionPostgresTest {
             RetentionCleanupResult finishRun = dataRetentionService.cleanupAll();
             assertEquals(1L, finishRun.tokensDeleted());
             assertEquals(1L, finishRun.sessionsDeleted());
-            assertTrue(!sessionExists(partialSid));
+            assertFalse(sessionExists(partialSid));
         } finally {
             retentionProperties.setBatchSize(3);
             retentionProperties.setMaxBatchesPerRun(20);
@@ -348,14 +352,71 @@ class DataRetentionPostgresTest {
             assertEquals(2L, result.tokensDeleted());
             assertEquals(1L, result.sessionsDeleted());
             assertEquals(1L, result.auditLogsDeleted());
-            assertTrue(!sessionExists(delSid));
+            assertFalse(sessionExists(delSid));
             assertTrue(sessionExists(keepSid));
-            assertTrue(!auditExists(delAuditId));
+            assertFalse(auditExists(delAuditId));
             assertTrue(auditExists(keepAuditId));
         } finally {
             retentionProperties.setSessionRetention(Duration.ofDays(30));
             retentionProperties.setAuditLogRetention(Duration.ofDays(180));
         }
+    }
+
+    // Intentionally NOT annotated with @Configuration so @SpringBootTest still bootstraps LearnLoopApplication
+    @EnableConfigurationProperties(DataRetentionProperties.class)
+    static class BindingTestConfig {
+        @Bean
+        IDataRetentionService noopRetentionService() {
+            return new IDataRetentionService() {
+                @Override
+                public RetentionCleanupResult cleanupAll() {
+                    return new RetentionCleanupResult(0, 0, 0);
+                }
+
+                @Override
+                public long cleanupExpiredTokens() {
+                    return 0;
+                }
+
+                @Override
+                public long cleanupExpiredSessions() {
+                    return 0;
+                }
+
+                @Override
+                public long cleanupExpiredAuditLogs() {
+                    return 0;
+                }
+            };
+        }
+    }
+
+    @Test
+    void bindsSpringPropertiesAndTogglesSchedulerConditionally() {
+        ApplicationContextRunner runner = new ApplicationContextRunner()
+                .withUserConfiguration(BindingTestConfig.class, DataRetentionScheduler.class);
+
+        runner.withPropertyValues(
+                "learnloop.retention.enabled=true",
+                "learnloop.retention.cron=0 0 4 * * *",
+                "learnloop.retention.zone=Asia/Shanghai",
+                "learnloop.retention.session-retention=P7D",
+                "learnloop.retention.audit-log-retention=P90D",
+                "learnloop.retention.batch-size=123",
+                "learnloop.retention.max-batches-per-run=5"
+        ).run(ctx -> {
+            DataRetentionProperties bound = ctx.getBean(DataRetentionProperties.class);
+            assertEquals(Duration.ofDays(7), bound.getSessionRetention());
+            assertEquals(Duration.ofDays(90), bound.getAuditLogRetention());
+            assertEquals(123, bound.getBatchSize());
+            assertEquals(5, bound.getMaxBatchesPerRun());
+            assertEquals("0 0 4 * * *", bound.getCron());
+            assertEquals("Asia/Shanghai", bound.getZone());
+            assertTrue(ctx.containsBean("dataRetentionScheduler"));
+        });
+
+        runner.withPropertyValues("learnloop.retention.enabled=false")
+                .run(ctx -> assertFalse(ctx.containsBean("dataRetentionScheduler")));
     }
 
     private void truncateRetentionTables() throws Exception {

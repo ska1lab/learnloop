@@ -5,6 +5,7 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.scheduling.support.CronExpression;
 
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.ZoneId;
 
@@ -35,17 +36,22 @@ public class DataRetentionProperties {
             throw new IllegalArgumentException("learnloop.retention.audit-log-retention must be non-null and non-negative");
         }
         if (batchSize < MIN_BATCH_SIZE || batchSize > MAX_BATCH_SIZE) {
-            throw new IllegalArgumentException("learnloop.retention.batch-size must be between 1 and 5000");
+            throw new IllegalArgumentException(
+                    "learnloop.retention.batch-size must be between " + MIN_BATCH_SIZE + " and " + MAX_BATCH_SIZE);
         }
         if (maxBatchesPerRun < 1) {
             throw new IllegalArgumentException("learnloop.retention.max-batches-per-run must be >= 1");
         }
-        if (zone == null || zone.isBlank()) {
-            throw new IllegalArgumentException("learnloop.retention.zone must not be blank");
+        if (zone == null || zone.isBlank() || !zone.equals(zone.strip())) {
+            throw new IllegalArgumentException("learnloop.retention.zone must be a non-blank ZoneId without surrounding whitespace");
         }
-        ZoneId.of(zone.strip());
-        if (cron == null || cron.isBlank() || !CronExpression.isValidExpression(cron.strip())) {
-            throw new IllegalArgumentException("learnloop.retention.cron must be a valid Spring cron expression");
+        try {
+            ZoneId.of(zone);
+        } catch (DateTimeException ex) {
+            throw new IllegalArgumentException("learnloop.retention.zone must be a valid ZoneId", ex);
+        }
+        if (cron == null || cron.isBlank() || !cron.equals(cron.strip()) || !CronExpression.isValidExpression(cron)) {
+            throw new IllegalArgumentException("learnloop.retention.cron must be a valid Spring cron expression without surrounding whitespace");
         }
     }
 }

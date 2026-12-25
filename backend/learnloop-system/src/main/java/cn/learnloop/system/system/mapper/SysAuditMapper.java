@@ -101,7 +101,7 @@ public interface SysAuditMapper {
                 SELECT a.id
                 FROM sys_audit_log a
                 WHERE a.occurred_at <= #{auditCutoffUtc}
-                ORDER BY a.id ASC
+                ORDER BY a.occurred_at ASC, a.id ASC
                 LIMIT #{batchSize}
                 FOR UPDATE OF a SKIP LOCKED
             )

@@ -13,7 +13,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.function.IntSupplier;
+import java.util.function.IntUnaryOperator;
 
 /**
  * 历史令牌、会话及安全审计日志分批留存清理实现。
@@ -57,23 +57,20 @@ public class DataRetentionServiceImpl implements IDataRetentionService {
     }
 
     private long cleanupExpiredTokens(LocalDateTime nowUtc) {
-        int batchSize = properties.getBatchSize();
-        return runBatched(() -> sysSessionTokenMapper.deleteExpiredSessionTokensBatch(nowUtc, batchSize));
+        return runBatched(batchSize -> sysSessionTokenMapper.deleteExpiredSessionTokensBatch(nowUtc, batchSize));
     }
 
     private long cleanupExpiredSessions(LocalDateTime nowUtc) {
-        int batchSize = properties.getBatchSize();
         LocalDateTime sessionCutoffUtc = nowUtc.minus(properties.getSessionRetention());
-        return runBatched(() -> sysSessionMapper.deleteExpiredHistoricalSessionsBatch(nowUtc, sessionCutoffUtc, batchSize));
+        return runBatched(batchSize -> sysSessionMapper.deleteExpiredHistoricalSessionsBatch(nowUtc, sessionCutoffUtc, batchSize));
     }
 
     private long cleanupExpiredAuditLogs(LocalDateTime nowUtc) {
-        int batchSize = properties.getBatchSize();
         LocalDateTime auditCutoffUtc = nowUtc.minus(properties.getAuditLogRetention());
-        return runBatched(() -> sysAuditMapper.deleteExpiredAuditLogsBatch(auditCutoffUtc, batchSize));
+        return runBatched(batchSize -> sysAuditMapper.deleteExpiredAuditLogsBatch(auditCutoffUtc, batchSize));
     }
 
-    private long runBatched(IntSupplier batchDelete) {
+    private long runBatched(IntUnaryOperator batchDelete) {
         int batchSize = properties.getBatchSize();
         int maxBatches = properties.getMaxBatchesPerRun();
         TransactionTemplate requiresNew = new TransactionTemplate(transactionManager);
@@ -81,7 +78,7 @@ public class DataRetentionServiceImpl implements IDataRetentionService {
 
         long totalDeleted = 0L;
         for (int batch = 0; batch < maxBatches; batch++) {
-            Integer deleted = requiresNew.execute(status -> batchDelete.getAsInt());
+            Integer deleted = requiresNew.execute(status -> batchDelete.applyAsInt(batchSize));
             int count = deleted == null ? 0 : deleted;
             if (count <= 0) {
                 break;

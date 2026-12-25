@@ -90,11 +90,19 @@ class DataRetentionServiceTest {
 
         DataRetentionProperties badZone = new DataRetentionProperties();
         badZone.setZone("Not/A_Zone");
-        assertThrows(Exception.class, badZone::validate);
+        assertThrows(IllegalArgumentException.class, badZone::validate);
+
+        DataRetentionProperties paddedZone = new DataRetentionProperties();
+        paddedZone.setZone(" UTC ");
+        assertThrows(IllegalArgumentException.class, paddedZone::validate);
 
         DataRetentionProperties badCron = new DataRetentionProperties();
         badCron.setCron("invalid cron");
         assertThrows(IllegalArgumentException.class, badCron::validate);
+
+        DataRetentionProperties paddedCron = new DataRetentionProperties();
+        paddedCron.setCron(" 0 30 3 * * * ");
+        assertThrows(IllegalArgumentException.class, paddedCron::validate);
     }
 
     @Test
