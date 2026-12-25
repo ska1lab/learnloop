@@ -1,6 +1,6 @@
 # M1 用户认证与权限管理交付与验收
 
-> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1 全部 24 个子任务（#30–#53）均已实现完成；M1.2 验收记录见下方（`main @ de2e5b8`），**#53（D07/D08 移除预览认证与生产环境隔离）验证证据见文末**。
+> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1 全部 24 个子任务（#30–#53）已合并至 `main`（`95727e0`）并关闭，**已完成最终阶段验收（见文末），准备进入 M2 课程业务**。
 
 ## 交付顺序
 
@@ -177,3 +177,21 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
   - 三类真实登录（经 `X-Forwarded-Proto: https`）：独立管理员登录 Web（`200`、`Secure; HttpOnly; SameSite=Lax; Path=/api/web/auth`、`HSTS`、`no-store`，登录 Mobile 返 `100010`）并开户教师与前导零学号学生；教师首登强制改密 → 正式登录 Web → `/system/users` 返 `403`；学生首登强制改密 → 正式登录 Mobile → 刷新轮换 `Secure` Cookie → 退出使旧令牌失效 → 伪造 `ll_mobile_refresh` 返 `401` 且 `Max-Age=0` 清除 → 登录 Web 返 `100010`。
   - 错误响应（`400`/`403`/`404`）不含 `stackTrace`/`trace`/`exception`/SQL；全量检查运行日志与审计表（`sys_audit_log=11`、`sys_audit_outbox=0`），16 项明文凭据/令牌及其 SHA-256 摘要 **0 泄漏**，且无 SQL 调试日志输出。
 - **未运行项**：未执行真实浏览器 UI 点击 E2E 与移动端原生 App/小程序检查（按仓库约定当前仅验收 H5）；GitHub Actions CI 将在 Draft PR 推送后远程执行。
+
+### M1 完整最终验收记录（`main @ 95727e0`，2026-12-25）
+
+- **合并与同步基线**：PR `#69`（`#53`）已通过 CI 并 squash 合并至 `main`（`95727e0`）；本地 `main` 与 `origin/main` 同步（`0 / 0`）；M1.1（`#30–#38`，PR `#54`）、M1.2（`#39–#46`，PR `#55–#62`）、M1.3（`#47–#53`，PR `#63–#69`）全部子任务均为 `CLOSED`，仅父 Issue `#29` 保持开启等待收尾关闭。
+- **三端自动化与护栏检查**：
+  - 仓库护栏：无禁用 JDBC 驱动、`sql/migrations/` 无用户凭据、`VITE_ENABLE_DEV_AUTH` 在源码/env 配置 **0 命中**、非测试源码预览符号 **0 命中**、`application-prod.yaml` 强制 `NoLoggingImpl`。
+  - Backend：`.\backend\mvnw.cmd -f backend/pom.xml test package` → `BUILD SUCCESS`（`common 4/4`、`framework 9/9`、`system 87/87`、`admin 84/84`，合计 **184/184**，`0 skipped`）。
+  - Web（`web/`）：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（14 文件 **184/184**）、`pnpm build-only` → 全部通过；`web/dist` 扫描 **0 命中**。
+  - Mobile H5（`mobile/`）：`pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（6 文件 **55/55**） → 全部通过；`mobile/dist/build/h5` 扫描 **0 命中**。
+- **Flyway 迁移验证与打包 JAR 冒烟**（临时库 `learnloop_m1_empty`、`learnloop_m1_incr` 及隔离 Redis 前缀，验后已清理）：
+  - **空库重建**：`pgvector` 扩展就绪，`flyway_schema_history` 6/6 成功（`V001–V006`），11 张核心表及 `idx_sys_*`（10 个，含 `V006` 索引 `idx_sys_audit_log_occurred_at_id` / `idx_sys_audit_log_target_time`）完整；默认启动冒烟 `GET /api/health` → `200 UP`、`/v3/api-docs` → `200`、`/doc.html` → `200`、`/api/web/protected-check` → `401`；同库重启幂等（`adminCnt=1`）。
+  - **增量升级（`V005 → V006`）**：先以 `--spring.flyway.target=005` 启动（5 条迁移、`m1_admin` 入库），再无 `target` 重启应用 `006 - add audit and retention indexes`（0.026s），升级后 6/6 成功且既有 `m1_admin` 完整保留、跳过重复初始化。
+- **实时 M1 全链路验收（`prod` 模式临时库 `learnloop_m1_final` + 独立 PG 角色，验后已清理）**：
+  - D08/D04/B07：Swagger/Knife4j/webjars 返回 `404`、明文 HTTP 登录返回 `403`、不可信 Origin 返回 `403`、禁用最后独立管理员返回 `400`、`demoCount=0`。
+  - A01–A08 / B01–B02 / B04–B06 / B09–B10 / C01 / C04 / C06–C07 / C09 / D01 / D06 及补充场景（改登录名保留前导零、个人设备列表、管理端在线会话查询与强退）全部通过。
+  - D07 全量脱敏审计：`sys_audit_log=38`、`sys_audit_outbox=0`，26 项明文凭据/令牌及其 SHA-256 摘要在运行日志与审计表中 **0 泄漏**，无 SQL 调试日志。
+- **未运行项**：真实浏览器登录表单交互与 `localStorage` DevTools 现场注入回读（内置浏览器不支持页面脚本写入 `localStorage`，已由 Web/Mobile 单测覆盖）；原生 App 与微信小程序（按约定仅验收 H5）。
+- **结论**：M1 全部 37 项基线均具备自动化与/或实机证据，可关闭父 Issue `#29` 并进入 M2 课程业务。

@@ -8,7 +8,7 @@
 - **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
-> **当前阶段**：三端已完成工程化底座及 **M1 用户认证与权限管理全部 24 个子任务（#30–#53）**；课程/RAG/Agent 业务尚未开发。
+> **当前阶段**：三端已完成工程化底座及 **M1 用户认证与权限管理全部 24 个子任务（#30–#53）** 并通过最终验收（`main @ 95727e0`），**准备进入 M2 课程业务**；课程/RAG/Agent 业务尚未开发。
 > - **后端**：已实现 Flyway 版本化迁移（`sql/migrations/V001–V006`）、平台管理员环境变量初始化、不透明双令牌认证、跨端隔离、强制改密（Redis 受限凭据）、原子轮换与重用检测、并发会话上限淘汰、Redis Lua 原子限流、故障回源/503 降级、定时审计补偿（`sys_audit_outbox`）、留存清理（`DataRetentionScheduler`）、M1.2/M1.3 全部用户/角色/批量开户/受控头像/在线会话/安全审计查询接口，以及 **#53 生产环境隔离**（`application-prod.yaml`、`ProductionEnvironmentGuard` fail-fast、Swagger/Knife4j `404` 拦截、HTTPS 强制与 `Secure` Cookie、全环境禁响应堆栈与 `LogSanitizer` 日志脱敏）。
 > - **Web 端与学生端**：已接入真实登录、强制改密/取消、内存态访问令牌、HttpOnly Refresh Cookie 自动续期、跨标签页协调、冷启动恢复（H5）、退出确认失败处理、双端个人资料/头像/改密/设备管理及 Web 用户/角色/会话/审计管理；已彻底移除预览登录、角色模拟、历史本地会话恢复与 `VITE_ENABLE_DEV_AUTH`。
 > - **待开发**：课程、任务、作业、评价、RAG、Agent 与学习计划（M2+）。

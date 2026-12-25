@@ -62,8 +62,8 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 ## 路由前缀与白名单
 
 - `GET /api/health`：服务健康检查（**已实现**，返回 `CommonResult`）。
-- `/api/web/**`：教师 / 管理员 Web 端接口（`cn.learnloop.web.controller.web`，已实现 `/api/web/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password`、`GET /api/web/system/roles`、`PUT /api/web/system/users/{id}/roles` 与 `/api/web/profile{,/change-password}`，其余管理与业务接口待实现）。
-- `/api/mobile/**`：学生 Mobile 端接口（`cn.learnloop.web.controller.mobile`，已实现 `/api/mobile/auth/**` 与 `/api/mobile/profile{,/change-password}`，其余个人中心与业务接口待实现）。
+- `/api/web/**`：教师 / 管理员 Web 端接口（`cn.learnloop.web.controller.web`，已实现 M1 全部认证、个人中心、用户/角色/批量开户/受控头像、在线会话与安全审计接口；M2+ 课程/RAG/Agent 接口待实现）。
+- `/api/mobile/**`：学生 Mobile 端接口（`cn.learnloop.web.controller.mobile`，已实现 M1 全部认证、个人中心/头像/主动改密与登录设备接口；M2+ 课程/RAG/Agent 接口待实现）。
 - 当前匿名访问白名单（定义于 `SecurityConfig` 与 `application.yaml`）：
   `/api/health`、`/api/{web,mobile}/auth/{login,logout,refresh,change-required-password,cancel-password-change}`。仅当 `learnloop.swagger.enabled=true`（非生产默认开启）时动态追加 `/v3/api-docs`、`/v3/api-docs/**`、`/swagger-ui.html`、`/swagger-ui/**`、`/doc.html`、`/webjars/**`；关闭时由 `ApiDocsDisabledFilter` 统一返回 HTTP `404`。
 
