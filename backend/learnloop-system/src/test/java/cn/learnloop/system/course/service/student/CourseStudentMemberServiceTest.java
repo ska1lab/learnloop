@@ -313,4 +313,28 @@ class CourseStudentMemberServiceTest {
         verify(auditLogService).scheduleOutboxFlushAfterCommit(10);
         verify(auditLogService, never()).recordInCurrentTx(any(), any(), any(), any(), any(), any(), anyBoolean(), any(), any());
     }
+
+    @Test
+    void selfTargetAddAndRemoveReturn200102InsteadOfIllegalArgumentException() {
+        when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        when(sysUserMapper.selectByIdForUpdate(10L)).thenReturn(teacherUser);
+        when(courseMapper.selectActiveByIdForUpdate(50L)).thenReturn(ongoingCourse);
+        when(studentMemberMapper.selectMembersByCourseAndUserIdsForUpdate(eq(50L), any()))
+                .thenReturn(List.of(teacherMember));
+        when(sysSessionMapper.selectByIdForUpdate(100L)).thenReturn(validSession);
+        when(sysPermissionMapper.selectPermissionCodesByUserId(10L))
+                .thenReturn(List.of("course:member:add", "course:member:remove"));
+
+        CourseMemberAddBO selfAdd = new CourseMemberAddBO();
+        selfAdd.setUserId("10");
+        selfAdd.setUsername("T10001");
+        selfAdd.setMemberRole("STUDENT");
+        ServiceException addEx = assertThrows(ServiceException.class,
+                () -> service.addOrRestoreStudent(teacherActor, 50L, selfAdd, META, "/api/web/courses/50/members"));
+        assertEquals(CourseErrorCodeConstants.COURSE_MEMBER_CONDITION_NOT_MET.code(), addEx.getCode());
+
+        ServiceException removeEx = assertThrows(ServiceException.class,
+                () -> service.removeStudent(teacherActor, 50L, 10L, META, "/api/web/courses/50/members/10"));
+        assertEquals(CourseErrorCodeConstants.COURSE_MEMBER_CONDITION_NOT_MET.code(), removeEx.getCode());
+    }
 }

@@ -111,53 +111,98 @@ class MobileCoursePostgresTest {
     void studentVisibilityIsolationAndSelfLeaveWithOutbox() throws Exception {
         seedUser("mob_t1", "王老师", "teacher", "teacher");
         long s1 = seedUser("003001", "学生甲", "student", "student");
-        seedUser("003002", "学生乙", "student", "student");
+        long s2 = seedUser("003002", "学生乙", "student", "student");
 
         String teacherToken = login("/api/web/auth/login", WEB_ORIGIN, "mob_t1");
         String s1Token = login("/api/mobile/auth/login", MOBILE_ORIGIN, "003001");
 
         long prepCourseId = createCourse(teacherToken, "筹备课", "1班");
         long openCourseId = createCourse(teacherToken, "进行课", "1班");
+        long archivedCourseId = createCourse(teacherToken, "归档课", "1班");
         openCourse(teacherToken, openCourseId, 1);
+        openCourse(teacherToken, archivedCourseId, 1);
+        archiveCourse(teacherToken, archivedCourseId, 2);
 
         insertStudentMember(prepCourseId, s1, "ACTIVE");
         insertStudentMember(openCourseId, s1, "ACTIVE");
+        insertStudentMember(openCourseId, s2, "ACTIVE");
+        insertStudentMember(archivedCourseId, s1, "ACTIVE");
 
-        // Preparing course hidden from list and returns 403 on detail
+        // Preparing course hidden from list, returns 403 on detail AND leave
         HttpResponse<String> listResp = get("/api/mobile/courses?pageNo=1&pageSize=20", s1Token);
         assertEquals(200, listResp.statusCode());
         JsonNode listNode = objectMapper.readTree(listResp.body());
-        assertEquals(1, listNode.get("data").get("total").asInt());
-        assertEquals(String.valueOf(openCourseId), listNode.get("data").get("list").get(0).get("id").asString());
+        assertEquals(2, listNode.get("data").get("total").asInt());
 
         HttpResponse<String> prepDetailResp = get("/api/mobile/courses/" + prepCourseId, s1Token);
         assertEquals(403, prepDetailResp.statusCode());
+        HttpResponse<String> prepLeaveResp = post("/api/mobile/courses/" + prepCourseId + "/leave", s1Token);
+        assertEquals(403, prepLeaveResp.statusCode());
 
-        // Ongoing detail shows teachers only and no student list
+        // Archived course is read-only and rejects leave with 200002
+        HttpResponse<String> archDetailResp = get("/api/mobile/courses/" + archivedCourseId, s1Token);
+        assertEquals(200, archDetailResp.statusCode());
+        assertTrue(objectMapper.readTree(archDetailResp.body()).get("data").get("readOnly").asBoolean());
+        HttpResponse<String> archLeaveResp = post("/api/mobile/courses/" + archivedCourseId + "/leave", s1Token);
+        assertEquals(200002, objectMapper.readTree(archLeaveResp.body()).get("code").asInt());
+
+        // Ongoing detail shows teachers only and leaks ZERO info about fellow student s2
         HttpResponse<String> openDetailResp = get("/api/mobile/courses/" + openCourseId, s1Token);
         assertEquals(200, openDetailResp.statusCode());
         JsonNode detailData = objectMapper.readTree(openDetailResp.body()).get("data");
         assertTrue(detailData.has("teachers"));
         assertFalse(detailData.has("students"));
+        assertFalse(openDetailResp.body().contains("003002"));
+        assertFalse(openDetailResp.body().contains("学生乙"));
         assertTrue(detailData.get("canLeave").asBoolean());
 
-        // Leave ongoing course -> LEFT + immediate 403 on subsequent detail
+        // Leave ongoing course -> LEFT + immediate 403 on subsequent detail + archived course still accessible
         HttpResponse<String> leaveResp = post("/api/mobile/courses/" + openCourseId + "/leave", s1Token);
         assertEquals(200, leaveResp.statusCode());
         assertEquals(0, objectMapper.readTree(leaveResp.body()).get("code").asInt());
 
         HttpResponse<String> afterLeaveDetail = get("/api/mobile/courses/" + openCourseId, s1Token);
         assertEquals(403, afterLeaveDetail.statusCode());
+        assertEquals(200, get("/api/mobile/courses/" + archivedCourseId, s1Token).statusCode());
 
-        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
-             PreparedStatement ps = conn.prepareStatement("SELECT member_status FROM course_member WHERE course_id = ? AND user_id = ?")) {
-            ps.setLong(1, openCourseId);
-            ps.setLong(2, s1);
-            try (ResultSet rs = ps.executeQuery()) {
-                assertTrue(rs.next());
-                assertEquals("LEFT", rs.getString(1));
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT member_status FROM course_member WHERE course_id = ? AND user_id = ?")) {
+                ps.setLong(1, openCourseId);
+                ps.setLong(2, s1);
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertEquals("LEFT", rs.getString(1));
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM course_member_event WHERE course_id = ? AND user_id = ? AND event_type = 'STUDENT_LEFT'")) {
+                ps.setLong(1, openCourseId);
+                ps.setLong(2, s1);
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt(1));
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    SELECT (SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_STUDENT_LEFT' AND target_user_id = ?)
+                         + (SELECT COUNT(*) FROM sys_audit_outbox WHERE event_type = 'COURSE_STUDENT_LEFT')
+                    """)) {
+                ps.setLong(1, s1);
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertTrue(rs.getInt(1) >= 1);
+                }
             }
         }
+    }
+
+    private void archiveCourse(String token, long courseId, int version) throws Exception {
+        HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/web/courses/" + courseId + "/archive")))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString("{\"version\":" + version + "}"))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(0, objectMapper.readTree(resp.body()).get("code").asInt());
     }
 
     private long createCourse(String token, String name, String className) throws Exception {

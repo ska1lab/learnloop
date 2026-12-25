@@ -51,7 +51,7 @@ async function loadHomeSummary() {
     ongoingCount.value = null
     archivedCount.value = null
     recentCourses.value = []
-    if (isMobileApiError(err) && err.statusCode === 403) {
+    if (isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)) {
       errorMessage.value = '当前账号无权读取课程信息，登录会话保持有效'
     }
     else {

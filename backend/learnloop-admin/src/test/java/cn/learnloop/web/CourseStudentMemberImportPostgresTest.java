@@ -113,12 +113,16 @@ class CourseStudentMemberImportPostgresTest {
     void g08RealHttpImportSupports5MiBAnd1000RowsWhileKeepingM1TwoMiBLimit() throws Exception {
         seedUser("imp_teacher", "导入老师", "teacher", "ENABLED", "teacher");
         seedUser("imp_admin", "导入管理", "admin", "ENABLED", "admin");
-        seedUser("001001", "前导零学生", "student", "ENABLED", "student");
+        long s1 = seedUser("001001", "前导零学生", "student", "ENABLED", "student");
         seedUser("001002", "禁用学生", "student", "DISABLED", "student");
+        long sRemoved = seedUser("001003", "已移除学生", "student", "ENABLED", "student");
 
         String teacherToken = loginWeb("imp_teacher");
         String adminToken = loginWeb("imp_admin");
         long courseId = createCourse(teacherToken, "数据库原理", "软件1班");
+
+        // Pre-seed one REMOVED student to verify import skips and never auto-restores
+        insertCourseMember(courseId, sRemoved, "STUDENT", "REMOVED");
 
         // 1) Template download returns valid xlsx
         HttpResponse<byte[]> tplResp = http.send(HttpRequest.newBuilder()
@@ -129,37 +133,73 @@ class CourseStudentMemberImportPostgresTest {
         assertEquals(200, tplResp.statusCode());
         assertTrue(tplResp.body().length > 0);
 
-        // 2) Mixed import preserves leading zeros and classifies disabled / missing rows
+        // 2) Mixed import preserves leading zeros and classifies duplicate / already-active / removed / disabled / missing
         byte[] mixed = buildWorkbook(List.of(
                 new String[]{"001001", "前导零学生"},
                 new String[]{"001001", "前导零学生"},
+                new String[]{"001003", "已移除学生"},
                 new String[]{"001002", "禁用学生"},
                 new String[]{"009999", "不存在"}
         ));
         JsonNode mixedRes = uploadFile("/api/web/courses/" + courseId + "/members/import", teacherToken, "students.xlsx", mixed);
         assertEquals(0, mixedRes.get("code").asInt());
         JsonNode data = mixedRes.get("data");
-        assertEquals(4, data.get("total").asInt());
+        assertEquals(5, data.get("total").asInt());
         assertEquals(1, data.get("successCount").asInt());
-        assertEquals(1, data.get("skippedCount").asInt());
+        assertEquals(2, data.get("skippedCount").asInt());
         assertEquals(2, data.get("failedCount").asInt());
+        assertTrue(data.get("rows").toString().contains("DUPLICATE_IN_FILE"));
+        assertTrue(data.get("rows").toString().contains("PREVIOUSLY_REMOVED"));
 
-        // 3) 1001 rows rejected with 200801
-        List<String[]> rows1001 = new java.util.ArrayList<>(1001);
-        for (int i = 1; i <= 1001; i++) {
-            rows1001.add(new String[]{String.format("%06d", i), "S" + i});
+        // Re-import verifies ALREADY_ACTIVE and idempotency (zero duplicate member rows)
+        JsonNode reimportRes = uploadFile("/api/web/courses/" + courseId + "/members/import", teacherToken, "reimport.xlsx",
+                buildWorkbook(List.<String[]>of(new String[]{"001001", "前导零学生"})));
+        assertEquals(0, reimportRes.get("code").asInt());
+        assertEquals(1, reimportRes.get("data").get("skippedCount").asInt());
+        assertTrue(reimportRes.get("data").get("rows").toString().contains("ALREADY_ACTIVE"));
+        assertEquals("ACTIVE", queryMemberStatus(courseId, s1));
+        assertEquals("REMOVED", queryMemberStatus(courseId, sRemoved));
+
+        // 3) Valid upload between 2 MiB and 5 MiB succeeds over real HTTP (proving raised 6MB/8MB servlet cap)
+        byte[] validBetween2And5MiB = padWorkbookToAtLeastBytes(
+                buildWorkbook(List.<String[]>of(new String[]{"001001", "前导零学生"})),
+                2 * 1024 * 1024 + 512 * 1024
+        );
+        assertTrue(validBetween2And5MiB.length > 2 * 1024 * 1024);
+        assertTrue(validBetween2And5MiB.length <= 5 * 1024 * 1024);
+        JsonNode midSizeRes = uploadFile("/api/web/courses/" + courseId + "/members/import",
+                teacherToken, "midsize.xlsx", validBetween2And5MiB);
+        assertEquals(0, midSizeRes.get("code").asInt());
+        assertEquals(1, midSizeRes.get("data").get("total").asInt());
+
+        // 4) Exact 1000 rows accepted; 1001 rows rejected with 200801
+        List<String[]> rows1000 = new java.util.ArrayList<>(1000);
+        for (int i = 1; i <= 1000; i++) {
+            rows1000.add(new String[]{String.format("%06d", i), "S" + i});
         }
+        JsonNode exact1000Res = uploadFile("/api/web/courses/" + courseId + "/members/import",
+                teacherToken, "exact1000.xlsx", buildWorkbook(rows1000));
+        assertEquals(0, exact1000Res.get("code").asInt());
+        assertEquals(1000, exact1000Res.get("data").get("total").asInt());
+
+        List<String[]> rows1001 = new java.util.ArrayList<>(rows1000);
+        rows1001.add(new String[]{"001001", "溢出学生"});
         JsonNode overRowsRes = uploadFile("/api/web/courses/" + courseId + "/members/import",
                 teacherToken, "over1000.xlsx", buildWorkbook(rows1001));
         assertEquals(200801, overRowsRes.get("code").asInt());
 
-        // 4) > 5 MiB course import rejected with 200801
+        // 5) > 5 MiB (service layer) and > 6 MiB (Servlet MaxUploadSizeExceededException) both return 200801
         byte[] over5MiB = new byte[5 * 1024 * 1024 + 4096];
         JsonNode over5Res = uploadFile("/api/web/courses/" + courseId + "/members/import",
                 teacherToken, "over5m.xlsx", over5MiB);
         assertEquals(200801, over5Res.get("code").asInt());
 
-        // 5) M1 regression: 2.1 MiB rejected by M1 user import & avatar endpoints
+        byte[] over6MiB = new byte[6 * 1024 * 1024 + 65536];
+        JsonNode over6Res = uploadFile("/api/web/courses/" + courseId + "/members/import",
+                teacherToken, "over6m.xlsx", over6MiB);
+        assertEquals(200801, over6Res.get("code").asInt());
+
+        // 6) M1 regression: 2.1 MiB rejected by M1 user import & avatar endpoints
         byte[] over2MiB = new byte[2 * 1024 * 1024 + 65536];
         JsonNode m1ImportRes = uploadFile("/api/web/system/users/import", adminToken, "users.xlsx", over2MiB);
         assertEquals(400, m1ImportRes.get("code").asInt());
@@ -168,6 +208,59 @@ class CourseStudentMemberImportPostgresTest {
         JsonNode m1AvatarRes = uploadFile("/api/web/profile/avatar", teacherToken, "avatar.png", over2MiB);
         assertEquals(400, m1AvatarRes.get("code").asInt());
         assertTrue(m1AvatarRes.get("msg").asString().contains("2 MB"));
+    }
+
+    private void insertCourseMember(long courseId, long userId, String role, String status) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                     VALUES (?, ?, ?, ?, 'STUDENT_SINGLE_ADD')
+                     """)) {
+            ps.setLong(1, courseId);
+            ps.setLong(2, userId);
+            ps.setString(3, role);
+            ps.setString(4, status);
+            ps.executeUpdate();
+        }
+    }
+
+    private String queryMemberStatus(long courseId, long userId) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT member_status FROM course_member WHERE course_id = ? AND user_id = ?")) {
+            ps.setLong(1, courseId);
+            ps.setLong(2, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    private static byte[] padWorkbookToAtLeastBytes(byte[] baseXlsx, int targetMinBytes) throws Exception {
+        java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(baseXlsx);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (var zin = new java.util.zip.ZipInputStream(in);
+             var zout = new org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(out)) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = zin.getNextEntry()) != null) {
+                var copy = new org.apache.commons.compress.archivers.zip.ZipArchiveEntry(entry.getName());
+                zout.putArchiveEntry(copy);
+                zin.transferTo(zout);
+                zout.closeArchiveEntry();
+            }
+            int deficit = Math.max(1024, targetMinBytes - out.size() + 4096);
+            var padEntry = new org.apache.commons.compress.archivers.zip.ZipArchiveEntry("docProps/padding.xml");
+            padEntry.setMethod(java.util.zip.ZipEntry.STORED);
+            byte[] padBytes = ("<pad>" + "A".repeat(deficit) + "</pad>").getBytes(StandardCharsets.UTF_8);
+            padEntry.setSize(padBytes.length);
+            var crc = new java.util.zip.CRC32();
+            crc.update(padBytes);
+            padEntry.setCrc(crc.getValue());
+            zout.putArchiveEntry(padEntry);
+            zout.write(padBytes);
+            zout.closeArchiveEntry();
+        }
+        return out.toByteArray();
     }
 
     private JsonNode uploadFile(String path, String token, String filename, byte[] content) throws Exception {

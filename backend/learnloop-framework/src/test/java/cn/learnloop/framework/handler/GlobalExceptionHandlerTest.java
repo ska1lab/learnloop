@@ -125,6 +125,13 @@ class GlobalExceptionHandlerTest {
         assertEquals(200801, courseRes.getCode());
         assertFalse(courseRes.isSuccess());
 
+        var courseBadMultipart = handler.handleInvalidUpload(
+                new org.springframework.web.multipart.MultipartException("malformed boundary"),
+                courseReq
+        );
+        assertEquals(200802, courseBadMultipart.getCode());
+        assertFalse(courseBadMultipart.isSuccess());
+
         var m1ImportReq = stubRequest("/api/web/system/users/import");
         var m1ImportRes = handler.handleInvalidUpload(
                 new org.springframework.web.multipart.MaxUploadSizeExceededException(6L * 1024 * 1024),

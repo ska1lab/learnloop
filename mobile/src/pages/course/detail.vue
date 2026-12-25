@@ -81,6 +81,10 @@ function confirmLeaveCourse() {
       else if (outcome.forbidden) {
         uni.showToast({ icon: 'none', title: outcome.error || '您已不再是该课程成员' })
       }
+      else if (outcome.statusNotAllowed) {
+        uni.showToast({ icon: 'none', title: outcome.error || '课程已归档，切换为只读状态' })
+        void fetchDetail()
+      }
       else {
         uni.showToast({ icon: 'none', title: outcome.error || '退课失败，请重试' })
       }
@@ -89,7 +93,15 @@ function confirmLeaveCourse() {
 }
 
 onLoad((options) => {
-  const raw = typeof options?.courseId === 'string' ? decodeURIComponent(options.courseId) : ''
+  let raw = ''
+  if (typeof options?.courseId === 'string') {
+    try {
+      raw = decodeURIComponent(options.courseId)
+    }
+    catch {
+      raw = ''
+    }
+  }
   courseId.value = raw.trim()
   activeTab.value = 'overview'
   skipNextShow = true

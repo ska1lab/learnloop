@@ -22,6 +22,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -57,9 +58,23 @@ public class GlobalExceptionHandler {
     public CommonResult<Void> handleInvalidUpload(MultipartException ex, HttpServletRequest request) {
         String uri = request != null ? request.getRequestURI() : null;
         if (uri != null && COURSE_IMPORT_URI.matcher(uri).matches()) {
-            return CommonResult.error(CourseErrorCodeConstants.COURSE_IMPORT_LIMIT_EXCEEDED);
+            if (isMaxUploadSizeExceeded(ex)) {
+                return CommonResult.error(CourseErrorCodeConstants.COURSE_IMPORT_LIMIT_EXCEEDED);
+            }
+            return CommonResult.error(CourseErrorCodeConstants.COURSE_IMPORT_TEMPLATE_INVALID, "请检查上传格式，仅支持单个 .xlsx 文件");
         }
         return CommonResult.error(GlobalErrorCodeConstants.BAD_REQUEST, "请检查上传格式，文件不能超过 2 MB");
+    }
+
+    private static boolean isMaxUploadSizeExceeded(Throwable ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor instanceof MaxUploadSizeExceededException) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

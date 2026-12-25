@@ -52,9 +52,6 @@ public interface CourseStudentMemberMapper {
             @Param("normalizedUsernames") Collection<String> normalizedUsernames);
 
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    StudentLookupCandidateRow selectStudentCandidateByIdForUpdate(@Param("userId") Long userId);
-
-    @Options(flushCache = Options.FlushCachePolicy.TRUE)
     List<CourseMember> selectMembersByCourseAndUserIdsForUpdate(@Param("courseId") Long courseId,
                                                                 @Param("userIds") Collection<Long> userIds);
 

@@ -122,4 +122,23 @@ describe('useMobileCourseStore', () => {
     expect(store.courses).toHaveLength(0)
     expect(store.listErrorType).toBe('service_unavailable')
   })
+
+  it('clears prior tab courses immediately when switching between ONGOING and ARCHIVED', async () => {
+    mockedList.mockResolvedValueOnce({ list: [cardA], total: 1 })
+    const store = useMobileCourseStore()
+    await store.loadCourses('ONGOING')
+    expect(store.courses).toHaveLength(1)
+
+    let resolveArchived!: (val: { list: MobileCourseCard[], total: number }) => void
+    mockedList.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveArchived = resolve
+    }))
+    const pending = store.loadCourses('ARCHIVED')
+    expect(store.courses).toHaveLength(0)
+    expect(store.loadingList).toBe(true)
+
+    resolveArchived({ list: [], total: 0 })
+    await pending
+    expect(store.loadingList).toBe(false)
+  })
 })

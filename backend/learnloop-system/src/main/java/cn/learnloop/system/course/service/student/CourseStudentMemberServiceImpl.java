@@ -156,6 +156,10 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
                                               CourseMemberLookupBO bo,
                                               HttpRequestMeta meta,
                                               String requestPath) {
+        CourseAccessRequirement requirement = new CourseAccessRequirement(
+                CourseMemberRole.TEACHER, false, null, "LOOKUP_STUDENT");
+        var ctx = courseAccessService.requireAccess(actor, courseId, requirement, meta, requestPath);
+
         if (bo == null || bo.hasUnknownFields()) {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求参数不正确");
         }
@@ -167,9 +171,6 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "学号不能为空");
         }
 
-        CourseAccessRequirement requirement = new CourseAccessRequirement(
-                CourseMemberRole.TEACHER, false, null, "LOOKUP_STUDENT");
-        var ctx = courseAccessService.requireAccess(actor, courseId, requirement, meta, requestPath);
         if (CourseStatus.ARCHIVED.name().equals(ctx.course().getStatus())) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED);
         }
@@ -244,7 +245,8 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
             throw deniedInTx(actor, courseId, null, "ADD_STUDENT", CourseAccessService.REASON_USER_NOT_ELIGIBLE, meta, requestPath);
         }
         Long actorId = actor.getUserId();
-        Map<Long, SysUser> lockedUsers = lockUsersAscending(Set.of(actorId, targetUserId));
+        Set<Long> involvedUserIds = sortedUserIds(actorId, targetUserId);
+        Map<Long, SysUser> lockedUsers = lockUsersAscending(involvedUserIds);
         SysUser actorUser = lockedUsers.get(actorId);
         if (!isEligibleTeacherActor(actor, actorUser)) {
             throw deniedInTx(actor, courseId, null, "ADD_STUDENT", CourseAccessService.REASON_USER_NOT_ELIGIBLE, meta, requestPath);
@@ -255,7 +257,7 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
             throw deniedInTx(actor, courseId, null, "ADD_STUDENT", CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath);
         }
 
-        Map<Long, CourseMember> lockedMembers = lockMembersAscending(courseId, Set.of(actorId, targetUserId));
+        Map<Long, CourseMember> lockedMembers = lockMembersAscending(courseId, involvedUserIds);
         verifyActorMemberSessionAndPermissionInTx(
                 actor, course, lockedMembers.get(actorId), "ADD_STUDENT", "course:member:add", meta, requestPath);
 
@@ -358,7 +360,8 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
             throw deniedInTx(actor, courseId, null, "REMOVE_STUDENT", CourseAccessService.REASON_USER_NOT_ELIGIBLE, meta, requestPath);
         }
         Long actorId = actor.getUserId();
-        Map<Long, SysUser> lockedUsers = lockUsersAscending(Set.of(actorId, studentUserId));
+        Set<Long> involvedUserIds = sortedUserIds(actorId, studentUserId);
+        Map<Long, SysUser> lockedUsers = lockUsersAscending(involvedUserIds);
         SysUser actorUser = lockedUsers.get(actorId);
         if (!isEligibleTeacherActor(actor, actorUser)) {
             throw deniedInTx(actor, courseId, null, "REMOVE_STUDENT", CourseAccessService.REASON_USER_NOT_ELIGIBLE, meta, requestPath);
@@ -369,7 +372,7 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
             throw deniedInTx(actor, courseId, null, "REMOVE_STUDENT", CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath);
         }
 
-        Map<Long, CourseMember> lockedMembers = lockMembersAscending(courseId, Set.of(actorId, studentUserId));
+        Map<Long, CourseMember> lockedMembers = lockMembersAscending(courseId, involvedUserIds);
         verifyActorMemberSessionAndPermissionInTx(
                 actor, course, lockedMembers.get(actorId), "REMOVE_STUDENT", "course:member:remove", meta, requestPath);
 
@@ -421,6 +424,13 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
                 detail
         );
         auditLogService.scheduleOutboxFlushAfterCommit(OUTBOX_FLUSH_BATCH_SIZE);
+    }
+
+    private static Set<Long> sortedUserIds(Long first, Long second) {
+        TreeSet<Long> ids = new TreeSet<>();
+        ids.add(first);
+        ids.add(second);
+        return ids;
     }
 
     private Map<Long, SysUser> lockUsersAscending(Set<Long> userIds) {

@@ -38,7 +38,13 @@ export const useMobileCourseStore = defineStore('mobileCourse', () => {
 
   async function loadCourses(status?: MobileCourseStatus, pageNo = 1, pageSize = 20) {
     const targetStatus = status ?? activeFilter.value
+    const tabChanged = activeFilter.value !== targetStatus
     activeFilter.value = targetStatus
+    if (tabChanged) {
+      // 切换进行中/已归档页签时立即清空旧列表，避免新页签下短暂展示旧状态课程（H02）
+      courses.value = []
+      total.value = 0
+    }
     const seq = ++listSeq
     loadingList.value = true
     listError.value = ''
@@ -129,7 +135,7 @@ export const useMobileCourseStore = defineStore('mobileCourse', () => {
     }
   }
 
-  async function leaveCourse(courseId: string): Promise<{ ok: boolean, error?: string, forbidden?: boolean }> {
+  async function leaveCourse(courseId: string): Promise<{ ok: boolean, error?: string, forbidden?: boolean, statusNotAllowed?: boolean }> {
     if (leaving.value)
       return { ok: false, error: '正在处理中，请稍候' }
     const normalized = courseId.trim()
@@ -152,6 +158,9 @@ export const useMobileCourseStore = defineStore('mobileCourse', () => {
           detailError.value = '您已不再是该课程成员，登录会话保持有效'
         }
         return { ok: false, forbidden: true, error: '您已不再是该课程成员' }
+      }
+      if (isMobileApiError(err) && err.code === 200002) {
+        return { ok: false, statusNotAllowed: true, error: err.message || '课程已归档，当前只读' }
       }
       const message = err instanceof Error && err.message ? err.message : '退课失败，请稍后重试'
       return { ok: false, error: message }

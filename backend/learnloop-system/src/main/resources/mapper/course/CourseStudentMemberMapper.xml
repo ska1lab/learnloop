@@ -171,27 +171,6 @@
         ORDER BY u.id ASC
     </select>
 
-    <select id="selectStudentCandidateByIdForUpdate"
-            resultType="cn.learnloop.system.course.domain.student.StudentLookupCandidateRow"
-            flushCache="true">
-        SELECT
-            u.id AS user_id,
-            u.username,
-            u.real_name,
-            u.user_type,
-            u.status,
-            u.deleted,
-            u.college,
-            sp.major,
-            sp.grade,
-            sp.class_name
-        FROM sys_user u
-        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND sp.deleted = FALSE
-        WHERE u.id = #{userId}
-          AND u.deleted = FALSE
-        FOR UPDATE OF u
-    </select>
-
     <select id="selectMembersByCourseAndUserIdsForUpdate"
             resultType="cn.learnloop.system.course.domain.entity.CourseMember"
             flushCache="true">

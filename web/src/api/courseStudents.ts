@@ -130,7 +130,7 @@ export function importCourseStudentsApi(
     url: `/api/web/courses/${encodeURIComponent(courseId)}/members/import`,
     method: 'POST',
     data: form,
-    headers: { 'Content-Type': 'multipart/form-data' },
+    headers: { 'Content-Type': undefined },
     timeout: 60000,
   })
 }

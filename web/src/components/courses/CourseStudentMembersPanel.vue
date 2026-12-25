@@ -287,7 +287,7 @@ async function handleConfirmAdd() {
     await addOrRestoreCourseStudentApi(courseId, {
       userId: candidate.userId,
       username: candidate.username,
-      confirmRestore: candidate.requiresRestoreConfirm ? true : false,
+      confirmRestore: Boolean(candidate.requiresRestoreConfirm),
     })
     if (courseToken !== activeCourseToken) return
     addOpen.value = false
@@ -712,6 +712,12 @@ onBeforeUnmount(() => {
                 v-else-if="item.memberStatus === 'REMOVED'"
                 variant="outline"
                 size="sm"
+                :disabled="item.userStatus === 'DISABLED'"
+                :title="
+                  item.userStatus === 'DISABLED'
+                    ? '该学生账号已禁用，启用后方可明确恢复'
+                    : undefined
+                "
                 :data-testid="`student-restore-btn-${item.username}`"
                 @click="requestRestore(item)"
               >
@@ -1050,6 +1056,7 @@ onBeforeUnmount(() => {
                       <th class="px-2.5 py-2">行号</th>
                       <th class="px-2.5 py-2">学号</th>
                       <th class="px-2.5 py-2">结果</th>
+                      <th class="px-2.5 py-2">原因码</th>
                       <th class="px-2.5 py-2">说明</th>
                     </tr>
                   </thead>
@@ -1066,6 +1073,9 @@ onBeforeUnmount(() => {
                         >
                           {{ row.status === 'SKIPPED' ? '跳过' : '失败' }}
                         </Badge>
+                      </td>
+                      <td class="whitespace-nowrap px-2.5 py-2 font-mono text-muted-foreground">
+                        {{ row.reasonCode }}
                       </td>
                       <td class="px-2.5 py-2 text-muted-foreground">{{ row.message }}</td>
                     </tr>
