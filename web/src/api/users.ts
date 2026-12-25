@@ -3,6 +3,7 @@ import type {
   CreateUserPayload,
   TemporaryPasswordResult,
   UpdateUserPayload,
+  UpdateUserStatusPayload,
   UserDetail,
   UserPageQuery,
   UserSummary,
@@ -74,6 +75,17 @@ export async function updateSystemUserApi(id: string, payload: UpdateUserPayload
   await requestRaw<null>({
     url: `/api/web/system/users/${encodeURIComponent(id)}`,
     method: 'PATCH',
+    data: payload,
+  })
+}
+
+export async function updateSystemUserStatusApi(
+  id: string,
+  payload: UpdateUserStatusPayload,
+): Promise<void> {
+  await requestRaw<null>({
+    url: `/api/web/system/users/${encodeURIComponent(id)}/status`,
+    method: 'PUT',
     data: payload,
   })
 }

@@ -7,6 +7,7 @@ import {
   fetchSystemUsersApi,
   resetSystemUserPasswordApi,
   updateSystemUserApi,
+  updateSystemUserStatusApi,
 } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
 import type { UserDetail, UserSummary } from '@/types/user'
@@ -19,12 +20,14 @@ vi.mock('@/api/users', () => ({
   createSystemUserApi: vi.fn(),
   resetSystemUserPasswordApi: vi.fn(),
   updateSystemUserApi: vi.fn(),
+  updateSystemUserStatusApi: vi.fn(),
 }))
 
 const mockedFetchList = vi.mocked(fetchSystemUsersApi)
 const mockedFetchDetail = vi.mocked(fetchSystemUserDetailApi)
 const mockedCreateUser = vi.mocked(createSystemUserApi)
 const mockedUpdateUser = vi.mocked(updateSystemUserApi)
+const mockedUpdateStatus = vi.mocked(updateSystemUserStatusApi)
 
 const sampleStudent: UserSummary = {
   id: '101',
@@ -74,6 +77,7 @@ describe('SystemUsersView', () => {
     mockedCreateUser.mockReset()
     vi.mocked(resetSystemUserPasswordApi).mockReset()
     mockedUpdateUser.mockReset()
+    mockedUpdateStatus.mockReset()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -89,6 +93,7 @@ describe('SystemUsersView', () => {
   })
 
   function mountView(options: {
+    userId?: string
     userType: 'admin' | 'teacher'
     roles: string[]
     permissions: string[]
@@ -100,7 +105,7 @@ describe('SystemUsersView', () => {
     seededAuth.setSession(
       options.token ?? 'active-token',
       {
-        id: '1',
+        id: options.userId ?? '1',
         username: options.userType === 'admin' ? 'demo_admin' : 'T10002',
         displayName: options.userType === 'admin' ? '独立管理员' : '兼管教师',
         realName: options.userType === 'admin' ? '独立管理员' : '兼管教师',
@@ -954,5 +959,217 @@ describe('SystemUsersView', () => {
     expect(mockedUpdateUser).toHaveBeenCalledWith('202', {
       teacherProfile: { professionalTitle: null },
     })
+  })
+
+  it('controls status button visibility by permission, management scope, and self', async () => {
+    const adminRow: UserSummary = {
+      id: '1',
+      username: 'admin_self',
+      realName: '自己',
+      userType: 'admin',
+      avatarUrl: null,
+      college: null,
+      status: 'ENABLED',
+      roles: ['admin'],
+      studentProfile: null,
+      teacherProfile: null,
+      lastLoginAt: null,
+      createTime: '2026-12-20T08:00:00Z',
+    }
+    const otherAdminRow: UserSummary = {
+      ...adminRow,
+      id: '2',
+      username: 'admin_other',
+      realName: '他管',
+    }
+    const teacherRow: UserSummary = {
+      ...sampleStudent,
+      id: '3',
+      username: 'T10003',
+      realName: '李老师',
+      userType: 'teacher',
+      roles: ['teacher'],
+      studentProfile: null,
+      teacherProfile: { professionalTitle: '讲师' },
+    }
+    mockedFetchList.mockResolvedValue({ list: [adminRow, otherAdminRow, teacherRow], total: 3 })
+
+    // Dual-role teacher with change-status permission: only sees button on non-admin teacher
+    mountView({
+      userId: '99',
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list', 'system:user:change-status'],
+      token: 'dual-status-token',
+    })
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="toggle-status-1"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="toggle-status-2"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="toggle-status-3"]')).not.toBeNull()
+
+    // Independent admin cannot toggle self, can toggle other admin and teacher
+    app!.unmount()
+    mountView({
+      userId: '1',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:change-status'],
+      token: 'indep-status-token',
+    })
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="toggle-status-1"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="toggle-status-2"]')).not.toBeNull()
+    expect(container!.querySelector('[data-testid="toggle-status-3"]')).not.toBeNull()
+
+    // Missing system:user:change-status hides all status buttons
+    app!.unmount()
+    mountView({
+      userId: '1',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list'],
+      token: 'no-status-perm-token',
+    })
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="toggle-status-2"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="toggle-status-3"]')).toBeNull()
+  })
+
+  it('requires secondary confirmation, refreshes list and detail, prevents duplicate submit, and preserves session on errors', async () => {
+    mockedFetchList.mockResolvedValue({ list: [sampleStudent], total: 1 })
+    mockedFetchDetail.mockResolvedValue(sampleDetail)
+    const auth = mountView({
+      userId: '1',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:query', 'system:user:change-status'],
+      token: 'status-keep-alive',
+    })
+    await flushAsync()
+
+    // Open detail drawer first
+    ;(container!.querySelector('[data-testid="view-detail-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+
+    // Cancel confirmation dialog does not call API
+    ;(
+      document.body.querySelector('[data-testid="detail-toggle-status"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(
+      document.body.querySelector('[data-testid="toggle-status-dialog"]')?.textContent,
+    ).toContain('确认禁用账号？')
+    ;(
+      document.body.querySelector('[data-testid="toggle-status-cancel"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(mockedUpdateStatus).not.toHaveBeenCalled()
+
+    // Confirm disable with in-flight deduplication and refresh on success
+    let resolveDisable!: () => void
+    mockedUpdateStatus.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDisable = resolve
+        }),
+    )
+    mockedFetchList.mockResolvedValueOnce({
+      list: [{ ...sampleStudent, status: 'DISABLED' }],
+      total: 1,
+    })
+    mockedFetchDetail.mockResolvedValueOnce({ ...sampleDetail, status: 'DISABLED' })
+
+    ;(container!.querySelector('[data-testid="toggle-status-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+    const confirmBtn = document.body.querySelector(
+      '[data-testid="toggle-status-confirm"]',
+    ) as HTMLButtonElement
+    confirmBtn.click()
+    await nextTick()
+    confirmBtn.click()
+    await nextTick()
+    expect(mockedUpdateStatus).toHaveBeenCalledTimes(1)
+    expect(mockedUpdateStatus).toHaveBeenCalledWith('101', { status: 'DISABLED' })
+    expect(confirmBtn.disabled).toBe(true)
+
+    resolveDisable()
+    await flushAsync()
+    expect(mockedFetchList).toHaveBeenCalledTimes(2)
+    expect(mockedFetchDetail).toHaveBeenCalledTimes(2)
+
+    // 400 last independent admin / business error shown cleanly
+    mockedUpdateStatus.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 400,
+        httpStatus: 200,
+        businessCode: 400,
+        message: '系统至少须保留一名启用的独立管理员',
+      }),
+    )
+    ;(container!.querySelector('[data-testid="toggle-status-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(
+      document.body.querySelector('[data-testid="toggle-status-dialog"]')?.textContent,
+    ).toContain('确认启用账号？')
+    ;(
+      document.body.querySelector('[data-testid="toggle-status-confirm"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(
+      document.body.querySelector('[data-testid="toggle-status-error"]')?.textContent,
+    ).toContain('系统至少须保留一名启用的独立管理员')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('status-keep-alive')
+    ;(
+      document.body.querySelector('[data-testid="toggle-status-cancel"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    // 403 error preserves session (C09)
+    mockedUpdateStatus.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        httpStatus: 403,
+        businessCode: 403,
+        message: '目标账号超出当前管理范围',
+      }),
+    )
+    ;(container!.querySelector('[data-testid="toggle-status-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(
+      document.body.querySelector('[data-testid="toggle-status-confirm"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(
+      document.body.querySelector('[data-testid="toggle-status-error"]')?.textContent,
+    ).toContain('无权修改此账号的状态')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('status-keep-alive')
+    ;(
+      document.body.querySelector('[data-testid="toggle-status-cancel"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    // 101003 user not found error shown cleanly
+    mockedUpdateStatus.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 101003,
+        httpStatus: 200,
+        businessCode: 101003,
+        message: '用户不存在',
+      }),
+    )
+    ;(container!.querySelector('[data-testid="toggle-status-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(
+      document.body.querySelector('[data-testid="toggle-status-confirm"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(
+      document.body.querySelector('[data-testid="toggle-status-error"]')?.textContent,
+    ).toContain('用户不存在，请刷新列表。')
   })
 })

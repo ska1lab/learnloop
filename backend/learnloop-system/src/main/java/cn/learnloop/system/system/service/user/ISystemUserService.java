@@ -4,6 +4,7 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserStatusBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
 import cn.learnloop.system.system.domain.vo.ResetPasswordVO;
@@ -43,4 +44,7 @@ public interface ISystemUserService {
 
     /** 重置其他受管账号的密码并撤销全部旧凭据。 */
     ResetPasswordVO resetPassword(LoginUser actor, Long targetUserId, HttpRequestMeta meta, String requestPath);
+
+    /** 启用或禁用管理范围内的其他账号；禁用时立即撤销全部会话与受限凭据并保护最后一名独立管理员。 */
+    void updateUserStatus(LoginUser actor, Long targetUserId, UpdateUserStatusBO bo, HttpRequestMeta meta, String requestPath);
 }

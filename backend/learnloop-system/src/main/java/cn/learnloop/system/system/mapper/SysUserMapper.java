@@ -22,7 +22,12 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     SysUser selectByNormalizedUsername(@Param("username") String username);
 
     @Select("SELECT COUNT(*) FROM sys_user WHERE user_type = 'admin' AND status = 'ENABLED' AND deleted = FALSE")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
     long countEnabledIndependentAdmins();
+
+    @Select("SELECT pg_advisory_xact_lock(5500842080643517745) IS NOT NULL")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    Boolean lockIndependentAdminGuard();
 
     @Select("SELECT COUNT(*) FROM sys_user WHERE user_type = 'admin' AND COALESCE(creator, '') <> 'demo-seed' AND deleted = FALSE")
     long countFormalIndependentAdmins();
@@ -86,6 +91,29 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
                              @Param("passwordHash") String passwordHash,
                              @Param("updater") String updater,
                              @Param("updatedAt") LocalDateTime updatedAt);
+
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE sys_user
+            SET status = 'DISABLED',
+                credential_version = credential_version + 1,
+                updater = #{updater},
+                update_time = #{updatedAt}
+            WHERE id = #{userId} AND deleted = FALSE
+            """)
+    int disableUserByAdmin(@Param("userId") Long userId,
+                           @Param("updater") String updater,
+                           @Param("updatedAt") LocalDateTime updatedAt);
+
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE sys_user
+            SET status = 'ENABLED',
+                updater = #{updater},
+                update_time = #{updatedAt}
+            WHERE id = #{userId} AND deleted = FALSE
+            """)
+    int enableUserByAdmin(@Param("userId") Long userId,
+                          @Param("updater") String updater,
+                          @Param("updatedAt") LocalDateTime updatedAt);
 
     long countUserPage(@Param("query") UserPageFilter filter,
                        @Param("scope") String scope);
