@@ -3,6 +3,7 @@ package cn.learnloop.system.system.mapper;
 import cn.learnloop.system.system.domain.bo.SessionPageFilter;
 import cn.learnloop.system.system.domain.entity.SysSession;
 import cn.learnloop.system.system.domain.vo.SystemSessionQueryRow;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -107,4 +108,27 @@ public interface SysSessionMapper {
                                                                @Param("scope") String scope,
                                                                @Param("offset") long offset,
                                                                @Param("limit") int limit);
+
+    /**
+     * 分批删除已过绝对到期时间、已过失效留存期且已无子令牌记录的历史会话（遵守 ON DELETE RESTRICT）。
+     */
+    @Delete("""
+            WITH doomed AS (
+                SELECT s.id
+                FROM sys_session s
+                WHERE s.expires_at <= #{nowUtc}
+                  AND LEAST(COALESCE(s.revoked_at, s.expires_at), s.expires_at) <= #{sessionCutoffUtc}
+                  AND NOT EXISTS (
+                      SELECT 1 FROM sys_session_token t WHERE t.session_id = s.id
+                  )
+                ORDER BY s.id ASC
+                LIMIT #{batchSize}
+                FOR UPDATE OF s SKIP LOCKED
+            )
+            DELETE FROM sys_session
+            WHERE id IN (SELECT id FROM doomed)
+            """)
+    int deleteExpiredHistoricalSessionsBatch(@Param("nowUtc") LocalDateTime nowUtc,
+                                             @Param("sessionCutoffUtc") LocalDateTime sessionCutoffUtc,
+                                             @Param("batchSize") int batchSize);
 }

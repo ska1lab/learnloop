@@ -45,7 +45,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(5, first.migrationsExecuted);
+            assertEquals(6, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -107,6 +107,14 @@ class FlywayMigrationPostgresTest {
                 // ON DELETE RESTRICT protects referenced user
                 assertThrows(SQLException.class, () -> stmt.executeUpdate(
                         "DELETE FROM sys_user WHERE id = " + userId));
+
+                // V006 audit & retention indexes exist
+                Set<String> auditIndexes = queryStrings(stmt,
+                        "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'sys_audit_log'");
+                assertTrue(auditIndexes.containsAll(Set.of(
+                        "idx_sys_audit_log_occurred_at_id",
+                        "idx_sys_audit_log_target_time"
+                )));
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -145,7 +153,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(4, upgrade.migrationsExecuted);
+            assertEquals(5, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {

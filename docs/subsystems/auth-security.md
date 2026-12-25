@@ -1,6 +1,6 @@
 # M1 安全与审计
 
-> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；M1.2 全部安全审计能力（#41–#46）及 M1.3 #51 审计查询范围隔离与只读脱敏已实现；留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
+> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；M1.2 全部安全审计能力（#41–#46）、M1.3 #51 审计查询范围隔离与只读脱敏及 #52 历史令牌/会话/审计留存清理已实现；移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
 
 ## 密码与登录
 
@@ -69,7 +69,7 @@ Redis 计数随窗口过期。登录成功清除对应账号失败计数。临�
 
 ## 留存与环境
 
-- 受限凭据保留 10 分钟。轮换及撤销令牌摘要保留至所属会话绝对到期。历史会话失效后保留 30 天，安全审计日志保留 180 天。期限可配置，部署前复核单位要求。
-- Spring 定时任务分批清理，先满足令牌检测窗口与外键约束，再清理会话。审计记录仅允许通过受控留存任务清理。
+- 受限凭据保留 10 分钟。轮换及撤销令牌摘要保留至所属会话绝对到期（`sys_session.expires_at <= nowUtc` 方可清理，守护 C04 重用检测窗口）。历史会话默认失效 30 天后清理（同时要求 `expires_at <= nowUtc`、`LEAST(COALESCE(revoked_at, expires_at), expires_at) <= nowUtc - sessionRetention` 且 `NOT EXISTS` 子令牌记录），安全审计日志默认保留 180 天，待补偿事件 `sys_audit_outbox` **永不由留存任务清理**（守护 D05）。
+- 已随 #52 通过 [DataRetentionScheduler.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/retention/DataRetentionScheduler.java) 与 [DataRetentionServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/retention/DataRetentionServiceImpl.java) 实现：严格按 **`sys_session_token` → `sys_session` → `sys_audit_log`** 三阶段分批删除（每批独立 `REQUIRES_NEW` 短事务 + PostgreSQL `FOR UPDATE SKIP LOCKED`），重复执行幂等无额外副作用；配置项统一使用 `learnloop.retention.*` 前缀（`enabled` 默认 `true`、`cron` 默认 `0 30 3 * * *`、`zone` 默认 `UTC`、`session-retention` 默认 `P30D`、`audit-log-retention` 默认 `P180D`、`batch-size` 默认 `500` 范围 `1..5000`、`max-batches-per-run` 默认 `20`）。审计记录仅允许通过该受控留存任务清理。
 - M1 真实联调完成后移除两端预览登录路径及 VITE_ENABLE_DEV_AUTH 配置。所有环境使用真实认证，不向客户端返回异常堆栈。
 - 开发和测试环境允许测试数据及按需 SQL 调试。开发环境开放接口文档，测试环境按需开放。生产环境禁用测试数据和 SQL 调试，默认关闭 Swagger 与 Knife4j，强制 HTTPS 与 Secure Cookie。本地 HTTP 可关闭 Secure，测试 HTTPS 须开启。

@@ -1,6 +1,7 @@
 package cn.learnloop.system.system.mapper;
 
 import cn.learnloop.system.system.domain.entity.SysSessionToken;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -58,4 +59,23 @@ public interface SysSessionTokenMapper {
             WHERE id = #{id} AND rotated_at IS NULL
             """)
     int markRotated(@Param("id") Long id, @Param("rotatedAt") LocalDateTime rotatedAt);
+
+    /**
+     * 分批删除所属会话已过绝对到期时间的令牌摘要（保留至绝对到期，守护 C04 重用检测窗口）。
+     */
+    @Delete("""
+            WITH doomed AS (
+                SELECT t.id
+                FROM sys_session_token t
+                INNER JOIN sys_session s ON s.id = t.session_id
+                WHERE s.expires_at <= #{nowUtc}
+                ORDER BY t.id ASC
+                LIMIT #{batchSize}
+                FOR UPDATE OF t SKIP LOCKED
+            )
+            DELETE FROM sys_session_token
+            WHERE id IN (SELECT id FROM doomed)
+            """)
+    int deleteExpiredSessionTokensBatch(@Param("nowUtc") LocalDateTime nowUtc,
+                                        @Param("batchSize") int batchSize);
 }

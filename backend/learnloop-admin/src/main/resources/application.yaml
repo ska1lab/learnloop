@@ -68,6 +68,14 @@ learnloop:
     change-password-max-failures: 5
     change-password-window: PT10M
     change-password-block: PT15M
+  retention:
+    enabled: ${LEARNLOOP_RETENTION_ENABLED:true}
+    cron: ${LEARNLOOP_RETENTION_CRON:0 30 3 * * *}
+    zone: ${LEARNLOOP_RETENTION_ZONE:UTC}
+    session-retention: ${LEARNLOOP_RETENTION_SESSION:P30D}
+    audit-log-retention: ${LEARNLOOP_RETENTION_AUDIT_LOG:P180D}
+    batch-size: ${LEARNLOOP_RETENTION_BATCH_SIZE:500}
+    max-batches-per-run: ${LEARNLOOP_RETENTION_MAX_BATCHES_PER_RUN:20}
   security:
     permit-all-urls:
       - "/api/health"
