@@ -140,6 +140,12 @@ const routes: RouteRecordRaw[] = [
         meta: toRouteMeta(ROUTE_NAMES.systemAudit),
       },
       {
+        path: APP_PAGES[ROUTE_NAMES.systemCourseHandovers].path,
+        name: ROUTE_NAMES.systemCourseHandovers,
+        component: () => import('@/views/SystemCourseHandoversView.vue'),
+        meta: toRouteMeta(ROUTE_NAMES.systemCourseHandovers),
+      },
+      {
         path: APP_PAGES[ROUTE_NAMES.profile].path,
         name: ROUTE_NAMES.profile,
         component: () => import('@/views/ProfileView.vue'),

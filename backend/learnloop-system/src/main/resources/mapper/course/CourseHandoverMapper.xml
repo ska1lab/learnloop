@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseHandoverMapper">
+
+    <sql id="pendingHandoverWhere">
+        WHERE c.deleted = FALSE
+          AND u.deleted = FALSE
+          AND u.status = 'DISABLED'
+        <if test="keywordPattern != null">
+            AND (
+                c.course_no ILIKE #{keywordPattern} ESCAPE '\'
+                OR c.name ILIKE #{keywordPattern} ESCAPE '\'
+                OR c.class_name ILIKE #{keywordPattern} ESCAPE '\'
+                OR u.username ILIKE #{keywordPattern} ESCAPE '\'
+                OR u.real_name ILIKE #{keywordPattern} ESCAPE '\'
+            )
+        </if>
+    </sql>
+
+    <select id="countPendingHandovers" resultType="long">
+        SELECT COUNT(*)
+        FROM course c
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        <include refid="pendingHandoverWhere"/>
+    </select>
+
+    <select id="selectPendingHandoverPage" resultType="cn.learnloop.system.course.domain.team.vo.PendingHandoverCourseRow">
+        SELECT
+            c.id AS course_id,
+            c.course_no AS course_no,
+            c.name AS name,
+            c.class_name AS class_name,
+            c.academic_year AS academic_year,
+            c.term AS term,
+            c.status AS status,
+            c.version AS version,
+            c.owner_user_id AS owner_user_id,
+            u.username AS owner_username,
+            u.real_name AS owner_real_name,
+            u.status AS owner_status,
+            c.archived_at AS archived_at
+        FROM course c
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        <include refid="pendingHandoverWhere"/>
+        ORDER BY
+            CASE c.status
+                WHEN 'ONGOING' THEN 1
+                WHEN 'PREPARING' THEN 2
+                WHEN 'ARCHIVED' THEN 3
+                ELSE 4
+            END ASC,
+            c.update_time DESC,
+            c.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectActiveCourseOwnerId" resultType="long" flushCache="true">
+        SELECT owner_user_id
+        FROM course
+        WHERE id = #{courseId}
+          AND deleted = FALSE
+        LIMIT 1
+    </select>
+
+    <select id="selectPendingHandoverByIdFresh" resultType="cn.learnloop.system.course.domain.team.vo.PendingHandoverCourseRow" flushCache="true">
+        SELECT
+            c.id AS course_id,
+            c.course_no AS course_no,
+            c.name AS name,
+            c.class_name AS class_name,
+            c.academic_year AS academic_year,
+            c.term AS term,
+            c.status AS status,
+            c.version AS version,
+            c.owner_user_id AS owner_user_id,
+            u.username AS owner_username,
+            u.real_name AS owner_real_name,
+            u.status AS owner_status,
+            c.archived_at AS archived_at
+        FROM course c
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        WHERE c.id = #{courseId}
+          AND c.deleted = FALSE
+          AND u.deleted = FALSE
+          AND u.status = 'DISABLED'
+        LIMIT 1
+    </select>
+
+    <update id="updateCourseOwnerForHandover">
+        UPDATE course
+        SET owner_user_id = #{newOwnerUserId},
+            lifecycle_history = #{lifecycleHistory}::jsonb,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{courseId}
+          AND owner_user_id = #{expectedOwnerUserId}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+</mapper>

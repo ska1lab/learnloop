@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-vue-next'
 import { fetchTeachingOverviewApi } from '@/api/courses'
+import { fetchPendingHandoversApi } from '@/api/courseTeam'
 import CourseCoverBanner from '@/components/courses/CourseCoverBanner.vue'
 import CourseFormSheet from '@/components/courses/CourseFormSheet.vue'
 import CourseStatusBadge from '@/components/courses/CourseStatusBadge.vue'
@@ -38,6 +39,8 @@ const authStore = useAuthStore()
 const { isIndependentAdmin, isDualRoleTeacher, hasPermission } = usePermission()
 
 const overview = ref<TeachingOverview | null>(null)
+const pendingHandoverCount = ref<number | null>(null)
+const handoverCountFailed = ref(false)
 const loading = ref(false)
 const errorMessage = ref('')
 const isServiceUnavailable = ref(false)
@@ -49,6 +52,9 @@ let requestSeq = 0
 
 const isTeacherView = computed(() => !isIndependentAdmin.value)
 const canCreateCourse = computed(() => isTeacherView.value && hasPermission('course:course:create'))
+const canViewHandovers = computed(
+  () => isIndependentAdmin.value && hasPermission('system:course-handover:list'),
+)
 
 const greeting = computed(() => {
   const hour = new Date().getHours()
@@ -159,9 +165,23 @@ function handleCourseCreated(course: CourseDetail) {
   })
 }
 
+async function loadAdminHandoverCount() {
+  if (!canViewHandovers.value) return
+  handoverCountFailed.value = false
+  try {
+    const res = await fetchPendingHandoversApi({ pageNo: 1, pageSize: 1 })
+    pendingHandoverCount.value = res.total
+  } catch {
+    pendingHandoverCount.value = null
+    handoverCountFailed.value = true
+  }
+}
+
 onMounted(() => {
   if (isTeacherView.value) {
     loadOverview()
+  } else if (canViewHandovers.value) {
+    loadAdminHandoverCount()
   }
 })
 
@@ -260,16 +280,35 @@ onBeforeUnmount(() => {
         </Alert>
       </section>
 
-      <Card data-testid="admin-handover-placeholder">
-        <CardHeader>
-          <div class="flex items-center gap-2">
-            <ShieldCheck class="size-4 text-primary" aria-hidden="true" />
-            <CardTitle class="text-sm">课程异常交接</CardTitle>
-            <Badge variant="outline" class="px-1.5 py-0 text-[11px]">待接入</Badge>
+      <Card v-if="canViewHandovers" data-testid="admin-handover-card">
+        <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center gap-2">
+              <ShieldCheck class="size-4 text-primary" aria-hidden="true" />
+              <CardTitle class="text-sm">课程异常交接</CardTitle>
+              <Badge
+                :variant="handoverCountFailed ? 'destructive' : 'accent'"
+                class="px-1.5 py-0 text-[11px]"
+              >
+                {{
+                  handoverCountFailed
+                    ? '待交接数加载失败'
+                    : pendingHandoverCount !== null
+                      ? `待交接 ${pendingHandoverCount} 门`
+                      : '仅独立管理员'
+                }}
+              </Badge>
+            </div>
+            <CardDescription>
+              仅展示原负责人账号已被禁用的待交接课程最少标识信息，不影响教师日常教学权限隔离。
+            </CardDescription>
           </div>
-          <CardDescription>
-            待 M2.1 T02 接入后，此处将展示因原负责人账号禁用而需要异常交接的课程数量与快捷入口。
-          </CardDescription>
+          <Button size="sm" variant="outline" as-child>
+            <RouterLink :to="{ name: ROUTE_NAMES.systemCourseHandovers }">
+              <span>前往处理</span>
+              <ArrowRight />
+            </RouterLink>
+          </Button>
         </CardHeader>
       </Card>
     </template>

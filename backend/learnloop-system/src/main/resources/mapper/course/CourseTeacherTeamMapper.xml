@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseTeacherTeamMapper">
+
+    <sql id="teacherMemberWhere">
+        WHERE cm.course_id = #{courseId}
+          AND cm.member_role = 'TEACHER'
+        <if test="memberStatus != null">
+            AND cm.member_status = #{memberStatus}
+        </if>
+        <if test="keywordPattern != null">
+            AND (
+                u.username ILIKE #{keywordPattern} ESCAPE '\'
+                OR u.real_name ILIKE #{keywordPattern} ESCAPE '\'
+            )
+        </if>
+    </sql>
+
+    <select id="countTeacherMembers" resultType="long">
+        SELECT COUNT(*)
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = cm.user_id
+        <include refid="teacherMemberWhere"/>
+    </select>
+
+    <select id="selectTeacherMemberPage" resultType="cn.learnloop.system.course.domain.team.vo.TeacherMemberRow">
+        SELECT
+            cm.user_id AS user_id,
+            u.username AS username,
+            u.real_name AS real_name,
+            u.college AS college,
+            tp.professional_title AS professional_title,
+            u.status AS user_status,
+            cm.member_role AS member_role,
+            cm.member_status AS member_status,
+            (c.owner_user_id = cm.user_id) AS owner,
+            cm.joined_at AS joined_at,
+            cm.ended_at AS ended_at,
+            cm.join_source AS join_source
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = cm.user_id
+        LEFT JOIN sys_teacher_profile tp ON tp.user_id = u.id AND tp.deleted = FALSE
+        <include refid="teacherMemberWhere"/>
+        ORDER BY
+            (c.owner_user_id = cm.user_id) DESC,
+            CASE cm.member_status
+                WHEN 'ACTIVE' THEN 1
+                WHEN 'LEFT' THEN 2
+                WHEN 'REMOVED' THEN 3
+                ELSE 4
+            END ASC,
+            cm.joined_at ASC,
+            cm.user_id ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectTeacherMemberDetail" resultType="cn.learnloop.system.course.domain.team.vo.TeacherMemberRow" flushCache="true">
+        SELECT
+            cm.user_id AS user_id,
+            u.username AS username,
+            u.real_name AS real_name,
+            u.college AS college,
+            tp.professional_title AS professional_title,
+            u.status AS user_status,
+            cm.member_role AS member_role,
+            cm.member_status AS member_status,
+            (c.owner_user_id = cm.user_id) AS owner,
+            cm.joined_at AS joined_at,
+            cm.ended_at AS ended_at,
+            cm.join_source AS join_source
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = cm.user_id
+        LEFT JOIN sys_teacher_profile tp ON tp.user_id = u.id AND tp.deleted = FALSE
+        WHERE cm.course_id = #{courseId}
+          AND cm.user_id = #{userId}
+          AND cm.member_role = 'TEACHER'
+        LIMIT 1
+    </select>
+
+    <select id="selectAccountByExactUsername" resultType="cn.learnloop.system.course.domain.team.vo.TeacherAccountLookupRow" flushCache="true">
+        SELECT
+            u.id AS user_id,
+            u.username AS username,
+            u.real_name AS real_name,
+            u.college AS college,
+            tp.professional_title AS professional_title,
+            u.user_type AS user_type,
+            u.status AS user_status,
+            u.deleted AS deleted
+        FROM sys_user u
+        LEFT JOIN sys_teacher_profile tp ON tp.user_id = u.id AND tp.deleted = FALSE
+        WHERE lower(btrim(u.username)) = lower(btrim(#{username}))
+          AND u.deleted = FALSE
+        LIMIT 1
+    </select>
+
+    <select id="selectActiveCourseByIdForUpdate" resultType="cn.learnloop.system.course.domain.entity.Course" flushCache="true">
+        SELECT
+            id, course_no, name, class_name, academic_year, term,
+            description, objective, cover_key, start_date, end_date,
+            owner_user_id, status, opened_at, archived_at,
+            lifecycle_history::text AS lifecycle_history,
+            version, create_idempotency_key, create_request_hash,
+            creator, create_time, updater, update_time, deleted
+        FROM course
+        WHERE id = #{courseId}
+          AND deleted = FALSE
+        FOR UPDATE
+    </select>
+
+    <select id="selectMemberForUpdate" resultType="cn.learnloop.system.course.domain.entity.CourseMember" flushCache="true">
+        SELECT course_id, user_id, member_role, member_status, joined_at, ended_at, join_source
+        FROM course_member
+        WHERE course_id = #{courseId}
+          AND user_id = #{userId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectDuplicateOfferingStatus" resultType="string" flushCache="true">
+        SELECT status
+        FROM course
+        WHERE owner_user_id = #{ownerUserId}
+          AND academic_year = #{academicYear}
+          AND term = #{term}
+          AND lower(btrim(name)) = lower(btrim(#{name}))
+          AND lower(btrim(class_name)) = lower(btrim(#{className}))
+          AND deleted = FALSE
+        <if test="excludeCourseId != null">
+            AND id &lt;&gt; #{excludeCourseId}
+        </if>
+        LIMIT 1
+    </select>
+
+    <update id="reactivateTeacherMember">
+        UPDATE course_member
+        SET member_status = 'ACTIVE',
+            joined_at = #{joinedAt},
+            ended_at = NULL,
+            join_source = #{joinSource}
+        WHERE course_id = #{courseId}
+          AND user_id = #{userId}
+          AND member_role = 'TEACHER'
+          AND member_status IN ('LEFT', 'REMOVED')
+    </update>
+
+    <update id="endTeacherMember">
+        UPDATE course_member
+        SET member_status = #{newStatus},
+            ended_at = #{endedAt}
+        WHERE course_id = #{courseId}
+          AND user_id = #{userId}
+          AND member_role = 'TEACHER'
+          AND member_status = 'ACTIVE'
+    </update>
+
+    <update id="updateCourseOwnerForTransfer">
+        UPDATE course
+        SET owner_user_id = #{newOwnerUserId},
+            lifecycle_history = #{lifecycleHistory}::jsonb,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{courseId}
+          AND owner_user_id = #{expectedOwnerUserId}
+          AND version = #{expectedVersion}
+          AND status IN ('PREPARING', 'ONGOING')
+          AND deleted = FALSE
+    </update>
+
+    <sql id="memberEventWhere">
+        WHERE e.course_id = #{courseId}
+        <if test="memberRole != null">
+            AND cm.member_role = #{memberRole}
+        </if>
+        <if test="eventType != null">
+            AND e.event_type = #{eventType}
+        </if>
+    </sql>
+
+    <select id="countCourseMemberEvents" resultType="long">
+        SELECT COUNT(*)
+        FROM course_member_event e
+        INNER JOIN course_member cm ON cm.course_id = e.course_id AND cm.user_id = e.user_id
+        <include refid="memberEventWhere"/>
+    </select>
+
+    <select id="selectCourseMemberEventPage" resultType="cn.learnloop.system.course.domain.team.vo.TeacherMemberEventRow">
+        SELECT
+            e.id AS id,
+            e.course_id AS course_id,
+            e.user_id AS user_id,
+            u.username AS username,
+            u.real_name AS real_name,
+            cm.member_role AS member_role,
+            e.actor_user_id AS actor_user_id,
+            au.username AS actor_username,
+            au.real_name AS actor_real_name,
+            e.operation_id AS operation_id,
+            e.event_type AS event_type,
+            e.before_status AS before_status,
+            e.after_status AS after_status,
+            e.source AS source,
+            e.reason AS reason,
+            e.occurred_at AS occurred_at
+        FROM course_member_event e
+        INNER JOIN course_member cm ON cm.course_id = e.course_id AND cm.user_id = e.user_id
+        INNER JOIN sys_user u ON u.id = e.user_id
+        INNER JOIN sys_user au ON au.id = e.actor_user_id
+        <include refid="memberEventWhere"/>
+        ORDER BY e.occurred_at DESC, e.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>

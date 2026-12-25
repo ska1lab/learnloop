@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import {
   Activity,
+  ArrowLeftRight,
   BookOpen,
   Bot,
   ClipboardCheck,
@@ -124,6 +125,7 @@ export const NAV_GROUPS: NavGroup[] = [
       createNavItem(ROUTE_NAMES.systemUsers, Users),
       createNavItem(ROUTE_NAMES.systemSessions, MonitorSmartphone),
       createNavItem(ROUTE_NAMES.systemAudit, ShieldCheck),
+      createNavItem(ROUTE_NAMES.systemCourseHandovers, ArrowLeftRight),
     ],
   },
 ]
@@ -167,6 +169,13 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
     '系统与审计',
     '按管理范围只读追溯安全事件与脱敏详情，不含编辑、删除和导出。',
     ShieldCheck,
+    true,
+  ),
+  createShortcut(
+    ROUTE_NAMES.systemCourseHandovers,
+    '课程异常交接',
+    '仅限独立管理员处理原负责人已禁用课程的受限交接。',
+    ArrowLeftRight,
     true,
   ),
 ]

@@ -33,6 +33,15 @@ vi.mock('@/api/courses', () => ({
   createCourseApi: vi.fn(),
 }))
 
+vi.mock('@/api/courseTeam', () => ({
+  fetchTeacherMembersApi: vi.fn().mockResolvedValue({ list: [], total: 0 }),
+  lookupTeacherApi: vi.fn(),
+  addCollaboratorApi: vi.fn(),
+  removeCollaboratorApi: vi.fn(),
+  leaveCourseAsTeacherApi: vi.fn(),
+  transferCourseOwnerApi: vi.fn(),
+}))
+
 const mockedFetchDetail = vi.mocked(fetchCourseDetailApi)
 const mockedUpdate = vi.mocked(updateCourseApi)
 const mockedOpen = vi.mocked(openCourseApi)
@@ -327,17 +336,15 @@ describe('Course workspace views', () => {
     expect(container!.querySelector('[data-testid="settings-lifecycle-card"]')).toBeNull()
   })
 
-  it('renders 3-tab members shell clearly stating M2.1 T02/T03 pending', async () => {
+  it('renders 3-tab members shell with live teacher team panel and T03 placeholders', async () => {
     await mountWithCourse(CourseMembersView, makeCourse(), '/courses/101/members')
 
+    expect(container!.querySelector('[data-testid="teacher-team-panel"]')).not.toBeNull()
+    ;(container!.querySelector('[data-testid="members-tab-students"]') as HTMLButtonElement).click()
+    await flushAsync()
     expect(
       container!.querySelector('[data-testid="members-panel-students"]')?.textContent,
     ).toContain('M2.1 T03')
-    ;(container!.querySelector('[data-testid="members-tab-teachers"]') as HTMLButtonElement).click()
-    await flushAsync()
-    expect(
-      container!.querySelector('[data-testid="members-panel-teachers"]')?.textContent,
-    ).toContain('M2.1 T02')
     ;(container!.querySelector('[data-testid="members-tab-events"]') as HTMLButtonElement).click()
     await flushAsync()
     expect(container!.querySelector('[data-testid="members-panel-events"]')?.textContent).toContain(
