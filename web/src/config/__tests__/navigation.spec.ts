@@ -54,12 +54,14 @@ describe('multi-role workbench navigation and identity', () => {
     expect(routes).toContain(ROUTE_NAMES.ragSandbox)
     expect(routes).toContain(ROUTE_NAMES.agentApprovals)
     expect(routes).not.toContain(ROUTE_NAMES.systemUsers)
+    expect(routes).not.toContain(ROUTE_NAMES.systemSessions)
     expect(routes).not.toContain(ROUTE_NAMES.systemAudit)
     expect(formatIdentityLabel(teacher)).toBe('教师')
 
     const shortcutRoutes = getVisibleWorkbenchShortcuts(teacher).map((s) => s.routeName)
     expect(shortcutRoutes).toContain(ROUTE_NAMES.courses)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.systemUsers)
+    expect(shortcutRoutes).not.toContain(ROUTE_NAMES.systemSessions)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.systemAudit)
   })
 
@@ -72,17 +74,21 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'admin',
       userType: 'teacher',
       roles: ['admin', 'teacher'],
-      permissions: ['system:user:list', 'system:audit:list'],
+      permissions: ['system:user:list', 'system:session:list', 'system:audit:list'],
     }
 
     const routes = routeNames(getVisibleNavGroups(dualTeacher))
     expect(routes).toContain(ROUTE_NAMES.courses)
     expect(routes).toContain(ROUTE_NAMES.systemUsers)
+    expect(routes).toContain(ROUTE_NAMES.systemSessions)
     expect(routes).toContain(ROUTE_NAMES.systemAudit)
     expect(formatIdentityLabel(dualTeacher)).toBe('教师 · 兼任管理员')
 
     const shortcuts = getVisibleWorkbenchShortcuts(dualTeacher)
     expect(shortcuts.find((s) => s.routeName === ROUTE_NAMES.systemUsers)?.implemented).toBe(true)
+    expect(shortcuts.find((s) => s.routeName === ROUTE_NAMES.systemSessions)?.implemented).toBe(
+      true,
+    )
   })
 
   it('shows only management entries for independent admin without teaching permissions', () => {
@@ -94,12 +100,13 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'admin',
       userType: 'admin',
       roles: ['admin'],
-      permissions: ['system:user:list', 'system:audit:list'],
+      permissions: ['system:user:list', 'system:session:list', 'system:audit:list'],
     }
 
     const routes = routeNames(getVisibleNavGroups(admin))
     expect(routes).toContain(ROUTE_NAMES.dashboard)
     expect(routes).toContain(ROUTE_NAMES.systemUsers)
+    expect(routes).toContain(ROUTE_NAMES.systemSessions)
     expect(routes).toContain(ROUTE_NAMES.systemAudit)
     expect(routes).not.toContain(ROUTE_NAMES.courses)
     expect(routes).not.toContain(ROUTE_NAMES.agentTeacher)
@@ -107,6 +114,7 @@ describe('multi-role workbench navigation and identity', () => {
 
     const shortcutRoutes = getVisibleWorkbenchShortcuts(admin).map((s) => s.routeName)
     expect(shortcutRoutes).toContain(ROUTE_NAMES.systemUsers)
+    expect(shortcutRoutes).toContain(ROUTE_NAMES.systemSessions)
     expect(shortcutRoutes).toContain(ROUTE_NAMES.systemAudit)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.courses)
   })

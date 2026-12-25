@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.system.mapper.SysSessionMapper">
+
+    <sql id="managedSessionSelectColumns">
+        s.id,
+        s.user_id,
+        u.username,
+        u.real_name,
+        u.user_type,
+        s.client_type,
+        s.device_info,
+        host(s.login_ip) AS login_ip,
+        s.user_agent,
+        s.login_at,
+        s.last_active_at,
+        s.expires_at
+    </sql>
+
+    <sql id="managedSessionJoins">
+        FROM sys_session s
+        INNER JOIN sys_user u ON u.id = s.user_id
+    </sql>
+
+    <sql id="managedSessionWhere">
+        <where>
+            s.revoked_at IS NULL
+            AND s.expires_at &gt; #{query.nowUtc}
+            AND u.deleted = FALSE
+            AND u.status = 'ENABLED'
+            <choose>
+                <when test="scope == 'ALL'">
+                </when>
+                <when test="scope == 'NON_ADMIN_USERS'">
+                    AND u.user_type IN ('student', 'teacher')
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM sys_user_role sur
+                        INNER JOIN sys_role sr ON sr.id = sur.role_id AND sr.deleted = FALSE
+                        WHERE sur.user_id = u.id AND sr.role_code = 'admin'
+                    )
+                </when>
+                <otherwise>
+                    AND 1 = 0
+                </otherwise>
+            </choose>
+            <if test="query.userId != null">
+                AND s.user_id = #{query.userId}
+            </if>
+            <if test="query.keywordPattern != null">
+                AND (
+                    u.username ILIKE #{query.keywordPattern} ESCAPE '\'
+                    OR u.real_name ILIKE #{query.keywordPattern} ESCAPE '\'
+                )
+            </if>
+            <if test="query.clientType != null">
+                AND s.client_type = #{query.clientType}
+            </if>
+            <if test="query.loginFromUtc != null">
+                AND s.login_at &gt;= #{query.loginFromUtc}
+            </if>
+            <if test="query.loginToUtc != null">
+                AND s.login_at &lt;= #{query.loginToUtc}
+            </if>
+        </where>
+    </sql>
+
+    <select id="countManagedActiveSessions" resultType="long">
+        SELECT COUNT(*)
+        <include refid="managedSessionJoins"/>
+        <include refid="managedSessionWhere"/>
+    </select>
+
+    <select id="selectManagedActiveSessionPage" resultType="cn.learnloop.system.system.domain.vo.SystemSessionQueryRow">
+        SELECT
+        <include refid="managedSessionSelectColumns"/>
+        <include refid="managedSessionJoins"/>
+        <include refid="managedSessionWhere"/>
+        ORDER BY s.login_at DESC, s.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>

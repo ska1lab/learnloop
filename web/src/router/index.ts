@@ -80,6 +80,12 @@ const routes: RouteRecordRaw[] = [
         meta: toRouteMeta(ROUTE_NAMES.systemUsers),
       },
       {
+        path: APP_PAGES[ROUTE_NAMES.systemSessions].path,
+        name: ROUTE_NAMES.systemSessions,
+        component: () => import('@/views/SystemSessionsView.vue'),
+        meta: toRouteMeta(ROUTE_NAMES.systemSessions),
+      },
+      {
         path: APP_PAGES[ROUTE_NAMES.systemAudit].path,
         name: ROUTE_NAMES.systemAudit,
         component: () => import('@/views/PlaceholderView.vue'),

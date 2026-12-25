@@ -10,6 +10,7 @@ export const ROUTE_NAMES = {
   agentTeacher: 'agent-teacher',
   agentApprovals: 'agent-approvals',
   systemUsers: 'system-users',
+  systemSessions: 'system-sessions',
   systemAudit: 'system-audit',
   profile: 'profile',
   forbidden: 'forbidden',
@@ -134,6 +135,15 @@ export const APP_PAGES = {
     apiPrefix: '/api/web/system/users',
     constraint: '接口级 @PreAuthorize 权限校验与管理范围隔离，最小必要字段返回',
     summary: '按管理范围筛选查询师生与管理员账号详情。',
+  },
+  [ROUTE_NAMES.systemSessions]: {
+    path: 'system/sessions',
+    title: '在线会话',
+    group: '系统管理',
+    requiredPermission: 'system:session:list',
+    apiPrefix: '/api/web/system/sessions',
+    constraint: '先按管理范围过滤再分页统计，查询与强退分别校验权限',
+    summary: '按用户、终端和登录时间筛选管理范围内的有效会话并执行强制下线。',
   },
   [ROUTE_NAMES.systemAudit]: {
     path: 'system/audit',

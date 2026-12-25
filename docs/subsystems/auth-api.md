@@ -1,6 +1,6 @@
 # M1 认证与用户管理 API
 
-> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/logout-all`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）与 M1.3（#49）实现**；Web 用户管理与角色接口（`GET/POST /system/users`、`GET/PATCH /system/users/{id}`、`PUT /system/users/{id}/status`、`POST /system/users/{id}/reset-password`、`GET /system/roles`、`PUT /system/users/{id}/roles`）及双端个人中心接口（`GET/PATCH /profile`、`POST /profile/change-password`、`GET /profile/sessions`、`DELETE /profile/sessions/{id}`）已随 **M1.2（#39–#46）与 M1.3（#49）实现**（批量导入、头像、管理端会话管理与审计查询接口待 M1.3 后续任务实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/logout-all`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）与 M1.3（#49）实现**；Web 用户管理、角色与在线会话接口（`GET/POST /system/users`、`GET/PATCH /system/users/{id}`、`PUT /system/users/{id}/status`、`POST /system/users/{id}/reset-password`、`GET /system/roles`、`PUT /system/users/{id}/roles`、`GET /system/sessions`、`DELETE /system/sessions/{id}`、`DELETE /system/users/{id}/sessions`）及双端个人中心接口（`GET/PATCH /profile`、`POST /profile/change-password`、`GET /profile/sessions`、`DELETE /profile/sessions/{id}`）已随 **M1.2（#39–#46）与 M1.3（#49–#50）实现**（批量导入、头像与审计查询接口待 M1.3 后续任务实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
 
 ## 调用约定
 
@@ -135,9 +135,9 @@ Excel 与头像均使用 `multipart/form-data`，文件字段名为 `file`。
 
 | 方法 | 路径 | 权限 | 请求 → 成功结果 |
 | --- | --- | --- | --- |
-| GET | /system/sessions | system:session:list | 分页及用户筛选 → 有效会话分页 |
-| DELETE | /system/sessions/{id} | system:session:revoke | 会话 ID → null |
-| DELETE | /system/users/{id}/sessions | system:session:revoke | 用户 ID → null |
+| GET | /system/sessions | system:session:list | 分页及用户筛选 → 有效会话分页（已实现 #50：支持 `userId`/`keyword`/`clientType`/`loginFrom`/`loginTo` UTC 筛选，先按管理范围过滤再分页统计；兼管教师排除含 `admin` 角色账号；复用 `SessionDisplaySanitizer` 脱敏 IP 与设备摘要，不含令牌或摘要，`no-store`） |
+| DELETE | /system/sessions/{id} | system:session:revoke | 会话 ID → null（已实现 #50：与查询权限分离；先校验管理范围，兼管教师操作任何管理员会话含已失效会话均返 HTTP `403` + 事务外 `MANAGEMENT_SCOPE_DENIED`；独立管理员操作本人返 `400`；不存在返 `404`；已失效幂等成功；有效撤销记 `SESSION_REVOKED` / `ADMIN_FORCE_LOGOUT` 并驱动缓存失效，`no-store`） |
+| DELETE | /system/users/{id}/sessions | system:session:revoke | 用户 ID → null（已实现 #50：先校验管理范围，目标不存在返 `101003`；独立管理员操作本人返 `400`；事务内锁用户行并复核范围，批量撤销该用户全部有效会话并记 `SESSION_REVOKED` / `ADMIN_FORCE_LOGOUT_ALL`，不影响其他用户，`no-store`） |
 | GET | /system/audit-logs | system:audit:list | 分页及事件筛选 → 审计摘要分页 |
 | GET | /system/audit-logs/{id} | system:audit:query | 事件 ID → 脱敏审计详情 |
 
