@@ -1,0 +1,220 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseMapper">
+
+    <sql id="courseQueryColumns">
+        c.id,
+        c.course_no,
+        c.name,
+        c.class_name,
+        c.academic_year,
+        c.term,
+        c.description,
+        c.objective,
+        c.cover_key,
+        c.start_date,
+        c.end_date,
+        c.owner_user_id,
+        u.username AS owner_username,
+        u.real_name AS owner_real_name,
+        c.status,
+        c.opened_at,
+        c.archived_at,
+        c.lifecycle_history::text AS lifecycle_history,
+        c.version,
+        COALESCE(mc.student_count, 0) AS student_count,
+        COALESCE(mc.teacher_count, 0) AS teacher_count,
+        c.create_time,
+        c.update_time
+    </sql>
+
+    <sql id="courseMemberCountJoin">
+        LEFT JOIN (
+            SELECT course_id,
+                   COUNT(*) FILTER (WHERE member_role = 'STUDENT' AND member_status = 'ACTIVE') AS student_count,
+                   COUNT(*) FILTER (WHERE member_role = 'TEACHER' AND member_status = 'ACTIVE') AS teacher_count
+            FROM course_member
+            GROUP BY course_id
+        ) mc ON mc.course_id = c.id
+    </sql>
+
+    <sql id="teacherCourseWhere">
+        WHERE cm.user_id = #{filter.actorUserId}
+          AND cm.member_role = 'TEACHER'
+          AND cm.member_status = 'ACTIVE'
+          AND c.deleted = FALSE
+        <if test="filter.keywordPattern != null">
+            AND (
+                c.name ILIKE #{filter.keywordPattern} ESCAPE '\'
+                OR c.course_no ILIKE #{filter.keywordPattern} ESCAPE '\'
+                OR c.class_name ILIKE #{filter.keywordPattern} ESCAPE '\'
+            )
+        </if>
+        <if test="filter.academicYear != null">
+            AND c.academic_year = #{filter.academicYear}
+        </if>
+        <if test="filter.term != null">
+            AND c.term = #{filter.term}
+        </if>
+        <if test="filter.courseRole == 'OWNER'">
+            AND c.owner_user_id = #{filter.actorUserId}
+        </if>
+        <if test="filter.courseRole == 'COLLABORATOR'">
+            AND c.owner_user_id &lt;&gt; #{filter.actorUserId}
+        </if>
+        <if test="filter.status != null">
+            AND c.status = #{filter.status}
+        </if>
+    </sql>
+
+    <sql id="courseStatusOrder">
+        CASE c.status
+            WHEN 'ONGOING' THEN 1
+            WHEN 'PREPARING' THEN 2
+            WHEN 'ARCHIVED' THEN 3
+            ELSE 4
+        END ASC,
+        c.update_time DESC,
+        c.id DESC
+    </sql>
+
+    <insert id="insertCourse" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO course (
+            course_no, name, class_name, academic_year, term,
+            description, objective, cover_key, start_date, end_date,
+            owner_user_id, status, opened_at, archived_at,
+            lifecycle_history, version, create_idempotency_key, create_request_hash,
+            creator, create_time, updater, update_time, deleted
+        ) VALUES (
+            #{courseNo}, #{name}, #{className}, #{academicYear}, #{term},
+            #{description}, #{objective}, #{coverKey}, #{startDate}, #{endDate},
+            #{ownerUserId}, #{status}, #{openedAt}, #{archivedAt},
+            #{lifecycleHistory}::jsonb, #{version}, #{createIdempotencyKey}, #{createRequestHash},
+            #{creator}, #{createTime}, #{updater}, #{updateTime}, FALSE
+        )
+    </insert>
+
+    <select id="selectDuplicateOfferingStatus" resultType="string" flushCache="true">
+        SELECT status
+        FROM course
+        WHERE owner_user_id = #{ownerUserId}
+          AND academic_year = #{academicYear}
+          AND term = #{term}
+          AND lower(btrim(name)) = lower(btrim(#{name}))
+          AND lower(btrim(class_name)) = lower(btrim(#{className}))
+          AND deleted = FALSE
+        <if test="excludeCourseId != null">
+            AND id &lt;&gt; #{excludeCourseId}
+        </if>
+        LIMIT 1
+    </select>
+
+    <update id="updateCourseBasic">
+        UPDATE course
+        SET name = #{name},
+            class_name = #{className},
+            academic_year = #{academicYear},
+            term = #{term},
+            description = #{description},
+            objective = #{objective},
+            cover_key = #{coverKey},
+            start_date = #{startDate},
+            end_date = #{endDate},
+            lifecycle_history = #{lifecycleHistory}::jsonb,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="updateCourseStatus">
+        UPDATE course
+        SET status = #{newStatus},
+            <if test="openedAt != null">opened_at = #{openedAt},</if>
+            <if test="archivedAt != null">archived_at = #{archivedAt},</if>
+            lifecycle_history = #{lifecycleHistory}::jsonb,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND status = #{expectedStatus}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="softDeleteCourse">
+        UPDATE course
+        SET deleted = TRUE,
+            lifecycle_history = #{lifecycleHistory}::jsonb,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND status = 'PREPARING'
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <select id="countTeacherCourses" resultType="long">
+        SELECT COUNT(*)
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        <include refid="teacherCourseWhere"/>
+    </select>
+
+    <select id="selectTeacherCoursePage" resultType="cn.learnloop.system.course.domain.vo.CourseQueryRow">
+        SELECT
+        <include refid="courseQueryColumns"/>
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        <include refid="courseMemberCountJoin"/>
+        <include refid="teacherCourseWhere"/>
+        ORDER BY
+        <include refid="courseStatusOrder"/>
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectCourseDetailRowById" resultType="cn.learnloop.system.course.domain.vo.CourseQueryRow" flushCache="true">
+        SELECT
+        <include refid="courseQueryColumns"/>
+        FROM course c
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        <include refid="courseMemberCountJoin"/>
+        WHERE c.id = #{courseId}
+        <if test="!includeDeleted">
+            AND c.deleted = FALSE
+        </if>
+        LIMIT 1
+    </select>
+
+    <select id="selectOverviewStatusCounts" resultType="cn.learnloop.system.course.domain.vo.CourseStatusCountRow">
+        SELECT c.status AS status, COUNT(*) AS cnt
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        WHERE cm.user_id = #{actorUserId}
+          AND cm.member_role = 'TEACHER'
+          AND cm.member_status = 'ACTIVE'
+          AND c.deleted = FALSE
+        GROUP BY c.status
+    </select>
+
+    <select id="selectRecentTeacherCourses" resultType="cn.learnloop.system.course.domain.vo.CourseQueryRow">
+        SELECT
+        <include refid="courseQueryColumns"/>
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        <include refid="courseMemberCountJoin"/>
+        WHERE cm.user_id = #{actorUserId}
+          AND cm.member_role = 'TEACHER'
+          AND cm.member_status = 'ACTIVE'
+          AND c.deleted = FALSE
+        ORDER BY
+        <include refid="courseStatusOrder"/>
+        LIMIT #{limit}
+    </select>
+
+</mapper>

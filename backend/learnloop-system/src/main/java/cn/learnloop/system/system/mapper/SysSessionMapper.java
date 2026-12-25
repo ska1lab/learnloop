@@ -41,6 +41,7 @@ public interface SysSessionMapper {
     @Select("SELECT id, user_id, client_type, device_info, host(login_ip) AS login_ip, user_agent, " +
             "login_at, last_active_at, expires_at, revoked_at, revoke_reason " +
             "FROM sys_session WHERE id = #{id} FOR UPDATE")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
     SysSession selectByIdForUpdate(@Param("id") Long id);
 
     @Update("""
