@@ -1,0 +1,134 @@
+# M2 课程 API 与权限清单
+
+> **设计基线，尚未实现**。第八轮已确认资源层级、权限模型及错误码分段。以下具体子路径、权限名、字段名与细分错误码是据此整理的契约草案，供三端联调与任务拆分使用。前端占位页中的旧路径不作为兼容接口。
+
+## 通用契约
+
+- 沿用[统一 API 契约](api-contract.md)：JSON 为 `CommonResult<T>`，分页使用 `pageNo/pageSize` 与 `PageResult<T>`，下载成功直接返回文件、失败返回 JSON。ID 为十进制字符串，时间点传 UTC ISO 8601，日期为 `YYYY-MM-DD`。教学时间按[北京时间规则](course-database.md#教学时间)转换，不能依赖设备时区。
+- 全部要求对应端的真实会话。表中权限是接口级必要条件，**不是课程授权**。每个请求还须满足[课程访问与资源归属](course-security.md#课程访问与资源归属)。角色分配按表所在端及适用人群显式写入 RBAC 种子，不使用通配符。
+- 课程子路径以 `W = /api/web/courses/{courseId}`、`M = /api/mobile/courses/{courseId}` 表示。路径中的 ID 只定位对象。当前用户、实际操作者、状态、成员角色、分配资格和统计结果由服务端决定。拒绝请求白名单外的写入字段。不得直接返回实体或其他端的完整视图。
+- 创建返回新对象标识和版本，带版本的修改提交预期 `version`，成功返回新版本。创建、复制等非幂等动作建议提交 `Idempotency-Key`；同一操作重试复用原标识，参数不同须拒绝，不得覆盖原结果。PATCH 省略保持、显式 `null` 只清空可选字段。发布、撤回、交接等独立动作不可通过编辑接口替代。返回空成功时 `data: null`。并发重试见[写操作与并发](course-security.md#写操作与并发)。
+
+## Web 课程与团队
+
+下表由 `teacher` 角色获得对应操作权限。负责人是有效课程教师中的一人，不是新系统角色。除开课、个人列表与工作台外，均须是目标课程教师。“负责人”表示另需匹配当前负责人；所有操作受[课程生命周期](course-loop.md#课程生命周期)约束。
+
+| 方法与路径 | 操作权限 | 输入与可观察结果 |
+| --- | --- | --- |
+| `GET /api/web/courses` | `course:course:list` | 本人授课分页，按关键词、学年学期、身份、状态筛选。返回卡片字段、本人身份及可用操作。 |
+| `GET /api/web/teaching-overview` | `course:course:overview` | 本人工作台，按已有权限分别汇总在授课程、任务草稿、近期截止安排。 |
+| `POST /api/web/courses` | `course:course:create` | 按[基本信息](course-loop.md#课程基本信息)建筹备课程，创建者成为负责人。 |
+| `GET W` | `course:course:query` | 基本信息、负责人、状态、版本与可用操作。 |
+| `PATCH W` | `course:course:update` | 负责人编辑基本信息，不能更换编号、状态或负责人。 |
+| `POST W/open` | `course:course:open` | 负责人开启筹备课程。 |
+| `POST W/archive` | `course:course:archive` | 负责人归档；M2.4 起同时生成快照。 |
+| `POST W/restore` | `course:course:restore` | 负责人恢复原课程。 |
+| `DELETE W` | `course:course:delete` | 负责人逻辑删除空白筹备课程。 |
+| `GET W/members` | `course:member:list` | 本课成员分页，支持身份、状态、班级以及姓名或学号筛选。 |
+| `GET W/member-events` | `course:member:history` | 本课成员变更分页，仅必要操作信息，不返回平台管理审计详情。 |
+| `POST W/members/lookup` | `course:member:lookup` | 完整学号或工号、目标身份。仅负责人可查教师。返回核对身份所需字段。 |
+| `POST W/members` | `course:member:add` | 确认目标账号及身份，锁内复核。仅负责人可添加教师；恢复已移除学生须明确确认。 |
+| `DELETE W/members/{userId}` | `course:member:remove` | 移除学生或由负责人移除协作教师，不得移除负责人。 |
+| `POST W/leave` | `course:member:leave` | 协作教师本人退出。 |
+| `POST W/transfer` | `course:course:transfer` | 负责人提交 `targetUserId`、版本，转让给启用的协作教师。 |
+| `GET W/members/import-template` | `course:member:import` | 下载学生入课模板。 |
+| `POST W/members/import` | `course:member:import` | `.xlsx` 单文件 `file`，按[批量入课规则](course-members.md#批量导入)逐行处理。 |
+| `GET W/invitation` | `course:invitation:query` | 仅状态、掩码、有效期和版本。 |
+| `POST W/invitation/open` | `course:invitation:open` | `validForSeconds` 可选，首次开启或关闭后新开。 |
+| `POST W/invitation/reset` | `course:invitation:reset` | 更换邀请码，旧码立即失效。 |
+| `DELETE W/invitation` | `course:invitation:close` | 关闭当前邀请码。 |
+
+成员导入结果包含 `total`、`successCount`、`skippedCount`、`failedCount` 和非成功行 `rows`（Excel 实际行号、状态、原因码及提示）。三类数量之和等于总数。Web 可用当次结果生成失败明细，不为下载重复导入。文件级错误不写入。邀请码只有开启和重置成功响应可额外包含 `code` 明文，见[邀请码保护](course-security.md#邀请码保护)。
+
+### 独立管理员异常交接
+
+下表前缀为 `/api/web/system/course-handovers`。要求 `admin` 角色相应权限和独立管理员业务身份，兼任管理员的教师不可使用。仅限[异常交接](course-members.md#负责人异常交接)，不得依此进入教师工作空间。
+
+| 方法与路径 | 操作权限 | 输入与结果 |
+| --- | --- | --- |
+| `GET` 集合 | `system:course-handover:list` | 仅待交接课程分页与总数，返回必要标识、名称、学期、原负责人和版本。 |
+| `POST /{courseId}/lookup` | `system:course-handover:transfer` | 精确工号，返回启用教师的核对信息及是否已有协作资格。 |
+| `POST /{courseId}/transfer` | `system:course-handover:transfer` | 提交 `targetUserId`、必填 `reason` 和版本；再次确认原负责人仍禁用。 |
+
+## Web 知识点与教学任务
+
+本课负责人和协作教师使用。节点类型与属性见[知识点体系](course-knowledge.md)，任务字段及各状态可编辑范围见[教学任务](course-tasks.md)。
+
+| 方法与路径 | 操作权限 | 输入与结果 |
+| --- | --- | --- |
+| `GET W/knowledge-points` | `course:knowledge:list` | 有序目录，支持名称搜索、停用筛选，搜索结果带路径。 |
+| `GET W/knowledge-points/{pointId}` | `course:knowledge:query` | 节点属性、前置知识点、可见关联任务和版本。 |
+| `POST W/knowledge-points` | `course:knowledge:create` | 类型、名称、父节点及选填属性。 |
+| `PATCH W/knowledge-points/{pointId}` | `course:knowledge:update` | 编辑属性，不能借此改变类型、层级或状态。 |
+| `PUT W/knowledge-points/{pointId}/position` | `course:knowledge:move` | 目标父节点、同级位置及预期版本。 |
+| `PUT W/knowledge-points/{pointId}/prerequisites` | `course:knowledge:prerequisite` | 完整 `pointIds` 集合，空集合清除前置关系。 |
+| `PUT W/knowledge-points/{pointId}/status` | `course:knowledge:status` | 停用或恢复知识点。 |
+| `DELETE W/knowledge-points/{pointId}` | `course:knowledge:delete` | 删除无引用知识点或空章节。 |
+| `GET W/knowledge-points/import-template` | `course:knowledge:import` | 下载标准模板。 |
+| `POST W/knowledge-points/import-preview` | `course:knowledge:import` | 上传 `file`，返回树预览、新增与跳过数、行错误、预览版本，不写库。 |
+| `POST W/knowledge-points/import` | `course:knowledge:import` | 确认同一文件及预览版本，重新校验。目录或文件变化时重新预览，禁止部分写入。 |
+| `GET W/tasks` | `course:task:list` | 按状态、类型、要求、截止区间、知识点分页。 |
+| `POST W/tasks` | `course:task:create` | 新建草稿，可暂不完整。 |
+| `GET W/tasks/{taskId}` | `course:task:query` | 本课任务详情、版本、变更记录。 |
+| `PATCH W/tasks/{taskId}` | `course:task:update` | 编辑草稿或调整已发布任务允许变更的字段。 |
+| `POST W/tasks/{taskId}/publish` | `course:task:publish` | 确认预览版本，复核关联并发布，生成分配。 |
+| `POST W/tasks/{taskId}/withdraw` | `course:task:withdraw` | 提交撤回原因和版本。 |
+| `POST W/tasks/{taskId}/copy` | `course:task:create` | 从有权读取的本课任务复制新草稿，不复制分配和进度。 |
+| `DELETE W/tasks/{taskId}` | `course:task:delete` | 仅仍有授课资格的创建者或负责人可删除草稿。 |
+| `GET W/tasks/{taskId}/progress` | `course:task:progress` | 按学生分页查看本任务分配、完成情况及必要追溯，含已撤回任务的历史。 |
+
+## Mobile H5
+
+仅 `student`。以下个人接口从登录上下文确定学生，客户端不指定他人 ID。课程页面只向有效成员开放；邀请码预览与加入是建立资格的专用入口。
+
+| 方法与路径 | 操作权限 | 输入与结果 |
+| --- | --- | --- |
+| `GET /api/mobile/courses` | `course:course:list` | 本人可见课程分页，区分进行中和已归档。 |
+| `POST /api/mobile/course-invitations/preview` | `course:invitation:preview` | JSON 请求体 `code`，仅返回课程名称、教学班、学期与负责人。 |
+| `POST /api/mobile/course-invitations/join` | `course:invitation:join` | 请求体再次提交 `code`，复核资格后返回 `courseId`。 |
+| `GET M` | `course:course:query` | 课程信息、教师团队与本人可见内容，不返回学生名单。 |
+| `POST M/leave` | `course:member:leave` | 本人主动退课。 |
+| `GET M/knowledge-points` | `course:knowledge:list` | 本课目录和名称搜索。 |
+| `GET M/knowledge-points/{pointId}` | `course:knowledge:query` | 说明、目标、前置知识点、可见任务及本人进度。 |
+| `GET /api/mobile/tasks/todo` | `course:task:todo` | 仅本人有权访问的进行中课程，逐条带课程标识；[待办顺序](course-interaction.md#底部导航与学习首页)。 |
+| `GET M/tasks` | `course:task:list` | 仅已发布任务，区分个人必做、选做、历史补学。 |
+| `GET M/tasks/{taskId}` | `course:task:query` | 学生版任务详情和本人进度，不因列表加载或预取产生查看记录。 |
+| `POST M/tasks/{taskId}/views` | `course:task:view` | 进行中课程实际打开详情后上报，服务器维护首次和最近查看时间。 |
+| `PUT M/tasks/{taskId}/completion` | `course:task:complete` | `completed` 为目标布尔状态，带进度版本。返回本人当前状态、完成时间与新版本。 |
+| `GET M/tasks/{taskId}/progress-events` | `course:task:history` | 仅本人可见任务的完成与撤销历史。 |
+| `GET M/analytics/me` | `course:analytics:me` | 仅本人课程概览、趋势及知识点进度。 |
+
+任务视图分开返回 `requirement`（教师要求）、`assignmentScope`（`REQUIRED/OPTIONAL/HISTORICAL`）、`completed`、`completedAt`、`dueAt`、`progressVersion`、`canComplete`。`HISTORICAL` 表示[历史补学](course-tasks.md#发布范围与中途入课)，不能由客户端按当前截止时间反推。归档只读，不上报查看或修改进度。
+
+## Web 学情与导出
+
+| 方法与路径 | 操作权限 | 输入与结果 |
+| --- | --- | --- |
+| `GET W/analytics` | `course:analytics:query` | 课程概览及当前统计口径。 |
+| `GET W/analytics/tasks` | `course:analytics:query` | 任务指标分页，区分必做完成率与选做参与率。 |
+| `GET W/analytics/students` | `course:analytics:query` | 学生分析分页，历史成员单独筛选。 |
+| `GET W/analytics/students/{userId}` | `course:analytics:query` | 本课学生进度、待完成任务与允许查看的依据。 |
+| `GET W/analytics/knowledge-points` | `course:analytics:query` | 知识点与章节去重统计。 |
+| `GET W/analytics/trend` | `course:analytics:query` | 北京日期 `from/to` 仅筛选完成趋势。 |
+| `GET W/analytics/attention` | `course:analytics:query` | 待关注名单及规则依据。 |
+| `GET W/analytics/snapshots` | `course:analytics:query` | 本课快照批次、来源、归档及采集时间。 |
+| `POST W/analytics/export` | `course:analytics:export` | 同时校验查询权限及导出范围，确认后返回 [Excel 工作簿](course-analytics.md#excel-学情导出)。 |
+
+各视图按[统计范围](course-analytics.md#统计范围)计算。比例同时返回 `numerator`、`denominator` 与 `percent`（0–100，分母为零时为 `null`）。区分 `LIVE`、`ARCHIVE` 和 `UPGRADE_BASELINE` 数据来源，返回 `asOf`、`metricVersion` 和适用的 `snapshotId`。历史批次参数只在本课权限范围内解析，归档课程默认使用当前归档批次。
+
+## 课程业务错误码
+
+沿用[HTTP 与业务码分离](api-contract.md#http-状态码与业务错误码)。未认证 401，权限不足或跨课程 403，限流 429，依赖不可用 503；普通业务冲突为 HTTP 200 且 `code` 非零。仅在完成授权后返回有资源语义的错误。邀请码未通过校验时不泄露课程或成员信息。
+
+| 分段 | 细分码建议 | 客户端处理 |
+| --- | --- | --- |
+| `2000xx` 课程 | `200001` 重复开课、`200002` 状态不允许、`200003` 非空课程 | 核对原课程或刷新状态 |
+| `2001xx` 成员 | `200101` 已加入、`200102` 不满足添加条件、`200103` 转让冲突 | 刷新名单或重选目标 |
+| `2002xx` 邀请 | `200201` 邀请码不可用 | 统一提示，不区分失效原因 |
+| `2003xx` 知识点 | `200301` 同级重名、`200302` 结构冲突、`200303` 已引用 | 纠正目录或改为停用 |
+| `2004xx` 任务 | `200401` 发布条件不足、`200402` 已撤回、`200403` 不允许的修改 | 核对知识点或刷新任务 |
+| `2005xx` 进度 | `200501` 当前进度不可更改 | 刷新本人进度 |
+| `2006xx` 学情 | `200601` 统计批次不可用 | 核对批次，不用实时值伪装历史 |
+| `2007xx` 异常交接 | `200701` 交接条件变化、`200702` 重复开课冲突 | 刷新待交接清单或重选教师 |
+| `2008xx` 导入 | `200801` 文件或行数超限、`200802` 模板无效、`200803` 预览已变化 | 修正文件或重新预览 |
+| `2009xx` 通用 | `200901` 版本冲突 | 保留本地输入，提示重新加载后核对 |

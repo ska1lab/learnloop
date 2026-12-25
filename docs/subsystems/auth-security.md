@@ -45,7 +45,7 @@ Redis 计数随窗口过期。登录成功清除对应账号失败计数。临�
 | 用户管理 | USER_CREATED、USER_IMPORTED、USER_UPDATED、USERNAME_CHANGED、USER_ENABLED、USER_DISABLED |
 | 凭据与授权 | PASSWORD_CHANGED、PASSWORD_RESET、ROLE_GRANTED、ROLE_REVOKED |
 | 授权拒绝 | ACCESS_DENIED、MANAGEMENT_SCOPE_DENIED |
-| 后续模块 | M2 接入 COURSE_ACCESS_DENIED，Agent 模块接入 AGENT_TOOL_DENIED |
+| 后续模块 | M2 按[课程安全设计](course-security.md#业务历史与安全审计)接入 COURSE_ACCESS_DENIED，Agent 模块接入 AGENT_TOOL_DENIED |
 
 正常刷新与普通查询无需逐次写入审计表。所有环境禁止在普通日志和审计详情中记录密码、令牌、受限凭据及其摘要。审计扩展字段按白名单筛选并脱敏。
 

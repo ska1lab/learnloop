@@ -12,7 +12,7 @@
 - 表结构、索引与迁移方案见 [M1 认证与权限数据模型](auth-database.md)。
 - Token 持久化（M1.1 已实现）：PostgreSQL + Redis 缓存，见 [auth-database.md](auth-database.md)。
 - 权限校验入口：`learnloop-framework` 中的 `TokenAuthenticationFilter` 与 `@ss`（`SecurityFrameworkService`）。
-- 课程归属关系（待实现）：`learnloop-system` 下 `course` 子包的课程成员关系。
+- 课程归属关系（待实现）：`learnloop-system` 下 `course` 子包的[课程成员与权限](course-members.md)，含成员资格、账号停用及负责人异常交接边界。
 
 ## 底座安全组件职责（已实现骨架）
 

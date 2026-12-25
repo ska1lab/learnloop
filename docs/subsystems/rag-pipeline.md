@@ -8,9 +8,9 @@
 
 ## 离线索引流程（资料入库）
 
-1. 教师上传课程资料并绑定 `course_id`、可见范围与知识点。
+1. 教师上传课程资料并绑定 `course_id` 和可见范围，可按[教学要素关联规则](course-knowledge.md#教学要素关联)关联本课程的多个知识点。
 2. 异步或受控触发文档解析（PDF/Office/TXT/Markdown 等）与分块（chunking）。
-3. 每条切片必须携带元数据：`course_id`、`material_id`、`material_name`、`visibility`、`knowledge_point_id`、`page_or_section`、`version`、`chunk_index`。
+3. 每条切片必须携带 `course_id`、`material_id`、`material_name`、`visibility`、`page_or_section`、`version` 和 `chunk_index`。根据解析和标注结果，切片可关联零个或多个本课程知识点。引用位置由原始资料的页码或章节确定，知识点路径不能替代原文位置。
 4. 生成 Embedding 向量写入 `pgvector` 表，并更新资料索引状态（`PENDING` / `INDEXING` / `READY` / `FAILED`）。
 5. 资料版本更新后，旧版本切片应退出当前有效检索范围；资料删除或权限撤销时，不得继续检索或泄露受限原文。
 
@@ -26,6 +26,7 @@
 ## 关键约束
 
 - **严禁**无 `course_id` 过滤的全局向量检索。
+- 按知识点提问时仍须在检索前校验成员关系，并按课程和资料权限过滤。知识点关联不授予资料访问权。
 - 解析失败或向量化失败不得标记为 `READY`。
 - 检索系统异常（如数据库、向量查询或服务故障）不得被简单解释为“没有找到相关资料”，须明确返回错误/不可用状态并留痕。
 - 问答回答中展示的引用必须能回溯到真实切片 ID。
