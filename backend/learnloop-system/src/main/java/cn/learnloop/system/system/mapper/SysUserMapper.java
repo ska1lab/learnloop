@@ -21,11 +21,14 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     @Select("SELECT * FROM sys_user WHERE lower(btrim(username)) = lower(btrim(#{username})) AND deleted = FALSE LIMIT 1")
     SysUser selectByNormalizedUsername(@Param("username") String username);
 
+    /** 独立管理员启用计数保护的 PostgreSQL 事务级咨询锁键（ASCII "LLADMIN1"）。 */
+    long INDEPENDENT_ADMIN_GUARD_LOCK_KEY = 0x4C4C_4144_4D49_4E31L;
+
     @Select("SELECT COUNT(*) FROM sys_user WHERE user_type = 'admin' AND status = 'ENABLED' AND deleted = FALSE")
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     long countEnabledIndependentAdmins();
 
-    @Select("SELECT pg_advisory_xact_lock(5500842080643517745) IS NOT NULL")
+    @Select("SELECT pg_advisory_xact_lock(" + INDEPENDENT_ADMIN_GUARD_LOCK_KEY + ") IS NOT NULL")
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     Boolean lockIndependentAdminGuard();
 

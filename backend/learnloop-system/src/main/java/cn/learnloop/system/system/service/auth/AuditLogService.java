@@ -38,7 +38,7 @@ public class AuditLogService {
     private static final Set<String> ALLOWED_DETAIL_KEYS = Set.of(
             "username", "reason", "clientType", "path", "origin", "evictedSessionId",
             "revokedSessionId", "roleCode", "oldUsername", "newUsername", "count",
-            "updatedFields", "userType", "oldStatus", "newStatus", "roles"
+            "updatedFields", "userType", "oldStatus", "newStatus"
     );
 
     private static final Object OUTBOX_FLUSH_SYNC_KEY = new Object();

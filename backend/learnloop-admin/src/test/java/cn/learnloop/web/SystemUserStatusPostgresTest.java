@@ -35,7 +35,6 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -50,7 +49,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -247,9 +245,12 @@ class SystemUserStatusPostgresTest {
             assertEquals(401, getMe(client, sessionNormal.accessToken()).statusCode());
             assertEquals(401, refresh(client, targetFirst.refreshCookie()).statusCode());
 
-            // Disabled account login uses uniform rejection (no status disclosure)
+            // Disabled account login uses uniform rejection identical to wrong-password response (no status disclosure)
             HttpResponse<String> disabledLogin = loginRaw(client, "t13_teacher", PASS);
+            HttpResponse<String> wrongPassLogin = loginRaw(client, "t13_mustchg", "WrongPass-2026!");
             assertEquals(200, disabledLogin.statusCode());
+            assertEquals(wrongPassLogin.statusCode(), disabledLogin.statusCode());
+            assertEquals(wrongPassLogin.body(), disabledLogin.body());
             assertTrue(disabledLogin.body().contains("\"code\":100010"), disabledLogin.body());
             assertTrue(disabledLogin.body().contains("账号或密码错误"), disabledLogin.body());
 
@@ -288,7 +289,7 @@ class SystemUserStatusPostgresTest {
 
             // 3. B07 & B08: Last 2 independent admins concurrently disable each other across 3 rounds
             for (int round = 0; round < 3; round++) {
-                ensureEnabledWithFreshCheck(adminA, adminB);
+                enableAdminsInDb(adminA, adminB);
                 LoginSession roundA = login(client, "t13_admin_a");
                 LoginSession roundB = login(client, "t13_admin_b");
                 CountDownLatch ready = new CountDownLatch(2);
@@ -327,7 +328,7 @@ class SystemUserStatusPostgresTest {
             }
 
             // Re-enable whichever admin was disabled so adminA is active again for D05 checks
-            ensureEnabledWithFreshCheck(adminA, adminB);
+            enableAdminsInDb(adminA, adminB);
             LoginSession activeAdmin = login(client, "t13_admin_a");
             LoginSession d05Target = login(client, "t13_teacher");
 
@@ -357,7 +358,7 @@ class SystemUserStatusPostgresTest {
                     .body().contains("\"code\":0"));
             LoginSession d05OutboxTarget = login(client, "t13_teacher");
             auditLogService.flushOutboxBatch(100);
-            clearOutboxAndCaptureBaseline();
+            clearOutbox();
 
             FAIL_AUDIT_INSERT.set(true);
             HttpResponse<String> disableWithAuditDown = putStatus(client, activeAdmin.accessToken(), normalTeacher, "{\"status\":\"DISABLED\"}");
@@ -375,7 +376,7 @@ class SystemUserStatusPostgresTest {
                 assertTrue(rs.next(), "USER_DISABLED must remain in outbox when formal audit insert fails");
                 userDisabledEventId = rs.getString(1);
                 userDisabledPayload = rs.getString(2);
-                assertTrue(rs.getInt(3) >= 1, "Failed afterCommit flush must increment retry_count");
+                assertEquals(1, rs.getInt(3), "Coalesced afterCommit flush must run once and increment retry_count to 1");
                 assertFalse(rs.next());
             }
 
@@ -438,7 +439,7 @@ class SystemUserStatusPostgresTest {
         }
     }
 
-    private void ensureEnabledWithFreshCheck(long adminA, long adminB) throws Exception {
+    private void enableAdminsInDb(long adminA, long adminB) throws Exception {
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
              PreparedStatement ps = conn.prepareStatement("UPDATE sys_user SET status = 'ENABLED' WHERE id IN (?, ?)")) {
             ps.setLong(1, adminA);
@@ -467,7 +468,7 @@ class SystemUserStatusPostgresTest {
         }
     }
 
-    private void clearOutboxAndCaptureBaseline() throws Exception {
+    private void clearOutbox() throws Exception {
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
              Statement stmt = conn.createStatement()) {
             stmt.executeUpdate("DELETE FROM sys_audit_outbox");

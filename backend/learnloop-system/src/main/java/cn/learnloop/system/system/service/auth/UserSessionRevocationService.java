@@ -58,15 +58,10 @@ public class UserSessionRevocationService {
                     reason,
                     Map.of("reason", reason, "clientType", session.getClientType())
             );
+            auditLogService.scheduleOutboxFlushAfterCommit(20);
             afterCommit(() -> {
                 if (activeHashHex != null) {
                     sessionCacheService.evict(activeHashHex);
-                }
-                try {
-                    auditLogService.flushOutboxBatch(20);
-                } catch (Exception ex) {
-                    log.warn("[audit][afterCommit outbox flush failed sessionId={} err={}]",
-                            session.getId(), ex.getClass().getSimpleName());
                 }
             });
         } else if (activeHashHex != null) {
@@ -112,18 +107,12 @@ public class UserSessionRevocationService {
             }
         }
 
-        int finalRevokedCount = revokedCount;
+        if (revokedCount > 0) {
+            auditLogService.scheduleOutboxFlushAfterCommit(Math.max(20, revokedCount + 5));
+        }
         afterCommit(() -> {
             for (String hashHex : hashesToEvict) {
                 sessionCacheService.evict(hashHex);
-            }
-            if (finalRevokedCount > 0) {
-                try {
-                    auditLogService.flushOutboxBatch(Math.max(20, finalRevokedCount + 5));
-                } catch (Exception ex) {
-                    log.warn("[audit][afterCommit outbox flush failed userId={} err={}]",
-                            userId, ex.getClass().getSimpleName());
-                }
             }
         });
         return revokedCount;

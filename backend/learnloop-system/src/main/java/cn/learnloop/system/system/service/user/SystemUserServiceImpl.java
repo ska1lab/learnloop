@@ -537,18 +537,13 @@ public class SystemUserServiceImpl implements ISystemUserService {
                 auditLogService.enqueueOutboxInCurrentTx(AuditEventType.PASSWORD_RESET, actor.getUserId(),
                         targetUserId, actor.getSessionId(), actor.getClientType(), clientIp,
                         true, "ADMIN_PASSWORD_RESET", Map.of("count", count));
+                auditLogService.scheduleOutboxFlushAfterCommit(Math.max(20, count + 5));
                 return locked.getUsername();
             });
         } catch (ScopeDeniedUnderLockException ex) {
             throw managementScopeGuard.scopeDenied(actor, targetUserId, meta, requestPath, ex.targetUserType);
         }
 
-        // 没有活跃会话时撤销服务不会触发补写，仍需投递重置事件。
-        try {
-            auditLogService.flushOutboxBatch(20);
-        } catch (Exception ex) {
-            log.warn("[audit][password reset pending replay err={}]", ex.getClass().getSimpleName());
-        }
         return new ResetPasswordVO(targetUserId.toString(), username, temporaryPassword);
     }
 
@@ -610,14 +605,9 @@ public class SystemUserServiceImpl implements ISystemUserService {
                     int revokedCount = userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
                             targetUserId, actor.getUserId(), "ACCOUNT_DISABLED", clientIp);
 
-                    Map<String, Object> detail = new LinkedHashMap<>();
-                    detail.put("oldStatus", locked.getStatus());
-                    detail.put("newStatus", UserStatus.DISABLED.getCode());
+                    Map<String, Object> detail = statusAuditDetail(
+                            actor, locked.getStatus(), UserStatus.DISABLED.getCode(), requestPath);
                     detail.put("count", revokedCount);
-                    detail.put("path", requestPath == null ? "" : requestPath);
-                    if (actor.getClientType() != null) {
-                        detail.put("clientType", actor.getClientType());
-                    }
                     auditLogService.enqueueOutboxInCurrentTx(
                             AuditEventType.USER_DISABLED,
                             actor.getUserId(),
@@ -635,13 +625,8 @@ public class SystemUserServiceImpl implements ISystemUserService {
                     if (updated != 1) {
                         throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
                     }
-                    Map<String, Object> detail = new LinkedHashMap<>();
-                    detail.put("oldStatus", locked.getStatus());
-                    detail.put("newStatus", UserStatus.ENABLED.getCode());
-                    detail.put("path", requestPath == null ? "" : requestPath);
-                    if (actor.getClientType() != null) {
-                        detail.put("clientType", actor.getClientType());
-                    }
+                    Map<String, Object> detail = statusAuditDetail(
+                            actor, locked.getStatus(), UserStatus.ENABLED.getCode(), requestPath);
                     auditLogService.recordInCurrentTx(
                             AuditEventType.USER_ENABLED,
                             actor.getUserId(),
@@ -658,6 +643,20 @@ public class SystemUserServiceImpl implements ISystemUserService {
         } catch (ScopeDeniedUnderLockException ex) {
             throw managementScopeGuard.scopeDenied(actor, targetUserId, meta, requestPath, ex.targetUserType);
         }
+    }
+
+    private static Map<String, Object> statusAuditDetail(LoginUser actor,
+                                                         String oldStatus,
+                                                         String newStatus,
+                                                         String requestPath) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("oldStatus", oldStatus);
+        detail.put("newStatus", newStatus);
+        detail.put("path", requestPath == null ? "" : requestPath);
+        if (actor.getClientType() != null) {
+            detail.put("clientType", actor.getClientType());
+        }
+        return detail;
     }
 
     private UserQueryRow requireManagedTarget(LoginUser actor, Long targetUserId, HttpRequestMeta meta, String requestPath) {
