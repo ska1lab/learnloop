@@ -1,6 +1,8 @@
 package cn.learnloop.system.system.mapper;
 
+import cn.learnloop.system.system.domain.bo.SessionPageFilter;
 import cn.learnloop.system.system.domain.entity.SysSession;
+import cn.learnloop.system.system.domain.vo.SystemSessionQueryRow;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -97,4 +99,12 @@ public interface SysSessionMapper {
             LIMIT 1
             """)
     Map<String, Object> selectAuthoritativeStateByAccessTokenHash(@Param("accessTokenHash") byte[] accessTokenHash);
+
+    long countManagedActiveSessions(@Param("query") SessionPageFilter filter,
+                                    @Param("scope") String scope);
+
+    List<SystemSessionQueryRow> selectManagedActiveSessionPage(@Param("query") SessionPageFilter filter,
+                                                               @Param("scope") String scope,
+                                                               @Param("offset") long offset,
+                                                               @Param("limit") int limit);
 }

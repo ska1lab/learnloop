@@ -171,6 +171,12 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
     expect(router.currentRoute.value.query.from).toBe('/system/audit?from=manual')
     expect(auth.isAuthenticated).toBe(true)
+
+    const sessionsFailure = await router.push('/system/sessions?page=1')
+    expect(sessionsFailure).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(router.currentRoute.value.query.from).toBe('/system/sessions?page=1')
+    expect(auth.isAuthenticated).toBe(true)
   })
 
   it('allows dual-role teacher to access both teaching and user management routes', async () => {

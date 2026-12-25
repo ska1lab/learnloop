@@ -13,6 +13,7 @@ import cn.learnloop.system.system.domain.vo.CreateUserVO;
 import cn.learnloop.system.system.domain.vo.ResetPasswordVO;
 import cn.learnloop.system.system.domain.vo.UserDetailVO;
 import cn.learnloop.system.system.domain.vo.UserSummaryVO;
+import cn.learnloop.system.system.service.session.ISystemSessionService;
 import cn.learnloop.system.system.service.user.ISystemUserService;
 import cn.learnloop.web.controller.common.AuthControllerSupport;
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,6 +21,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class WebSystemUserController {
 
     private final ISystemUserService systemUserService;
+    private final ISystemSessionService systemSessionService;
 
     @GetMapping
     @PreAuthorize("@ss.hasPermission('system:user:list')")
@@ -143,6 +146,22 @@ public class WebSystemUserController {
                 actor,
                 id,
                 bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        );
+        return CommonResult.success(null);
+    }
+
+    @DeleteMapping("/{id}/sessions")
+    @PreAuthorize("@ss.hasPermission('system:session:revoke')")
+    public CommonResult<Void> revokeUserSessions(@PathVariable("id") Long id,
+                                                 HttpServletRequest request,
+                                                 HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        systemSessionService.revokeUserSessionsByAdmin(
+                actor,
+                id,
                 AuthControllerSupport.extractMeta(request),
                 request.getRequestURI()
         );

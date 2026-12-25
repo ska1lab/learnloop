@@ -8,6 +8,7 @@ import {
   FileText,
   LayoutDashboard,
   ListChecks,
+  MonitorSmartphone,
   Quote,
   ShieldCheck,
   Users,
@@ -121,6 +122,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: '系统管理',
     items: [
       createNavItem(ROUTE_NAMES.systemUsers, Users),
+      createNavItem(ROUTE_NAMES.systemSessions, MonitorSmartphone),
       createNavItem(ROUTE_NAMES.systemAudit, ShieldCheck),
     ],
   },
@@ -150,6 +152,13 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
     '用户与角色',
     '按管理范围筛选查询师生与管理员账号及详情。',
     Users,
+    true,
+  ),
+  createShortcut(
+    ROUTE_NAMES.systemSessions,
+    '在线会话',
+    '按管理范围定位异常登录并执行单会话或整用户强制下线。',
+    MonitorSmartphone,
     true,
   ),
   createShortcut(

@@ -119,8 +119,8 @@ public class ManagementScopeGuard {
         throw scopeDenied(actor, targetUserId, meta, requestPath, null);
     }
 
-    ServiceException scopeDenied(LoginUser actor, Long targetUserId, HttpRequestMeta meta,
-                                 String requestPath, String targetUserType) {
+    public ServiceException scopeDenied(LoginUser actor, Long targetUserId, HttpRequestMeta meta,
+                                        String requestPath, String targetUserType) {
         Long actorUserId = actor != null ? actor.getUserId() : null;
         Long sessionId = actor != null ? actor.getSessionId() : null;
         String clientType = actor != null ? actor.getClientType() : null;

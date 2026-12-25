@@ -119,6 +119,11 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 - 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `./backend/mvnw -f backend/pom.xml test package`。[SystemUserUpdatePostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserUpdatePostgresTest.java) 验证越权、禁用账号、双会话撤销、重复重置、受限凭据与新密码登录，以及日志和审计脱敏。
 - 在 `web/` 运行 `pnpm test:unit`。[SystemUsersView.spec.ts](../../web/src/views/__tests__/SystemUsersView.spec.ts) 验证入口权限、取消、确认、防重复提交、一次性交付、清除、详情刷新和失败提示。
 
+### #50 在线会话查询及管理员强制下线回归
+
+- 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `.\backend\mvnw.cmd -f backend/pom.xml test package`。[SystemSessionServiceTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/session/SystemSessionServiceTest.java) 与 [SystemSessionPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemSessionPostgresTest.java) 覆盖独立管理员与兼管教师分页总数隔离、多条件筛选、查询/强退权限分离、兼管教师越权 `403` + `MANAGEMENT_SCOPE_DENIED` 且保留会话、并发升权锁内拦截、指定会话 vs 指定用户全部撤销差异、自保护 `400`、D03 陈旧缓存回注不放行，以及响应与审计零令牌/摘要/原始 IP 泄露。
+- 在 `web/` 运行 `pnpm test:unit`。[SystemSessionsView.spec.ts](../../web/src/views/__tests__/SystemSessionsView.spec.ts)、[navigation.spec.ts](../../web/src/config/__tests__/navigation.spec.ts) 与 [guard.spec.ts](../../web/src/router/__tests__/guard.spec.ts) 覆盖路由守卫、菜单与快捷入口、`?userId=` 预填、时间区间校验、分页、只读/强退按钮权限分离、本人会话保护、二次确认弹窗与 `403` 保留会话。
+
 ### #49 个人登录设备查询及会话撤销回归
 
 - 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `.\backend\mvnw.cmd -f backend/pom.xml test package`。[SessionDisplaySanitizerTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/session/SessionDisplaySanitizerTest.java)、[MySessionServiceTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/session/MySessionServiceTest.java) 与 [MySessionPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MySessionPostgresTest.java) 覆盖多设备识别当前设备、IP/UA 脱敏、跨用户及不存在 ID 拒绝（`403` + `ACCESS_DENIED`）、指定撤销不影响其他设备、重复撤销幂等、跨端令牌隔离、`logout-all` 递增 `credential_version` 失效全部旧会话/刷新 Cookie/受限凭据，以及响应与审计零泄露。
