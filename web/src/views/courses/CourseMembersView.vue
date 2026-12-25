@@ -2,8 +2,9 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { History, UserCheck, Users } from 'lucide-vue-next'
+import CourseMemberEventsPanel from '@/components/courses/CourseMemberEventsPanel.vue'
+import CourseStudentMembersPanel from '@/components/courses/CourseStudentMembersPanel.vue'
 import CourseTeacherTeamPanel from '@/components/courses/CourseTeacherTeamPanel.vue'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ROUTE_NAMES } from '@/config/pages'
 import { useCourseContextStore } from '@/stores/courseContext'
@@ -13,13 +14,23 @@ type MemberTab = 'students' | 'teachers' | 'events'
 const router = useRouter()
 const courseContext = useCourseContextStore()
 const course = computed(() => courseContext.currentCourse)
-const activeTab = ref<MemberTab>('teachers')
+const activeTab = ref<MemberTab>('students')
 
 const tabs: Array<{ key: MemberTab; label: string; icon: typeof Users }> = [
   { key: 'students', label: '学生成员', icon: Users },
   { key: 'teachers', label: '教师团队', icon: UserCheck },
   { key: 'events', label: '成员变更记录', icon: History },
 ]
+
+function handleMembersChanged() {
+  if (course.value) {
+    courseContext.loadCourse(course.value.id)
+  }
+}
+
+function handleForbidden(message: string) {
+  courseContext.markForbidden(message)
+}
 
 function handleTeacherLeft() {
   courseContext.reset()
@@ -35,7 +46,6 @@ function handleTeacherLeft() {
       <div class="flex flex-col gap-1">
         <div class="flex items-center gap-2">
           <CardTitle class="text-base">成员管理</CardTitle>
-          <Badge variant="outline" class="text-[11px]">教师团队已接入</Badge>
         </div>
         <CardDescription>
           当前课程：{{ course.name }}（{{ course.className }}），学生
@@ -70,33 +80,27 @@ function handleTeacherLeft() {
     </div>
 
     <CardContent class="py-6">
-      <div
-        v-if="activeTab === 'students'"
-        class="mx-auto flex max-w-lg flex-col items-center gap-2 py-4 text-center"
-        data-testid="members-panel-students"
-      >
-        <Users class="size-8 text-muted-foreground/60" aria-hidden="true" />
-        <p class="text-sm font-medium text-foreground">学生成员管理待 M2.1 T03 接入</p>
-        <p class="text-xs leading-relaxed text-muted-foreground">
-          接入后将支持本课程内按姓名/学号搜索、行政班级与状态筛选、单个学号核对添加、Excel
-          批量导入以及邀请码管理。
-        </p>
+      <div v-if="activeTab === 'students'" data-testid="members-panel-students">
+        <CourseStudentMembersPanel
+          :course-id="course.id"
+          :course-name="course.name"
+          :class-name="course.className"
+          :course-status="course.status"
+          @changed="handleMembersChanged"
+          @forbidden="handleForbidden"
+        />
       </div>
 
       <div v-else-if="activeTab === 'teachers'" data-testid="members-panel-teachers">
-        <CourseTeacherTeamPanel :course-id="course.id" @left="handleTeacherLeft" />
+        <CourseTeacherTeamPanel
+          :course-id="course.id"
+          @changed="handleMembersChanged"
+          @left="handleTeacherLeft"
+        />
       </div>
 
-      <div
-        v-else
-        class="mx-auto flex max-w-lg flex-col items-center gap-2 py-4 text-center"
-        data-testid="members-panel-events"
-      >
-        <History class="size-8 text-muted-foreground/60" aria-hidden="true" />
-        <p class="text-sm font-medium text-foreground">成员变更记录界面待 M2.1 T03 接入</p>
-        <p class="text-xs leading-relaxed text-muted-foreground">
-          后端变更记录接口（/member-events）已就绪，完整分页筛选面板将在 M2.1 T03 接入。
-        </p>
+      <div v-else data-testid="members-panel-events">
+        <CourseMemberEventsPanel :course-id="course.id" @forbidden="handleForbidden" />
       </div>
     </CardContent>
   </Card>

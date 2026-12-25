@@ -1,6 +1,7 @@
 package cn.learnloop.framework.handler;
 
 import cn.learnloop.common.exception.ServiceException;
+import cn.learnloop.common.exception.enums.CourseErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.common.pojo.CommonResult;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,7 +22,11 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import java.util.regex.Pattern;
 
 /**
  * 全局异常处理器：统一转为 {@link CommonResult}，避免泄漏堆栈、SQL 或内部细节。
@@ -29,6 +34,10 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Pattern COURSE_IMPORT_URI = Pattern.compile(
+            "^/api/web/courses/\\d+/(?:members/import|knowledge-points/import(?:-preview)?)$"
+    );
 
     @ExceptionHandler(ServiceException.class)
     public ResponseEntity<CommonResult<Void>> handleServiceException(ServiceException ex, HttpServletRequest request) {
@@ -45,9 +54,27 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(CommonResult.error(ex));
     }
 
-    @ExceptionHandler(org.springframework.web.multipart.MultipartException.class)
-    public CommonResult<Void> handleInvalidUpload() {
+    @ExceptionHandler(MultipartException.class)
+    public CommonResult<Void> handleInvalidUpload(MultipartException ex, HttpServletRequest request) {
+        String uri = request != null ? request.getRequestURI() : null;
+        if (uri != null && COURSE_IMPORT_URI.matcher(uri).matches()) {
+            if (isMaxUploadSizeExceeded(ex)) {
+                return CommonResult.error(CourseErrorCodeConstants.COURSE_IMPORT_LIMIT_EXCEEDED);
+            }
+            return CommonResult.error(CourseErrorCodeConstants.COURSE_IMPORT_TEMPLATE_INVALID, "请检查上传格式，仅支持单个 .xlsx 文件");
+        }
         return CommonResult.error(GlobalErrorCodeConstants.BAD_REQUEST, "请检查上传格式，文件不能超过 2 MB");
+    }
+
+    private static boolean isMaxUploadSizeExceeded(Throwable ex) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor instanceof MaxUploadSizeExceededException) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

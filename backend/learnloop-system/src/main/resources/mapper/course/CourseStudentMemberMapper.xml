@@ -1,0 +1,210 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseStudentMemberMapper">
+
+    <sql id="studentMemberColumns">
+        cm.user_id,
+        u.username,
+        u.real_name,
+        u.college,
+        u.status AS user_status,
+        cm.member_role,
+        cm.member_status,
+        c.owner_user_id,
+        cm.joined_at,
+        cm.ended_at,
+        cm.join_source,
+        sp.major,
+        sp.grade,
+        sp.class_name
+    </sql>
+
+    <sql id="studentMemberWhere">
+        WHERE cm.course_id = #{courseId}
+          AND cm.member_role = 'STUDENT'
+          AND c.deleted = FALSE
+        <if test="memberStatus != null">
+            AND cm.member_status = #{memberStatus}
+        </if>
+        <if test="className != null">
+            AND lower(btrim(COALESCE(sp.class_name, ''))) = lower(btrim(#{className}))
+        </if>
+        <if test="keywordPattern != null">
+            AND (
+                u.username ILIKE #{keywordPattern} ESCAPE '\'
+                OR u.real_name ILIKE #{keywordPattern} ESCAPE '\'
+            )
+        </if>
+    </sql>
+
+    <select id="countStudentMembers" resultType="long">
+        SELECT COUNT(*)
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = cm.user_id
+        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND sp.deleted = FALSE
+        <include refid="studentMemberWhere"/>
+    </select>
+
+    <select id="selectStudentMemberPage" resultType="cn.learnloop.system.course.domain.student.CourseStudentMemberQueryRow">
+        SELECT
+        <include refid="studentMemberColumns"/>
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = cm.user_id
+        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND sp.deleted = FALSE
+        <include refid="studentMemberWhere"/>
+        ORDER BY
+            CASE cm.member_status
+                WHEN 'ACTIVE' THEN 1
+                WHEN 'LEFT' THEN 2
+                WHEN 'REMOVED' THEN 3
+                ELSE 4
+            END ASC,
+            u.username ASC,
+            cm.user_id ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectStudentMemberDetailRow"
+            resultType="cn.learnloop.system.course.domain.student.CourseStudentMemberQueryRow"
+            flushCache="true">
+        SELECT
+        <include refid="studentMemberColumns"/>
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = cm.user_id
+        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND sp.deleted = FALSE
+        WHERE cm.course_id = #{courseId}
+          AND cm.user_id = #{userId}
+          AND cm.member_role = 'STUDENT'
+          AND c.deleted = FALSE
+        LIMIT 1
+    </select>
+
+    <sql id="memberEventsWhere">
+        WHERE e.course_id = #{courseId}
+        <if test="memberRole != null">
+            AND cm.member_role = #{memberRole}
+        </if>
+        <if test="eventType != null">
+            AND e.event_type = #{eventType}
+        </if>
+    </sql>
+
+    <select id="countCourseMemberEvents" resultType="long">
+        SELECT COUNT(*)
+        FROM course_member_event e
+        INNER JOIN course_member cm ON cm.course_id = e.course_id AND cm.user_id = e.user_id
+        <include refid="memberEventsWhere"/>
+    </select>
+
+    <select id="selectCourseMemberEventPage" resultType="cn.learnloop.system.course.domain.student.CourseMemberEventQueryRow">
+        SELECT
+            e.id,
+            e.course_id,
+            e.user_id,
+            su.username AS username,
+            su.real_name AS real_name,
+            cm.member_role,
+            e.actor_user_id,
+            au.username AS actor_username,
+            au.real_name AS actor_real_name,
+            e.operation_id,
+            e.event_type,
+            e.before_status,
+            e.after_status,
+            e.source,
+            e.reason,
+            e.occurred_at
+        FROM course_member_event e
+        INNER JOIN course_member cm ON cm.course_id = e.course_id AND cm.user_id = e.user_id
+        INNER JOIN sys_user su ON su.id = e.user_id
+        INNER JOIN sys_user au ON au.id = e.actor_user_id
+        <include refid="memberEventsWhere"/>
+        ORDER BY e.occurred_at DESC, e.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectStudentCandidateByNormalizedUsername"
+            resultType="cn.learnloop.system.course.domain.student.StudentLookupCandidateRow"
+            flushCache="true">
+        SELECT
+            u.id AS user_id,
+            u.username,
+            u.real_name,
+            u.user_type,
+            u.status,
+            u.deleted,
+            u.college,
+            sp.major,
+            sp.grade,
+            sp.class_name
+        FROM sys_user u
+        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND sp.deleted = FALSE
+        WHERE lower(btrim(u.username)) = #{normalizedUsername}
+          AND u.deleted = FALSE
+        LIMIT 1
+    </select>
+
+    <select id="selectStudentCandidatesByNormalizedUsernames"
+            resultType="cn.learnloop.system.course.domain.student.StudentLookupCandidateRow"
+            flushCache="true">
+        SELECT
+            u.id AS user_id,
+            u.username,
+            u.real_name,
+            u.user_type,
+            u.status,
+            u.deleted,
+            u.college,
+            sp.major,
+            sp.grade,
+            sp.class_name
+        FROM sys_user u
+        LEFT JOIN sys_student_profile sp ON sp.user_id = u.id AND sp.deleted = FALSE
+        WHERE u.deleted = FALSE
+          AND lower(btrim(u.username)) IN
+        <foreach collection="normalizedUsernames" item="name" open="(" separator="," close=")">
+            #{name}
+        </foreach>
+        ORDER BY u.id ASC
+    </select>
+
+    <select id="selectMembersByCourseAndUserIdsForUpdate"
+            resultType="cn.learnloop.system.course.domain.entity.CourseMember"
+            flushCache="true">
+        SELECT course_id, user_id, member_role, member_status, joined_at, ended_at, join_source
+        FROM course_member
+        WHERE course_id = #{courseId}
+          AND user_id IN
+        <foreach collection="userIds" item="uid" open="(" separator="," close=")">
+            #{uid}
+        </foreach>
+        ORDER BY user_id ASC
+        FOR UPDATE
+    </select>
+
+    <insert id="upsertStudentMemberActive">
+        INSERT INTO course_member (course_id, user_id, member_role, member_status, joined_at, ended_at, join_source)
+        VALUES (#{courseId}, #{userId}, 'STUDENT', 'ACTIVE', #{joinedAt}, NULL, #{joinSource})
+        ON CONFLICT (course_id, user_id) DO UPDATE
+        SET member_status = 'ACTIVE',
+            joined_at = EXCLUDED.joined_at,
+            ended_at = NULL,
+            join_source = EXCLUDED.join_source
+        WHERE course_member.member_role = 'STUDENT'
+          AND course_member.member_status IN ('LEFT', 'REMOVED')
+    </insert>
+
+    <update id="updateStudentMemberStatus">
+        UPDATE course_member
+        SET member_status = #{newStatus},
+            ended_at = #{endedAt}
+        WHERE course_id = #{courseId}
+          AND user_id = #{userId}
+          AND member_role = 'STUDENT'
+          AND member_status = #{expectedStatus}
+    </update>
+
+</mapper>

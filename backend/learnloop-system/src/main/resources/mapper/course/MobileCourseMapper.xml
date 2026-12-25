@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.MobileCourseMapper">
+
+    <sql id="mobileCourseColumns">
+        c.id,
+        c.course_no,
+        c.name,
+        c.class_name,
+        c.academic_year,
+        c.term,
+        c.cover_key,
+        c.description,
+        c.objective,
+        c.start_date,
+        c.end_date,
+        c.status,
+        c.opened_at,
+        c.archived_at,
+        c.owner_user_id,
+        u.username AS owner_username,
+        u.real_name AS owner_real_name,
+        cm.joined_at,
+        c.update_time
+    </sql>
+
+    <sql id="mobileCourseWhere">
+        WHERE cm.user_id = #{studentUserId}
+          AND cm.member_role = 'STUDENT'
+          AND cm.member_status = 'ACTIVE'
+          AND c.deleted = FALSE
+          AND c.status IN ('ONGOING', 'ARCHIVED')
+        <if test="status != null">
+            AND c.status = #{status}
+        </if>
+    </sql>
+
+    <select id="countMobileCourses" resultType="long">
+        SELECT COUNT(*)
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        <include refid="mobileCourseWhere"/>
+    </select>
+
+    <select id="selectMobileCoursePage" resultType="cn.learnloop.system.course.domain.mobile.MobileCourseQueryRow">
+        SELECT
+        <include refid="mobileCourseColumns"/>
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        <include refid="mobileCourseWhere"/>
+        ORDER BY
+            CASE c.status
+                WHEN 'ONGOING' THEN 1
+                WHEN 'ARCHIVED' THEN 2
+                ELSE 3
+            END ASC,
+            c.update_time DESC,
+            c.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectMobileCourseDetailRow"
+            resultType="cn.learnloop.system.course.domain.mobile.MobileCourseQueryRow"
+            flushCache="true">
+        SELECT
+        <include refid="mobileCourseColumns"/>
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = c.owner_user_id
+        WHERE c.id = #{courseId}
+          AND cm.user_id = #{studentUserId}
+          AND cm.member_role = 'STUDENT'
+          AND cm.member_status = 'ACTIVE'
+          AND c.deleted = FALSE
+          AND c.status IN ('ONGOING', 'ARCHIVED')
+        LIMIT 1
+    </select>
+
+    <select id="selectCourseTeachers"
+            resultType="cn.learnloop.system.course.domain.mobile.MobileCourseTeacherRow"
+            flushCache="true">
+        SELECT
+            cm.user_id,
+            u.username,
+            u.real_name,
+            u.college,
+            tp.professional_title,
+            c.owner_user_id
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        INNER JOIN sys_user u ON u.id = cm.user_id
+        LEFT JOIN sys_teacher_profile tp ON tp.user_id = u.id AND tp.deleted = FALSE
+        WHERE cm.course_id = #{courseId}
+          AND cm.member_role = 'TEACHER'
+          AND cm.member_status = 'ACTIVE'
+          AND c.deleted = FALSE
+        ORDER BY
+            CASE WHEN cm.user_id = c.owner_user_id THEN 0 ELSE 1 END ASC,
+            cm.joined_at ASC,
+            cm.user_id ASC
+    </select>
+
+</mapper>

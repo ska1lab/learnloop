@@ -1,0 +1,315 @@
+<script setup lang="ts">
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { computed, ref } from 'vue'
+import {
+  formatMobileCourseSemester,
+  formatMobileCourseStatus,
+  resolveMobileCoverGradient,
+} from '@/api/courses'
+import { useMobileCourseStore } from '@/store/mobileCourse'
+
+definePage({
+  style: {
+    navigationBarTitleText: '课程详情',
+  },
+})
+
+type DetailTab = 'overview' | 'tasks' | 'knowledge' | 'progress'
+
+const courseStore = useMobileCourseStore()
+const courseId = ref('')
+const activeTab = ref<DetailTab>('overview')
+let skipNextShow = false
+
+const tabs: Array<{ key: DetailTab, label: string }> = [
+  { key: 'overview', label: '概览' },
+  { key: 'tasks', label: '任务' },
+  { key: 'knowledge', label: '知识点' },
+  { key: 'progress', label: '进度' },
+]
+
+const course = computed(() => {
+  if (!courseStore.currentCourse || courseStore.currentCourse.id !== courseId.value)
+    return null
+  return courseStore.currentCourse
+})
+
+async function fetchDetail() {
+  if (!courseId.value)
+    return
+  await courseStore.loadCourseDetail(courseId.value)
+}
+
+function goBackToCourseList() {
+  courseStore.clearCourseDetail(courseId.value)
+  uni.switchTab({
+    url: '/pages/course/index',
+  })
+}
+
+function openMoreActions() {
+  if (!course.value || !course.value.canLeave || courseStore.leaving)
+    return
+  uni.showActionSheet({
+    itemList: ['主动退课'],
+    itemColor: '#b43e32',
+    success(res) {
+      if (res.tapIndex === 0) {
+        confirmLeaveCourse()
+      }
+    },
+  })
+}
+
+function confirmLeaveCourse() {
+  if (!course.value || !course.value.canLeave)
+    return
+  const current = course.value
+  uni.showModal({
+    title: '确认主动退课',
+    content: `确定退出「${current.name}（${current.className}）」？退出后将立即失去本课程访问权限，但不影响其他课程及登录会话；学习历史会被保留，后续可通过有效邀请码或教师重新加入。`,
+    confirmText: '确认退课',
+    confirmColor: '#b43e32',
+    async success(res) {
+      if (!res.confirm)
+        return
+      const outcome = await courseStore.leaveCourse(current.id)
+      if (outcome.ok) {
+        uni.showToast({ icon: 'success', title: '已退出课程' })
+        goBackToCourseList()
+      }
+      else if (outcome.forbidden) {
+        uni.showToast({ icon: 'none', title: outcome.error || '您已不再是该课程成员' })
+      }
+      else if (outcome.statusNotAllowed) {
+        uni.showToast({ icon: 'none', title: outcome.error || '课程已归档，切换为只读状态' })
+        void fetchDetail()
+      }
+      else {
+        uni.showToast({ icon: 'none', title: outcome.error || '退课失败，请重试' })
+      }
+    },
+  })
+}
+
+onLoad((options) => {
+  let raw = ''
+  if (typeof options?.courseId === 'string') {
+    try {
+      raw = decodeURIComponent(options.courseId)
+    }
+    catch {
+      raw = ''
+    }
+  }
+  courseId.value = raw.trim()
+  activeTab.value = 'overview'
+  skipNextShow = true
+  void fetchDetail()
+})
+
+onShow(() => {
+  if (skipNextShow) {
+    skipNextShow = false
+    return
+  }
+  if (courseId.value) {
+    void fetchDetail()
+  }
+})
+
+onUnload(() => {
+  courseStore.clearCourseDetail(courseId.value)
+})
+</script>
+
+<template>
+  <view class="ll-page px-4 pb-10 pt-4">
+    <!-- 加载中 -->
+    <view v-if="courseStore.loadingDetail && !course" class="flex flex-col gap-3">
+      <view class="h-120px rounded-14px bg-[#eef2f0]" />
+      <view class="h-42px rounded-10px bg-[#eef2f0]" />
+      <view class="h-160px rounded-14px bg-[#eef2f0]" />
+    </view>
+
+    <!-- 403 访问被拒或已被移出（保留登录会话） -->
+    <view v-else-if="courseStore.detailErrorType === 'forbidden'" class="ll-card p-5">
+      <view class="text-16px text-[#b43e32] font-600">
+        无法访问该课程（403）
+      </view>
+      <view class="mt-2 text-13px text-[#5a6663] leading-relaxed">
+        {{ courseStore.detailError || '您无权访问该课程或已不再是该课程成员。当前登录会话保持有效，其他课程不受影响。' }}
+      </view>
+      <button
+        class="mt-4 h-40px w-full center rounded-10px border-none bg-[#1f5e5b] text-13px text-white font-500"
+        @click="goBackToCourseList"
+      >
+        返回课程列表
+      </button>
+    </view>
+
+    <!-- 其他错误 / 503 -->
+    <view v-else-if="courseStore.detailError && !course" class="ll-card p-5">
+      <view class="text-15px text-[#17211f] font-600">
+        {{ courseStore.detailErrorType === 'service_unavailable' ? '服务暂不可用' : '加载课程详情失败' }}
+      </view>
+      <view class="mt-1.5 text-12px text-[#b43e32] leading-relaxed">
+        {{ courseStore.detailError }}
+      </view>
+      <view class="mt-4 flex gap-2">
+        <button
+          class="h-38px center flex-1 border border-[#cfd8d4] rounded-10px bg-white text-13px text-[#17211f]"
+          @click="fetchDetail"
+        >
+          重试
+        </button>
+        <button
+          class="h-38px center flex-1 rounded-10px border-none bg-[#1f5e5b] text-13px text-white"
+          @click="goBackToCourseList"
+        >
+          返回列表
+        </button>
+      </view>
+    </view>
+
+    <!-- 课程详情 -->
+    <template v-else-if="course">
+      <view class="ll-card mb-4 overflow-hidden">
+        <view
+          class="p-4 text-white"
+          :style="{ background: resolveMobileCoverGradient(course.coverKey) }"
+        >
+          <view class="flex items-center justify-between gap-2">
+            <text class="text-11px font-mono opacity-90">
+              {{ course.courseNo }}
+            </text>
+            <view class="flex items-center gap-2">
+              <view class="rounded-full bg-black/25 px-2.5 py-0.5 text-11px text-white">
+                {{ formatMobileCourseStatus(course.status) }}
+              </view>
+              <button
+                v-if="course.canLeave"
+                class="m-0 border border-white/40 rounded-full bg-black/20 px-2.5 py-0.5 text-11px text-white leading-normal"
+                :disabled="courseStore.leaving"
+                @click="openMoreActions"
+              >
+                更多
+              </button>
+            </view>
+          </view>
+          <view class="mt-2 text-19px font-600 leading-snug">
+            {{ course.name }}
+          </view>
+          <view class="mt-1 text-12px opacity-90">
+            {{ course.className }} · {{ formatMobileCourseSemester(course.academicYear, course.term) }}
+          </view>
+        </view>
+
+        <view v-if="course.readOnly" class="border-t border-[#eef2f0] bg-[#f7f8f6] px-4 py-2 text-12px text-[#5a6663]">
+          该课程已归档，当前处于只读状态，不支持主动退课或进度修改。
+        </view>
+      </view>
+
+      <!-- 页签 -->
+      <view class="mb-4 flex items-center gap-1 rounded-12px bg-[#eef2f0] p-1">
+        <button
+          v-for="tab in tabs"
+          :key="tab.key"
+          class="m-0 h-32px center flex-1 rounded-8px border-none text-12px font-500"
+          :class="activeTab === tab.key
+            ? 'bg-white text-[#17211f] shadow-sm'
+            : 'bg-transparent text-[#5a6663]'"
+          @click="activeTab = tab.key"
+        >
+          {{ tab.label }}
+        </button>
+      </view>
+
+      <!-- 概览：课程信息 + 教师团队（严禁展示同学名单） -->
+      <template v-if="activeTab === 'overview'">
+        <view class="ll-card mb-3 p-4">
+          <view class="mb-2 text-14px text-[#17211f] font-600">
+            课程简介与目标
+          </view>
+          <view class="text-13px text-[#5a6663] leading-relaxed">
+            {{ course.description || '授课教师暂未填写课程简介。' }}
+          </view>
+          <view v-if="course.objective" class="mt-2.5 border-t border-[#eef2f0] pt-2.5 text-13px text-[#5a6663] leading-relaxed">
+            <text class="text-[#17211f] font-500">学习目标：</text>
+            {{ course.objective }}
+          </view>
+          <view v-if="course.startDate || course.endDate" class="mt-2.5 border-t border-[#eef2f0] pt-2.5 text-12px text-[#5a6663]">
+            参考日期：{{ course.startDate || '未设置' }} 至 {{ course.endDate || '未设置' }}
+          </view>
+        </view>
+
+        <view class="ll-card p-4">
+          <view class="mb-2.5 flex items-center justify-between">
+            <view class="text-14px text-[#17211f] font-600">
+              教师团队
+            </view>
+            <text class="text-12px text-[#5a6663]">
+              共 {{ course.teachers.length }} 人
+            </text>
+          </view>
+          <view v-if="course.teachers.length === 0" class="py-4 text-center text-12px text-[#5a6663]">
+            暂无教师信息
+          </view>
+          <view v-else class="flex flex-col divide-y divide-[#eef2f0]">
+            <view
+              v-for="teacher in course.teachers"
+              :key="teacher.userId"
+              class="flex items-center justify-between gap-3 py-2.5"
+            >
+              <view class="min-w-0 flex-1">
+                <view class="flex items-center gap-2">
+                  <text class="text-14px text-[#17211f] font-500">
+                    {{ teacher.realName }}
+                  </text>
+                  <view
+                    class="rounded-full px-2 py-0.5 text-10px"
+                    :class="teacher.isOwner
+                      ? 'bg-[#e4eeeb] text-[#1f5e5b]'
+                      : 'bg-[#eef2f0] text-[#5a6663]'"
+                  >
+                    {{ teacher.isOwner ? '负责人' : '协作教师' }}
+                  </view>
+                </view>
+                <view class="mt-0.5 text-12px text-[#5a6663]">
+                  {{ [teacher.college, teacher.professionalTitle].filter(Boolean).join(' · ') || '授课教师' }}
+                </view>
+              </view>
+            </view>
+          </view>
+        </view>
+      </template>
+
+      <view v-else-if="activeTab === 'tasks'" class="ll-card p-6 text-center">
+        <view class="text-14px text-[#17211f] font-600">
+          教学任务待 M2.3 接入
+        </view>
+        <view class="mt-1.5 text-12px text-[#5a6663]">
+          接入后将按必做、选做与历史补学分类展示本课程已发布任务。
+        </view>
+      </view>
+
+      <view v-else-if="activeTab === 'knowledge'" class="ll-card p-6 text-center">
+        <view class="text-14px text-[#17211f] font-600">
+          知识点目录待 M2.2 接入
+        </view>
+        <view class="mt-1.5 text-12px text-[#5a6663]">
+          接入后将展示本课程章节与知识点树、搜索及前置关系。
+        </view>
+      </view>
+
+      <view v-else class="ll-card p-6 text-center">
+        <view class="text-14px text-[#17211f] font-600">
+          本人学习进度待 M2.4 接入
+        </view>
+        <view class="mt-1.5 text-12px text-[#5a6663]">
+          仅展示本人学习概览与完成趋势，不含其他同学数据。
+        </view>
+      </view>
+    </template>
+  </view>
+</template>

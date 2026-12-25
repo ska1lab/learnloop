@@ -114,4 +114,38 @@ class GlobalExceptionHandlerTest {
         assertNotNull(resp.getBody());
         assertEquals(400, resp.getBody().getCode());
     }
+
+    @Test
+    void returnsCourseImportLimitErrorForCourseImportPathsAndKeepsM1TwoMbMessage() {
+        var courseReq = stubRequest("/api/web/courses/101/members/import");
+        var courseRes = handler.handleInvalidUpload(
+                new org.springframework.web.multipart.MaxUploadSizeExceededException(6L * 1024 * 1024),
+                courseReq
+        );
+        assertEquals(200801, courseRes.getCode());
+        assertFalse(courseRes.isSuccess());
+
+        var courseBadMultipart = handler.handleInvalidUpload(
+                new org.springframework.web.multipart.MultipartException("malformed boundary"),
+                courseReq
+        );
+        assertEquals(200802, courseBadMultipart.getCode());
+        assertFalse(courseBadMultipart.isSuccess());
+
+        var m1ImportReq = stubRequest("/api/web/system/users/import");
+        var m1ImportRes = handler.handleInvalidUpload(
+                new org.springframework.web.multipart.MaxUploadSizeExceededException(6L * 1024 * 1024),
+                m1ImportReq
+        );
+        assertEquals(400, m1ImportRes.getCode());
+        assertTrue(m1ImportRes.getMsg().contains("2 MB"));
+
+        var avatarReq = stubRequest("/api/mobile/profile/avatar");
+        var avatarRes = handler.handleInvalidUpload(
+                new org.springframework.web.multipart.MaxUploadSizeExceededException(6L * 1024 * 1024),
+                avatarReq
+        );
+        assertEquals(400, avatarRes.getCode());
+        assertTrue(avatarRes.getMsg().contains("2 MB"));
+    }
 }
