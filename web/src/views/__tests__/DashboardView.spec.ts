@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { fetchTeachingOverviewApi } from '@/api/courses'
+import { fetchPendingHandoversApi } from '@/api/courseTeam'
 import { ROUTE_NAMES } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
 import type { TeachingOverview } from '@/types/course'
@@ -16,7 +17,12 @@ vi.mock('@/api/courses', () => ({
   updateCourseApi: vi.fn(),
 }))
 
+vi.mock('@/api/courseTeam', () => ({
+  fetchPendingHandoversApi: vi.fn(),
+}))
+
 const mockedOverview = vi.mocked(fetchTeachingOverviewApi)
+const mockedHandovers = vi.mocked(fetchPendingHandoversApi)
 
 const sampleOverview: TeachingOverview = {
   ongoingCourseCount: 2,
@@ -75,6 +81,11 @@ function makeTestRouter() {
         component: { template: '<div />' },
       },
       { path: '/system/audit', name: ROUTE_NAMES.systemAudit, component: { template: '<div />' } },
+      {
+        path: '/system/course-handovers',
+        name: ROUTE_NAMES.systemCourseHandovers,
+        component: { template: '<div />' },
+      },
     ],
   })
 }
@@ -85,6 +96,7 @@ describe('DashboardView', () => {
 
   beforeEach(() => {
     mockedOverview.mockReset()
+    mockedHandovers.mockReset()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -178,15 +190,24 @@ describe('DashboardView', () => {
   })
 
   it('renders admin management shortcuts only for independent admin without calling teaching overview', async () => {
+    mockedHandovers.mockResolvedValueOnce({ list: [], total: 3 })
     await mountDashboard({
       userType: 'admin',
       roles: ['admin'],
-      permissions: ['system:user:list', 'system:session:list', 'system:audit:list'],
+      permissions: [
+        'system:user:list',
+        'system:session:list',
+        'system:audit:list',
+        'system:course-handover:list',
+      ],
     })
 
     expect(mockedOverview).not.toHaveBeenCalled()
+    expect(mockedHandovers).toHaveBeenCalledWith({ pageNo: 1, pageSize: 1 })
     expect(container!.querySelector('[data-testid="admin-dashboard-section"]')).not.toBeNull()
-    expect(container!.querySelector('[data-testid="admin-handover-placeholder"]')).not.toBeNull()
+    expect(container!.querySelector('[data-testid="admin-handover-card"]')?.textContent).toContain(
+      '待交接 3 门',
+    )
     expect(container!.querySelector('[data-testid="dashboard-create-course-btn"]')).toBeNull()
     expect(container!.textContent).not.toContain('Spring Boot')
     expect(container!.textContent).not.toContain('GET /api/health')

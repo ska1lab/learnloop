@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 import { archiveCourseApi, deleteCourseApi, openCourseApi, restoreCourseApi } from '@/api/courses'
 import CourseFormSheet from '@/components/courses/CourseFormSheet.vue'
+import CourseOwnerTransferCard from '@/components/courses/CourseOwnerTransferCard.vue'
 import CourseStatusBadge from '@/components/courses/CourseStatusBadge.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -369,6 +370,12 @@ async function handleManualRefresh() {
         </div>
       </CardContent>
     </Card>
+
+    <!-- Owner transfer card (PREPARING / ONGOING) -->
+    <CourseOwnerTransferCard
+      v-if="isOwner && (course.status === 'PREPARING' || course.status === 'ONGOING')"
+      :course="course"
+    />
 
     <!-- Lifecycle history card -->
     <Card data-testid="settings-history-card">

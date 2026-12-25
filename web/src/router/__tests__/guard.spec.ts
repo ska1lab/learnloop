@@ -189,6 +189,7 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
         'course:course:query',
         'system:user:list',
         'system:user:query',
+        'system:course-handover:list',
       ],
     })
 
@@ -200,6 +201,9 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
 
     expect(await router.push('/system/users?view=dual')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.systemUsers)
+
+    expect(await router.push('/system/course-handovers?view=dual')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
   })
 
   it('allows independent admin into user management and redirects teaching routes to 403', async () => {
@@ -210,13 +214,16 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
         role: 'admin',
         userType: 'admin',
         roles: ['admin'],
-        permissions: ['system:user:list', 'system:user:query'],
+        permissions: ['system:user:list', 'system:user:query', 'system:course-handover:list'],
       },
       'admin-token',
     )
 
     expect(await router.push('/system/users?view=admin')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.systemUsers)
+
+    expect(await router.push('/system/course-handovers?view=admin')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.systemCourseHandovers)
 
     expect(await router.push('/courses?view=admin')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
