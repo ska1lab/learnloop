@@ -41,7 +41,11 @@ class FlywayMigrationPostgresTest {
             "course:course:archive", "course:course:restore", "course:course:delete",
             "course:member:list", "course:member:history", "course:member:lookup",
             "course:member:add", "course:member:remove", "course:member:leave",
-            "course:course:transfer"
+            "course:member:import", "course:course:transfer"
+    );
+
+    private static final Set<String> EXPECTED_M2_STUDENT_PERMISSIONS = Set.of(
+            "course:course:list", "course:course:query", "course:member:leave"
     );
 
     @Test
@@ -62,7 +66,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(9, first.migrationsExecuted);
+            assertEquals(10, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -94,7 +98,7 @@ class FlywayMigrationPostgresTest {
 
                 Set<String> studentPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
-                assertTrue(studentPerms.isEmpty());
+                assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);
 
                 // Insert user with leading zeros
                 stmt.executeUpdate("""
@@ -267,7 +271,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(3, upgrade.migrationsExecuted);
+            assertEquals(4, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -290,6 +294,10 @@ class FlywayMigrationPostgresTest {
                 Set<String> teacherPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");
                 assertEquals(EXPECTED_M2_TEACHER_PERMISSIONS, teacherPerms);
+
+                Set<String> studentPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
+                assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -328,7 +336,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(8, upgrade.migrationsExecuted);
+            assertEquals(9, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {

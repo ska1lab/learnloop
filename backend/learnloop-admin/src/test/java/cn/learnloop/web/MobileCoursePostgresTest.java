@@ -246,6 +246,7 @@ class MobileCoursePostgresTest {
         HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
                 .uri(URI.create(url(path)))
                 .header("Origin", origin)
+                .header("X-LearnLoop-Request", "1")
                 .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .POST(HttpRequest.BodyPublishers.ofString(
                         "{\"username\":\"%s\",\"password\":\"%s\"}".formatted(username, PASS)))

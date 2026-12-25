@@ -7,12 +7,18 @@ import cn.learnloop.common.pojo.PageParam;
 import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
+import cn.learnloop.system.course.domain.entity.CourseMember;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
+import cn.learnloop.system.course.domain.student.CourseMemberAddBO;
+import cn.learnloop.system.course.domain.student.CourseMemberEventItemVO;
+import cn.learnloop.system.course.domain.student.CourseMemberEventPageQueryBO;
+import cn.learnloop.system.course.domain.student.CourseMemberLookupBO;
+import cn.learnloop.system.course.domain.student.CourseMemberPageQueryBO;
 import cn.learnloop.system.course.domain.team.bo.AddCollaboratorBO;
 import cn.learnloop.system.course.domain.team.bo.TeacherLookupBO;
-import cn.learnloop.system.course.domain.team.bo.TeacherMemberEventPageQueryBO;
 import cn.learnloop.system.course.domain.team.bo.TeacherMemberPageQueryBO;
-import cn.learnloop.system.course.domain.team.vo.TeacherMemberEventItemVO;
+import cn.learnloop.system.course.mapper.CourseMemberMapper;
+import cn.learnloop.system.course.service.student.ICourseStudentMemberService;
 import cn.learnloop.system.course.service.team.ICourseTeacherTeamService;
 import cn.learnloop.web.controller.common.AuthControllerSupport;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -28,6 +34,8 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -43,9 +51,10 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Web 端课程成员共用入口控制器（/api/web/courses/{courseId}/members* 与 /member-events）。
- * <p>M2.1 #72 先接入教师团队与成员变更记录，后续 #73 在同一入口接入学生成员分支。</p>
+ * Web 端课程成员统一入口控制器（/api/web/courses/{courseId}/members* 与 /member-events）。
+ * <p>按成员角色安全分发至教师团队服务（#72）与学生成员服务（#73）；移除操作先由下层服务完成授权复核，fail-closed 不泄露跨课存在性。</p>
  */
+@Slf4j
 @RestController
 @Validated
 @RequestMapping("/api/web/courses/{courseId}")
@@ -53,6 +62,8 @@ import java.util.Set;
 public class WebCourseMemberController {
 
     private final ICourseTeacherTeamService teacherTeamService;
+    private final ICourseStudentMemberService studentMemberService;
+    private final CourseMemberMapper courseMemberMapper;
 
     @GetMapping("/members")
     @PreAuthorize("@ss.hasPermission('course:member:list')")
@@ -61,18 +72,35 @@ public class WebCourseMemberController {
                                                    HttpServletRequest request,
                                                    HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
-        String role = requireSupportedTeacherRole(query.getMemberRole());
+        CourseMemberRole role = parseRequiredRole(query.getMemberRole());
         LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
 
-        TeacherMemberPageQueryBO teacherQuery = new TeacherMemberPageQueryBO();
-        teacherQuery.setPageNo(query.getPageNo());
-        teacherQuery.setPageSize(query.getPageSize());
-        teacherQuery.setMemberStatus(query.getMemberStatus());
-        teacherQuery.setKeyword(query.getKeyword());
-        return CommonResult.success(teacherTeamService.pageTeacherMembers(
+        if (role == CourseMemberRole.TEACHER) {
+            TeacherMemberPageQueryBO teacherQuery = new TeacherMemberPageQueryBO();
+            teacherQuery.setPageNo(query.getPageNo());
+            teacherQuery.setPageSize(query.getPageSize());
+            teacherQuery.setMemberStatus(query.getMemberStatus());
+            teacherQuery.setKeyword(query.getKeyword());
+            return CommonResult.success(teacherTeamService.pageTeacherMembers(
+                    actor,
+                    courseId,
+                    teacherQuery,
+                    AuthControllerSupport.extractMeta(request),
+                    request.getRequestURI()
+            ));
+        }
+
+        CourseMemberPageQueryBO studentQuery = new CourseMemberPageQueryBO();
+        studentQuery.setPageNo(query.getPageNo());
+        studentQuery.setPageSize(query.getPageSize());
+        studentQuery.setMemberRole(CourseMemberRole.STUDENT.name());
+        studentQuery.setMemberStatus(query.getMemberStatus());
+        studentQuery.setClassName(query.getClassName());
+        studentQuery.setKeyword(query.getKeyword());
+        return CommonResult.success(studentMemberService.pageStudentMembers(
                 actor,
                 courseId,
-                teacherQuery,
+                studentQuery,
                 AuthControllerSupport.extractMeta(request),
                 request.getRequestURI()
         ));
@@ -80,14 +108,14 @@ public class WebCourseMemberController {
 
     @GetMapping("/member-events")
     @PreAuthorize("@ss.hasPermission('course:member:history')")
-    public CommonResult<PageResult<TeacherMemberEventItemVO>> pageMemberEvents(
+    public CommonResult<PageResult<CourseMemberEventItemVO>> pageMemberEvents(
             @PathVariable("courseId") Long courseId,
-            @Valid TeacherMemberEventPageQueryBO query,
+            @Valid CourseMemberEventPageQueryBO query,
             HttpServletRequest request,
             HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
         LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
-        return CommonResult.success(teacherTeamService.pageMemberEvents(
+        return CommonResult.success(studentMemberService.pageCourseMemberEvents(
                 actor,
                 courseId,
                 query,
@@ -106,12 +134,25 @@ public class WebCourseMemberController {
         if (body.hasUnknownFields()) {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求包含不支持的字段");
         }
-        requireSupportedTeacherRole(body.getMemberRole());
-
-        TeacherLookupBO bo = new TeacherLookupBO();
-        bo.setUsername(body.getUsername());
+        CourseMemberRole role = parseRequiredRole(body.getMemberRole());
         LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
-        return CommonResult.success(teacherTeamService.lookupTeacher(
+
+        if (role == CourseMemberRole.TEACHER) {
+            TeacherLookupBO bo = new TeacherLookupBO();
+            bo.setUsername(body.getUsername());
+            return CommonResult.success(teacherTeamService.lookupTeacher(
+                    actor,
+                    courseId,
+                    bo,
+                    AuthControllerSupport.extractMeta(request),
+                    request.getRequestURI()
+            ));
+        }
+
+        CourseMemberLookupBO bo = new CourseMemberLookupBO();
+        bo.setUsername(body.getUsername());
+        bo.setMemberRole(CourseMemberRole.STUDENT.name());
+        return CommonResult.success(studentMemberService.lookupStudent(
                 actor,
                 courseId,
                 bo,
@@ -130,13 +171,28 @@ public class WebCourseMemberController {
         if (body.hasUnknownFields()) {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求包含不支持的字段");
         }
-        requireSupportedTeacherRole(body.getMemberRole());
+        CourseMemberRole role = parseRequiredRole(body.getMemberRole());
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
 
-        AddCollaboratorBO bo = new AddCollaboratorBO();
+        if (role == CourseMemberRole.TEACHER) {
+            AddCollaboratorBO bo = new AddCollaboratorBO();
+            bo.setUserId(body.getUserId());
+            bo.setUsername(body.getUsername());
+            return CommonResult.success(teacherTeamService.addCollaborator(
+                    actor,
+                    courseId,
+                    bo,
+                    AuthControllerSupport.extractMeta(request),
+                    request.getRequestURI()
+            ));
+        }
+
+        CourseMemberAddBO bo = new CourseMemberAddBO();
         bo.setUserId(body.getUserId());
         bo.setUsername(body.getUsername());
-        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
-        return CommonResult.success(teacherTeamService.addCollaborator(
+        bo.setMemberRole(CourseMemberRole.STUDENT.name());
+        bo.setConfirmRestore(body.getConfirmRestore());
+        return CommonResult.success(studentMemberService.addOrRestoreStudent(
                 actor,
                 courseId,
                 bo,
@@ -153,25 +209,49 @@ public class WebCourseMemberController {
                                            HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
         LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
-        teacherTeamService.removeCollaborator(
-                actor,
-                courseId,
-                userId,
-                AuthControllerSupport.extractMeta(request),
-                request.getRequestURI()
-        );
+
+        // 无论目标是否存在，都交由对应服务在锁内优先校验调用者课程权限（越权/跨课一律 403，不泄露目标信息）。
+        CourseMember target;
+        try {
+            target = courseMemberMapper.selectMember(courseId, userId);
+        } catch (DataAccessException ex) {
+            log.error("[course-member][db error routing delete courseId={} err={}]",
+                    courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+
+        if (target != null && CourseMemberRole.TEACHER.name().equals(target.getMemberRole())) {
+            teacherTeamService.removeCollaborator(
+                    actor,
+                    courseId,
+                    userId,
+                    AuthControllerSupport.extractMeta(request),
+                    request.getRequestURI()
+            );
+        } else {
+            studentMemberService.removeStudent(
+                    actor,
+                    courseId,
+                    userId,
+                    AuthControllerSupport.extractMeta(request),
+                    request.getRequestURI()
+            );
+        }
         return CommonResult.success(null);
     }
 
-    private static String requireSupportedTeacherRole(String rawRole) {
+    private static CourseMemberRole parseRequiredRole(String rawRole) {
         if (rawRole == null || rawRole.isBlank()) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请指定成员角色（TEACHER）");
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请指定成员角色（TEACHER 或 STUDENT）");
         }
         String normalized = rawRole.strip().toUpperCase(Locale.ROOT);
         if (CourseMemberRole.TEACHER.name().equals(normalized)) {
-            return normalized;
+            return CourseMemberRole.TEACHER;
         }
-        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "当前接口版本仅支持 TEACHER 成员角色");
+        if (CourseMemberRole.STUDENT.name().equals(normalized)) {
+            return CourseMemberRole.STUDENT;
+        }
+        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "不支持的成员角色: " + rawRole);
     }
 
     @Data

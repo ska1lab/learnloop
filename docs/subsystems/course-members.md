@@ -1,6 +1,6 @@
 # M2 课程成员与权限
 
-> **M2.1 T02（#72）教师团队管理、正常转让与独立管理员异常交接已实现**（源码：`cn.learnloop.system.course.service.team.*`、`WebCourseTeacherController`、`WebCourseHandoverController`、`WebCourseMemberController`、Web `CourseTeacherTeamPanel.vue` / `CourseOwnerTransferCard.vue` / `SystemCourseHandoversView.vue`）；学生成员管理、批量导入与邀请码待 T03/T04 接入。课程状态允许的操作见[课程生命周期](course-loop.md#课程生命周期)，系统角色与操作权限见[双重权限判定](auth-permission.md#双重权限判定)。
+> **M2.1 T02（#72）教师团队与异常交接及 T03（#73）学生成员管理、5 MiB/1000 行 Excel 批量入课、成员变更记录与 Mobile H5 课程/主动退课已全部实现**（源码：`cn.learnloop.system.course.service.{team,student,mobile}.*`、`WebCourseMemberController`、`WebCourseTeacherController`、`WebCourseHandoverController`、`WebCourseStudentImportController`、`MobileCourseController`、Web `CourseMembersView.vue` 三页签与 `SystemCourseHandoversView.vue`、Mobile `pages/course/{index,detail}.vue` & `store/mobileCourse.ts`）；邀请码入课待 `#74`（T04）接入。课程状态允许的操作见[课程生命周期](course-loop.md#课程生命周期)，系统角色与操作权限见[双重权限判定](auth-permission.md#双重权限判定)。
 
 ## 成员资格与账号状态
 

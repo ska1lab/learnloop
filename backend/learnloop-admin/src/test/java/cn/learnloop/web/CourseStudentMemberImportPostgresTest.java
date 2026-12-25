@@ -208,6 +208,172 @@ class CourseStudentMemberImportPostgresTest {
         JsonNode m1AvatarRes = uploadFile("/api/web/profile/avatar", teacherToken, "avatar.png", over2MiB);
         assertEquals(400, m1AvatarRes.get("code").asInt());
         assertTrue(m1AvatarRes.get("msg").asString().contains("2 MB"));
+
+        String mobileStudentToken = loginMobile("001001");
+        JsonNode m1MobileAvatarRes = uploadFile("/api/mobile/profile/avatar", mobileStudentToken, "avatar.png", over2MiB);
+        assertEquals(400, m1MobileAvatarRes.get("code").asInt());
+        assertTrue(m1MobileAvatarRes.get("msg").asString().contains("2 MB"));
+    }
+
+    @Test
+    void b05b08b09SingleAddRenameRestoreAndDisabledRemovalViaRealHttp() throws Exception {
+        seedUser("stu_http_t", "成员老师", "teacher", "ENABLED", "teacher");
+        long sLead = seedUser("005001", "前导零甲", "student", "ENABLED", "student");
+        long sDisKeep = seedUser("005002", "禁用保留", "student", "ENABLED", "student");
+        long sDisRem = seedUser("005003", "禁用移除", "student", "ENABLED", "student");
+
+        String teacherToken = loginWeb("stu_http_t");
+        long courseId = createCourse(teacherToken, "操作系统", "计科2班");
+        openCourse(teacherToken, courseId, 1);
+
+        // B05: exact lookup + single add with leading zero
+        JsonNode lookupRes = postJson("/api/web/courses/" + courseId + "/members/lookup", teacherToken,
+                "{\"username\":\"005001\",\"memberRole\":\"STUDENT\"}");
+        assertEquals(0, lookupRes.get("code").asInt());
+        assertEquals("005001", lookupRes.get("data").get("username").asString());
+        assertEquals(String.valueOf(sLead), lookupRes.get("data").get("userId").asString());
+
+        JsonNode addRes = postJson("/api/web/courses/" + courseId + "/members", teacherToken,
+                "{\"userId\":\"" + sLead + "\",\"username\":\"005001\",\"memberRole\":\"STUDENT\",\"confirmRestore\":false}");
+        assertEquals(0, addRes.get("code").asInt());
+
+        // Rename username & class -> internal user_id preserves ACTIVE membership
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement("UPDATE sys_user SET username = '005001X' WHERE id = ?")) {
+            ps.setLong(1, sLead);
+            ps.executeUpdate();
+        }
+        JsonNode listAfterRename = getJson("/api/web/courses/" + courseId + "/members?memberRole=STUDENT&pageNo=1&pageSize=20", teacherToken);
+        assertEquals(0, listAfterRename.get("code").asInt());
+        assertEquals(1, listAfterRename.get("data").get("total").asInt());
+        assertEquals("005001X", listAfterRename.get("data").get("list").get(0).get("username").asString());
+
+        // B08: remove student -> confirmRestore=false rejected 200102 -> confirmRestore=true restores
+        HttpResponse<String> delResp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/web/courses/" + courseId + "/members/" + sLead)))
+                .header("Authorization", "Bearer " + teacherToken)
+                .DELETE()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(0, objectMapper.readTree(delResp.body()).get("code").asInt());
+        assertEquals("REMOVED", queryMemberStatus(courseId, sLead));
+
+        JsonNode restoreRejected = postJson("/api/web/courses/" + courseId + "/members", teacherToken,
+                "{\"userId\":\"" + sLead + "\",\"username\":\"005001X\",\"memberRole\":\"STUDENT\",\"confirmRestore\":false}");
+        assertEquals(200102, restoreRejected.get("code").asInt());
+
+        JsonNode restoreOk = postJson("/api/web/courses/" + courseId + "/members", teacherToken,
+                "{\"userId\":\"" + sLead + "\",\"username\":\"005001X\",\"memberRole\":\"STUDENT\",\"confirmRestore\":true}");
+        assertEquals(0, restoreOk.get("code").asInt());
+        assertEquals("ACTIVE", queryMemberStatus(courseId, sLead));
+
+        // B09: disable two enrolled students, remove one while disabled, re-enable both -> only non-removed retains access
+        insertCourseMember(courseId, sDisKeep, "STUDENT", "ACTIVE");
+        insertCourseMember(courseId, sDisRem, "STUDENT", "ACTIVE");
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement("UPDATE sys_user SET status = 'DISABLED' WHERE id IN (?, ?)")) {
+            ps.setLong(1, sDisKeep);
+            ps.setLong(2, sDisRem);
+            ps.executeUpdate();
+        }
+        HttpResponse<String> delDisabledResp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/web/courses/" + courseId + "/members/" + sDisRem)))
+                .header("Authorization", "Bearer " + teacherToken)
+                .DELETE()
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(0, objectMapper.readTree(delDisabledResp.body()).get("code").asInt());
+
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement("UPDATE sys_user SET status = 'ENABLED' WHERE id IN (?, ?)")) {
+            ps.setLong(1, sDisKeep);
+            ps.setLong(2, sDisRem);
+            ps.executeUpdate();
+        }
+        String keepToken = loginMobile("005002");
+        String remToken = loginMobile("005003");
+        HttpResponse<String> keepDetail = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/mobile/courses/" + courseId)))
+                .header("Authorization", "Bearer " + keepToken)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, keepDetail.statusCode());
+        HttpResponse<String> remDetail = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/mobile/courses/" + courseId)))
+                .header("Authorization", "Bearer " + remToken)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, remDetail.statusCode());
+
+        // Member events endpoint returns clean business history (no IP/sessionId)
+        JsonNode eventsRes = getJson("/api/web/courses/" + courseId + "/member-events?pageNo=1&pageSize=20", teacherToken);
+        assertEquals(0, eventsRes.get("code").asInt());
+        assertTrue(eventsRes.get("data").get("total").asInt() >= 3);
+        String eventsJson = eventsRes.get("data").toString();
+        assertTrue(eventsJson.contains("STUDENT_RESTORED"));
+        assertTrue(!eventsJson.contains("ipAddress"));
+        assertTrue(!eventsJson.contains("sessionId"));
+
+        // B01 combined (#72 + #73): owner adds collaborator via unified endpoint; collaborator manages students but cannot remove owner
+        long collabId = seedUser("stu_http_collab", "协作老师", "teacher", "ENABLED", "teacher");
+        long sCollab = seedUser("005009", "协作管学生", "student", "ENABLED", "student");
+        JsonNode addCollab = postJson("/api/web/courses/" + courseId + "/members", teacherToken,
+                "{\"userId\":\"" + collabId + "\",\"username\":\"stu_http_collab\",\"memberRole\":\"TEACHER\"}");
+        assertEquals(0, addCollab.get("code").asInt());
+
+        String collabToken = loginWeb("stu_http_collab");
+        JsonNode collabAddStu = postJson("/api/web/courses/" + courseId + "/members", collabToken,
+                "{\"userId\":\"" + sCollab + "\",\"username\":\"005009\",\"memberRole\":\"STUDENT\",\"confirmRestore\":false}");
+        assertEquals(0, collabAddStu.get("code").asInt());
+
+        HttpResponse<String> collabRemoveStu = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/web/courses/" + courseId + "/members/" + sCollab)))
+                .header("Authorization", "Bearer " + collabToken)
+                .DELETE().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(0, objectMapper.readTree(collabRemoveStu.body()).get("code").asInt());
+
+        // Collaborator trying to remove owner via unified DELETE must be 403
+        long ownerId = Long.parseLong(getJson("/api/web/courses/" + courseId, teacherToken).get("data").get("owner").get("userId").asString());
+        HttpResponse<String> collabRemoveOwner = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/web/courses/" + courseId + "/members/" + ownerId)))
+                .header("Authorization", "Bearer " + collabToken)
+                .DELETE().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, collabRemoveOwner.statusCode());
+    }
+
+    private void openCourse(String token, long courseId, int version) throws Exception {
+        JsonNode node = postJson("/api/web/courses/" + courseId + "/open", token, "{\"version\":" + version + "}");
+        assertEquals(0, node.get("code").asInt());
+    }
+
+    private JsonNode getJson(String path, String token) throws Exception {
+        HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url(path)))
+                .header("Authorization", "Bearer " + token)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        return objectMapper.readTree(resp.body());
+    }
+
+    private JsonNode postJson(String path, String token, String json) throws Exception {
+        HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url(path)))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        return objectMapper.readTree(resp.body());
+    }
+
+    private String loginMobile(String username) throws Exception {
+        String json = """
+                {"username":"%s","password":"%s"}
+                """.formatted(username, PASS);
+        HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create(url("/api/mobile/auth/login")))
+                .header("Origin", "http://localhost:9000")
+                .header("X-LearnLoop-Request", "1")
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        JsonNode node = objectMapper.readTree(resp.body());
+        assertEquals(0, node.get("code").asInt());
+        return node.get("data").get("accessToken").asString();
     }
 
     private void insertCourseMember(long courseId, long userId, String role, String status) throws Exception {
@@ -237,15 +403,17 @@ class CourseStudentMemberImportPostgresTest {
     }
 
     private static byte[] padWorkbookToAtLeastBytes(byte[] baseXlsx, int targetMinBytes) throws Exception {
-        java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(baseXlsx);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (var zin = new java.util.zip.ZipInputStream(in);
+        try (var zin = org.apache.commons.compress.archivers.zip.ZipFile.builder().setByteArray(baseXlsx).get();
              var zout = new org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream(out)) {
-            java.util.zip.ZipEntry entry;
-            while ((entry = zin.getNextEntry()) != null) {
+            var entries = zin.getEntries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
                 var copy = new org.apache.commons.compress.archivers.zip.ZipArchiveEntry(entry.getName());
                 zout.putArchiveEntry(copy);
-                zin.transferTo(zout);
+                try (var is = zin.getInputStream(entry)) {
+                    is.transferTo(zout);
+                }
                 zout.closeArchiveEntry();
             }
             int deficit = Math.max(1024, targetMinBytes - out.size() + 4096);
@@ -303,6 +471,7 @@ class CourseStudentMemberImportPostgresTest {
         HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
                 .uri(URI.create(url("/api/web/auth/login")))
                 .header("Origin", WEB_ORIGIN)
+                .header("X-LearnLoop-Request", "1")
                 .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .POST(HttpRequest.BodyPublishers.ofString(json))
                 .build(), HttpResponse.BodyHandlers.ofString());

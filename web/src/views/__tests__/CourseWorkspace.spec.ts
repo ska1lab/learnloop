@@ -42,6 +42,17 @@ vi.mock('@/api/courseTeam', () => ({
   transferCourseOwnerApi: vi.fn(),
 }))
 
+vi.mock('@/api/courseStudents', () => ({
+  fetchStudentMembersApi: vi.fn().mockResolvedValue({ list: [], total: 0 }),
+  fetchCourseMemberEventsApi: vi.fn().mockResolvedValue({ list: [], total: 0 }),
+  lookupCourseStudentApi: vi.fn(),
+  addOrRestoreCourseStudentApi: vi.fn(),
+  removeCourseStudentApi: vi.fn(),
+  downloadStudentImportTemplateApi: vi.fn(),
+  importCourseStudentsApi: vi.fn(),
+  buildStudentImportFailureWorkbook: vi.fn(),
+}))
+
 const mockedFetchDetail = vi.mocked(fetchCourseDetailApi)
 const mockedUpdate = vi.mocked(updateCourseApi)
 const mockedOpen = vi.mocked(openCourseApi)
@@ -336,20 +347,16 @@ describe('Course workspace views', () => {
     expect(container!.querySelector('[data-testid="settings-lifecycle-card"]')).toBeNull()
   })
 
-  it('renders 3-tab members shell with live teacher team panel and T03 placeholders', async () => {
+  it('renders 3-tab members shell with live student, teacher team and events panels', async () => {
     await mountWithCourse(CourseMembersView, makeCourse(), '/courses/101/members')
 
-    expect(container!.querySelector('[data-testid="teacher-team-panel"]')).not.toBeNull()
-    ;(container!.querySelector('[data-testid="members-tab-students"]') as HTMLButtonElement).click()
+    expect(container!.querySelector('[data-testid="members-panel-students"]')).not.toBeNull()
+    ;(container!.querySelector('[data-testid="members-tab-teachers"]') as HTMLButtonElement).click()
     await flushAsync()
-    expect(
-      container!.querySelector('[data-testid="members-panel-students"]')?.textContent,
-    ).toContain('M2.1 T03')
+    expect(container!.querySelector('[data-testid="teacher-team-panel"]')).not.toBeNull()
     ;(container!.querySelector('[data-testid="members-tab-events"]') as HTMLButtonElement).click()
     await flushAsync()
-    expect(container!.querySelector('[data-testid="members-panel-events"]')?.textContent).toContain(
-      '变更记录',
-    )
+    expect(container!.querySelector('[data-testid="members-panel-events"]')).not.toBeNull()
   })
 
   it('ignores stale lifecycle mutation response after switching active course', async () => {
