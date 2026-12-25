@@ -70,6 +70,17 @@ public interface SysSessionMapper {
             WHERE user_id = #{userId}
               AND revoked_at IS NULL
               AND expires_at > #{now}
+            ORDER BY login_at DESC, id DESC
+            """)
+    List<SysSession> selectActiveByUserIdNewestFirst(@Param("userId") Long userId, @Param("now") LocalDateTime now);
+
+    @Select("""
+            SELECT id, user_id, client_type, device_info, host(login_ip) AS login_ip, user_agent,
+                   login_at, last_active_at, expires_at, revoked_at, revoke_reason
+            FROM sys_session
+            WHERE user_id = #{userId}
+              AND revoked_at IS NULL
+              AND expires_at > #{now}
             ORDER BY id ASC
             FOR UPDATE
             """)

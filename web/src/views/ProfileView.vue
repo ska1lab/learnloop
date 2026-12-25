@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
 import { fetchWebProfileApi, updateWebProfileApi } from '@/api/profile'
 import ChangePasswordCard from '@/components/profile/ChangePasswordCard.vue'
+import MyDevicesCard from '@/components/profile/MyDevicesCard.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -221,96 +222,100 @@ onMounted(() => {
 
     <!-- Ready -->
     <div v-else-if="viewState === 'ready' && profile" class="grid gap-6 lg:grid-cols-3">
-      <!-- Read-only Identity & Exclusive Profile Card -->
-      <Card class="lg:col-span-2" data-testid="profile-readonly-card">
-        <CardHeader>
-          <div class="flex items-center gap-3.5">
-            <Avatar class="size-12">
-              <AvatarFallback class="text-base font-semibold">{{ avatarInitial }}</AvatarFallback>
-            </Avatar>
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <CardTitle class="truncate text-lg">{{ profile.realName }}</CardTitle>
-                <Badge variant="accent">{{ identitySummary }}</Badge>
+      <div class="flex flex-col gap-6 lg:col-span-2">
+        <!-- Read-only Identity & Exclusive Profile Card -->
+        <Card data-testid="profile-readonly-card">
+          <CardHeader>
+            <div class="flex items-center gap-3.5">
+              <Avatar class="size-12">
+                <AvatarFallback class="text-base font-semibold">{{ avatarInitial }}</AvatarFallback>
+              </Avatar>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <CardTitle class="truncate text-lg">{{ profile.realName }}</CardTitle>
+                  <Badge variant="accent">{{ identitySummary }}</Badge>
+                </div>
+                <CardDescription class="mt-0.5 font-mono text-xs">
+                  登录名：{{ profile.username }}
+                </CardDescription>
               </div>
-              <CardDescription class="mt-0.5 font-mono text-xs">
-                登录名：{{ profile.username }}
-              </CardDescription>
             </div>
-          </div>
-        </CardHeader>
+          </CardHeader>
 
-        <CardContent class="flex flex-col gap-5">
-          <Separator />
-
-          <dl class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
-            <div>
-              <dt class="text-xs text-muted-foreground">真实姓名</dt>
-              <dd class="mt-1 font-medium text-foreground">{{ profile.realName }}</dd>
-            </div>
-            <div>
-              <dt class="text-xs text-muted-foreground">业务身份</dt>
-              <dd class="mt-1 font-medium text-foreground">
-                {{ formatUserTypeLabel(profile.userType) }}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs text-muted-foreground">学院</dt>
-              <dd class="mt-1 text-foreground">{{ profile.college || '—' }}</dd>
-            </div>
-            <div>
-              <dt class="text-xs text-muted-foreground">系统角色</dt>
-              <dd class="mt-1 flex flex-wrap gap-1.5">
-                <Badge
-                  v-for="role in profile.roles"
-                  :key="role"
-                  :variant="role === 'admin' ? 'accent' : 'outline'"
-                  class="px-1.5 py-0 text-[11px]"
-                >
-                  {{ formatRoleLabel(role) }}
-                </Badge>
-              </dd>
-            </div>
-          </dl>
-
-          <template v-if="profile.userType === 'teacher'">
+          <CardContent class="flex flex-col gap-5">
             <Separator />
-            <div class="flex flex-col gap-2" data-testid="profile-teacher-section">
-              <h2 class="text-xs font-semibold text-muted-foreground">教师专属资料</h2>
-              <p class="text-sm text-foreground">
-                职称：{{ profile.teacherProfile?.professionalTitle || '—' }}
-              </p>
-            </div>
-          </template>
 
-          <Separator />
+            <dl class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+              <div>
+                <dt class="text-xs text-muted-foreground">真实姓名</dt>
+                <dd class="mt-1 font-medium text-foreground">{{ profile.realName }}</dd>
+              </div>
+              <div>
+                <dt class="text-xs text-muted-foreground">业务身份</dt>
+                <dd class="mt-1 font-medium text-foreground">
+                  {{ formatUserTypeLabel(profile.userType) }}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-xs text-muted-foreground">学院</dt>
+                <dd class="mt-1 text-foreground">{{ profile.college || '—' }}</dd>
+              </div>
+              <div>
+                <dt class="text-xs text-muted-foreground">系统角色</dt>
+                <dd class="mt-1 flex flex-wrap gap-1.5">
+                  <Badge
+                    v-for="role in profile.roles"
+                    :key="role"
+                    :variant="role === 'admin' ? 'accent' : 'outline'"
+                    class="px-1.5 py-0 text-[11px]"
+                  >
+                    {{ formatRoleLabel(role) }}
+                  </Badge>
+                </dd>
+              </div>
+            </dl>
 
-          <dl class="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
-            <div>
-              <dt class="text-muted-foreground">创建时间</dt>
-              <dd class="mt-1 font-mono text-foreground">
-                {{ formatDateTime(profile.createTime) }}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-muted-foreground">最近登录</dt>
-              <dd class="mt-1 font-mono text-foreground">
-                {{ formatDateTime(profile.lastLoginAt) }}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-muted-foreground">最近改密</dt>
-              <dd class="mt-1 font-mono text-foreground">
-                {{ formatDateTime(profile.passwordChangedAt) }}
-              </dd>
-            </div>
-          </dl>
-        </CardContent>
+            <template v-if="profile.userType === 'teacher'">
+              <Separator />
+              <div class="flex flex-col gap-2" data-testid="profile-teacher-section">
+                <h2 class="text-xs font-semibold text-muted-foreground">教师专属资料</h2>
+                <p class="text-sm text-foreground">
+                  职称：{{ profile.teacherProfile?.professionalTitle || '—' }}
+                </p>
+              </div>
+            </template>
 
-        <CardFooter class="border-t border-border pt-4 text-xs text-muted-foreground">
-          姓名、业务身份、系统角色、学院及教学专属资料由平台管理员统一维护，不可在此修改。
-        </CardFooter>
-      </Card>
+            <Separator />
+
+            <dl class="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+              <div>
+                <dt class="text-muted-foreground">创建时间</dt>
+                <dd class="mt-1 font-mono text-foreground">
+                  {{ formatDateTime(profile.createTime) }}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-muted-foreground">最近登录</dt>
+                <dd class="mt-1 font-mono text-foreground">
+                  {{ formatDateTime(profile.lastLoginAt) }}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-muted-foreground">最近改密</dt>
+                <dd class="mt-1 font-mono text-foreground">
+                  {{ formatDateTime(profile.passwordChangedAt) }}
+                </dd>
+              </div>
+            </dl>
+          </CardContent>
+
+          <CardFooter class="border-t border-border pt-4 text-xs text-muted-foreground">
+            姓名、业务身份、系统角色、学院及教学专属资料由平台管理员统一维护，不可在此修改。
+          </CardFooter>
+        </Card>
+
+        <MyDevicesCard />
+      </div>
 
       <!-- Editable Contact Form & Password Change -->
       <div class="flex flex-col gap-6">

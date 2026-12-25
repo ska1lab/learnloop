@@ -53,6 +53,12 @@ public class MobileAuthController {
                 authService, authProperties, cookieRequestGuard, ClientType.MOBILE, request, response);
     }
 
+    @PostMapping("/logout-all")
+    public CommonResult<Void> logoutAll(HttpServletRequest request, HttpServletResponse response) {
+        return AuthControllerSupport.handleLogoutAll(
+                authService, authProperties, ClientType.MOBILE, request, response);
+    }
+
     @GetMapping("/me")
     public CommonResult<AuthMeVO> me(HttpServletResponse response) {
         return AuthControllerSupport.handleMe(authService, response);

@@ -8,12 +8,15 @@ import cn.learnloop.framework.security.SecurityFrameworkUtils;
 import cn.learnloop.system.system.domain.bo.ChangePasswordBO;
 import cn.learnloop.system.system.domain.bo.UpdateProfileBO;
 import cn.learnloop.system.system.domain.enums.ClientType;
+import cn.learnloop.system.system.domain.vo.MySessionVO;
 import cn.learnloop.system.system.domain.vo.UserProfileVO;
 import cn.learnloop.system.system.service.auth.AuthProperties;
 import cn.learnloop.system.system.service.profile.IProfileService;
+import cn.learnloop.system.system.service.session.IMySessionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -71,6 +74,36 @@ public final class ProfileControllerSupport {
                 request.getRequestURI()
         );
         AuthControllerSupport.clearRefreshCookie(response, clientType, authProperties);
+        return CommonResult.success();
+    }
+
+    public static CommonResult<List<MySessionVO>> handleListMySessions(IMySessionService mySessionService,
+                                                                       HttpServletRequest request,
+                                                                       HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        rejectTargetUserParams(request);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(mySessionService.listMySessions(actor));
+    }
+
+    public static CommonResult<Void> handleRevokeMySession(IMySessionService mySessionService,
+                                                           AuthProperties authProperties,
+                                                           ClientType clientType,
+                                                           Long sessionId,
+                                                           HttpServletRequest request,
+                                                           HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        rejectTargetUserParams(request);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        boolean revokedCurrent = mySessionService.revokeMySession(
+                actor,
+                sessionId,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        );
+        if (revokedCurrent) {
+            AuthControllerSupport.clearRefreshCookie(response, clientType, authProperties);
+        }
         return CommonResult.success();
     }
 

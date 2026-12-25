@@ -34,6 +34,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -420,6 +422,62 @@ public class AuthServiceImpl implements IAuthService {
             throw ex;
         } catch (DataAccessException ex) {
             log.warn("[auth][postgres unavailable during logout err={}]", ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 退出当前登录用户的全部设备会话：锁定用户行、递增凭据版本（失效受限改密凭据）、
+     * 批量撤销全部活跃会话并写入 outbox 汇总审计。
+     */
+    @Override
+    public void logoutAll(LoginUser actor, HttpRequestMeta meta, String requestPath) {
+        if (actor == null || actor.getUserId() == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.UNAUTHORIZED);
+        }
+        Long userId = actor.getUserId();
+        String clientIp = meta == null ? null : AuditLogService.sanitizeIp(meta.clientIp());
+        try {
+            TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+            txTemplate.executeWithoutResult(status -> {
+                SysUser locked = userMapper.selectByIdForUpdate(userId);
+                if (locked == null
+                        || Boolean.TRUE.equals(locked.getDeleted())
+                        || !UserStatus.ENABLED.getCode().equals(locked.getStatus())) {
+                    throw new ServiceException(AuthErrorCodeConstants.SESSION_REVOKED);
+                }
+                LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+                int updated = userMapper.incrementCredentialVersion(userId, nowUtc);
+                if (updated != 1) {
+                    throw new ServiceException(AuthErrorCodeConstants.SESSION_REVOKED);
+                }
+                int revokedCount = userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
+                        userId, userId, "LOGOUT_ALL", clientIp);
+
+                Map<String, Object> detail = new LinkedHashMap<>();
+                detail.put("reason", "LOGOUT_ALL");
+                detail.put("count", revokedCount);
+                detail.put("path", requestPath == null ? "" : requestPath);
+                if (actor.getClientType() != null) {
+                    detail.put("clientType", actor.getClientType());
+                }
+                auditLogService.enqueueOutboxInCurrentTx(
+                        AuditEventType.LOGOUT,
+                        userId,
+                        userId,
+                        actor.getSessionId(),
+                        actor.getClientType(),
+                        clientIp,
+                        true,
+                        "LOGOUT_ALL",
+                        detail
+                );
+                auditLogService.scheduleOutboxFlushAfterCommit(Math.max(20, revokedCount + 5));
+            });
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.warn("[auth][postgres unavailable during logoutAll err={}]", ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
