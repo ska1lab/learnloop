@@ -1,6 +1,6 @@
 # M2 课程数据模型与迁移
 
-> **设计基线，尚未建表**。八轮访谈确认 14 张表及阶段边界。下文给出建议列名、键、索引和事务实现，实际迁移随各阶段提交。业务定义见[课程总览](course-loop.md)，授权与写入失败处理见[课程安全](course-security.md)。
+> **M2.1 核心 3 表（`course`、`course_member`、`course_member_event`）及 9 项基础权限已通过 `V007`–`V008` 落地（#71）**；`course_invitation`（#74）及 M2.2–M2.4 表仍为设计基线，尚未建表。业务定义见[课程总览](course-loop.md)，授权与写入失败处理见[课程安全](course-security.md)。
 
 ## 关系与存储约定
 
@@ -88,6 +88,9 @@ erDiagram
 
 由 [Flyway](../../sql/migrations/) 从 V007 开始追加，按可独立验收的行为分配后续版本。每阶段随功能追加表、约束、索引及[权限种子](course-api.md)，不改已发布的 V001–V006。M2.1 至 M2.4 分别新增 4、2、6、2 张业务表，不提前创建后续 AI 与教学资料表。
 
+- `#71` 已落地 [V007__create_course_core_tables.sql](../../sql/migrations/V007__create_course_core_tables.sql)（`course`、`course_member`、`course_member_event`，`course` 含 `create_idempotency_key` 与 `create_request_hash` 及部分唯一索引，所有 `TIMESTAMP` 默认值使用 `CURRENT_TIMESTAMP AT TIME ZONE 'UTC'`，保留延迟复合外键 `fk_course_owner_member` 并预置 M2.1 全部枚举 `CHECK`）与 [V008__seed_course_base_permissions.sql](../../sql/migrations/V008__seed_course_base_permissions.sql)（仅给 `teacher` 授予 9 项 `course:course:*` 权限，未创建 `course_invitation`）。
+- `#71` 已验证并统一 [DefaultDBFieldHandler](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/DefaultDBFieldHandler.java)（注入 `Clock`，统一 UTC 微秒精度）及 [SysUserMapper.updateAvatar](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/mapper/SysUserMapper.java) / [AvatarServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/infra/service/impl/AvatarServiceImpl.java) 的新增写入 UTC 语义，**未平移存量 M1 数据**；[TimeZoneSemanticsPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/TimeZoneSemanticsPostgresTest.java) 已覆盖多 JVM / PG 会话时区读回与写入回归（G09）。
+
 1. 空库执行扩展初始化及全部迁移，重复启动应无新增迁移。使用 V006 存量库验证升级，保留 M1 用户、权限、会话及审计。检查 JAR 内迁移资源。
 2. M2.4 对升级时仍已归档且缺少当前批次快照的课程，按可得数据幂等生成 `UPGRADE_BASELINE`。展示及导出标明“升级时补建”与采集时间，无法还原的历史事实不能推算成原始归档结果。正常归档使用 `ARCHIVE`。
-3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果。演示数据单独初始化，见[验收方案](course-acceptance.md)。
+3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（`#71` 已更新为 8 次迁移及 `V006 -> V008` 升级验证）。演示数据单独初始化，见[验收方案](course-acceptance.md)。

@@ -1,11 +1,11 @@
 # M2 课程访问、安全与事务
 
-> **设计基线，尚未实现**。沿用 [M1 真实认证与双重权限](auth-permission.md#双重权限判定)及[安全审计](auth-security.md#写入与失败)。接口和权限标识见[课程 API](course-api.md)，数据约束见[课程数据模型](course-database.md)。
+> **M2.1 T01（#71）核心访问控制 `CourseAccessService`、锁序复核（`sys_user -> course -> course_member -> sys_session`）、事务外独立 `COURSE_ACCESS_DENIED` 审计与 `AuditEventType`/`ALLOWED_DETAIL_KEYS` 扩展已实现**；限流、邀请码保护与 multipart 5 MiB 仍待后续任务实现。接口和权限标识见[课程 API](course-api.md)，数据约束见[课程数据模型](course-database.md)。
 
 ## 课程访问与资源归属
 
 1. Web、Mobile 控制器分别使用正确终端的 `LoginUser`，通过 `@PreAuthorize("@ss.hasPermission('...')")` 检查具体操作权限。沿用 [SecurityFrameworkService](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/SecurityFrameworkService.java)。所有新增入口默认需要认证。
-2. 在 `learnloop-system` 的 `course` 包内统一提供 `CourseAccessService`。从 PostgreSQL 查询当前课程、用户及[成员关系](course-members.md)，复核账号启用、有效成员、身份、负责人、[课程状态](course-loop.md#各状态允许的操作)及操作要求。M2 不缓存成员授权，不从前端菜单或会话内的旧课程列表推断资格。
+2. 在 `learnloop-system` 的 `course` 包内统一提供 [CourseAccessService](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/access/CourseAccessService.java)。从 PostgreSQL 查询当前课程、用户及[成员关系](course-members.md)，复核账号启用、有效成员、身份、负责人、[课程状态](course-loop.md#各状态允许的操作)及操作要求（写事务内按 `sys_user -> course -> course_member -> sys_session` 顺序加锁复核，越权抛 `CourseAccessDeniedInTxException` 释放连接后再独立审计 `COURSE_ACCESS_DENIED`）。M2 不缓存成员授权，不从前端菜单或会话内的旧课程列表推断资格。
 3. 读写任务、知识点、学生进度、快照等均限定真实 `course_id`。个人资源还要限定本人。批量参数中的每个引用对象都要验归属。列表、搜索、总数、详情、导出和聚合在分页与统计**之前**应用相同的授权条件。成员资格与资源可见性不等价，例如筹备课程对学生不可见，草稿对学生不可见。
 4. 无权限或跨课访问返回 403，保留会话，记录 `COURSE_ACCESS_DENIED`，不暴露其他课程、学生或对象是否存在。依赖故障导致无法判断时拒绝操作、返回 503，不使用旧授权或空结果。后续 RAG 在检索前复用该服务并叠加资料权限；Agent 工具每次重新授权，不接受提示词指定的操作者。
 

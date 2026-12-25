@@ -1,6 +1,6 @@
 # 统一 API 契约与错误码
 
-> 状态：**工程化底座、M1.1 双端认证接口与 M1.2 全部接口（#39–#46）已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**`、`GET/POST /api/web/system/users`、`GET/PATCH /api/web/system/users/{id}`、`PUT /api/web/system/users/{id}/status`、`POST /api/web/system/users/{id}/reset-password`、`GET /api/web/system/roles`、`PUT /api/web/system/users/{id}/roles`、`GET/PATCH /api/{web,mobile}/profile`、`POST /api/{web,mobile}/profile/change-password` 及 `100xxx`/`101001`/`101002`/`101003` 业务错误码已落地；M1.3 [批量开户、模板下载与受控头像](auth-api.md#导入与头像)已实现，课程/RAG/Agent 业务接口待实现）
+> 状态：**工程化底座、M1 全部接口与 M2.1 T01（#71）Web 课程生命周期与工作台接口已实现**（`GET /api/health`、`/api/web/auth/**`、`/api/mobile/auth/**`、M1 用户/角色/会话/审计/批量开户/头像接口、`/api/web/teaching-overview`、`/api/web/courses/**` 及 `100xxx`/`101001`–`101003`/`200xxx` 课程业务错误码已落地；成员、邀请码、异常交接、Mobile H5 课程及 RAG/Agent 接口待实现）
 
 ## 业务接口通用约定（M1.1 起已遵循）
 
@@ -110,7 +110,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 | 认证 | `100xxx` | 登录、会话与凭据 |
 | 用户 | `101xxx` | 用户管理 |
 | 权限 | `102xxx` | 角色与授权 |
-| 课程 | `200xxx` | [课程教学分段与接口草案](course-api.md#课程业务错误码)（待实现） |
+| 课程 | `200xxx` | [课程教学分段与接口](course-api.md#课程业务错误码)（M2.1 T01 `CourseErrorCodeConstants` 已落地） |
 | 资料 | `300xxx` | 教学资料与 RAG |
 | 智能体 | `400xxx` | Agent 工作流 |
 
