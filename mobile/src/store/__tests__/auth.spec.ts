@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as authApi from '@/api/auth'
 import { createHttpError, MobileApiError } from '@/http/tools/enum'
 import {
-  ACCESS_TOKEN_STORAGE_KEY,
+  LEGACY_ACCESS_TOKEN_STORAGE_KEY,
+  LEGACY_USER_STORAGE_KEY,
   useAuthStore,
-  USER_STORAGE_KEY,
 } from '@/store/auth'
 
 class FakeBroadcastChannel {
@@ -44,16 +44,46 @@ describe('mobile student auth store', () => {
   beforeEach(() => {
     FakeBroadcastChannel.instances = []
     vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel)
-    uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
-    uni.removeStorageSync(USER_STORAGE_KEY)
+    uni.removeStorageSync(LEGACY_ACCESS_TOKEN_STORAGE_KEY)
+    uni.removeStorageSync(LEGACY_USER_STORAGE_KEY)
     setActivePinia(createPinia())
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
+  })
+
+  it.each([
+    [
+      'dev-mobile placeholder token',
+      'dev-mobile-student-1700000000000',
+      JSON.stringify({ username: 'legacy_stu', displayName: '历史学生', role: 'student' }),
+    ],
+    [
+      'arbitrary forged token',
+      'forged-mobile-token',
+      JSON.stringify({ username: 'forged_stu', displayName: '伪造学生', role: 'student' }),
+    ],
+    [
+      'orphan user payload without token',
+      '',
+      JSON.stringify({ username: 'orphan_stu', displayName: '孤立学生', role: 'student' }),
+    ],
+  ])('unconditionally purges %s on store init and refuses to restore identity', (_label, token, user) => {
+    if (token) {
+      uni.setStorageSync(LEGACY_ACCESS_TOKEN_STORAGE_KEY, token)
+    }
+    uni.setStorageSync(LEGACY_USER_STORAGE_KEY, user)
+
+    const authStore = useAuthStore()
+
+    expect(authStore.isAuthenticated).toBe(false)
+    expect(authStore.accessToken).toBe('')
+    expect(authStore.user).toBeNull()
+    expect(uni.getStorageSync(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBe('')
+    expect(uni.getStorageSync(LEGACY_USER_STORAGE_KEY)).toBe('')
   })
 
   it('logs in with leading-zero student ID into memory only, broadcasts login, and logs out bound session', async () => {
@@ -91,8 +121,8 @@ describe('mobile student auth store', () => {
     expect(authStore.authStatus).toBe('authenticated')
     expect(authStore.sessionExpiresAt).toBe('2027-01-05T08:00:00Z')
     // 真实访问令牌与用户信息仅存内存
-    expect(uni.getStorageSync(ACCESS_TOKEN_STORAGE_KEY)).toBe('')
-    expect(uni.getStorageSync(USER_STORAGE_KEY)).toBe('')
+    expect(uni.getStorageSync(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBe('')
+    expect(uni.getStorageSync(LEGACY_USER_STORAGE_KEY)).toBe('')
 
     // 验证广播使用隔离频道 learnloop_mobile_auth，且携带完整用户身份，无 refreshToken
     const ch = FakeBroadcastChannel.instances.find(i => i.name === 'learnloop_mobile_auth')
@@ -126,7 +156,7 @@ describe('mobile student auth store', () => {
       realName: '甲同学',
       displayName: '甲同学',
       role: 'student',
-    }, 'standard', '2027-01-01T00:00:00Z')
+    }, '2027-01-01T00:00:00Z')
 
     const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
     peer.postMessage({
@@ -443,9 +473,8 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
   beforeEach(() => {
     FakeBroadcastChannel.instances = []
     vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel)
-    uni.removeStorageSync(ACCESS_TOKEN_STORAGE_KEY)
-    uni.removeStorageSync(USER_STORAGE_KEY)
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
+    uni.removeStorageSync(LEGACY_ACCESS_TOKEN_STORAGE_KEY)
+    uni.removeStorageSync(LEGACY_USER_STORAGE_KEY)
   })
 
   afterEach(() => {
@@ -1006,7 +1035,6 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     store.setSession(
       'm-a1',
       { id: '2001', username: '002023001001', displayName: '甲同学', role: 'student' },
-      'standard',
       null,
       '101',
     )
@@ -1047,7 +1075,7 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
       },
     })
     const s1 = useAuthStore(createPinia())
-    s1.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    s1.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, null, '101')
     const lp1 = s1.logout()
     const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
     peer.postMessage({
@@ -1081,7 +1109,7 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
       permissions: [],
     })
     const sSame = useAuthStore(createPinia())
-    sSame.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    sSame.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, null, '101')
     const epochSame = sSame.loginEpoch
     const rpSame = sSame.refreshSession()
     const lpSame = sSame.logout()
@@ -1105,7 +1133,7 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
       permissions: [],
     })
     const sRel = useAuthStore(createPinia())
-    sRel.setSession('m-s1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    sRel.setSession('m-s1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, null, '101')
     const rpRel = sRel.refreshSession()
     const lpRel = sRel.logout()
     dRelogin.resolve({ loginState: 'AUTHENTICATED', accessToken: 'm-s2', expiresIn: 1800, sessionId: '102' })
@@ -1162,7 +1190,6 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     store.setSession(
       'm-same-out',
       { id: '2001', username: 's1', displayName: '甲', role: 'student' },
-      'standard',
       null,
       '701',
     )
@@ -1203,8 +1230,8 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     const tabA = useAuthStore(createPinia())
     const chA = FakeBroadcastChannel.instances[FakeBroadcastChannel.instances.length - 1]!
     const tabB = useAuthStore(createPinia())
-    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
-    tabB.setSession('m-b1', { id: '2002', username: 's2', displayName: '乙', role: 'student' }, 'standard', null, '202')
+    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, null, '101')
+    tabB.setSession('m-b1', { id: '2002', username: 's2', displayName: '乙', role: 'student' }, null, '202')
     const epochA = tabA.loginEpoch
     const epochB = tabB.loginEpoch
 
@@ -1254,9 +1281,9 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     const chA = FakeBroadcastChannel.instances[FakeBroadcastChannel.instances.length - 1]!
     const tabB = useAuthStore(createPinia())
     const tabC = useAuthStore(createPinia())
-    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
-    tabB.setSession('m-a2', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '202')
-    tabC.setSession('m-c1', { id: '2003', username: 's3', displayName: '丙', role: 'student' }, 'standard', null, '303')
+    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, null, '101')
+    tabB.setSession('m-a2', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, null, '202')
+    tabC.setSession('m-c1', { id: '2003', username: 's3', displayName: '丙', role: 'student' }, null, '303')
     const epochA = tabA.loginEpoch
     const epochB = tabB.loginEpoch
     const epochC = tabC.loginEpoch
@@ -1307,7 +1334,7 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
 
     const tabA = useAuthStore(createPinia())
     const chA = FakeBroadcastChannel.instances[FakeBroadcastChannel.instances.length - 1]!
-    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, 'standard', null, '101')
+    tabA.setSession('m-a1', { id: '2001', username: 's1', displayName: '甲', role: 'student' }, null, '101')
     const rp = tabA.refreshSession()
     const lp = tabA.logout()
     d.resolve({ loginState: 'AUTHENTICATED', accessToken: 'm-b2', expiresIn: 1800, sessionId: '202' })
@@ -1351,7 +1378,6 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     store.setSession(
       'm-old-pwd',
       { id: '2001', username: 's1', displayName: '甲', role: 'student' },
-      'standard',
       null,
       '808',
     )
@@ -1373,7 +1399,6 @@ describe('mobile R02 cross-tab session lifecycle consistency', () => {
     store.setSession(
       'm-new-session',
       { id: '2002', username: 's2', displayName: '乙', role: 'student' },
-      'standard',
       null,
       '909',
     )

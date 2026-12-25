@@ -4,11 +4,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { AlertCircle, Eye, EyeOff, Info, Loader2, Moon, Sun } from 'lucide-vue-next'
 import BrandLogo from '@/components/BrandLogo.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useAuthStore, type UserRole } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { validateNewPasswordInput } from '@/utils/passwordPolicy'
 import { sanitizeRedirectPath } from '@/utils/session'
@@ -18,10 +17,8 @@ const router = useRouter()
 const authStore = useAuthStore()
 const themeStore = useThemeStore()
 
-const isDevAuthEnabled = computed(() => import.meta.env.DEV && authStore.isDevAuthEnabled)
-const username = ref(import.meta.env.DEV && authStore.isDevAuthEnabled ? 'teacher_demo' : '')
-const password = ref(import.meta.env.DEV && authStore.isDevAuthEnabled ? 'learnloop2025' : '')
-const role = ref<UserRole>('teacher')
+const username = ref('')
+const password = ref('')
 const showPassword = ref(false)
 const submitting = ref(false)
 const errorMessage = ref('')
@@ -104,16 +101,6 @@ const loopStages = [
   { step: '计划调整', note: '依据学情动态修正后续学习节奏' },
 ]
 
-function selectRole(nextRole: UserRole) {
-  if (!import.meta.env.DEV || !isDevAuthEnabled.value) return
-  role.value = nextRole
-  if (nextRole === 'teacher' && username.value === 'admin_demo') {
-    username.value = 'teacher_demo'
-  } else if (nextRole === 'admin' && username.value === 'teacher_demo') {
-    username.value = 'admin_demo'
-  }
-}
-
 function validate(): boolean {
   usernameError.value = ''
   passwordError.value = ''
@@ -139,7 +126,6 @@ async function handleSubmit() {
     await authStore.login({
       username: username.value,
       password: password.value,
-      ...(isDevAuthEnabled.value ? { role: role.value } : {}),
     })
     router.replace(sanitizeRedirectPath(route.query.redirect))
   } catch (err) {
@@ -231,15 +217,6 @@ async function handleSubmit() {
           <p class="text-sm text-muted-foreground">使用教师或管理员账号进入课程智能教学辅助平台</p>
         </div>
 
-        <Alert v-if="isDevAuthEnabled" variant="accent">
-          <Info />
-          <AlertTitle>本地开发预览模式</AlertTitle>
-          <AlertDescription>
-            当前启用了本地占位鉴权（<code class="font-mono text-xs">VITE_ENABLE_DEV_AUTH=true</code
-            >），仅用于开发环境预览后台布局。
-          </AlertDescription>
-        </Alert>
-
         <Alert v-if="sessionNotice" variant="accent" :data-testid="sessionNotice.testId">
           <Info />
           <AlertTitle>{{ sessionNotice.title }}</AlertTitle>
@@ -313,40 +290,6 @@ async function handleSubmit() {
         </form>
 
         <form v-else class="flex flex-col gap-4" novalidate @submit.prevent="handleSubmit">
-          <!-- Dev Role Switcher -->
-          <div v-if="isDevAuthEnabled" class="flex flex-col gap-2">
-            <div class="flex items-center justify-between">
-              <Label>预览角色</Label>
-              <Badge variant="outline" class="text-[11px]">仅开发态生效</Badge>
-            </div>
-            <div class="grid grid-cols-2 gap-2 rounded-lg border border-border bg-muted/60 p-1">
-              <button
-                type="button"
-                :class="[
-                  'rounded-md py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  role === 'teacher'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                ]"
-                @click="selectRole('teacher')"
-              >
-                授课教师
-              </button>
-              <button
-                type="button"
-                :class="[
-                  'rounded-md py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  role === 'admin'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                ]"
-                @click="selectRole('admin')"
-              >
-                平台管理员
-              </button>
-            </div>
-          </div>
-
           <div class="flex flex-col gap-2">
             <Label for="login-username">账号</Label>
             <Input
@@ -398,7 +341,7 @@ async function handleSubmit() {
       <footer
         class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
       >
-        <span>LearnLoop Web 工程化底座</span>
+        <span>LearnLoop 教师与管理员端</span>
         <span class="font-mono">Vue 3 / Vite / shadcn-vue</span>
       </footer>
     </main>

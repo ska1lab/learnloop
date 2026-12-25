@@ -5,7 +5,6 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from 'axios'
 import type { CommonResult } from '@/types/api'
-import { readStoredSession } from '@/utils/session'
 
 export interface UnauthorizedContext {
   accessToken?: string
@@ -167,10 +166,7 @@ const rawClient: AxiosInstance = axios.create({
 })
 
 function resolveAccessToken(): string {
-  if (accessTokenProvider) {
-    return accessTokenProvider().trim()
-  }
-  return readStoredSession()?.accessToken ?? ''
+  return accessTokenProvider ? accessTokenProvider().trim() : ''
 }
 
 function extractBearerToken(config?: InternalAxiosRequestConfig): string | undefined {

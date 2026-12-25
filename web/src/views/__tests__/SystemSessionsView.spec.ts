@@ -118,7 +118,6 @@ describe('SystemSessionsView', () => {
         roles: ['admin'],
         permissions: options?.permissions ?? ['system:session:list', 'system:session:revoke'],
       },
-      'standard',
       undefined,
       '10',
     )

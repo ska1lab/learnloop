@@ -21,7 +21,7 @@ export function useAvatar() {
 
   watch([() => auth.user?.avatarUrl, () => auth.loginEpoch], async ([url], _, cleanup) => {
     preview.value = ''
-    if (!auth.isAuthenticated || auth.isDevPreviewSession || !url || !/^\/api\/mobile\/profile\/avatar\?v=[a-f0-9-]{36}$/.test(url))
+    if (!auth.isAuthenticated || !url || !/^\/api\/mobile\/profile\/avatar\?v=[a-f0-9-]{36}$/.test(url))
       return
     let active = true
     let objectUrl = ''
@@ -43,7 +43,7 @@ export function useAvatar() {
   }, { immediate: true })
 
   async function upload(file: File) {
-    if (disposed || busy.value || !auth.isAuthenticated || auth.isDevPreviewSession)
+    if (disposed || busy.value || !auth.isAuthenticated)
       return
     const epoch = auth.loginEpoch
     const actorId = auth.user?.id

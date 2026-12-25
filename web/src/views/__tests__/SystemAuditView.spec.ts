@@ -96,7 +96,6 @@ describe('SystemAuditView', () => {
         roles: options?.roles ?? ['admin'],
         permissions: options?.permissions ?? ['system:audit:list', 'system:audit:query'],
       },
-      'standard',
       undefined,
       '10',
     )
@@ -326,7 +325,6 @@ describe('SystemAuditView', () => {
         roles: ['admin'],
         permissions: ['system:audit:list', 'system:audit:query'],
       },
-      'standard',
       undefined,
       '99',
     )

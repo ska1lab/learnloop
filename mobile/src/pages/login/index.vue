@@ -167,17 +167,6 @@ async function handleSubmit() {
         </view>
       </view>
 
-      <!-- 开发预览提示 -->
-      <view
-        v-if="authStore.isDevAuthEnabled"
-        class="mb-5 flex items-start gap-2.5 border border-[#c6deda] rounded-12px bg-[#e4eeeb] px-3.5 py-3"
-      >
-        <view class="i-carbon-warning-alt mt-0.5 shrink-0 text-16px text-[#1f5e5b]" />
-        <view class="text-12px text-[#164442] leading-relaxed">
-          开发预览模式：当前启用本地占位登录（<text class="font-500">VITE_ENABLE_DEV_AUTH=true</text>）以验证界面与导航流程。
-        </view>
-      </view>
-
       <!-- 会话退出 / 改密提示 -->
       <view
         v-if="sessionNotice"
@@ -319,7 +308,7 @@ async function handleSubmit() {
     </view>
 
     <view class="mt-8 text-center text-12px text-[#5a6663]">
-      工程化底座阶段 · 仅用于结构与接口契约联调
+      LearnLoop 课程智能教学辅助平台 · 学生端
     </view>
   </view>
 </template>

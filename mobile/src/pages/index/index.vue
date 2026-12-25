@@ -152,10 +152,10 @@ async function checkBackendHealth() {
     <!-- 当前阶段说明 -->
     <view class="ll-card p-4">
       <view class="text-14px text-[#17211f] font-600">
-        当前脚手架范围
+        当前阶段说明
       </view>
       <view class="mt-2 text-12px text-[#5a6663] leading-relaxed">
-        本阶段仅完成工程底座、统一请求拦截、登录态占位与 4 个基础导航页面，不含任何模拟课程、任务或答疑业务数据。
+        本阶段已完成工程底座、双端真实认证与 4 个基础导航页面，课程、任务与答疑业务将在后续阶段逐步开放。
       </view>
     </view>
   </view>

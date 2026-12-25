@@ -18,7 +18,7 @@ export function createApp() {
   const authStore = useAuthStore()
   setMobileRefreshHandler(() => authStore.refreshSession())
   // #ifdef H5
-  if (!authStore.isDevAuthEnabled && authStore.authStatus === 'initializing') {
+  if (authStore.authStatus === 'initializing') {
     void authStore.restoreSession()
   }
   // #endif

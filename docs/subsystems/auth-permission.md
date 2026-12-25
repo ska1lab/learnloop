@@ -1,6 +1,6 @@
 # 认证与双重权限
 
-> 状态：**M1.1 真实认证核心链路已实现**（#30–#38，含 Code Review 整改）；**M1.2 全部 8 个子任务（#39–#46）已实现**（用户查询、创建、资料维护、启停保护、教师兼管角色分配与撤销、重置密码、个人资料及主动改密）；M1.3 已实现批量开户（#47）、受控头像（#48）、会话与审计管理及留存清理（#49–#52）。移除预览开关与 M2 课程成员校验待实现。
+> 状态：**M1 全部 24 个子任务（#30–#53）已实现**（真实认证、用户/权限/角色/批量开户/受控头像/会话与审计管理/留存清理，以及 #53 移除预览认证与 `VITE_ENABLE_DEV_AUTH`）；M2 课程成员校验待实现。
 
 ## 职责与边界
 
@@ -119,18 +119,18 @@ Web 使用统一工作台，登录时无需选择角色。前端定义静态路�
 - [SecurityFrameworkUtils.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/SecurityFrameworkUtils.java)
 - [SecurityFrameworkServiceTest.java](../../backend/learnloop-framework/src/test/java/cn/learnloop/framework/security/SecurityFrameworkServiceTest.java)
 
-### Web 端会话与开发预览隔离（已实现）
+### Web 与 Mobile 会话与纯真实认证（#53 已移除预览认证）
 
-- [session.ts](../../web/src/utils/session.ts)：会话存储单一事实来源（Key、读写、校验、按 Token 归属清理）、`dev-preview` 与 `standard` 会话类型区分、`isDevAuthEnabled()` 开关判定（委托 `resolveDevAuthEnabled` 并在生产态静态关闭）及 `sanitizeRedirectPath()` 站内重定向校验。
-- [auth.ts](../../web/src/stores/auth.ts)（Mobile 对应 [auth.ts](../../mobile/src/store/auth.ts)）：Pinia Setup Store，真实会话访问令牌、`sessionId` 与身份信息**仅存内存**（不落 `localStorage` / `uni` 存储），通过统一跨标签页锁协调登录、刷新与退出并附带单调 `syncOrder` 与 `sessionId`；依据服务端返回的非认证性 `sessionId`（双方缺省时才以身份字段兜底，单边缺省保守判定为新会话）区分“同一次登录内的正常轮换”与“新登录/账号切换/同账号重登（含丢广播）”：本地刷新或广播刷新发现归属变更时原子更新状态并推进 `loginEpoch`，同时返回 `invalid` 阻止旧业务请求重放，并使旧退出返回 `false`（UI 不误跳登录页）。仅在 `import.meta.env.DEV === true && VITE_ENABLE_DEV_AUTH === 'true'` 时允许本地占位预览登录（待 M1.3 #53 移除），禁用时清理历史 `dev-local-*` 会话。
+- [session.ts](../../web/src/utils/session.ts)：仅保留 `UserInfo`、`isValidUserInfo`、`sanitizeRedirectPath` 与 `purgeLegacyStoredSession()`（启动时无条件清除遗留 `learnloop_web_access_token`、`learnloop_web_user`），不再读写本地持久化令牌。
+- [auth.ts](../../web/src/stores/auth.ts)（Mobile 对应 [auth.ts](../../mobile/src/store/auth.ts)）：Pinia Setup Store，访问令牌、`sessionId` 与身份信息**仅存内存**（启动时无条件清除遗留存储键，彻底移除 `VITE_ENABLE_DEV_AUTH`、`dev-preview` 与角色模拟），通过统一跨标签页锁协调登录、刷新与退出并附带单调 `syncOrder` 与 `sessionId`；依据服务端返回的非认证性 `sessionId`（双方缺省时才以身份字段兜底，单边缺省保守判定为新会话）区分“同一次登录内的正常轮换”与“新登录/账号切换/同账号重登（含丢广播）”：本地刷新或广播刷新发现归属变更时原子更新状态并推进 `loginEpoch`，同时返回 `invalid` 阻止旧业务请求重放，并使旧退出返回 `false`（UI 不误跳登录页）。
 - [sessionSync.ts](../../web/src/utils/sessionSync.ts)（Mobile 对应 [sessionSync.ts](../../mobile/src/utils/sessionSync.ts)）：支持 Web Locks API 时提供跨标签页互斥锁；不支持时降级为**独立页内 Promise 串行队列**（保证当前页面内登录、刷新、退出严格串行，异常不阻塞后续队列且不重放任务，但不保证多个独立标签页之间具有强互斥能力）。
-- [request.ts](../../web/src/utils/request.ts)：通过 `setAccessTokenProvider` 读取当前内存 Token 携带 Bearer；遇到 `401 / 100001` 时触发单飞自动续期并在确认身份未切换后最多重试一次；`403`、`429`、`503` 及网络异常保留当前会话。
+- [request.ts](../../web/src/utils/request.ts)：仅通过 `setAccessTokenProvider` 读取内存 Token 携带 Bearer（已移除 `localStorage` 兜底读取）；遇到 `401 / 100001` 时触发单飞自动续期并在确认身份未切换后最多重试一次；`403`、`429`、`503` 及网络异常保留当前会话。
 - [main.ts](../../web/src/main.ts)：接线 Token 提供器、身份提供器、启动期会话恢复与失效处理（旧请求延迟 `401` 不清理新会话；登录页不重复跳转）。
-- [LoginView.vue](../../web/src/views/LoginView.vue)：真实登录与强制改密表单；禁用预览时不展示演示账号、预填密码与预览角色选择器；受限凭据过期（`100005`）回到常规登录表单。
+- [LoginView.vue](../../web/src/views/LoginView.vue)：仅提供真实登录与强制改密表单（无默认账号密码预填、无预览提示与角色切换器）；受限凭据过期（`100005`）回到常规登录表单。
 - 测试：[auth.spec.ts](../../web/src/stores/__tests__/auth.spec.ts)、[request.spec.ts](../../web/src/utils/__tests__/request.spec.ts)、[guard.spec.ts](../../web/src/router/__tests__/guard.spec.ts)。
 - 路由类型、导航与 404 兜底：[router.d.ts](../../web/src/types/router.d.ts)（Vue Router `RouteMeta` 官方模块增强）、[pages.ts](../../web/src/config/pages.ts)（页面标识与共同元数据单一来源）、[navigation.ts](../../web/src/config/navigation.ts)（侧边栏与工作台快捷入口命名路由引用）、[router/index.ts](../../web/src/router/index.ts)（默认受保护、懒加载与 `document.title` 同步）、[NotFoundView.vue](../../web/src/views/NotFoundView.vue)（已登录访问未知地址展示 404 与返回工作台入口，不静默重定向）。
 
-> 前端预览角色仅用于开发 UI 布局预览（待 M1.3 #53 移除），**不得**作为正式授权依据；正式认证已接入 `/api/web/auth/**` 与 `/api/mobile/auth/**`，业务接口须严格执行后端 RBAC + 课程成员关系双重校验。
+> 正式认证已全面接入 `/api/web/auth/**` 与 `/api/mobile/auth/**`（两端均无任何预览登录入口），业务接口须严格执行后端 RBAC + 课程成员关系双重校验。
 
 ## 验证命令
 

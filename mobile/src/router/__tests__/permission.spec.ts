@@ -10,7 +10,6 @@ describe('mobile H5 cold-start session restore and route guard', () => {
   beforeEach(() => {
     vi.stubGlobal('window', {})
     vi.stubGlobal('document', {})
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     setActivePinia(createPinia())
   })
 

@@ -11,7 +11,6 @@ interface ImportMetaEnv {
   readonly VITE_APP_PROXY_ENABLE: string
   readonly VITE_APP_PROXY_PREFIX: string
   readonly VITE_API_PROXY_TARGET: string
-  readonly VITE_ENABLE_DEV_AUTH: string
   readonly VITE_DELETE_CONSOLE: string
   readonly VITE_SHOW_SOURCEMAP: string
 }

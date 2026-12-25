@@ -9,7 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as authApi from '@/api/auth'
 import { router } from '@/router'
 import { useAuthStore } from '@/stores/auth'
-import { ACCESS_TOKEN_STORAGE_KEY, USER_STORAGE_KEY, sanitizeRedirectPath } from '@/utils/session'
+import {
+  LEGACY_ACCESS_TOKEN_STORAGE_KEY,
+  LEGACY_USER_STORAGE_KEY,
+  sanitizeRedirectPath,
+} from '@/utils/session'
 import {
   ApiError,
   isApiError,
@@ -356,11 +360,11 @@ describe('request authentication invalidation lifecycle', () => {
     localStorage.clear()
     setActivePinia(createPinia())
     authStore = useAuthStore()
-    authStore.setSession(
-      'token-session-1',
-      { username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authStore.setSession('token-session-1', {
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     logoutApiSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
     await router.replace('/courses?tab=members')
@@ -406,7 +410,7 @@ describe('request authentication invalidation lifecycle', () => {
     expect(error.httpStatus).toBe(401)
 
     expect(authStore.isAuthenticated).toBe(false)
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
     expect(replaceSpy).toHaveBeenCalledTimes(1)
     expect(replaceSpy).toHaveBeenCalledWith({
       name: 'login',
@@ -465,15 +469,40 @@ describe('request authentication invalidation lifecycle', () => {
     expect(replaceSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('does not clear a newly established session when an old request returns delayed 401', async () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'true')
-    setActivePinia(createPinia())
-    authStore = useAuthStore()
-    authStore.setSession(
-      'token-session-1',
-      { username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
+  it('does not attach Authorization header from legacy localStorage when token provider is unset', async () => {
+    setAccessTokenProvider(null)
+    localStorage.setItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY, 'legacy-forged-token')
+    localStorage.setItem(
+      LEGACY_USER_STORAGE_KEY,
+      JSON.stringify({ username: 'legacy', displayName: '遗留账号', role: 'admin' }),
     )
+
+    let seenAuthHeader: unknown = 'unset'
+    const adapter: AxiosAdapter = async (config) => {
+      seenAuthHeader = config.headers.Authorization
+      return makeResponse(config, { code: 0, data: 'ok', msg: '', success: true })
+    }
+
+    await request({ url: '/api/web/health', method: 'get', adapter })
+    expect(seenAuthHeader).toBeUndefined()
+  })
+
+  it('does not clear a newly established session when an old request returns delayed 401', async () => {
+    const loginSpy = vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
+      loginState: 'AUTHENTICATED',
+      accessToken: 'token-session-2',
+      expiresIn: 1800,
+      sessionExpiresAt: '2026-12-30T00:00:00Z',
+    })
+    const meSpy = vi.spyOn(authApi, 'fetchMeApi').mockResolvedValue({
+      id: '2',
+      username: 'teacher_new',
+      realName: '新教师',
+      userType: 'teacher',
+      avatarUrl: null,
+      roles: ['teacher'],
+      permissions: [],
+    })
 
     const requestDispatched = createDeferred<void>()
     const delayed = createDeferred<void>()
@@ -499,8 +528,7 @@ describe('request authentication invalidation lifecycle', () => {
     await authStore.logout()
     await authStore.login({
       username: 'teacher_new',
-      password: 'password123',
-      role: 'teacher',
+      password: 'ValidNewPassword-2026!',
     })
     const newToken = authStore.accessToken
 
@@ -511,9 +539,12 @@ describe('request authentication invalidation lifecycle', () => {
 
     expect(authStore.isAuthenticated).toBe(true)
     expect(authStore.accessToken).toBe(newToken)
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBe(newToken)
-    expect(localStorage.getItem(USER_STORAGE_KEY)).toContain('teacher_new')
+    expect(localStorage.getItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(LEGACY_USER_STORAGE_KEY)).toBeNull()
     expect(replaceSpy).not.toHaveBeenCalled()
+
+    loginSpy.mockRestore()
+    meSpy.mockRestore()
   })
 
   it('preserves session on HTTP 403 and business code 403', async () => {
@@ -608,11 +639,11 @@ describe('request authentication invalidation lifecycle', () => {
     setRefreshHandler(async (): Promise<RefreshResult> => {
       refreshCalls += 1
       await new Promise((r) => setTimeout(r, 10))
-      authStore.setSession(
-        'token-rotated-2',
-        { username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-        'standard',
-      )
+      authStore.setSession('token-rotated-2', {
+        username: 'teacher_1',
+        displayName: '教师1',
+        role: 'teacher',
+      })
       return { status: 'ok', accessToken: 'token-rotated-2' }
     })
 
@@ -740,11 +771,11 @@ describe('request authentication invalidation lifecycle', () => {
     let refreshCalls = 0
     setRefreshHandler(async (): Promise<RefreshResult> => {
       refreshCalls += 1
-      authStore.setSession(
-        'token-rotated-200',
-        { username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-        'standard',
-      )
+      authStore.setSession('token-rotated-200', {
+        username: 'teacher_1',
+        displayName: '教师1',
+        role: 'teacher',
+      })
       return { status: 'ok', accessToken: 'token-rotated-200' }
     })
 
@@ -800,11 +831,12 @@ describe('request authentication invalidation lifecycle', () => {
     const oldRequest = request({ url: '/stale-get', method: 'get', adapter })
     await dispatched.promise
 
-    authStore.setSession(
-      'token-newer-session',
-      { id: '2', username: 'teacher_2', displayName: '教师2', role: 'teacher' },
-      'standard',
-    )
+    authStore.setSession('token-newer-session', {
+      id: '2',
+      username: 'teacher_2',
+      displayName: '教师2',
+      role: 'teacher',
+    })
 
     delayed.resolve()
     const err = await expectApiError(oldRequest)
@@ -816,19 +848,21 @@ describe('request authentication invalidation lifecycle', () => {
   })
 
   it('does not retry request when active account switched during refresh', async () => {
-    authStore.setSession(
-      'token-user-a',
-      { id: 'user-a', username: 'teacher_a', displayName: '教师A', role: 'teacher' },
-      'standard',
-    )
+    authStore.setSession('token-user-a', {
+      id: 'user-a',
+      username: 'teacher_a',
+      displayName: '教师A',
+      role: 'teacher',
+    })
     setSessionIdentityProvider(() => authStore.user?.id)
 
     setRefreshHandler(async (): Promise<RefreshResult> => {
-      authStore.setSession(
-        'token-user-b',
-        { id: 'user-b', username: 'teacher_b', displayName: '教师B', role: 'teacher' },
-        'standard',
-      )
+      authStore.setSession('token-user-b', {
+        id: 'user-b',
+        username: 'teacher_b',
+        displayName: '教师B',
+        role: 'teacher',
+      })
       return { status: 'ok', accessToken: 'token-user-b' }
     })
 
@@ -850,19 +884,20 @@ describe('request authentication invalidation lifecycle', () => {
   })
 
   it('fails closed when session identity becomes missing after 100001 refresh', async () => {
-    authStore.setSession(
-      'token-user-a',
-      { id: 'user-a', username: 'teacher_a', displayName: '教师A', role: 'teacher' },
-      'standard',
-    )
+    authStore.setSession('token-user-a', {
+      id: 'user-a',
+      username: 'teacher_a',
+      displayName: '教师A',
+      role: 'teacher',
+    })
     setSessionIdentityProvider(() => authStore.user?.id)
 
     setRefreshHandler(async (): Promise<RefreshResult> => {
-      authStore.setSession(
-        'token-missing-id',
-        { username: 'teacher_a', displayName: '教师A', role: 'teacher' },
-        'standard',
-      )
+      authStore.setSession('token-missing-id', {
+        username: 'teacher_a',
+        displayName: '教师A',
+        role: 'teacher',
+      })
       return { status: 'ok', accessToken: 'token-missing-id' }
     })
 
@@ -884,11 +919,11 @@ describe('request authentication invalidation lifecycle', () => {
 
   it('retries POST with idempotentRetry or Idempotency-Key once after 100001 refresh', async () => {
     setRefreshHandler(async (): Promise<RefreshResult> => {
-      authStore.setSession(
-        'token-rotated-post',
-        { username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-        'standard',
-      )
+      authStore.setSession('token-rotated-post', {
+        username: 'teacher_1',
+        displayName: '教师1',
+        role: 'teacher',
+      })
       return { status: 'ok', accessToken: 'token-rotated-post' }
     })
 

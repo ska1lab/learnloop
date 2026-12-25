@@ -32,7 +32,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ServiceException.class)
     public ResponseEntity<CommonResult<Void>> handleServiceException(ServiceException ex, HttpServletRequest request) {
-        log.warn("[serviceException][uri={} code={} msg={}]", request.getRequestURI(), ex.getCode(), ex.getMessage());
+        log.warn("[serviceException][uri={} code={} msg={}]",
+                request.getRequestURI(), ex.getCode(), LogSanitizer.sanitize(ex.getMessage()));
         int code = ex.getCode() == null ? HttpStatus.OK.value() : ex.getCode();
         HttpStatus status = switch (code) {
             case 401, 100001, 100002, 100003, 100004, 100005 -> HttpStatus.UNAUTHORIZED;
@@ -104,7 +105,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public CommonResult<Void> handleUnexpectedException(Exception ex, HttpServletRequest request) {
-        log.error("[unexpectedException][uri={}]", request.getRequestURI(), ex);
+        log.error("[unexpectedException][uri={} err={} msg={} at={}]",
+                request.getRequestURI(),
+                ex.getClass().getName(),
+                LogSanitizer.sanitize(ex.getMessage()),
+                LogSanitizer.firstAppFrame(ex));
         return CommonResult.error(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR);
     }
 }

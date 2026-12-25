@@ -17,23 +17,17 @@ import {
   type AuthSyncMessage,
 } from '@/utils/sessionSync'
 import {
-  clearStoredSession,
-  createDevPlaceholderToken,
-  isDevAuthEnabled as checkDevAuthEnabled,
   isValidUserInfo,
-  readStoredSession,
-  writeStoredSession,
-  type AuthSessionKind,
+  purgeLegacyStoredSession,
   type UserInfo,
   type UserRole,
 } from '@/utils/session'
 
-export type { AuthSessionKind, UserInfo, UserRole }
+export type { UserInfo, UserRole }
 
 export interface LoginPayload {
   username: string
   password: string
-  role?: UserRole
 }
 
 const PASSWORD_CHANGE_TOKEN_INVALID_CODE = 100005
@@ -66,17 +60,14 @@ function isSameLoginSession(
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  const isDevAuthEnabled = computed(() => checkDevAuthEnabled())
-  // 真实会话仅存内存；仅开发预览模式读取本地占位会话，禁用时顺带清理历史 dev-local-* 残留
-  const storedSession = readStoredSession({ allowDevPreview: isDevAuthEnabled.value })
-  const initialSession = isDevAuthEnabled.value ? storedSession : null
+  // 真实会话仅存内存；启动时无条件清除历史遗留的本地存储键，确保无法恢复任何身份
+  purgeLegacyStoredSession()
 
-  const accessToken = ref<string>(initialSession?.accessToken ?? '')
-  const user = ref<UserInfo | null>(initialSession?.user ?? null)
-  const sessionKind = ref<AuthSessionKind | null>(initialSession?.kind ?? null)
+  const accessToken = ref<string>('')
+  const user = ref<UserInfo | null>(null)
   const sessionExpiresAt = ref<string | undefined>(undefined)
   const sessionId = ref<string | undefined>(undefined)
-  const sessionVersion = ref<number>(initialSession ? 1 : 0)
+  const sessionVersion = ref<number>(0)
   const loginEpoch = ref<number>(0)
   const pendingPasswordChangeToken = ref<string>('')
   const pendingPasswordChangeExpiresIn = ref<number>(0)
@@ -92,7 +83,6 @@ export const useAuthStore = defineStore('auth', () => {
   let sessionRestoreAttempted = false
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
-  const isDevPreviewSession = computed(() => sessionKind.value === 'dev-preview')
   const requiresPasswordChange = computed(() => Boolean(pendingPasswordChangeToken.value))
 
   function isStaleSyncMessage(msg: AuthSyncMessage): boolean {
@@ -144,9 +134,6 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
     if (msg.type === 'SESSION_REFRESHED' || msg.type === 'SESSION_LOGGED_IN') {
-      if (sessionKind.value === 'dev-preview') {
-        return
-      }
       if (!msg.accessToken || !isValidUserInfo(msg.user)) {
         return
       }
@@ -154,7 +141,7 @@ export const useAuthStore = defineStore('auth', () => {
       const nextUser = clonePlainUser(msg.user)
       pendingPasswordChangeToken.value = ''
       pendingPasswordChangeExpiresIn.value = 0
-      if (accessToken.value === msg.accessToken && sessionKind.value === 'standard') {
+      if (accessToken.value === msg.accessToken) {
         user.value = nextUser
         sessionExpiresAt.value = msg.sessionExpiresAt
         if (msg.sessionId) {
@@ -164,7 +151,7 @@ export const useAuthStore = defineStore('auth', () => {
       }
       if (msg.type === 'SESSION_LOGGED_IN') {
         loginEpoch.value += 1
-        setSession(msg.accessToken, nextUser, 'standard', msg.sessionExpiresAt, msg.sessionId)
+        setSession(msg.accessToken, nextUser, msg.sessionExpiresAt, msg.sessionId)
         return
       }
       const sameSession =
@@ -180,7 +167,7 @@ export const useAuthStore = defineStore('auth', () => {
         return
       }
       loginEpoch.value += 1
-      setSession(msg.accessToken, nextUser, 'standard', msg.sessionExpiresAt, msg.sessionId)
+      setSession(msg.accessToken, nextUser, msg.sessionExpiresAt, msg.sessionId)
     } else if (msg.type === 'SESSION_LOGGED_OUT') {
       const sameToken =
         typeof msg.accessToken === 'string' &&
@@ -189,7 +176,7 @@ export const useAuthStore = defineStore('auth', () => {
       const sameSessionId = !msg.sessionId || !sessionId.value || msg.sessionId === sessionId.value
       if (sameToken && sameSessionId) {
         recordSyncOrder(msg.syncOrder, msg.senderId)
-        clearSession(accessToken.value, false)
+        clearSession()
       }
     }
   })
@@ -206,7 +193,6 @@ export const useAuthStore = defineStore('auth', () => {
   ) {
     accessToken.value = token
     user.value = info
-    sessionKind.value = 'standard'
     sessionExpiresAt.value = expiresAt
     if (nextSessionId !== undefined) {
       sessionId.value = nextSessionId
@@ -214,38 +200,20 @@ export const useAuthStore = defineStore('auth', () => {
     sessionVersion.value += 1
   }
 
-  function setSession(
-    token: string,
-    info: UserInfo,
-    kind: AuthSessionKind,
-    expiresAt?: string,
-    nextSessionId?: string,
-  ) {
+  function setSession(token: string, info: UserInfo, expiresAt?: string, nextSessionId?: string) {
     accessToken.value = token
     user.value = info
-    sessionKind.value = kind
     sessionExpiresAt.value = expiresAt
     sessionId.value = nextSessionId
     sessionVersion.value += 1
-    if (kind === 'dev-preview') {
-      writeStoredSession(token, info)
-    }
   }
 
-  function resetMemoryState() {
+  function clearSession() {
     accessToken.value = ''
     user.value = null
-    sessionKind.value = null
     sessionExpiresAt.value = undefined
     sessionId.value = undefined
     sessionVersion.value += 1
-  }
-
-  function clearSession(expectedAccessToken?: string, clearStorage = false) {
-    resetMemoryState()
-    if (clearStorage && expectedAccessToken) {
-      clearStoredSession(expectedAccessToken)
-    }
   }
 
   async function fetchUserInfo(token: string): Promise<UserInfo> {
@@ -271,22 +239,6 @@ export const useAuthStore = defineStore('auth', () => {
 
     if (!username || !password) {
       throw new Error('请输入账号和密码')
-    }
-
-    if (import.meta.env.DEV && isDevAuthEnabled.value && payload.role) {
-      await new Promise((resolve) => setTimeout(resolve, 120))
-      const roleLabel = payload.role === 'admin' ? '管理员预览' : '教师预览'
-      const mockUser: UserInfo = {
-        username,
-        displayName: `${username}（${roleLabel}）`,
-        role: payload.role,
-        userType: payload.role,
-        roles: [payload.role],
-        permissions: [],
-      }
-      const devPlaceholderToken = createDevPlaceholderToken(payload.role)
-      setSession(devPlaceholderToken, mockUser, 'dev-preview')
-      return mockUser
     }
 
     const attemptId = ++latestLoginAttemptId
@@ -321,7 +273,7 @@ export const useAuthStore = defineStore('auth', () => {
         pendingPasswordChangeToken.value = ''
         pendingPasswordChangeExpiresIn.value = 0
         loginEpoch.value += 1
-        setSession(token, resolvedUser, 'standard', result.sessionExpiresAt, result.sessionId)
+        setSession(token, resolvedUser, result.sessionExpiresAt, result.sessionId)
         emitSyncMessage({
           type: 'SESSION_LOGGED_IN',
           accessToken: token,
@@ -381,9 +333,6 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function refreshSession(): Promise<RefreshResult> {
-    if (isDevPreviewSession.value) {
-      return { status: 'invalid' }
-    }
     if (refreshPromise) {
       return refreshPromise
     }
@@ -409,9 +358,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
     refreshPromise = withSessionLock(async (): Promise<RefreshResult> => {
       // 获取跨标签锁后二次校验：若等待期间其他标签已完成续期/登录/登出，绝不重复消耗 refresh cookie
-      if (isDevPreviewSession.value) {
-        return { status: 'invalid' }
-      }
       if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
         return resolveChangedSession()
       }
@@ -425,11 +371,7 @@ export const useAuthStore = defineStore('auth', () => {
           return { status: 'invalid' }
         }
         const resolvedUser = await fetchUserInfo(result.accessToken)
-        if (
-          isDevPreviewSession.value ||
-          sessionVersion.value !== startVersion ||
-          accessToken.value !== startToken
-        ) {
+        if (sessionVersion.value !== startVersion || accessToken.value !== startToken) {
           return resolveChangedSession()
         }
         const ownershipChanged =
@@ -437,13 +379,7 @@ export const useAuthStore = defineStore('auth', () => {
           !isSameLoginSession(startSessionId, startUser, result.sessionId, resolvedUser)
         if (ownershipChanged) {
           loginEpoch.value += 1
-          setSession(
-            result.accessToken,
-            resolvedUser,
-            'standard',
-            result.sessionExpiresAt,
-            result.sessionId,
-          )
+          setSession(result.accessToken, resolvedUser, result.sessionExpiresAt, result.sessionId)
           // 发送方切换会话 ≠ 所有接收方均发生新登录：广播 SESSION_REFRESHED，由各接收方按自身 sessionId 独立判定归属
           emitSyncMessage({
             type: 'SESSION_REFRESHED',
@@ -457,13 +393,7 @@ export const useAuthStore = defineStore('auth', () => {
         }
         if (!startToken) {
           loginEpoch.value += 1
-          setSession(
-            result.accessToken,
-            resolvedUser,
-            'standard',
-            result.sessionExpiresAt,
-            result.sessionId,
-          )
+          setSession(result.accessToken, resolvedUser, result.sessionExpiresAt, result.sessionId)
           emitSyncMessage({
             type: 'SESSION_REFRESHED',
             accessToken: result.accessToken,
@@ -510,7 +440,7 @@ export const useAuthStore = defineStore('auth', () => {
       sessionRestoreAttempted = true
       return true
     }
-    if (sessionRestoreAttempted || isDevAuthEnabled.value) {
+    if (sessionRestoreAttempted) {
       return isAuthenticated.value
     }
     sessionRestoreAttempted = true
@@ -520,20 +450,11 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout(): Promise<boolean> {
     const startToken = accessToken.value
-    const startVersion = sessionVersion.value
     const startLoginEpoch = loginEpoch.value
     const startSessionId = sessionId.value
     const isSameLogoutTarget = (): boolean =>
       loginEpoch.value === startLoginEpoch &&
       (startSessionId ? sessionId.value === startSessionId : !sessionId.value)
-    const wasPreview = sessionKind.value === 'dev-preview'
-    if (wasPreview) {
-      if (accessToken.value === startToken && sessionVersion.value === startVersion) {
-        clearSession(startToken, true)
-        return true
-      }
-      return false
-    }
     if (!startToken) {
       return true
     }
@@ -553,9 +474,6 @@ export const useAuthStore = defineStore('auth', () => {
         return true
       }
       if (!isSameLogoutTarget()) {
-        return false
-      }
-      if (sessionKind.value === 'dev-preview') {
         return false
       }
       try {
@@ -587,7 +505,7 @@ export const useAuthStore = defineStore('auth', () => {
       const tokenToClear = accessToken.value || currentToken
       const activeUserId = user.value?.id
       const activeSessionId = sessionId.value
-      clearSession(tokenToClear, false)
+      clearSession()
       emitSyncMessage({
         type: 'SESSION_LOGGED_OUT',
         accessToken: tokenToClear,
@@ -616,7 +534,7 @@ export const useAuthStore = defineStore('auth', () => {
       return false
     }
     lastInvalidatedVersion = sessionVersion.value
-    clearSession(activeToken, sessionKind.value === 'dev-preview')
+    clearSession()
     return true
   }
 
@@ -636,9 +554,8 @@ export const useAuthStore = defineStore('auth', () => {
       const tokenToClear = accessToken.value
       const activeUserId = user.value?.id
       const activeSessionId = sessionId.value
-      const wasPreview = sessionKind.value === 'dev-preview'
       loginEpoch.value += 1
-      clearSession(tokenToClear, wasPreview)
+      clearSession()
       if (tokenToClear) {
         emitSyncMessage({
           type: 'SESSION_LOGGED_OUT',
@@ -661,14 +578,11 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     accessToken,
     user,
-    sessionKind,
     sessionExpiresAt,
     sessionId,
     sessionVersion,
     loginEpoch,
     isAuthenticated,
-    isDevAuthEnabled,
-    isDevPreviewSession,
     pendingPasswordChangeToken,
     pendingPasswordChangeExpiresIn,
     requiresPasswordChange,

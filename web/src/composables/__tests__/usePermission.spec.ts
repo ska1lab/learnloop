@@ -10,19 +10,15 @@ describe('usePermission composable', () => {
 
   it('recognizes independent admin full scope and permissions', () => {
     const auth = useAuthStore()
-    auth.setSession(
-      'admin-tok',
-      {
-        id: '1',
-        username: 'demo_admin',
-        displayName: '平台管理员',
-        role: 'admin',
-        userType: 'admin',
-        roles: ['admin'],
-        permissions: ['system:user:list', 'system:user:query'],
-      },
-      'standard',
-    )
+    auth.setSession('admin-tok', {
+      id: '1',
+      username: 'demo_admin',
+      displayName: '平台管理员',
+      role: 'admin',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:user:list', 'system:user:query'],
+    })
 
     const perm = usePermission()
     expect(perm.isIndependentAdmin.value).toBe(true)
@@ -34,19 +30,15 @@ describe('usePermission composable', () => {
 
   it('restricts dual-role teacher scope strictly by userType', () => {
     const auth = useAuthStore()
-    auth.setSession(
-      'dual-tok',
-      {
-        id: '2',
-        username: 'T10002',
-        displayName: '兼管教师',
-        role: 'admin',
-        userType: 'teacher',
-        roles: ['teacher', 'admin'],
-        permissions: ['system:user:list'],
-      },
-      'standard',
-    )
+    auth.setSession('dual-tok', {
+      id: '2',
+      username: 'T10002',
+      displayName: '兼管教师',
+      role: 'admin',
+      userType: 'teacher',
+      roles: ['teacher', 'admin'],
+      permissions: ['system:user:list'],
+    })
 
     const perm = usePermission()
     expect(perm.isIndependentAdmin.value).toBe(false)
@@ -56,18 +48,14 @@ describe('usePermission composable', () => {
 
   it('fails closed when userType is missing or user is normal teacher', () => {
     const auth = useAuthStore()
-    auth.setSession(
-      't-tok',
-      {
-        id: '3',
-        username: 'T10001',
-        displayName: '身份缺失用户',
-        role: 'admin',
-        roles: ['admin'],
-        permissions: [],
-      },
-      'standard',
-    )
+    auth.setSession('t-tok', {
+      id: '3',
+      username: 'T10001',
+      displayName: '身份缺失用户',
+      role: 'admin',
+      roles: ['admin'],
+      permissions: [],
+    })
 
     const perm = usePermission()
     expect(perm.isIndependentAdmin.value).toBe(false)

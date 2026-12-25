@@ -20,9 +20,7 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
-const identityLabel = computed(() =>
-  formatIdentityLabel(authStore.user, authStore.isDevPreviewSession),
-)
+const identityLabel = computed(() => formatIdentityLabel(authStore.user))
 const attemptedPath = computed(() => {
   const from = route.query.from
   return typeof from === 'string' && from.trim() ? from.trim() : route.fullPath

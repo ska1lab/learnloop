@@ -63,3 +63,23 @@ jobs:
 
       - name: Build without repeating type-check
         run: pnpm build-only
+
+      - name: Forbid preview auth in web sources and env config
+        run: |
+          if grep -rnIiE 'VITE_ENABLE_DEV_AUTH' src/ .env.example; then
+            echo "::error::VITE_ENABLE_DEV_AUTH must not exist in web sources or .env.example"
+            exit 1
+          fi
+          if grep -rnIiE --exclude-dir='__tests__' 'dev-local-|isDevPreviewSession|isDevAuthEnabled|teacher_demo|admin_demo|learnloop2025' src/; then
+            echo "::error::Preview auth code must not remain in web/src"
+            exit 1
+          fi
+          echo "OK: web sources contain no preview auth"
+
+      - name: Scan production bundle for preview auth artifacts (D08)
+        run: |
+          if grep -rnIiE 'VITE_ENABLE_DEV_AUTH|dev-local-|teacher_demo|admin_demo|learnloop2025|预览角色|本地开发预览模式' dist/; then
+            echo "::error::Production web bundle contains preview auth artifacts"
+            exit 1
+          fi
+          echo "OK: web/dist contains no preview auth artifacts"

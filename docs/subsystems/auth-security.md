@@ -1,6 +1,6 @@
 # M1 安全与审计
 
-> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；M1.2 全部安全审计能力（#41–#46）、M1.3 #51 审计查询范围隔离与只读脱敏及 #52 历史令牌/会话/审计留存清理已实现；移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
+> **实施状态**：M1 全部安全审计与环境隔离能力（#31–#53）已实现：含密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿、#51 审计查询范围隔离与只读脱敏、#52 历史令牌/会话/审计留存清理，以及 **#53 移除预览认证与生产环境隔离**。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
 
 ## 密码与登录
 
@@ -77,8 +77,9 @@ Redis 计数随窗口过期。登录成功清除对应账号失败计数。临�
 
 - 受限凭据保留 10 分钟。轮换及撤销令牌摘要保留至所属会话绝对到期（`sys_session.expires_at <= nowUtc` 方可清理，守护 C04 重用检测窗口）。历史会话默认失效 30 天后清理（同时要求 `expires_at <= nowUtc`、`LEAST(COALESCE(revoked_at, expires_at), expires_at) <= nowUtc - sessionRetention` 且 `NOT EXISTS` 子令牌记录），安全审计日志默认保留 180 天，待补偿事件 `sys_audit_outbox` **永不由留存任务清理**（守护 D05）。
 - 已随 #52 通过 [DataRetentionScheduler.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/retention/DataRetentionScheduler.java) 与 [DataRetentionServiceImpl.java](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/retention/DataRetentionServiceImpl.java) 实现：严格按 **`sys_session_token` → `sys_session` → `sys_audit_log`** 三阶段分批删除（每批独立 `REQUIRES_NEW` 短事务 + PostgreSQL `FOR UPDATE SKIP LOCKED`），重复执行幂等无额外副作用；配置项统一使用 `learnloop.retention.*` 前缀（`enabled` 默认 `true`、`cron` 默认 `0 30 3 * * *`、`zone` 默认 `UTC`、`session-retention` 默认 `P30D`、`audit-log-retention` 默认 `P180D`、`batch-size` 默认 `500` 范围 `1..5000`、`max-batches-per-run` 默认 `20`）。审计记录仅允许通过该受控留存任务清理。
-- M1 真实联调完成后移除两端预览登录路径及 VITE_ENABLE_DEV_AUTH 配置。所有环境使用真实认证，不向客户端返回异常堆栈。
-- 开发和测试环境允许测试数据及按需 SQL 调试。开发环境开放接口文档，测试环境按需开放。生产环境禁用测试数据和 SQL 调试，默认关闭 Swagger 与 Knife4j，强制 HTTPS 与 Secure Cookie。本地 HTTP 可关闭 Secure，测试 HTTPS 须开启。
+- 两端预览登录路径、角色模拟、历史本地会话兼容及 `VITE_ENABLE_DEV_AUTH` 配置已随 **#53** 全部移除。所有环境均使用真实认证；全环境通过 `server.error.*` 禁止默认 `/error` 堆栈与错误详情，[GlobalExceptionHandler.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/GlobalExceptionHandler.java) 仅返回通用错误响应并配合 [LogSanitizer.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/handler/LogSanitizer.java) 脱敏运行日志中的凭据、令牌、Cookie 与 64 位摘要。
+- 开发和测试环境允许通过 `@Profile({"(dev | test) & !prod"})` + `LEARNLOOP_DEMO_ENABLED=true` + 合规 `LEARNLOOP_DEMO_PASSWORD` 显式初始化演示数据。开发环境默认开放接口文档（`LEARNLOOP_SWAGGER_ENABLED=true`），测试环境按需开关。
+- 生产环境（[application-prod.yaml](../../backend/learnloop-admin/src/main/resources/application-prod.yaml) + [ProductionEnvironmentGuard.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/config/ProductionEnvironmentGuard.java)）执行 fail-fast 启动校验（在 DataSource/Flyway/Redisson 建立连接前）：禁止与 `dev`/`test` 混配、禁止空或占位 `DB_PASSWORD`、禁止 `learnloop.demo.enabled=true`、强制关闭 Swagger/Knife4j/webjars（缺失配置按 fail-closed 视为违规，运行时由 [ApiDocsDisabledFilter.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/ApiDocsDisabledFilter.java) 对匿名与已认证请求统一返 `404`）、锁定 MyBatis-Plus `NoLoggingImpl` 并禁止 SQL 相关 logger 设 `DEBUG`/`TRACE`、强制 HTTPS（[HttpsEnforcementFilter.java](../../backend/learnloop-framework/src/main/java/cn/learnloop/framework/security/HttpsEnforcementFilter.java) + `server.forward-headers-strategy: framework`，仅豁免 `/api/health`）与 `Secure` Cookie、强制显式裸 `https://` Origin（禁 `*`/环回/userinfo/path/query）与 CORS 来源，并开启 HSTS、`X-Content-Type-Options: nosniff` 与 `X-Frame-Options: DENY`。生产部署**必须在可信反向代理处终结 TLS 并强制覆盖 `X-Forwarded-Proto`，后端端口不对公网直露**，防止客户端伪造请求头绕过 HTTPS 校验。
 
 ## 受控头像（#48）
 

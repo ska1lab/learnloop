@@ -1,5 +1,6 @@
 package cn.learnloop.system.system.service.bootstrap;
 
+import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.system.system.domain.entity.SysRole;
 import cn.learnloop.system.system.domain.entity.SysStudentProfile;
 import cn.learnloop.system.system.domain.entity.SysTeacherProfile;
@@ -12,6 +13,7 @@ import cn.learnloop.system.system.mapper.SysStudentProfileMapper;
 import cn.learnloop.system.system.mapper.SysTeacherProfileMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import cn.learnloop.system.system.mapper.SysUserRoleMapper;
+import cn.learnloop.system.system.service.auth.PasswordPolicyValidator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -35,6 +37,7 @@ public class DemoDataBootstrapService {
     private final SysRoleMapper sysRoleMapper;
     private final SysUserRoleMapper sysUserRoleMapper;
     private final PasswordEncoder passwordEncoder;
+    private final PasswordPolicyValidator passwordPolicyValidator;
     private final DemoDataProperties properties;
 
     @Transactional(rollbackFor = Exception.class)
@@ -42,6 +45,11 @@ public class DemoDataBootstrapService {
         String rawPassword = properties.getPassword() == null ? "" : properties.getPassword();
         if (rawPassword.isBlank()) {
             throw new IllegalStateException("LEARNLOOP_DEMO_PASSWORD must be configured when learnloop.demo.enabled=true.");
+        }
+        try {
+            passwordPolicyValidator.validate(rawPassword, "demo_admin", null, passwordEncoder);
+        } catch (ServiceException ex) {
+            throw new IllegalStateException("LEARNLOOP_DEMO_PASSWORD does not satisfy password policy.");
         }
 
         SysRole adminRole = requireRole(RoleCode.ADMIN.getCode());

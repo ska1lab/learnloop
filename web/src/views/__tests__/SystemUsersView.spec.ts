@@ -115,20 +115,16 @@ describe('SystemUsersView', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const seededAuth = useAuthStore()
-    seededAuth.setSession(
-      options.token ?? 'active-token',
-      {
-        id: options.userId ?? '1',
-        username: options.userType === 'admin' ? 'demo_admin' : 'T10002',
-        displayName: options.userType === 'admin' ? '独立管理员' : '兼管教师',
-        realName: options.userType === 'admin' ? '独立管理员' : '兼管教师',
-        role: 'admin',
-        userType: options.userType,
-        roles: options.roles,
-        permissions: options.permissions,
-      },
-      'standard',
-    )
+    seededAuth.setSession(options.token ?? 'active-token', {
+      id: options.userId ?? '1',
+      username: options.userType === 'admin' ? 'demo_admin' : 'T10002',
+      displayName: options.userType === 'admin' ? '独立管理员' : '兼管教师',
+      realName: options.userType === 'admin' ? '独立管理员' : '兼管教师',
+      role: 'admin',
+      userType: options.userType,
+      roles: options.roles,
+      permissions: options.permissions,
+    })
     app = createApp(SystemUsersView)
     app.use(pinia)
     app.mount(container!)
@@ -417,7 +413,7 @@ describe('SystemUsersView', () => {
     await flushAsync()
     button('reset-confirm').click()
     await flushAsync()
-    auth.setSession('another-session', { ...auth.user!, id: '2' }, 'standard')
+    auth.setSession('another-session', { ...auth.user!, id: '2' })
     await flushAsync()
     finish()
     await flushAsync()

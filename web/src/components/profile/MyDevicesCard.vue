@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   DialogContent,
@@ -47,8 +47,6 @@ const submitting = ref(false)
 const dialogError = ref('')
 let disposed = false
 
-const isPreview = computed(() => authStore.isDevPreviewSession)
-
 // 账号或登录代际变化时关闭旧弹窗，防止误操作新会话
 watch([() => authStore.user?.id, () => authStore.loginEpoch], () => {
   confirmSingleTarget.value = null
@@ -61,12 +59,6 @@ onBeforeUnmount(() => {
 })
 
 async function loadSessions() {
-  if (isPreview.value) {
-    sessions.value = []
-    loadState.value = 'empty'
-    loadError.value = ''
-    return
-  }
   loadState.value = 'loading'
   loadError.value = ''
   try {
@@ -83,7 +75,7 @@ async function loadSessions() {
 }
 
 function openRevokeSingle(item: MySessionItem) {
-  if (submitting.value || isPreview.value) return
+  if (submitting.value) return
   dialogError.value = ''
   actionSuccess.value = ''
   confirmSingleTarget.value = item
@@ -96,7 +88,7 @@ function closeSingleDialog() {
 }
 
 function openLogoutAll() {
-  if (submitting.value || isPreview.value) return
+  if (submitting.value) return
   dialogError.value = ''
   actionSuccess.value = ''
   confirmLogoutAllOpen.value = true
@@ -221,7 +213,7 @@ onMounted(() => {
           variant="outline"
           size="sm"
           data-testid="my-devices-refresh-btn"
-          :disabled="loadState === 'loading' || submitting || isPreview"
+          :disabled="loadState === 'loading' || submitting"
           @click="loadSessions"
         >
           <RefreshCw :class="loadState === 'loading' ? 'animate-spin' : ''" />
@@ -231,7 +223,7 @@ onMounted(() => {
           variant="destructive"
           size="sm"
           data-testid="logout-all-btn"
-          :disabled="loadState === 'loading' || submitting || isPreview || sessions.length === 0"
+          :disabled="loadState === 'loading' || submitting || sessions.length === 0"
           @click="openLogoutAll"
         >
           <LogOut />
@@ -241,12 +233,6 @@ onMounted(() => {
     </CardHeader>
 
     <CardContent class="flex flex-col gap-4">
-      <Alert v-if="isPreview" variant="accent" data-testid="my-devices-preview-notice">
-        <AlertCircle />
-        <AlertTitle>开发预览模式</AlertTitle>
-        <AlertDescription>预览模式不读取或管理真实登录设备，请使用正式账号登录。</AlertDescription>
-      </Alert>
-
       <Alert v-if="actionSuccess" data-testid="my-devices-success">
         <CheckCircle2 />
         <AlertTitle>操作成功</AlertTitle>
@@ -272,7 +258,7 @@ onMounted(() => {
       </Alert>
 
       <div
-        v-else-if="loadState === 'empty' && !isPreview"
+        v-else-if="loadState === 'empty'"
         class="rounded-lg border border-dashed border-border py-8 text-center text-sm text-muted-foreground"
         data-testid="my-devices-empty"
       >

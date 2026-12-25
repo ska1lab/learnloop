@@ -5,11 +5,8 @@ import { useAuthStore } from '@/stores/auth'
 import { ApiError } from '@/utils/request'
 import type { AuthSyncMessage } from '@/utils/sessionSync'
 import {
-  ACCESS_TOKEN_STORAGE_KEY,
-  USER_STORAGE_KEY,
-  isDevAuthEnabled,
-  readStoredSession,
-  resolveDevAuthEnabled,
+  LEGACY_ACCESS_TOKEN_STORAGE_KEY,
+  LEGACY_USER_STORAGE_KEY,
   sanitizeRedirectPath,
 } from '@/utils/session'
 
@@ -63,41 +60,19 @@ class FakeBroadcastChannel {
   }
 }
 
-function seedSession(token: string, user: unknown) {
-  localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token)
-  localStorage.setItem(USER_STORAGE_KEY, typeof user === 'string' ? user : JSON.stringify(user))
+function seedLegacySession(token: string | null, user: unknown) {
+  if (token !== null) {
+    localStorage.setItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY, token)
+  }
+  if (user !== null) {
+    localStorage.setItem(
+      LEGACY_USER_STORAGE_KEY,
+      typeof user === 'string' ? user : JSON.stringify(user),
+    )
+  }
 }
 
-describe('dev auth switch matrix', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
-
-  it.each([
-    ['true', true],
-    ['false', false],
-    ['', false],
-    [undefined, false],
-    ['TRUE', false],
-    ['1', false],
-  ])('isDevAuthEnabled() evaluates VITE_ENABLE_DEV_AUTH=%s as %s in dev', (flag, expected) => {
-    if (flag === undefined) {
-      vi.stubEnv('VITE_ENABLE_DEV_AUTH', '')
-    } else {
-      vi.stubEnv('VITE_ENABLE_DEV_AUTH', flag)
-    }
-    expect(isDevAuthEnabled()).toBe(expected)
-  })
-
-  it('always disables preview login when isDev is false even if flag is "true"', () => {
-    expect(resolveDevAuthEnabled(false, 'true')).toBe(false)
-    expect(resolveDevAuthEnabled(false, 'false')).toBe(false)
-    expect(resolveDevAuthEnabled(false, undefined)).toBe(false)
-    expect(resolveDevAuthEnabled(false, 'invalid')).toBe(false)
-  })
-})
-
-describe('session persistence and recovery', () => {
+describe('legacy preview session cleanup and real auth', () => {
   beforeEach(() => {
     localStorage.clear()
     setActivePinia(createPinia())
@@ -107,124 +82,44 @@ describe('session persistence and recovery', () => {
     vi.unstubAllEnvs()
   })
 
-  it('clears and refuses to restore historical dev-local placeholder session when preview is disabled', () => {
-    seedSession('dev-local-teacher-1700000000000', {
-      username: 'teacher_demo',
-      displayName: 'teacher_demo（教师预览）',
-      role: 'teacher',
-    })
-
-    const session = readStoredSession({ allowDevPreview: false })
-
-    expect(session).toBeNull()
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem(USER_STORAGE_KEY)).toBeNull()
-  })
-
-  it('allows restoring historical dev-local placeholder session when preview is enabled', () => {
-    seedSession('dev-local-admin-1700000000000', {
-      username: 'admin_demo',
-      displayName: 'admin_demo（管理员预览）',
-      role: 'admin',
-    })
-
-    const session = readStoredSession({ allowDevPreview: true })
-
-    expect(session).not.toBeNull()
-    expect(session?.kind).toBe('dev-preview')
-    expect(session?.user.role).toBe('admin')
-  })
-
-  it('keeps standard session distinct from dev-preview session', () => {
-    seedSession('std-jwt-token-abc', {
-      username: 'real_teacher',
-      displayName: '张老师',
-      role: 'teacher',
-    })
-
-    const session = readStoredSession({ allowDevPreview: false })
-
-    expect(session).not.toBeNull()
-    expect(session?.kind).toBe('standard')
-    expect(session?.accessToken).toBe('std-jwt-token-abc')
-  })
-
   it.each([
-    ['missing token', '', { username: 't', displayName: 'T', role: 'teacher' }],
-    ['whitespace token', '   ', { username: 't', displayName: 'T', role: 'teacher' }],
-    ['corrupted user JSON', 'std-token-1', '{not-json'],
-    ['incomplete user object', 'std-token-1', { username: 't' }],
-    ['invalid role', 'std-token-1', { username: 't', displayName: 'T', role: 'student' }],
-    ['non-string displayName', 'std-token-1', { username: 't', displayName: 123, role: 'teacher' }],
-    ['empty username', 'std-token-1', { username: '  ', displayName: 'T', role: 'teacher' }],
-    ['null user payload', 'std-token-1', null],
-  ])('safely invalidates cached session when %s', (_label, token, user) => {
-    localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token)
-    if (user !== null) {
-      localStorage.setItem(USER_STORAGE_KEY, typeof user === 'string' ? user : JSON.stringify(user))
-    }
+    [
+      'dev-local teacher token',
+      'dev-local-teacher-1700000000000',
+      { username: 'legacy_t', displayName: '历史教师', role: 'teacher' },
+    ],
+    [
+      'dev-local admin token',
+      'dev-local-admin-1700000000000',
+      { username: 'legacy_a', displayName: '历史管理员', role: 'admin' },
+    ],
+    [
+      'arbitrary forged stored token',
+      'forged-jwt-or-opaque-token',
+      { username: 'forged', displayName: '伪造用户', role: 'admin' },
+    ],
+    [
+      'orphan user payload without token',
+      null,
+      { username: 'orphan', displayName: '孤立用户', role: 'teacher' },
+    ],
+    ['corrupted user JSON', 'stale-token', '{not-json'],
+  ])(
+    'unconditionally purges %s on store init and refuses to restore identity',
+    (_label, token, user) => {
+      seedLegacySession(token, user)
 
-    const session = readStoredSession({ allowDevPreview: true })
+      const authStore = useAuthStore()
 
-    expect(session).toBeNull()
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem(USER_STORAGE_KEY)).toBeNull()
-  })
-
-  it('clears session if store initializes with disabled preview and dev-local token', () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
-    seedSession('dev-local-teacher-1700000000000', {
-      username: 'teacher_demo',
-      displayName: 'teacher_demo（教师预览）',
-      role: 'teacher',
-    })
-
-    const authStore = useAuthStore()
-
-    expect(authStore.isDevAuthEnabled).toBe(false)
-    expect(authStore.isAuthenticated).toBe(false)
-    expect(authStore.accessToken).toBe('')
-    expect(authStore.user).toBeNull()
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem(USER_STORAGE_KEY)).toBeNull()
-  })
-
-  it('supports dev preview login, recovery, and manual logout', async () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'true')
-    const authStore = useAuthStore()
-
-    expect(authStore.isDevAuthEnabled).toBe(true)
-    const user = await authStore.login({
-      username: 'teacher_demo',
-      password: 'password123',
-      role: 'teacher',
-    })
-
-    expect(user.role).toBe('teacher')
-    expect(authStore.isAuthenticated).toBe(true)
-    expect(authStore.isDevPreviewSession).toBe(true)
-    expect(authStore.accessToken.startsWith('dev-local-')).toBe(true)
-
-    // Simulate reload with a fresh Pinia instance
-    setActivePinia(createPinia())
-    const reloaded = useAuthStore()
-    expect(reloaded.isAuthenticated).toBe(true)
-    expect(reloaded.user?.username).toBe('teacher_demo')
-
-    // Manual logout cannot be restored on reload
-    await reloaded.logout()
-    expect(reloaded.isAuthenticated).toBe(false)
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem(USER_STORAGE_KEY)).toBeNull()
-
-    setActivePinia(createPinia())
-    const afterLogout = useAuthStore()
-    expect(afterLogout.isAuthenticated).toBe(false)
-    expect(afterLogout.accessToken).toBe('')
-  })
+      expect(authStore.isAuthenticated).toBe(false)
+      expect(authStore.accessToken).toBe('')
+      expect(authStore.user).toBeNull()
+      expect(localStorage.getItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+      expect(localStorage.getItem(LEGACY_USER_STORAGE_KEY)).toBeNull()
+    },
+  )
 
   it('performs real login into memory only, fetches /auth/me, and logs out bound session', async () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     const loginSpy = vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
       loginState: 'AUTHENTICATED',
       accessToken: 'real-opaque-token-xyz',
@@ -256,10 +151,9 @@ describe('session persistence and recovery', () => {
     expect(info.role).toBe('admin')
     expect(info.permissions).toEqual(['system:user:list', 'system:audit:list'])
     expect(authStore.isAuthenticated).toBe(true)
-    expect(authStore.isDevPreviewSession).toBe(false)
     // 真实访问令牌与用户信息仅存内存，绝不写入 localStorage
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem(USER_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(LEGACY_USER_STORAGE_KEY)).toBeNull()
 
     await authStore.logout()
     expect(logoutSpy).toHaveBeenCalledWith('real-opaque-token-xyz')
@@ -273,7 +167,6 @@ describe('session persistence and recovery', () => {
   })
 
   it('keeps unauthenticated state when real login fails with unified credential error', async () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     const loginSpy = vi.spyOn(authApi, 'loginWebApi').mockRejectedValue(new Error('账号或密码错误'))
 
     const authStore = useAuthStore()
@@ -284,13 +177,12 @@ describe('session persistence and recovery', () => {
       }),
     ).rejects.toThrow('账号或密码错误')
     expect(authStore.isAuthenticated).toBe(false)
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
 
     loginSpy.mockRestore()
   })
 
   it('refuses normal session when backend reports PASSWORD_CHANGE_REQUIRED and supports complete/cancel', async () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     const loginSpy = vi.spyOn(authApi, 'loginWebApi').mockResolvedValue({
       loginState: 'PASSWORD_CHANGE_REQUIRED',
       changePasswordToken: 'restricted-token',
@@ -309,7 +201,7 @@ describe('session persistence and recovery', () => {
     expect(authStore.isAuthenticated).toBe(false)
     expect(authStore.accessToken).toBe('')
     expect(authStore.requiresPasswordChange).toBe(true)
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
 
     await authStore.completeRequiredPasswordChange('safe new chinese passphrase 2026')
     expect(changeSpy).toHaveBeenCalledWith('restricted-token', 'safe new chinese passphrase 2026')
@@ -325,64 +217,6 @@ describe('session persistence and recovery', () => {
     loginSpy.mockRestore()
     changeSpy.mockRestore()
     cancelSpy.mockRestore()
-  })
-
-  it('does not delete a newer session saved by another tab on delayed 401 invalidation', () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'true')
-
-    // Tab A restores token-tab-a
-    seedSession('token-tab-a', {
-      username: 'teacher_a',
-      displayName: '教师A',
-      role: 'teacher',
-    })
-    const piniaTabA = createPinia()
-    const authTabA = useAuthStore(piniaTabA)
-    expect(authTabA.accessToken).toBe('token-tab-a')
-
-    // Tab B replaces shared localStorage with token-tab-b
-    seedSession('token-tab-b', {
-      username: 'teacher_b',
-      displayName: '教师B',
-      role: 'admin',
-    })
-    const piniaTabB = createPinia()
-    const authTabB = useAuthStore(piniaTabB)
-    expect(authTabB.accessToken).toBe('token-tab-b')
-
-    // Tab A receives a 401 for its own token-tab-a
-    const didInvalidate = authTabA.invalidateSession('token-tab-a')
-    expect(didInvalidate).toBe(true)
-    expect(authTabA.isAuthenticated).toBe(false)
-
-    // Shared localStorage must still hold Tab B's session
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBe('token-tab-b')
-    expect(localStorage.getItem(USER_STORAGE_KEY)).toContain('teacher_b')
-  })
-
-  it('does not delete a newer session saved by another tab on manual logout', async () => {
-    seedSession('token-tab-a', {
-      username: 'teacher_a',
-      displayName: '教师A',
-      role: 'teacher',
-    })
-    const piniaTabA = createPinia()
-    const authTabA = useAuthStore(piniaTabA)
-
-    // Tab B overwrites shared localStorage with token-tab-b
-    seedSession('token-tab-b', {
-      username: 'teacher_b',
-      displayName: '教师B',
-      role: 'admin',
-    })
-
-    // Tab A clicks manual logout
-    await authTabA.logout()
-    expect(authTabA.isAuthenticated).toBe(false)
-
-    // Shared localStorage must still hold Tab B's session
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBe('token-tab-b')
-    expect(localStorage.getItem(USER_STORAGE_KEY)).toContain('teacher_b')
   })
 })
 
@@ -408,7 +242,6 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
   beforeEach(() => {
     localStorage.clear()
     FakeBroadcastChannel.reset()
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     Object.defineProperty(globalThis, 'BroadcastChannel', {
       configurable: true,
       writable: true,
@@ -475,23 +308,19 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
     expect(authB.user?.id).toBe('1001')
     expect(authB.user?.permissions).toEqual(['course:view'])
     expect(authB.sessionExpiresAt).toBe('2026-12-29T08:00:00Z')
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
   })
 
   it('atomically updates accessToken, user, and permissions on SESSION_REFRESHED broadcast', () => {
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-old-a',
-      {
-        id: 'u1',
-        username: 'teacher_a',
-        displayName: '教师A',
-        role: 'teacher',
-        permissions: ['course:read'],
-      },
-      'standard',
-    )
+    authA.setSession('token-old-a', {
+      id: 'u1',
+      username: 'teacher_a',
+      displayName: '教师A',
+      role: 'teacher',
+      permissions: ['course:read'],
+    })
 
     const sender = new FakeBroadcastChannel('learnloop_web_auth')
     sender.postMessage({
@@ -515,41 +344,19 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
     expect(authA.user?.role).toBe('admin')
     expect(authA.user?.permissions).toEqual(['system:user:list'])
     expect(authA.sessionExpiresAt).toBe('2026-12-30T00:00:00Z')
-    expect(localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
-    sender.close()
-  })
-
-  it('ignores SESSION_REFRESHED and SESSION_LOGGED_IN broadcasts in dev-preview mode', () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'true')
-    const piniaA = createPinia()
-    const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'dev-local-teacher-1',
-      { username: 'dev_t', displayName: '预览教师', role: 'teacher' },
-      'dev-preview',
-    )
-
-    const sender = new FakeBroadcastChannel('learnloop_web_auth')
-    sender.postMessage({
-      type: 'SESSION_REFRESHED',
-      accessToken: 'real-token',
-      expiresIn: 1800,
-      user: { username: 'real', displayName: '真实用户', role: 'admin' },
-    })
-
-    expect(authA.accessToken).toBe('dev-local-teacher-1')
-    expect(authA.user?.username).toBe('dev_t')
+    expect(localStorage.getItem(LEGACY_ACCESS_TOKEN_STORAGE_KEY)).toBeNull()
     sender.close()
   })
 
   it('clears session on SESSION_LOGGED_OUT only when token matches or is omitted', () => {
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-active',
-      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authA.setSession('token-active', {
+      id: 'u1',
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     const sender = new FakeBroadcastChannel('learnloop_web_auth')
     sender.postMessage({
@@ -575,11 +382,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
 
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-expired-1',
-      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authA.setSession('token-expired-1', {
+      id: 'u1',
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     Object.defineProperty(navigator, 'locks', {
       configurable: true,
@@ -618,11 +426,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
 
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-expired-1',
-      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authA.setSession('token-expired-1', {
+      id: 'u1',
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     Object.defineProperty(navigator, 'locks', {
       configurable: true,
@@ -667,11 +476,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
 
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-current',
-      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authA.setSession('token-current', {
+      id: 'u1',
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     const result = await authA.refreshSession()
     expect(result.status).toBe('transient')
@@ -691,11 +501,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
 
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-current',
-      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authA.setSession('token-current', {
+      id: 'u1',
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     const result = await authA.refreshSession()
     expect(result).toEqual({ status: 'invalid' })
@@ -718,11 +529,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
 
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-current',
-      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authA.setSession('token-current', {
+      id: 'u1',
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     const result = await authA.refreshSession()
     expect(result.status).toBe('transient')
@@ -741,11 +553,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
 
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-active',
-      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authA.setSession('token-active', {
+      id: 'u1',
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     await expect(authA.logout()).rejects.toBe(netErr)
     expect(authA.isAuthenticated).toBe(true)
@@ -762,11 +575,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
 
     const piniaA = createPinia()
     const authA = useAuthStore(piniaA)
-    authA.setSession(
-      'token-revoked',
-      { id: 'u1', username: 'teacher_1', displayName: '教师1', role: 'teacher' },
-      'standard',
-    )
+    authA.setSession('token-revoked', {
+      id: 'u1',
+      username: 'teacher_1',
+      displayName: '教师1',
+      role: 'teacher',
+    })
 
     await authA.logout()
     expect(authA.isAuthenticated).toBe(false)
@@ -847,7 +661,6 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
   })
 
   it('does not broadcast wildcard SESSION_LOGGED_OUT when logged out or accept empty token logout broadcast', async () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     const authStore = useAuthStore(createPinia())
     await authStore.logout()
     expect(
@@ -856,16 +669,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
       ),
     ).toBe(false)
 
-    authStore.setSession(
-      'active-web-tok',
-      {
-        id: '10',
-        username: 'T10001',
-        displayName: '张老师',
-        role: 'teacher',
-      },
-      'standard',
-    )
+    authStore.setSession('active-web-tok', {
+      id: '10',
+      username: 'T10001',
+      displayName: '张老师',
+      role: 'teacher',
+    })
     const sender = new FakeBroadcastChannel('learnloop_web_auth')
     sender.postMessage({ type: 'SESSION_LOGGED_OUT', accessToken: '' })
     expect(authStore.isAuthenticated).toBe(true)
@@ -874,7 +683,6 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
   })
 
   it('does not resurrect session when cold-start refresh finishes after login and logout', async () => {
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     let resolveRefresh!: (val: authApi.LoginResponsePayload) => void
     vi.spyOn(authApi, 'refreshWebApi').mockImplementation(
       () =>
@@ -897,16 +705,12 @@ describe('multi-tab sync, refresh lock, logout errors, and password change 10000
     const pendingRefresh = authStore.refreshSession()
 
     // 模拟冷启动刷新飞行期间用户完成一次登录再登出（accessToken 回到 ''，但 sessionVersion 已递增）
-    authStore.setSession(
-      'temp-login-tok',
-      {
-        id: '10',
-        username: 'T10001',
-        displayName: '张老师',
-        role: 'teacher',
-      },
-      'standard',
-    )
+    authStore.setSession('temp-login-tok', {
+      id: '10',
+      username: 'T10001',
+      displayName: '张老师',
+      role: 'teacher',
+    })
     authStore.invalidateSession('temp-login-tok')
     expect(authStore.accessToken).toBe('')
 
@@ -963,7 +767,6 @@ describe('R02 cross-tab session lifecycle consistency', () => {
   beforeEach(() => {
     localStorage.clear()
     FakeBroadcastChannel.reset()
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     Object.defineProperty(globalThis, 'BroadcastChannel', {
       configurable: true,
       writable: true,
@@ -1188,11 +991,12 @@ describe('R02 cross-tab session lifecycle consistency', () => {
     const meSpy = vi.spyOn(authApi, 'fetchMeApi')
 
     const store = useAuthStore(createPinia())
-    store.setSession(
-      'tok-old',
-      { id: 'u-same', username: 'teacher_same', displayName: '同账号教师', role: 'teacher' },
-      'standard',
-    )
+    store.setSession('tok-old', {
+      id: 'u-same',
+      username: 'teacher_same',
+      displayName: '同账号教师',
+      role: 'teacher',
+    })
 
     const sender = new FakeBroadcastChannel('learnloop_web_auth')
 
@@ -1239,11 +1043,12 @@ describe('R02 cross-tab session lifecycle consistency', () => {
     const logoutApiSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
 
     const store = useAuthStore(createPinia())
-    store.setSession(
-      'tok-old-a',
-      { id: 'u-a', username: 'teacher_a', displayName: '教师A', role: 'teacher' },
-      'standard',
-    )
+    store.setSession('tok-old-a', {
+      id: 'u-a',
+      username: 'teacher_a',
+      displayName: '教师A',
+      role: 'teacher',
+    })
 
     Object.defineProperty(navigator, 'locks', {
       configurable: true,
@@ -1484,7 +1289,6 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
 
   beforeEach(() => {
     localStorage.clear()
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     FakeBroadcastChannel.instances = []
     FakeBroadcastChannel.posted = []
     Object.defineProperty(globalThis, 'BroadcastChannel', {
@@ -1530,11 +1334,12 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
     const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
 
     const store = useAuthStore(createPinia())
-    store.setSession(
-      'tok-a',
-      { id: 'u-1', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
-    )
+    store.setSession('tok-a', {
+      id: 'u-1',
+      username: 'T10001',
+      displayName: '教师甲',
+      role: 'teacher',
+    })
     const epochBefore = store.loginEpoch
 
     const refreshPromise = store.refreshSession()
@@ -1580,16 +1385,18 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
 
     const tabA = useAuthStore(createPinia())
     const tabB = useAuthStore(createPinia())
-    tabA.setSession(
-      'tok-shared-1',
-      { id: 'u-1', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
-    )
-    tabB.setSession(
-      'tok-shared-1',
-      { id: 'u-1', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
-    )
+    tabA.setSession('tok-shared-1', {
+      id: 'u-1',
+      username: 'T10001',
+      displayName: '教师甲',
+      role: 'teacher',
+    })
+    tabB.setSession('tok-shared-1', {
+      id: 'u-1',
+      username: 'T10001',
+      displayName: '教师甲',
+      role: 'teacher',
+    })
 
     const logoutPromise = tabA.logout()
     const peer = new FakeBroadcastChannel('learnloop_web_auth')
@@ -1630,11 +1437,12 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
       })
       const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
       const store = useAuthStore(createPinia())
-      store.setSession(
-        'tok-old-session',
-        { id: 'u-1', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-        'standard',
-      )
+      store.setSession('tok-old-session', {
+        id: 'u-1',
+        username: 'T10001',
+        displayName: '教师甲',
+        role: 'teacher',
+      })
 
       const logoutPromise = store.logout()
       const peer = new FakeBroadcastChannel('learnloop_web_auth')
@@ -1670,11 +1478,7 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
     const d1 = createDeferred<authApi.LoginResponsePayload>()
     vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => d1.promise)
     const s1 = useAuthStore(createPinia())
-    s1.setSession(
-      'tok-1',
-      { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' },
-      'standard',
-    )
+    s1.setSession('tok-1', { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' })
     const r1 = s1.refreshSession()
     await Promise.resolve()
     const l1 = s1.logout()
@@ -1700,11 +1504,7 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
       const d = createDeferred<authApi.LoginResponsePayload>()
       vi.spyOn(authApi, 'refreshWebApi').mockImplementationOnce(() => d.promise)
       const s = useAuthStore(createPinia())
-      s.setSession(
-        'tok-t',
-        { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' },
-        'standard',
-      )
+      s.setSession('tok-t', { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' })
       const rp = s.refreshSession()
       await Promise.resolve()
       const lp = s.logout()
@@ -1723,11 +1523,7 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
       .spyOn(authApi, 'logoutWebApi')
       .mockImplementationOnce(() => logoutDeferred.promise)
     const store = useAuthStore(createPinia())
-    store.setSession(
-      'tok-dup',
-      { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' },
-      'standard',
-    )
+    store.setSession('tok-dup', { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' })
     const p1 = store.logout()
     const p2 = store.logout()
     logoutDeferred.resolve()
@@ -1753,11 +1549,7 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
       FakeBroadcastChannel.posted = []
       logoutSpy.mockRejectedValueOnce(err)
       const s = useAuthStore(createPinia())
-      s.setSession(
-        'tok-keep',
-        { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' },
-        'standard',
-      )
+      s.setSession('tok-keep', { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' })
       await expect(s.logout()).rejects.toBe(err)
       expect(s.isAuthenticated).toBe(true)
       expect(s.accessToken).toBe('tok-keep')
@@ -1858,11 +1650,7 @@ describe('R07 logout intent across token rotation and R08 in-page serial fallbac
     const logoutSpy = vi.spyOn(authApi, 'logoutWebApi').mockResolvedValue()
 
     const store = useAuthStore(createPinia())
-    store.setSession(
-      'tok-a',
-      { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' },
-      'standard',
-    )
+    store.setSession('tok-a', { id: 'u-1', username: 'T1', displayName: 'T1', role: 'teacher' })
     const rp = store.refreshSession()
     const lp = store.logout()
     await Promise.resolve()
@@ -1963,7 +1751,6 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
 
   beforeEach(() => {
     localStorage.clear()
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     FakeBroadcastChannel.instances = []
     FakeBroadcastChannel.posted = []
     Object.defineProperty(globalThis, 'BroadcastChannel', {
@@ -2012,7 +1799,6 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
     store.setSession(
       'tok-a1',
       { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
@@ -2062,7 +1848,6 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
     store.setSession(
       'tok-a1',
       { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
@@ -2118,7 +1903,6 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
     s1.setSession(
       'tok-a1',
       { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
@@ -2155,7 +1939,6 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
     s2.setSession(
       'tok-a1',
       { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
@@ -2195,7 +1978,6 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
     store.setSession(
       'tok-s1',
       { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
@@ -2270,7 +2052,6 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
       s.setSession(
         'tok-old-600',
         { id: 'u-a', username: 'T1', displayName: 'A', role: 'teacher' },
-        'standard',
         undefined,
         '600',
       )
@@ -2319,7 +2100,6 @@ describe('R10 session ownership across token refresh (C01-C03, C05, C11)', () =>
     store.setSession(
       'tok-same-out',
       { id: 'u-a', username: 'T1', displayName: 'A', role: 'teacher' },
-      'standard',
       undefined,
       '701',
     )
@@ -2412,7 +2192,6 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
 
   beforeEach(() => {
     localStorage.clear()
-    vi.stubEnv('VITE_ENABLE_DEV_AUTH', 'false')
     FakeBroadcastChannel.instances = []
     FakeBroadcastChannel.posted = []
     Object.defineProperty(globalThis, 'BroadcastChannel', {
@@ -2462,14 +2241,12 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
     tabA.setSession(
       'tok-a1',
       { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
     tabB.setSession(
       'tok-b1',
       { id: 'u-b', username: 'T10002', displayName: '教师乙', role: 'admin' },
-      'standard',
       undefined,
       '202',
     )
@@ -2522,14 +2299,12 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
     tabA.setSession(
       'tok-a1',
       { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
     tabB.setSession(
       'tok-a2',
       { id: 'u-a', username: 'T10001', displayName: '教师甲', role: 'teacher' },
-      'standard',
       undefined,
       '202',
     )
@@ -2581,21 +2356,18 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
     tabA.setSession(
       't-a1',
       { id: 'u-a', username: 'T1', displayName: '甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
     tabB.setSession(
       't-b1',
       { id: 'u-b', username: 'T2', displayName: '乙', role: 'teacher' },
-      'standard',
       undefined,
       '202',
     )
     tabC.setSession(
       't-c1',
       { id: 'u-c', username: 'T3', displayName: '丙', role: 'teacher' },
-      'standard',
       undefined,
       '303',
     )
@@ -2640,7 +2412,6 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
     tabA.setSession(
       't-a1',
       { id: 'u-a', username: 'T1', displayName: '甲', role: 'teacher' },
-      'standard',
       undefined,
       '101',
     )
@@ -2692,7 +2463,6 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
     store.setSession(
       't-old-pwd',
       { id: 'u-1', username: 'T1', displayName: '甲', role: 'teacher' },
-      'standard',
       undefined,
       '808',
     )
@@ -2718,7 +2488,6 @@ describe('R11 ownershipChanged broadcast semantics across tabs (C03, C05, C11)',
     store.setSession(
       't-new-session',
       { id: 'u-2', username: 'T2', displayName: '乙', role: 'teacher' },
-      'standard',
       undefined,
       '909',
     )

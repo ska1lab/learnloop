@@ -56,7 +56,7 @@ const placeholderEntries = [
 ]
 
 async function loadProfileSummary() {
-  if (!authStore.isAuthenticated || authStore.isDevPreviewSession) {
+  if (!authStore.isAuthenticated) {
     profile.value = null
     profileError.value = ''
     return
@@ -80,39 +80,18 @@ onShow(() => {
 })
 
 function openProfileInfo() {
-  if (authStore.isDevPreviewSession) {
-    uni.showToast({
-      title: '开发预览模式不支持读取真实个人资料',
-      icon: 'none',
-    })
-    return
-  }
   uni.navigateTo({
     url: '/pages/profile/info',
   })
 }
 
 function openChangePassword() {
-  if (authStore.isDevPreviewSession) {
-    uni.showToast({
-      title: '开发预览模式不支持修改密码',
-      icon: 'none',
-    })
-    return
-  }
   uni.navigateTo({
     url: '/pages/profile/password',
   })
 }
 
 function openDevices() {
-  if (authStore.isDevPreviewSession) {
-    uni.showToast({
-      title: '开发预览模式不支持管理登录设备',
-      icon: 'none',
-    })
-    return
-  }
   uni.navigateTo({
     url: '/pages/profile/devices',
   })

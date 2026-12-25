@@ -82,11 +82,7 @@ describe('MyDevicesCard', () => {
     document.body.innerHTML = ''
   })
 
-  function mountCard(options?: {
-    sessionId?: string
-    kind?: 'standard' | 'dev-preview'
-    token?: string
-  }) {
+  function mountCard(options?: { sessionId?: string; token?: string }) {
     const pinia = createPinia()
     setActivePinia(pinia)
     const router = createRouter({
@@ -109,7 +105,6 @@ describe('MyDevicesCard', () => {
         roles: ['teacher'],
         permissions: [],
       },
-      options?.kind ?? 'standard',
       undefined,
       options?.sessionId ?? '1001',
     )
@@ -250,12 +245,5 @@ describe('MyDevicesCard', () => {
     })
     expect(auth.isAuthenticated).toBe(true)
     expect(auth.accessToken).toBe('still-valid-token')
-  })
-
-  it('skips loading sessions in dev preview mode', async () => {
-    mountCard({ kind: 'dev-preview', token: 'dev-local-teacher' })
-    await flushAsync()
-    expect(mockedFetchSessions).not.toHaveBeenCalled()
-    expect(container!.querySelector('[data-testid="my-devices-preview-notice"]')).not.toBeNull()
   })
 })
