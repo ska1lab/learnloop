@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -57,6 +57,12 @@ let abortController: AbortController | null = null
 let unmounted = false
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+
+watch(lookupUsername, () => {
+  lookupResult.value = null
+  lookupError.value = ''
+  confirming.value = false
+})
 const trimmedReason = computed(() => handoverReason.value.trim())
 const isReasonValid = computed(
   () => trimmedReason.value.length >= 5 && trimmedReason.value.length <= 500,
@@ -162,6 +168,8 @@ async function handleLookup() {
         lookupError.value = err.message || '未找到符合条件的启用教师账号'
       } else if (err.kind === 'rate_limited') {
         lookupError.value = err.message || '查询过于频繁，请稍后再试'
+      } else if (err.kind === 'service_unavailable') {
+        lookupError.value = err.message || '查询限流服务暂不可用，请稍后重试'
       } else {
         lookupError.value = err.message || '匹配接管教师失败'
       }
@@ -418,7 +426,7 @@ onBeforeUnmount(() => {
               <div class="mt-3 flex items-center gap-2">
                 <Button
                   size="sm"
-                  :disabled="submitting"
+                  :disabled="submitting || !isReasonValid"
                   data-testid="handover-confirm-submit-btn"
                   @click="handleSubmitHandover"
                 >

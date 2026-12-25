@@ -49,20 +49,16 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -74,9 +70,6 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class CourseHandoverServiceImpl implements ICourseHandoverService {
-
-    private static final TypeReference<List<CourseLifecycleRecordVO>> HISTORY_LIST_TYPE = new TypeReference<>() {
-    };
 
     private final CourseHandoverMapper handoverMapper;
     private final CourseTeacherTeamMapper teamMapper;
@@ -242,13 +235,7 @@ public class CourseHandoverServiceImpl implements ICourseHandoverService {
 
                 SysUser actorUser = lockedUsers.get(actorId);
                 if (!isActiveIndependentAdmin(actor, actorUser)) {
-                    throw new ScopeDeniedInTxException(actorId, targetUserId, "ADMIN_ACTOR_INVALID");
-                }
-                List<String> freshRoles = sysRoleMapper.selectRoleCodesByUserIdFresh(actorId);
-                List<String> freshPerms = sysPermissionMapper.selectPermissionCodesByUserId(actorId);
-                if (freshRoles == null || !freshRoles.contains(RoleCode.ADMIN.getCode())
-                        || freshPerms == null || !freshPerms.contains("system:course-handover:transfer")) {
-                    throw new ScopeDeniedInTxException(actorId, targetUserId, "ADMIN_PERM_REVOKED");
+                    throw new ScopeDeniedInTxException("ADMIN_ACTOR_INVALID");
                 }
 
                 Course course = teamMapper.selectActiveCourseByIdForUpdate(courseId);
@@ -290,7 +277,7 @@ public class CourseHandoverServiceImpl implements ICourseHandoverService {
                     lockedMembers.put(uid, teamMapper.selectMemberForUpdate(courseId, uid));
                 }
 
-                // 锁定并核验当前管理员会话
+                // 锁定当前管理员会话后，再重新读取最新角色与权限（严格遵循先加锁后重读）
                 Long sessionId = actor.getSessionId();
                 SysSession session = sessionId != null ? sysSessionMapper.selectByIdForUpdate(sessionId) : null;
                 LocalDateTime nowUtc = nowUtcMicros();
@@ -299,7 +286,13 @@ public class CourseHandoverServiceImpl implements ICourseHandoverService {
                         || session.getRevokedAt() != null
                         || session.getExpiresAt() == null
                         || !session.getExpiresAt().isAfter(nowUtc)) {
-                    throw new ScopeDeniedInTxException(actorId, targetUserId, "ADMIN_SESSION_INVALID");
+                    throw new ScopeDeniedInTxException("ADMIN_SESSION_INVALID");
+                }
+                List<String> freshRoles = sysRoleMapper.selectRoleCodesByUserIdFresh(actorId);
+                List<String> freshPerms = sysPermissionMapper.selectPermissionCodesByUserId(actorId);
+                if (freshRoles == null || !freshRoles.contains(RoleCode.ADMIN.getCode())
+                        || freshPerms == null || !freshPerms.contains("system:course-handover:transfer")) {
+                    throw new ScopeDeniedInTxException("ADMIN_PERM_REVOKED");
                 }
 
                 CourseMember oldOwnerMember = lockedMembers.get(preOwnerId);
@@ -396,13 +389,35 @@ public class CourseHandoverServiceImpl implements ICourseHandoverService {
                 );
             });
         } catch (ScopeDeniedInTxException ex) {
-            throw managementScopeGuard.scopeDenied(actor, ex.targetUserId, meta, requestPath, UserType.TEACHER.getCode());
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("courseId", String.valueOf(courseId));
+            detail.put("action", "HANDOVER");
+            detail.put("reason", ex.getMessage());
+            if (requestPath != null) {
+                detail.put("path", requestPath);
+            }
+            auditLogService.recordIndependent(
+                    AuditEventType.MANAGEMENT_SCOPE_DENIED,
+                    actorId,
+                    null,
+                    actor.getSessionId(),
+                    actor.getClientType(),
+                    meta != null ? meta.clientIp() : null,
+                    false,
+                    ex.getMessage(),
+                    detail
+            );
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN, "当前账号或会话无权执行异常交接");
         } catch (DuplicateKeyException ex) {
             String hint = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : "";
             if (hint != null && hint.contains("uk_course_owner_offering_active")) {
                 throw new ServiceException(CourseErrorCodeConstants.COURSE_HANDOVER_DUPLICATE_OFFERING);
             }
-            throw ex;
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        } catch (DataAccessException ex) {
+            log.error("[course-handover][db error on executeHandover courseId={} err={}]",
+                    courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
 
@@ -489,20 +504,7 @@ public class CourseHandoverServiceImpl implements ICourseHandoverService {
     }
 
     private String appendHistory(String existingJson, CourseLifecycleRecordVO record) {
-        List<CourseLifecycleRecordVO> list = new ArrayList<>();
-        if (existingJson != null && !existingJson.isBlank()) {
-            try {
-                List<CourseLifecycleRecordVO> parsed = objectMapper.readValue(existingJson, HISTORY_LIST_TYPE);
-                if (parsed != null) {
-                    list.addAll(parsed);
-                }
-            } catch (Exception ex) {
-                log.warn("[course-handover][failed to parse lifecycle_history, starting fresh err={}]",
-                        ex.getClass().getSimpleName());
-            }
-        }
-        list.add(record);
-        return objectMapper.writeValueAsString(list);
+        return CourseTeamSupport.appendHistoryFailClosed(objectMapper, existingJson, record);
     }
 
     private PendingHandoverCourseVO toPendingVO(PendingHandoverCourseRow row) {
@@ -524,17 +526,12 @@ public class CourseHandoverServiceImpl implements ICourseHandoverService {
     }
 
     private LocalDateTime nowUtcMicros() {
-        return LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
+        return CourseTeamSupport.nowUtcMicros(clock);
     }
 
     private static final class ScopeDeniedInTxException extends RuntimeException {
-        private final Long actorUserId;
-        private final Long targetUserId;
-
-        private ScopeDeniedInTxException(Long actorUserId, Long targetUserId, String reason) {
+        private ScopeDeniedInTxException(String reason) {
             super(reason);
-            this.actorUserId = actorUserId;
-            this.targetUserId = targetUserId;
         }
     }
 }

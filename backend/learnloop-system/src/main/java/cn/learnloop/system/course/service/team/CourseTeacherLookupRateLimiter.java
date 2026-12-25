@@ -106,7 +106,10 @@ public class CourseTeacherLookupRateLimiter {
                 List.of(key),
                 String.valueOf(Math.max(1000L, windowMs))
         );
-        return count == null ? 0L : count;
+        if (count == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+        return count;
     }
 
     private String keyPrefix() {

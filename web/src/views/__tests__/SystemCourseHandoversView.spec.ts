@@ -137,9 +137,22 @@ describe('SystemCourseHandoversView', () => {
 
     triggerBtn.click()
     await flushAsync()
-    ;(
-      container!.querySelector('[data-testid="handover-confirm-submit-btn"]') as HTMLButtonElement
-    ).click()
+
+    // Shortening reason while confirmation is open must disable confirm submit
+    const submitBtn = container!.querySelector(
+      '[data-testid="handover-confirm-submit-btn"]',
+    ) as HTMLButtonElement
+    reasonInput.value = '短'
+    reasonInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushAsync()
+    expect(submitBtn.disabled).toBe(true)
+
+    reasonInput.value = '原负责人停用，经院系批准完成交接'
+    reasonInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushAsync()
+    expect(submitBtn.disabled).toBe(false)
+
+    submitBtn.click()
     await flushAsync()
 
     expect(mockedExecute).toHaveBeenCalledWith('9', {

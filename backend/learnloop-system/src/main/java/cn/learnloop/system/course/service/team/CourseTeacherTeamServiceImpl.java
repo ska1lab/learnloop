@@ -51,13 +51,10 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -81,8 +78,6 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
 
     private static final int OUTBOX_FLUSH_BATCH_SIZE = 10;
     private static final Set<CourseStatus> MUTABLE_STATUSES = EnumSet.of(CourseStatus.PREPARING, CourseStatus.ONGOING);
-    private static final TypeReference<List<CourseLifecycleRecordVO>> HISTORY_LIST_TYPE = new TypeReference<>() {
-    };
 
     private final CourseTeacherTeamMapper teamMapper;
     private final CourseMemberMapper courseMemberMapper;
@@ -230,7 +225,7 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
                 Map<Long, SysUser> lockedUsers = lockUsersAscending(actorId, targetUserId);
                 SysUser actorUser = lockedUsers.get(actorId);
                 Course course = lockAndVerifyOwnerAccessInTx(
-                        actor, actorUser, courseId, "ADD_COLLABORATOR", "course:member:add", meta, requestPath);
+                        actor, actorUser, courseId, "ADD_COLLABORATOR", meta, requestPath);
                 Map<Long, CourseMember> lockedMembers = lockMembersAscending(courseId, actorId, targetUserId);
                 verifyOwnerMemberAndSessionAndPermInTx(
                         actor, actorUser, course, lockedMembers.get(actorId),
@@ -302,6 +297,10 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
         } catch (CourseAccessDeniedInTxException ex) {
             courseAccessService.recordAccessDenied(ex);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (DataAccessException ex) {
+            log.error("[course-team][db error on addCollaborator courseId={} err={}]",
+                    courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
 
@@ -328,7 +327,7 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
                 Map<Long, SysUser> lockedUsers = lockUsersAscending(actorId, targetUserId);
                 SysUser actorUser = lockedUsers.get(actorId);
                 Course course = lockAndVerifyOwnerAccessInTx(
-                        actor, actorUser, courseId, "REMOVE_COLLABORATOR", "course:member:remove", meta, requestPath);
+                        actor, actorUser, courseId, "REMOVE_COLLABORATOR", meta, requestPath);
                 Map<Long, CourseMember> lockedMembers = lockMembersAscending(courseId, actorId, targetUserId);
                 verifyOwnerMemberAndSessionAndPermInTx(
                         actor, actorUser, course, lockedMembers.get(actorId),
@@ -380,6 +379,10 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
         } catch (CourseAccessDeniedInTxException ex) {
             courseAccessService.recordAccessDenied(ex);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (DataAccessException ex) {
+            log.error("[course-team][db error on removeCollaborator courseId={} err={}]",
+                    courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
 
@@ -460,6 +463,10 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
         } catch (CourseAccessDeniedInTxException ex) {
             courseAccessService.recordAccessDenied(ex);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (DataAccessException ex) {
+            log.error("[course-team][db error on leaveCourse courseId={} err={}]",
+                    courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
 
@@ -491,7 +498,7 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
                 Map<Long, SysUser> lockedUsers = lockUsersAscending(actorId, targetUserId);
                 SysUser actorUser = lockedUsers.get(actorId);
                 Course course = lockAndVerifyOwnerAccessInTx(
-                        actor, actorUser, courseId, "TRANSFER_OWNER", "course:course:transfer", meta, requestPath);
+                        actor, actorUser, courseId, "TRANSFER_OWNER", meta, requestPath);
                 Map<Long, CourseMember> lockedMembers = lockMembersAscending(courseId, actorId, targetUserId);
                 verifyOwnerMemberAndSessionAndPermInTx(
                         actor, actorUser, course, lockedMembers.get(actorId),
@@ -524,7 +531,8 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
                         targetUserId, course.getAcademicYear(), course.getTerm(),
                         course.getName(), course.getClassName(), course.getId());
                 if (dupStatus != null) {
-                    throw duplicateOfferingException(dupStatus);
+                    throw new ServiceException(CourseErrorCodeConstants.COURSE_DUPLICATE_OFFERING,
+                            "目标教师已有同学期同名同班课程，已拒绝转让且未更改双方身份");
                 }
 
                 LocalDateTime nowUtc = nowUtcMicros();
@@ -589,16 +597,14 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
         } catch (DuplicateKeyException ex) {
             String hint = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : "";
             if (hint != null && hint.contains("uk_course_owner_offering_active")) {
-                Course current = teamMapper.selectActiveCourseByIdForUpdate(courseId);
-                if (current != null) {
-                    String dupStatus = teamMapper.selectDuplicateOfferingStatus(
-                            targetUserId, current.getAcademicYear(), current.getTerm(),
-                            current.getName(), current.getClassName(), current.getId());
-                    throw duplicateOfferingException(dupStatus);
-                }
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_DUPLICATE_OFFERING);
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_DUPLICATE_OFFERING,
+                        "目标教师已有同学期同名同班课程，已拒绝转让且未更改双方身份");
             }
-            throw ex;
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        } catch (DataAccessException ex) {
+            log.error("[course-team][db error on transferOwner courseId={} err={}]",
+                    courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
 
@@ -622,7 +628,6 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
                                                 SysUser actorUser,
                                                 Long courseId,
                                                 String action,
-                                                String requiredPermission,
                                                 HttpRequestMeta meta,
                                                 String requestPath) {
         if (!isEligibleWebTeacherActor(actor, actorUser)) {
@@ -775,13 +780,6 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
         return detail;
     }
 
-    private ServiceException duplicateOfferingException(String dupStatus) {
-        if (CourseStatus.ARCHIVED.name().equals(dupStatus)) {
-            return new ServiceException(CourseErrorCodeConstants.COURSE_DUPLICATE_ARCHIVED_OFFERING);
-        }
-        return new ServiceException(CourseErrorCodeConstants.COURSE_DUPLICATE_OFFERING);
-    }
-
     private CourseAccessDeniedInTxException deniedInTx(LoginUser actor,
                                                        Long courseId,
                                                        String courseNo,
@@ -818,20 +816,7 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
     }
 
     private String appendHistory(String existingJson, CourseLifecycleRecordVO record) {
-        List<CourseLifecycleRecordVO> list = new ArrayList<>();
-        if (existingJson != null && !existingJson.isBlank()) {
-            try {
-                List<CourseLifecycleRecordVO> parsed = objectMapper.readValue(existingJson, HISTORY_LIST_TYPE);
-                if (parsed != null) {
-                    list.addAll(parsed);
-                }
-            } catch (Exception ex) {
-                log.warn("[course-team][failed to parse lifecycle_history, starting fresh err={}]",
-                        ex.getClass().getSimpleName());
-            }
-        }
-        list.add(record);
-        return objectMapper.writeValueAsString(list);
+        return CourseTeamSupport.appendHistoryFailClosed(objectMapper, existingJson, record);
     }
 
     private TeacherMemberItemVO toMemberItemVO(TeacherMemberRow row) {
@@ -852,6 +837,6 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
     }
 
     private LocalDateTime nowUtcMicros() {
-        return LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
+        return CourseTeamSupport.nowUtcMicros(clock);
     }
 }

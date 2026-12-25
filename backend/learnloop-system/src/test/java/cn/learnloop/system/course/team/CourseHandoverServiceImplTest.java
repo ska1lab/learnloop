@@ -223,7 +223,7 @@ class CourseHandoverServiceImplTest {
         CourseHandoverResultVO result = service.executeHandover(
                 admin, 9L, bo, META, "/api/web/system/course-handovers/9/transfer");
 
-        InOrder order = inOrder(sysUserMapper, teamMapper, sysSessionMapper);
+        InOrder order = inOrder(sysUserMapper, teamMapper, sysSessionMapper, sysRoleMapper, sysPermissionMapper);
         order.verify(sysUserMapper).selectByIdForUpdate(1L);
         order.verify(sysUserMapper).selectByIdForUpdate(15L);
         order.verify(sysUserMapper).selectByIdForUpdate(40L);
@@ -231,6 +231,8 @@ class CourseHandoverServiceImplTest {
         order.verify(teamMapper).selectMemberForUpdate(9L, 15L);
         order.verify(teamMapper).selectMemberForUpdate(9L, 40L);
         order.verify(sysSessionMapper).selectByIdForUpdate(100L);
+        order.verify(sysRoleMapper).selectRoleCodesByUserIdFresh(1L);
+        order.verify(sysPermissionMapper).selectPermissionCodesByUserId(1L);
 
         assertEquals("ARCHIVED", result.getStatus());
         assertEquals("40", result.getPreviousOwnerUserId());
@@ -265,8 +267,6 @@ class CourseHandoverServiceImplTest {
         when(handoverMapper.selectActiveCourseOwnerId(9L)).thenReturn(40L);
         when(sysUserMapper.selectByIdForUpdate(1L)).thenReturn(user(1L, "admin", "admin", "ENABLED"));
         when(sysUserMapper.selectByIdForUpdate(15L)).thenReturn(user(15L, "T00015", "teacher", "ENABLED"));
-        when(sysRoleMapper.selectRoleCodesByUserIdFresh(1L)).thenReturn(List.of("admin"));
-        when(sysPermissionMapper.selectPermissionCodesByUserId(1L)).thenReturn(List.of("system:course-handover:transfer"));
         when(teamMapper.selectActiveCourseByIdForUpdate(9L)).thenReturn(archivedCourse(9L, 40L, 4));
 
         HandoverTransferBO bo = new HandoverTransferBO();

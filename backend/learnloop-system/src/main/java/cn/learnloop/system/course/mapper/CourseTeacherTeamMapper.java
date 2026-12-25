@@ -36,9 +36,6 @@ public interface CourseTeacherTeamMapper {
     TeacherAccountLookupRow selectAccountByExactUsername(@Param("username") String username);
 
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    TeacherAccountLookupRow selectAccountByIdFresh(@Param("userId") Long userId);
-
-    @Options(flushCache = Options.FlushCachePolicy.TRUE)
     Course selectActiveCourseByIdForUpdate(@Param("courseId") Long courseId);
 
     @Options(flushCache = Options.FlushCachePolicy.TRUE)

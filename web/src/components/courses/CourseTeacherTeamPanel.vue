@@ -166,7 +166,13 @@ onBeforeUnmount(() => {
   abortList()
 })
 
+watch(lookupUsername, () => {
+  lookupResult.value = null
+  lookupError.value = ''
+})
+
 function handleFilterChange() {
+  confirmingRemoveUserId.value = null
   pageNo.value = 1
   loadMembers()
 }
@@ -332,6 +338,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize))
 
 function goToPage(next: number) {
   if (next < 1 || next > totalPages.value || next === pageNo.value) return
+  confirmingRemoveUserId.value = null
   pageNo.value = next
   loadMembers()
 }

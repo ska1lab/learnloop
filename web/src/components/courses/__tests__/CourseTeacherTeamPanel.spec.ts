@@ -207,6 +207,30 @@ describe('CourseTeacherTeamPanel', () => {
       container!.querySelector('[data-testid="teacher-lookup-result"]')?.textContent,
     ).toContain('00T10028')
 
+    // Editing username after lookup must clear stale preview
+    input.value = '00T10099'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushAsync()
+    expect(container!.querySelector('[data-testid="teacher-lookup-result"]')).toBeNull()
+
+    // Re-lookup with exact employee number and confirm add
+    mockedLookup.mockResolvedValueOnce({
+      userId: '28',
+      username: '00T10028',
+      realName: '赵老师',
+      college: '软件学院',
+      professionalTitle: '讲师',
+      memberRole: 'TEACHER',
+      currentMemberStatus: null,
+      requiresRestoreConfirm: false,
+    })
+    input.value = '00T10028'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    container!
+      .querySelector('[data-testid="teacher-lookup-form"]')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushAsync()
+
     ;(
       container!.querySelector('[data-testid="teacher-confirm-add-btn"]') as HTMLButtonElement
     ).click()

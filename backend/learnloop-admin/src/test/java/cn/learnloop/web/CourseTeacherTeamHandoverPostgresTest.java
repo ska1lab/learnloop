@@ -226,6 +226,68 @@ class CourseTeacherTeamHandoverPostgresTest {
         assertEquals(1, auditCnt);
     }
 
+    @Test
+    void handoverAndOwnerReEnableRaceWithoutDeadlockOrInvalidState() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        SeedUser owner = seedUser("T72RC_" + suffix, "teacher", Set.of("teacher"));
+        SeedUser target = seedUser("T72RT_" + suffix, "teacher", Set.of("teacher"));
+        SeedUser admin = seedUser("A72RC_" + suffix, "admin", Set.of("admin"));
+
+        CourseDetailVO course = createCourse(owner.loginUser, "并发交接竞态-" + suffix, "1班");
+        Long courseId = Long.parseLong(course.getId());
+        jdbcTemplate.update("UPDATE sys_user SET status = 'DISABLED' WHERE id = ?", owner.userId);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger handoverSuccess = new AtomicInteger(0);
+        AtomicInteger handoverChanged = new AtomicInteger(0);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> fHandover = pool.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await(5, TimeUnit.SECONDS);
+                    HandoverTransferBO bo = new HandoverTransferBO();
+                    bo.setTargetUserId(String.valueOf(target.userId));
+                    bo.setVersion(course.getVersion());
+                    bo.setReason("并发交接与恢复启用竞态验证");
+                    handoverService.executeHandover(admin.loginUser, courseId, bo, META, "/handover");
+                    handoverSuccess.incrementAndGet();
+                } catch (ServiceException ex) {
+                    if (CourseErrorCodeConstants.COURSE_HANDOVER_CONDITION_CHANGED.code().equals(ex.getCode())) {
+                        handoverChanged.incrementAndGet();
+                    }
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            Future<?> fReEnable = pool.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await(5, TimeUnit.SECONDS);
+                    jdbcTemplate.update("UPDATE sys_user SET status = 'ENABLED' WHERE id = ?", owner.userId);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            fHandover.get(15, TimeUnit.SECONDS);
+            fReEnable.get(15, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertEquals(1, handoverSuccess.get() + handoverChanged.get());
+        Long finalOwner = jdbcTemplate.queryForObject("SELECT owner_user_id FROM course WHERE id = ?", Long.class, courseId);
+        if (handoverSuccess.get() == 1) {
+            assertEquals(target.userId, finalOwner);
+        } else {
+            assertEquals(owner.userId, finalOwner);
+        }
+    }
+
     private void addCollab(LoginUser owner, Long courseId, SeedUser target) {
         TeacherLookupBO lookup = new TeacherLookupBO();
         lookup.setUsername(target.username);

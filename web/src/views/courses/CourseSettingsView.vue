@@ -199,6 +199,12 @@ function handleCourseRefreshed(latest: CourseDetail) {
   courseContext.setCourse(latest)
 }
 
+function handleOwnerTransferred(message: string) {
+  actionSuccess.value = message
+  actionError.value = ''
+  versionConflict.value = false
+}
+
 async function handleManualRefresh() {
   if (!course.value) return
   actionError.value = ''
@@ -375,6 +381,7 @@ async function handleManualRefresh() {
     <CourseOwnerTransferCard
       v-if="isOwner && (course.status === 'PREPARING' || course.status === 'ONGOING')"
       :course="course"
+      @transferred="handleOwnerTransferred"
     />
 
     <!-- Lifecycle history card -->

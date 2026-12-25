@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { AlertCircle, ArrowLeftRight, Loader2, RefreshCw, ShieldCheck } from 'lucide-vue-next'
+import { AlertCircle, ArrowLeftRight, Loader2, RefreshCw } from 'lucide-vue-next'
 import { fetchTeacherMembersApi, transferCourseOwnerApi } from '@/api/courseTeam'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -20,7 +20,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'transferred'): void
+  (e: 'transferred', message: string): void
 }>()
 
 const courseContext = useCourseContextStore()
@@ -34,8 +34,9 @@ const submitting = ref(false)
 const errorTitle = ref('转让失败')
 const errorMessage = ref('')
 const versionConflict = ref(false)
-const successMessage = ref('')
 let unmounted = false
+let loadSeq = 0
+let loadAbortController: AbortController | null = null
 
 const canTransfer = computed(
   () =>
@@ -48,20 +49,31 @@ const selectedCollaborator = computed(
 )
 
 async function loadCollaborators() {
+  if (loadAbortController) {
+    loadAbortController.abort()
+    loadAbortController = null
+  }
   if (!canTransfer.value) {
     collaborators.value = []
     return
   }
   const targetCourseId = props.course.id
+  const seq = ++loadSeq
+  const controller = new AbortController()
+  loadAbortController = controller
   loading.value = true
   loadError.value = ''
   try {
-    const res = await fetchTeacherMembersApi(targetCourseId, {
-      pageNo: 1,
-      pageSize: 100,
-      memberStatus: 'ACTIVE',
-    })
-    if (unmounted || props.course.id !== targetCourseId) return
+    const res = await fetchTeacherMembersApi(
+      targetCourseId,
+      {
+        pageNo: 1,
+        pageSize: 100,
+        memberStatus: 'ACTIVE',
+      },
+      controller.signal,
+    )
+    if (unmounted || seq !== loadSeq || props.course.id !== targetCourseId) return
     collaborators.value = res.list.filter((item) => !item.isOwner && item.userStatus === 'ENABLED')
     if (
       selectedUserId.value &&
@@ -71,7 +83,8 @@ async function loadCollaborators() {
       confirming.value = false
     }
   } catch (err) {
-    if (unmounted || props.course.id !== targetCourseId) return
+    if (unmounted || seq !== loadSeq || props.course.id !== targetCourseId) return
+    if (isApiError(err) && err.kind === 'canceled') return
     if (isApiError(err) && err.kind === 'forbidden') {
       courseContext.markForbidden(err.message)
       return
@@ -80,8 +93,11 @@ async function loadCollaborators() {
       ? err.message || '加载可转让协作教师失败'
       : '加载可转让协作教师失败'
   } finally {
-    if (!unmounted) {
+    if (!unmounted && seq === loadSeq) {
       loading.value = false
+      if (loadAbortController === controller) {
+        loadAbortController = null
+      }
     }
   }
 }
@@ -99,6 +115,11 @@ watch(
 
 onBeforeUnmount(() => {
   unmounted = true
+  loadSeq += 1
+  if (loadAbortController) {
+    loadAbortController.abort()
+    loadAbortController = null
+  }
 })
 
 async function handleTransfer() {
@@ -107,7 +128,6 @@ async function handleTransfer() {
   const target = selectedCollaborator.value
   submitting.value = true
   errorMessage.value = ''
-  successMessage.value = ''
   versionConflict.value = false
 
   try {
@@ -118,9 +138,9 @@ async function handleTransfer() {
     if (unmounted || props.course.id !== targetCourseId) return
     confirming.value = false
     selectedUserId.value = ''
-    successMessage.value = `课程负责人已转让给「${target.realName}（${target.username}）」，您已转为协作教师。`
+    const message = `课程负责人已转让给「${target.realName}（${target.username}）」，您已转为协作教师。`
+    emit('transferred', message)
     await courseContext.loadCourse(targetCourseId)
-    emit('transferred')
   } catch (err) {
     if (unmounted || props.course.id !== targetCourseId) return
     if (isApiError(err)) {
@@ -178,11 +198,6 @@ async function handleRefreshCourse() {
       </CardDescription>
     </CardHeader>
     <CardContent class="flex flex-col gap-3">
-      <Alert v-if="successMessage" variant="accent" data-testid="transfer-success-alert">
-        <ShieldCheck />
-        <AlertDescription>{{ successMessage }}</AlertDescription>
-      </Alert>
-
       <Alert v-if="errorMessage" variant="destructive" data-testid="transfer-error-alert">
         <AlertCircle />
         <AlertTitle>{{ errorTitle }}</AlertTitle>

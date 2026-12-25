@@ -1,5 +1,6 @@
 package cn.learnloop.system.course.domain.team.vo;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 /**
@@ -27,7 +28,8 @@ public class TeacherMemberItemVO {
     /** ACTIVE / LEFT / REMOVED */
     private String memberStatus;
 
-    private boolean isOwner;
+    @JsonProperty("isOwner")
+    private boolean owner;
 
     /** UTC ISO-8601 */
     private String joinedAt;

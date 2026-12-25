@@ -367,12 +367,12 @@ class CourseTeacherTeamServiceImplTest {
         bo.setTargetUserId("10");
         bo.setVersion(2);
 
-        // First: duplicate archived offering -> 200004, zero writes
+        // First: duplicate offering -> 200001 (does NOT leak target teacher's archived status), zero writes
         when(teamMapper.selectDuplicateOfferingStatus(10L, 2026, "FIRST", "数据库原理", "软件1班", 1L))
                 .thenReturn("ARCHIVED");
         ServiceException dupEx = assertThrows(ServiceException.class,
                 () -> service.transferOwner(owner, 1L, bo, META, "/api/web/courses/1/transfer"));
-        assertEquals(CourseErrorCodeConstants.COURSE_DUPLICATE_ARCHIVED_OFFERING.code(), dupEx.getCode());
+        assertEquals(CourseErrorCodeConstants.COURSE_DUPLICATE_OFFERING.code(), dupEx.getCode());
         verify(teamMapper, never()).updateCourseOwnerForTransfer(anyLong(), anyLong(), anyInt(), anyLong(), any(), any(), any());
         verify(courseMemberEventMapper, never()).insertEvent(any());
 
@@ -412,5 +412,29 @@ class CourseTeacherTeamServiceImplTest {
         verify(courseAccessService).recordAccessDenied(any());
         verify(teamMapper, never()).endTeacherMember(anyLong(), anyLong(), any(), any());
         assertTrue(true);
+    }
+
+    @Test
+    void transferOwnerFailsClosedOnCorruptLifecycleHistory() {
+        LoginUser owner = teacherActor(30L, 100L);
+        Course corrupt = activeCourse(1L, 30L, "ONGOING", 2);
+        corrupt.setLifecycleHistory("{not-valid-json");
+        when(sysUserMapper.selectByIdForUpdate(10L)).thenReturn(enabledUser(10L, "T10", "teacher"));
+        when(sysUserMapper.selectByIdForUpdate(30L)).thenReturn(enabledUser(30L, "T30", "teacher"));
+        when(teamMapper.selectActiveCourseByIdForUpdate(1L)).thenReturn(corrupt);
+        when(teamMapper.selectMemberForUpdate(1L, 10L)).thenReturn(member(1L, 10L, "TEACHER", "ACTIVE"));
+        when(teamMapper.selectMemberForUpdate(1L, 30L)).thenReturn(member(1L, 30L, "TEACHER", "ACTIVE"));
+        when(sysSessionMapper.selectByIdForUpdate(100L)).thenReturn(activeSession(100L, 30L));
+        when(sysPermissionMapper.selectPermissionCodesByUserId(30L)).thenReturn(List.of("course:course:transfer"));
+        when(teamMapper.selectDuplicateOfferingStatus(10L, 2026, "FIRST", "数据库原理", "软件1班", 1L)).thenReturn(null);
+
+        TransferOwnerBO bo = new TransferOwnerBO();
+        bo.setTargetUserId("10");
+        bo.setVersion(2);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> service.transferOwner(owner, 1L, bo, META, "/api/web/courses/1/transfer"));
+        assertEquals(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR.code(), ex.getCode());
+        verify(teamMapper, never()).updateCourseOwnerForTransfer(anyLong(), anyLong(), anyInt(), anyLong(), any(), any(), any());
     }
 }

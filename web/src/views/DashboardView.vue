@@ -40,6 +40,7 @@ const { isIndependentAdmin, isDualRoleTeacher, hasPermission } = usePermission()
 
 const overview = ref<TeachingOverview | null>(null)
 const pendingHandoverCount = ref<number | null>(null)
+const handoverCountFailed = ref(false)
 const loading = ref(false)
 const errorMessage = ref('')
 const isServiceUnavailable = ref(false)
@@ -166,11 +167,13 @@ function handleCourseCreated(course: CourseDetail) {
 
 async function loadAdminHandoverCount() {
   if (!canViewHandovers.value) return
+  handoverCountFailed.value = false
   try {
     const res = await fetchPendingHandoversApi({ pageNo: 1, pageSize: 1 })
     pendingHandoverCount.value = res.total
   } catch {
     pendingHandoverCount.value = null
+    handoverCountFailed.value = true
   }
 }
 
@@ -283,11 +286,16 @@ onBeforeUnmount(() => {
             <div class="flex items-center gap-2">
               <ShieldCheck class="size-4 text-primary" aria-hidden="true" />
               <CardTitle class="text-sm">课程异常交接</CardTitle>
-              <Badge variant="accent" class="px-1.5 py-0 text-[11px]">
+              <Badge
+                :variant="handoverCountFailed ? 'destructive' : 'accent'"
+                class="px-1.5 py-0 text-[11px]"
+              >
                 {{
-                  pendingHandoverCount !== null
-                    ? `待交接 ${pendingHandoverCount} 门`
-                    : '仅独立管理员'
+                  handoverCountFailed
+                    ? '待交接数加载失败'
+                    : pendingHandoverCount !== null
+                      ? `待交接 ${pendingHandoverCount} 门`
+                      : '仅独立管理员'
                 }}
               </Badge>
             </div>
