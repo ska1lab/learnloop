@@ -92,4 +92,22 @@ public interface SysAuditMapper {
                                                @Param("scope") String scope,
                                                @Param("currentUserId") Long currentUserId,
                                                @Param("allowedEventTypes") List<String> allowedEventTypes);
+
+    /**
+     * 分批删除超过留存期限的正式安全审计日志（严禁触碰 {@code sys_audit_outbox}）。
+     */
+    @Delete("""
+            WITH doomed AS (
+                SELECT a.id
+                FROM sys_audit_log a
+                WHERE a.occurred_at <= #{auditCutoffUtc}
+                ORDER BY a.occurred_at ASC, a.id ASC
+                LIMIT #{batchSize}
+                FOR UPDATE OF a SKIP LOCKED
+            )
+            DELETE FROM sys_audit_log
+            WHERE id IN (SELECT id FROM doomed)
+            """)
+    int deleteExpiredAuditLogsBatch(@Param("auditCutoffUtc") LocalDateTime auditCutoffUtc,
+                                    @Param("batchSize") int batchSize);
 }

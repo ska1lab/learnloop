@@ -1,6 +1,6 @@
 # M1 用户认证与权限数据模型
 
-> M1 共 11 张表（10 张业务表 + 1 张审计补偿表）及 Flyway 迁移 `sql/migrations/V001–V005` 已随 **M1.1（#30–#31）实现**，由 `learnloop-admin` 打包进 `BOOT-INF/classes/db/migration/`。账号、授权与会话行为见[认证与双重权限](auth-permission.md)。
+> M1 共 11 张表（10 张业务表 + 1 张审计补偿表）及 Flyway 迁移 `sql/migrations/V001–V006` 已随 **M1.1（#30–#31）与 M1.3（#52）实现**，由 `learnloop-admin` 打包进 `BOOT-INF/classes/db/migration/`。账号、授权与会话行为见[认证与双重权限](auth-permission.md)。
 
 ## 实体关系
 
@@ -125,7 +125,7 @@ erDiagram
 | detail | JSONB | 按白名单选取并脱敏的补充信息 |
 | occurred_at | TIMESTAMP | 事件发生时间 |
 
-按 `(actor_user_id, occurred_at)` 和 `(event_type, occurred_at)` 建索引。只追加，M1 不开放编辑和删除。禁止记录密码、令牌及其摘要。RAG 检索与 Agent 运行明细由各自领域维护。
+按 `(actor_user_id, occurred_at)`、`(event_type, occurred_at)`、`(occurred_at DESC, id DESC)`（`V006` 新增，支撑默认分页排序与留存清理）及部分索引 `(target_user_id, occurred_at DESC) WHERE target_user_id IS NOT NULL`（`V006` 新增，支撑目标用户筛选）建索引。只追加，M1 不开放编辑和删除（仅受控留存任务按期限清理，见[留存与环境](auth-security.md#留存与环境)）。禁止记录密码、令牌及其摘要。RAG 检索与 Agent 运行明细由各自领域维护。
 
 ### `sys_audit_outbox`
 
@@ -144,6 +144,6 @@ erDiagram
 ## 迁移与验收
 
 - 保留 `sql/00_init_extensions.sql` 初始化 pgvector。Flyway 管理 `sql/migrations/` 下的版本化业务脚本，由 Maven 作为资源打包，仓库只维护一份。已执行版本的变更通过新增迁移完成。
-- 实际迁移脚本按 `V001` 用户及资料、`V002` RBAC 表结构、`V003` 角色权限种子数据、`V004` 会话与令牌、`V005` 审计与补偿表组织。首个管理员从部署环境初始化，迁移脚本不包含凭据。
+- 实际迁移脚本按 `V001` 用户及资料、`V002` RBAC 表结构、`V003` 角色权限种子数据、`V004` 会话与令牌、`V005` 审计与补偿表、`V006` 审计查询与留存清理索引组织。首个管理员从部署环境初始化，迁移脚本不包含凭据。
 - 实施时核对锁定技术栈与 Flyway 的兼容性，验证打包后可加载脚本。CI 覆盖空库初始化、已有版本增量升级与重复启动，检查升级后已有用户和授权不丢失。
 - 数据约束测试覆盖登录名大小写冲突、重复角色关联、孤立外键、并发轮换和同时禁用最后两名独立管理员。
