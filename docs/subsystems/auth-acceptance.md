@@ -106,7 +106,7 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 
 ### #47 批量开户与初始凭据交付（B03、A07、A08）
 
-- [SystemUserCreatePostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserCreatePostgresTest.java) 使用独立 PG 数据库与 Redis 前缀。设置 `DB_PASSWORD` 后运行后端测试，确认用例未跳过。校验模板权限、伪装格式、500/501 行边界、混合错误、重复账号、并发回滚、审计及师生首登改密。
+- [SystemUserCreatePostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserCreatePostgresTest.java) 使用独立 PG 数据库与 Redis 前缀。设置 `DB_PASSWORD` 后运行后端测试，确认用例未跳过。校验模板权限、伪装格式、500/501 行边界、混合错误、重复账号（含停用与软删除）、并发回滚、成功审计写入失败回滚及师生首登改密。
 - [SystemUsersView.spec.ts](../../web/src/views/__tests__/SystemUsersView.spec.ts) 与 [userImport.spec.ts](../../web/src/api/__tests__/userImport.spec.ts) 覆盖二进制模板下载与续期、上传、错误行、凭据文件内容及一次性清除。人工联调时用模板填写普通师生，修复错误行后重试，下载凭据并分别登录 Web 和 H5。测试证据禁止附明文文件。
 
 ### #42 账号启停与独立管理员保护回归

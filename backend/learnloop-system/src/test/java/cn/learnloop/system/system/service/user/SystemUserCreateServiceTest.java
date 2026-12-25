@@ -106,7 +106,9 @@ class SystemUserCreateServiceTest {
                 guard,
                 assembler,
                 userSessionRevocationService,
-                txManager
+                txManager,
+                new UserCreationSupport(sysUserMapper, sysStudentProfileMapper, sysTeacherProfileMapper,
+                        sysUserRoleMapper, passwordEncoder, temporaryPasswordGenerator)
         );
     }
 

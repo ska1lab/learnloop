@@ -62,6 +62,8 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static cn.learnloop.system.system.service.user.UserCreationSupport.trimToNull;
+
 /**
  * 平台用户管理服务实现。
  */
@@ -70,13 +72,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SystemUserServiceImpl implements ISystemUserService {
 
-    private static final int MAX_REAL_NAME_LENGTH = 64;
-    private static final int MAX_COLLEGE_LENGTH = 128;
-    private static final int MAX_REMARK_LENGTH = 500;
-    private static final int MAX_MAJOR_LENGTH = 128;
-    private static final int MAX_GRADE_LENGTH = 32;
-    private static final int MAX_CLASS_NAME_LENGTH = 128;
-    private static final int MAX_PROFESSIONAL_TITLE_LENGTH = 64;
     private static final String PG_UNIQUE_VIOLATION_SQL_STATE = "23505";
 
     private final SysUserMapper sysUserMapper;
@@ -91,6 +86,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
     private final UserProfileAssembler userProfileAssembler;
     private final UserSessionRevocationService userSessionRevocationService;
     private final PlatformTransactionManager transactionManager;
+    private final UserCreationSupport creation;
 
     @Override
     public PageResult<UserSummaryVO> pageUsers(LoginUser actor,
@@ -170,12 +166,8 @@ public class SystemUserServiceImpl implements ISystemUserService {
 
         managementScopeGuard.assertCanCreateUserType(scope, actor, userType, meta, requestPath);
 
-        String username = UsernameNormalizer.validateAndNormalizeForStorage(bo.getUsername());
-        String realName = UserCreationSupport.realName(bo.getRealName());
-        String college = UserCreationSupport.college(bo.getCollege());
-        var profiles = UserCreationSupport.validateAndNormalizeProfiles(userType, bo);
-
-        if (sysUserMapper.selectByNormalizedUsername(username) != null) {
+        var account = UserCreationSupport.normalize(userType, bo);
+        if (sysUserMapper.selectByNormalizedUsername(account.username()) != null) {
             throw new ServiceException(AuthErrorCodeConstants.USERNAME_EXISTS);
         }
 
@@ -185,9 +177,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
             throw new IllegalStateException("Preset base role not found: " + baseRoleCode.getCode());
         }
 
-        var creation = new UserCreationSupport(sysUserMapper, sysStudentProfileMapper, sysTeacherProfileMapper,
-                sysUserRoleMapper, passwordEncoder, temporaryPasswordGenerator);
-        var prepared = creation.prepare(actor, userType, bo, username, realName, college, profiles);
+        var prepared = creation.prepare(actor, account);
         SysUser user = prepared.user();
 
         TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
@@ -259,11 +249,10 @@ public class SystemUserServiceImpl implements ISystemUserService {
                 ? UsernameNormalizer.validateAndNormalizeForStorage(bo.getUsername())
                 : null;
         String normalizedRealName = bo.isRealNamePresent()
-                ? requireNonBlankWithMaxLength(bo.getRealName(), MAX_REAL_NAME_LENGTH, "真实姓名不能为空",
-                        "真实姓名长度不能超过 64 个字符")
+                ? UserCreationSupport.realName(bo.getRealName())
                 : null;
         String normalizedCollege = bo.isCollegePresent()
-                ? normalizeOptionalWithMaxLength(bo.getCollege(), MAX_COLLEGE_LENGTH, "学院长度不能超过 128 个字符")
+                ? UserCreationSupport.college(bo.getCollege())
                 : null;
         String normalizedMobile = bo.isMobilePresent()
                 ? ContactFieldValidator.normalizeAndValidateMobile(bo.getMobile())
@@ -272,7 +261,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
                 ? ContactFieldValidator.normalizeAndValidateEmail(bo.getEmail())
                 : null;
         String normalizedRemark = bo.isRemarkPresent()
-                ? normalizeOptionalWithMaxLength(bo.getRemark(), MAX_REMARK_LENGTH, "管理员备注长度不能超过 500 个字符")
+                ? UserCreationSupport.remark(bo.getRemark())
                 : null;
         ProfilePatchValues profilePatch = validateAndNormalizeProfilePatch(targetUserType, bo);
 
@@ -902,36 +891,6 @@ public class SystemUserServiceImpl implements ISystemUserService {
         return "%" + escaped + "%";
     }
 
-    private static String requireNonBlankWithMaxLength(String raw, int maxLen, String emptyMsg, String maxMsg) {
-        String trimmed = trimToNull(raw);
-        if (trimmed == null) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, emptyMsg);
-        }
-        if (trimmed.length() > maxLen) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, maxMsg);
-        }
-        return trimmed;
-    }
-
-    private static String normalizeOptionalWithMaxLength(String raw, int maxLen, String maxMsg) {
-        String trimmed = trimToNull(raw);
-        if (trimmed == null) {
-            return null;
-        }
-        if (trimmed.length() > maxLen) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, maxMsg);
-        }
-        return trimmed;
-    }
-
-    private static String trimToNull(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String trimmed = raw.strip();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
     private ProfilePatchValues validateAndNormalizeProfilePatch(UserType userType, UpdateUserBO bo) {
         return switch (userType) {
             case STUDENT -> {
@@ -946,13 +905,13 @@ public class SystemUserServiceImpl implements ISystemUserService {
                     yield ProfilePatchValues.student(true, null, true, null, true, null);
                 }
                 String major = stu.isMajorPresent()
-                        ? normalizeOptionalWithMaxLength(stu.getMajor(), MAX_MAJOR_LENGTH, "专业长度不能超过 128 个字符")
+                        ? UserCreationSupport.major(stu.getMajor())
                         : null;
                 String grade = stu.isGradePresent()
-                        ? normalizeOptionalWithMaxLength(stu.getGrade(), MAX_GRADE_LENGTH, "年级长度不能超过 32 个字符")
+                        ? UserCreationSupport.grade(stu.getGrade())
                         : null;
                 String className = stu.isClassNamePresent()
-                        ? normalizeOptionalWithMaxLength(stu.getClassName(), MAX_CLASS_NAME_LENGTH, "行政班级长度不能超过 128 个字符")
+                        ? UserCreationSupport.className(stu.getClassName())
                         : null;
                 yield ProfilePatchValues.student(
                         stu.isMajorPresent(), major,
@@ -972,8 +931,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
                     yield ProfilePatchValues.teacher(true, null);
                 }
                 String title = tch.isProfessionalTitlePresent()
-                        ? normalizeOptionalWithMaxLength(tch.getProfessionalTitle(), MAX_PROFESSIONAL_TITLE_LENGTH,
-                                "职称长度不能超过 64 个字符")
+                        ? UserCreationSupport.professionalTitle(tch.getProfessionalTitle())
                         : null;
                 yield ProfilePatchValues.teacher(tch.isProfessionalTitlePresent(), title);
             }

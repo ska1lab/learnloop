@@ -25,6 +25,7 @@ const fields: Record<string, string> = {
   className: '行政班级',
   professionalTitle: '职称',
 }
+const picker = ref<HTMLInputElement>()
 const file = ref<File>()
 const busy = ref(false)
 const error = ref('')
@@ -34,9 +35,14 @@ const downloaded = ref(false)
 let credentials: ImportCredential[] = []
 let disposed = false
 
+function resetFile() {
+  file.value = undefined
+  if (picker.value) picker.value.value = ''
+}
+
 function clear() {
   disposed = true
-  file.value = undefined
+  resetFile()
   credentials = []
 }
 onBeforeUnmount(clear)
@@ -92,14 +98,13 @@ async function submit() {
     submitted = true
     const result = await importSystemUsersApi(file.value)
     if (disposed) return
+    resetFile()
     if (!result.imported) {
       errors.value = result.errors
-      file.value = undefined
       return
     }
     count.value = result.successCount
     credentials = result.credentials
-    file.value = undefined
     emit('imported')
   } catch (e) {
     if (!submitted) error.value = '凭据生成组件加载失败，尚未提交，请重试'
@@ -110,7 +115,7 @@ async function submit() {
       error.value = e.message
     else {
       error.value = '导入结果未确认，请先核对用户列表和审计记录，避免重复开户。'
-      file.value = undefined
+      resetFile()
     }
   } finally {
     busy.value = false
@@ -171,6 +176,7 @@ async function download() {
           <label class="grid gap-2 text-sm"
             >选择填写好的模板
             <input
+              ref="picker"
               type="file"
               accept=".xlsx"
               :disabled="busy"

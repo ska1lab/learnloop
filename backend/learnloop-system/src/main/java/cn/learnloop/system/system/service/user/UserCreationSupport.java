@@ -17,6 +17,7 @@ import cn.learnloop.system.system.mapper.SysTeacherProfileMapper;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import cn.learnloop.system.system.mapper.SysUserRoleMapper;
 import cn.learnloop.system.system.service.ContactFieldValidator;
+import cn.learnloop.system.system.service.UsernameNormalizer;
 import cn.learnloop.system.system.service.auth.TemporaryPasswordGenerator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -74,35 +75,45 @@ final class UserCreationSupport {
 
     static String professionalTitle(String value) {
         return normalizeOptionalWithMaxLength(value, MAX_PROFESSIONAL_TITLE_LENGTH,
-                        "职称长度不能超过 64 个字符");
+                "职称长度不能超过 64 个字符");
     }
 
-    Prepared prepare(LoginUser actor, UserType userType, CreateUserBO bo, String username, String realName,
-                     String college, NormalizedProfiles profiles) {
-        String remark = normalizeOptionalWithMaxLength(bo.getRemark(), MAX_REMARK_LENGTH, "管理员备注长度不能超过 500 个字符");
-        String mobile = ContactFieldValidator.normalizeAndValidateMobile(bo.getMobile());
-        String email = ContactFieldValidator.normalizeAndValidateEmail(bo.getEmail());
+    static String remark(String value) {
+        return normalizeOptionalWithMaxLength(value, MAX_REMARK_LENGTH, "管理员备注长度不能超过 500 个字符");
+    }
 
+    record Account(UserType type, String username, String realName, String college, String remark, String mobile,
+                   String email, NormalizedProfiles profiles) {
+    }
+
+    static Account normalize(UserType type, CreateUserBO bo) {
+        return new Account(type, UsernameNormalizer.validateAndNormalizeForStorage(bo.getUsername()),
+                realName(bo.getRealName()), college(bo.getCollege()), remark(bo.getRemark()),
+                ContactFieldValidator.normalizeAndValidateMobile(bo.getMobile()),
+                ContactFieldValidator.normalizeAndValidateEmail(bo.getEmail()), validateAndNormalizeProfiles(type, bo));
+    }
+
+    Prepared prepare(LoginUser actor, Account account) {
         String tempPassword = temporaryPasswordGenerator.generate();
         String passwordHash = passwordEncoder.encode(tempPassword);
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         String operator = String.valueOf(actor.getUserId());
 
         SysUser user = new SysUser();
-        user.setUsername(username);
+        user.setUsername(account.username());
         user.setPasswordHash(passwordHash);
-        user.setRealName(realName);
-        user.setUserType(userType.getCode());
-        user.setCollege(college);
-        user.setMobile(mobile);
-        user.setEmail(email);
-        user.setRemark(remark);
+        user.setRealName(account.realName());
+        user.setUserType(account.type().getCode());
+        user.setCollege(account.college());
+        user.setMobile(account.mobile());
+        user.setEmail(account.email());
+        user.setRemark(account.remark());
         user.setStatus(UserStatus.ENABLED.getCode());
         user.setMustChangePassword(Boolean.TRUE);
         user.setCredentialVersion(1L);
         stampAuditFields(user, operator, nowUtc);
 
-        return new Prepared(user, profiles, tempPassword);
+        return new Prepared(user, account.profiles(), tempPassword);
     }
 
     // 由调用方决定事务边界和审计粒度，单个账号与整批开户共用同一写入路径。
@@ -183,7 +194,7 @@ final class UserCreationSupport {
         entity.setUpdater(operator);
         entity.setCreateTime(nowUtc);
         entity.setUpdateTime(nowUtc);
-        entity.setDeleted(Boolean.FALSE);
+        // deleted 交给 MyBatis-Plus 自动填充。当前全局处理器使用本地时间且未注入用户，保留 UTC 和操作人。
     }
 
     private static String requireNonBlankWithMaxLength(String raw, int maxLen, String emptyMsg, String maxMsg) {
@@ -208,7 +219,7 @@ final class UserCreationSupport {
         return trimmed;
     }
 
-    private static String trimToNull(String raw) {
+    static String trimToNull(String raw) {
         if (raw == null) {
             return null;
         }

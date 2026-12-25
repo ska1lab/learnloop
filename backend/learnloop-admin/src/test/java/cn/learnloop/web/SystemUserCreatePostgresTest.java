@@ -481,21 +481,27 @@ class SystemUserCreatePostgresTest {
     void invalidRowsReportPhysicalCoordinatesAndWriteNothing() throws Exception {
         seedUser("batch_mgr", "兼管", "teacher", "ENABLED", new String[]{"admin", "teacher"});
         seedUser("batch_disabled", "停用", "student", "DISABLED", new String[]{"student"});
+        long deletedId = seedUser("batch_deleted", "已删除", "student", "ENABLED", new String[]{"student"});
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate("UPDATE sys_user SET deleted=TRUE WHERE id=" + deletedId);
+        }
         String token = loginAuthenticated(HttpClient.newHttpClient(), "/api/web/auth/login", TRUSTED_WEB_ORIGIN,
                 "batch_mgr", SEED_PASS);
         byte[] file = workbook(new String[]{"00123", "甲", "student"}, new String[]{},
                 new String[]{"00124", "乙", "admin"}, new String[]{"AbC001", "丙", "student"},
                 new String[]{" abc001 ", "丁", "teacher"}, new String[]{"BATCH_DISABLED", "戊", "student"},
-                new String[]{"00125", "", "student"}, new String[]{"00126", "己", "teacher", "", "专业"});
+                new String[]{"00125", "", "student"}, new String[]{"00126", "己", "teacher", "", "专业"},
+                new String[]{"batch_DELETED", "庚", "student"}, new String[]{"...", "辛", "student"});
         var data = new JsonMapper().readTree(upload(token, "users.xlsx", file).body()).path("data");
         assertTrue(data.path("imported").isBoolean());
         assertFalse(data.path("imported").asBoolean());
-        assertEquals(7, data.path("total").asInt());
+        assertEquals(9, data.path("total").asInt());
         assertEquals(0, data.path("successCount").asInt());
         assertFalse(data.has("credentials"));
         var errors = data.path("errors");
-        assertEquals(6, errors.size());
-        var fields = List.of("userType", "username", "username", "username", "realName", "major");
+        assertEquals(8, errors.size());
+        var fields = List.of("userType", "username", "username", "username", "realName", "major", "username", "username");
         for (int i = 0; i < errors.size(); i++) {
             assertEquals(i + 4, errors.get(i).path("row").asInt());
             assertEquals(fields.get(i), errors.get(i).path("field").asString());
@@ -658,7 +664,8 @@ class SystemUserCreatePostgresTest {
             try {
                 var response = upload(token, "users.xlsx", workbook(new String[]{"fail471", "甲", "student"},
                         new String[]{"fail472", "乙", "teacher"}));
-                assertEquals(500, new JsonMapper().readTree(response.body()).path("code").asInt());
+                assertEquals(503, response.statusCode());
+                assertEquals(503, new JsonMapper().readTree(response.body()).path("code").asInt());
                 assertFalse(response.body().contains("credentials"));
                 assertEquals(0, queryInt(stmt, "SELECT count(*) FROM sys_user WHERE username IN ('fail471','fail472')"));
                 assertEquals(1, queryInt(stmt, "SELECT count(*) FROM sys_audit_log WHERE event_type='USER_IMPORTED' "

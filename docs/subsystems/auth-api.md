@@ -130,7 +130,7 @@ Excel 与头像均使用 `multipart/form-data`，文件字段名为 `file`。
 
 使用一个工作表，首行为表头，跳过全空行。只接受 1–500 行数据的 `.xlsx`，文件最大 2 MiB，压缩包最多 256 项，解压合计最多 32 MiB。禁止公式、宏和模板外数据。字段长度和账号规则同单用户创建。表内及库内按规范化登录名查重，停用和软删除账号仍占用登录名。
 
-文件或表头无效、行数超限返回业务码 `400`。行校验失败或并发唯一冲突返回以下结构，客户端须检查 `imported`。整批零开户，无 `credentials`。错误中的 `row` 为 Excel 实际行号，`field` 为列对应的字段名。
+数据库不可用或事务失败按统一契约返回 HTTP 与业务码 `503`。文件或表头无效、行数超限返回业务码 `400`。行校验失败或并发唯一冲突返回以下结构，客户端须检查 `imported`。整批零开户，无 `credentials`。错误中的 `row` 为 Excel 实际行号，`field` 为列对应的字段名。
 
 ```json
 {"code":0,"data":{"imported":false,"total":60,"successCount":0,"errors":[{"row":5,"field":"username","message":"登录名已存在"}]},"msg":"","success":true}

@@ -44,8 +44,7 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(CommonResult.error(ex));
     }
 
-    @ExceptionHandler({org.springframework.web.multipart.MultipartException.class,
-            org.springframework.web.HttpMediaTypeNotSupportedException.class})
+    @ExceptionHandler(org.springframework.web.multipart.MultipartException.class)
     public CommonResult<Void> handleInvalidUpload() {
         return CommonResult.error(GlobalErrorCodeConstants.BAD_REQUEST, "请检查上传格式，文件不能超过 2 MB");
     }

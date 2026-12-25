@@ -19,7 +19,9 @@ import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import cn.learnloop.system.system.service.user.UserImportWorkbook.Entry;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -32,9 +34,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
@@ -56,10 +60,11 @@ public class SystemUserImportServiceImpl implements ISystemUserImportService {
         List<RowError> errors = new ArrayList<>();
         try {
             rows = UserImportWorkbook.read(file, errors);
-            var names = validate(rows, errors);
+            Map<String, List<Integer>> names = new HashMap<>();
+            var accounts = validate(rows, names, errors);
             if (errors.isEmpty()) {
                 try {
-                    return createBatch(actor, ip, rows);
+                    return createBatch(actor, ip, rows, accounts);
                 } catch (DataIntegrityViolationException ex) {
                     // PostgreSQL 唯一冲突后事务已终止，退出事务再定位实际冲突行。
                     if (!usernameConflict(ex) || !checkOccupied(names, errors)) {
@@ -69,6 +74,9 @@ public class SystemUserImportServiceImpl implements ISystemUserImportService {
             }
         } catch (ServiceException ex) {
             failure(actor, ip, rows, errors.size(), rows.isEmpty() ? "INVALID_WORKBOOK" : "IMPORT_DENIED");
+            throw ex;
+        } catch (DataAccessException | TransactionException ex) {
+            failure(actor, ip, rows, errors.size(), "IMPORT_FAILED");
             throw ex;
         } catch (RuntimeException ex) {
             failure(actor, ip, rows, errors.size(), "IMPORT_FAILED");
@@ -80,8 +88,9 @@ public class SystemUserImportServiceImpl implements ISystemUserImportService {
         return new UserImportResultVO(false, rows.size(), 0, errors, null);
     }
 
-    private Map<String, List<Integer>> validate(List<Entry> rows, List<RowError> errors) {
-        Map<String, List<Integer>> names = new HashMap<>();
+    private Map<Integer, UserCreationSupport.Account> validate(List<Entry> rows, Map<String, List<Integer>> names,
+                                                                List<RowError> errors) {
+        Map<Integer, UserCreationSupport.Account> accounts = new LinkedHashMap<>();
         for (Entry row : rows) {
             var input = row.input();
             int n = row.row();
@@ -90,32 +99,42 @@ public class SystemUserImportServiceImpl implements ISystemUserImportService {
             if (username != null) {
                 names.computeIfAbsent(UsernameNormalizer.normalizeForLookup(username), key -> new ArrayList<>()).add(n);
             }
-            check(n, "realName", errors, () -> UserCreationSupport.realName(input.getRealName()));
-            check(n, "college", errors, () -> UserCreationSupport.college(input.getCollege()));
+            String realName = check(n, "realName", errors, () -> UserCreationSupport.realName(input.getRealName()));
+            String college = check(n, "college", errors, () -> UserCreationSupport.college(input.getCollege()));
             UserType type = UserType.fromCode(input.getUserType());
             if (type != UserType.STUDENT && type != UserType.TEACHER) {
                 errors.add(new RowError(n, "userType", "用户类型仅允许 student 或 teacher"));
                 continue;
             }
+            var profiles = UserCreationSupport.NormalizedProfiles.empty();
             var student = input.getStudentProfile();
             if (student != null) {
                 if (type == UserType.TEACHER) {
-                    String field = student.getMajor() != null ? "major" : student.getGrade() != null ? "grade" : "className";
-                    errors.add(new RowError(n, field, "教师不能填写学生资料"));
+                    if (student.getMajor() != null) {
+                        errors.add(new RowError(n, "major", "教师不能填写专业"));
+                    }
+                    if (student.getGrade() != null) {
+                        errors.add(new RowError(n, "grade", "教师不能填写年级"));
+                    }
+                    if (student.getClassName() != null) {
+                        errors.add(new RowError(n, "className", "教师不能填写行政班级"));
+                    }
                 } else {
-                    check(n, "major", errors, () -> UserCreationSupport.major(student.getMajor()));
-                    check(n, "grade", errors, () -> UserCreationSupport.grade(student.getGrade()));
-                    check(n, "className", errors, () -> UserCreationSupport.className(student.getClassName()));
+                    profiles = UserCreationSupport.NormalizedProfiles.student(
+                            check(n, "major", errors, () -> UserCreationSupport.major(student.getMajor())),
+                            check(n, "grade", errors, () -> UserCreationSupport.grade(student.getGrade())),
+                            check(n, "className", errors, () -> UserCreationSupport.className(student.getClassName())));
                 }
             }
             if (input.getTeacherProfile() != null) {
                 if (type == UserType.STUDENT) {
                     errors.add(new RowError(n, "professionalTitle", "学生不能填写职称"));
                 } else {
-                    check(n, "professionalTitle", errors,
-                            () -> UserCreationSupport.professionalTitle(input.getTeacherProfile().getProfessionalTitle()));
+                    profiles = UserCreationSupport.NormalizedProfiles.teacher(check(n, "professionalTitle", errors,
+                            () -> UserCreationSupport.professionalTitle(input.getTeacherProfile().getProfessionalTitle())));
                 }
             }
+            accounts.put(n, new UserCreationSupport.Account(type, username, realName, college, null, null, null, profiles));
         }
         for (var lines : names.values()) {
             if (lines.size() > 1) {
@@ -123,10 +142,10 @@ public class SystemUserImportServiceImpl implements ISystemUserImportService {
             }
         }
         checkOccupied(names, errors);
-        return names;
+        return accounts;
     }
 
-    private static String check(int row, String field, List<RowError> errors, java.util.function.Supplier<String> rule) {
+    private static String check(int row, String field, List<RowError> errors, Supplier<String> rule) {
         try {
             return rule.get();
         } catch (ServiceException ex) {
@@ -146,19 +165,17 @@ public class SystemUserImportServiceImpl implements ISystemUserImportService {
         return !occupied.isEmpty();
     }
 
-    private UserImportResultVO createBatch(LoginUser actor, String ip, List<Entry> rows) {
+    private UserImportResultVO createBatch(LoginUser actor, String ip, List<Entry> rows,
+                                           Map<Integer, UserCreationSupport.Account> accounts) {
         // 事务外生成 BCrypt，事务内按规范化登录名稳定排序以避免交叉批次反向争锁。
         var pending = new TreeMap<String, UserCreationSupport.Prepared>();
         List<Credential> credentials = new ArrayList<>();
-        for (Entry row : rows) {
-            var input = row.input();
-            var type = UserType.fromCode(input.getUserType());
-            var prepared = creation.prepare(actor, type, input, input.getUsername(), input.getRealName(),
-                    input.getCollege(), UserCreationSupport.validateAndNormalizeProfiles(type, input));
-            pending.put(UsernameNormalizer.normalizeForLookup(input.getUsername()), prepared);
-            credentials.add(new Credential(row.row(), input.getUsername(), input.getRealName(),
-                    input.getUserType(), prepared.password()));
-        }
+        accounts.forEach((row, account) -> {
+            var prepared = creation.prepare(actor, account);
+            pending.put(UsernameNormalizer.normalizeForLookup(account.username()), prepared);
+            credentials.add(new Credential(row, account.username(), account.realName(),
+                    account.type().getCode(), prepared.password()));
+        });
         return new TransactionTemplate(txManager).execute(status -> {
             verifyActor(actor);
             var baseRoles = new EnumMap<UserType, SysRole>(UserType.class);
