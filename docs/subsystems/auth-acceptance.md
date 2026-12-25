@@ -1,6 +1,6 @@
 # M1 用户认证与权限管理交付与验收
 
-> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试（Backend 68/68 为 R10 实测基线，R11 未改后端；Web 138/138 通过、Mobile 40/40 通过；R10 前已通过隔离环境实时浏览器 E2E 冒烟 5/5，R10/R11 提交后待复跑浏览器 E2E）；**M1.2 全部 8 个子任务（#39–#46）已完成实现**（#39 用户查询与权限入口、#40 创建账号、#41 维护资料与登录名、#42 账号启停与独立管理员保护、#43 教师兼任管理员与授权撤销、#44 管理员重置密码、#45 查看及维护个人资料、#46 主动改密与全会话撤销），M1.3（#47–#53）尚未开发。
+> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试；**M1.2 全部 8 个子任务（#39–#46）已完成实现与阶段验收**（`main @ de2e5b8`，Backend **128/128**、Web **178/178**、Mobile H5 **45/45**、后端打包 JAR 冒烟与实时 HTTP 联调通过；浏览器 UI 交互 E2E 因 Chrome 远程调试未开启暂未执行），M1.3（#47–#53）尚未开发。
 
 ## 交付顺序
 
@@ -118,3 +118,16 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 
 - 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `./backend/mvnw -f backend/pom.xml test package`。[SystemUserUpdatePostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserUpdatePostgresTest.java) 验证越权、禁用账号、双会话撤销、重复重置、受限凭据与新密码登录，以及日志和审计脱敏。
 - 在 `web/` 运行 `pnpm test:unit`。[SystemUsersView.spec.ts](../../web/src/views/__tests__/SystemUsersView.spec.ts) 验证入口权限、取消、确认、防重复提交、一次性交付、清除、详情刷新和失败提示。
+
+### M1.2 完整阶段验收记录（`main @ de2e5b8`，2026-12-25）
+
+- **代码与迁移基线**：`#39–#46` 均已合并并关闭（`main` 与 `origin/main` 同步）；`sql/migrations/` 含 `V001–V005`（无 `V006`），本地 PostgreSQL `pgvector 1.0.0` 就绪，`flyway_schema_history` 五条均成功，打包 JAR `BOOT-INF/classes/db/migration/` 校验包含 `V001–V005`。
+- **三端全量验证**：
+  - Backend：`.\backend\mvnw.cmd -f backend/pom.xml test package` → `BUILD SUCCESS`（`common 4/4`、`framework 6/6`、`system 60/60`、`admin 58/58`，合计 **128/128**，`0 skipped`）；护栏检查通过（无禁用 JDBC 驱动、迁移脚本无用户凭据）。
+  - Web（`web/`）：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（10 文件 **178/178**）、`pnpm build-only` → 全部通过。
+  - Mobile H5（`mobile/`）：`pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（5 文件 **45/45**） → 全部通过。
+- **打包 JAR 冒烟与实时 HTTP 联调**（隔离库 `learnloop_m12_accept` + 隔离 Redis 前缀 `learnloop:m12accept:`，验后已清理）：
+  - `GET /api/health` → `200 / code=0 / status=UP`；`GET /v3/api-docs` → `200`；`GET /doc.html` → `200`；`GET /api/web/protected-check` → `401`。
+  - 实时串联通过：B01/B02 开户与大小写变体冲突 `101001`、A07/A08 三类账号首次强制改密与受限凭据重用 `401/100005`、B04/B09 普通教师与学生 `403`、B10（资料部分）个人资料更新回显且不含 `remark`、B05 授予/撤销 `admin` 前后旧令牌与刷新 Cookie `401` 及重登权限变化、B06 兼管教师操作管理员/查角色/改角色 `403`、C06 禁用学生全会话失效/登录统一 `100010`/重启用须重登、C07 重置密码全会话与旧密码失效且重登须改密、B07 禁用最后管理员自保护 `400`；`sys_audit_log` 完整且 `sys_audit_outbox` 归零，D07 敏感信息扫描 `0` 泄漏。
+- **未运行项**：Chrome 远程调试未开启（`DevToolsActivePort` 不存在），本次未执行真实浏览器 UI 点击 E2E。
+- **结论**：可进入 M1.3（`#47–#53`）。
