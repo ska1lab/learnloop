@@ -136,6 +136,10 @@ class SystemUserRoleServiceTest {
                 service.updateUserRoles(dualRoleTeacher(2L), 5L, bo("{\"roles\":[\"teacher\",\"admin\"]}"),
                         meta(), "/api/web/system/users/5/roles"));
         assertEquals(GlobalErrorCodeConstants.FORBIDDEN.code(), dualDenied.getCode());
+        verify(auditLogService).recordIndependent(
+                eq(AuditEventType.MANAGEMENT_SCOPE_DENIED),
+                eq(2L), eq(5L), eq(20L), eq("Web"), eq("127.0.0.1"),
+                eq(false), eq("TARGET_OUT_OF_MANAGEMENT_SCOPE"), any());
         verify(sysUserRoleMapper, never()).insertIgnore(any(), any());
         verify(sysUserRoleMapper, never()).deleteRelation(any(), any());
 
@@ -167,6 +171,10 @@ class SystemUserRoleServiceTest {
 
         assertEquals(GlobalErrorCodeConstants.BAD_REQUEST.code(), assertThrows(ServiceException.class, () ->
                 service.updateUserRoles(independentAdmin(1L), 5L, bo("{\"roles\":[\"super_admin\"]}"),
+                        meta(), "/api/web/system/users/5/roles")).getCode());
+
+        assertEquals(GlobalErrorCodeConstants.BAD_REQUEST.code(), assertThrows(ServiceException.class, () ->
+                service.updateUserRoles(independentAdmin(1L), 5L, bo("{\"roles\":[\" teacher \"]}"),
                         meta(), "/api/web/system/users/5/roles")).getCode());
 
         when(sysUserMapper.selectUserDetailRowById(999L)).thenReturn(null);
@@ -219,6 +227,7 @@ class SystemUserRoleServiceTest {
         when(sysRoleMapper.selectByRoleCode("admin")).thenReturn(role(3L, "admin", "管理员", ""));
         when(sysUserMapper.selectByIdForUpdate(5L)).thenReturn(user(5L, "teacher"));
         when(sysRoleMapper.selectRoleCodesByUserIdFresh(5L)).thenReturn(List.of("teacher"));
+        when(sysUserMapper.touchUpdatedByAdmin(eq(5L), eq("1"), any())).thenReturn(1);
         when(userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
                 eq(5L), eq(1L), eq("ROLE_CHANGED"), eq("127.0.0.1"))).thenReturn(2);
         doThrow(new DataAccessResourceFailureException("audit down"))
@@ -242,6 +251,7 @@ class SystemUserRoleServiceTest {
         when(sysRoleMapper.selectByRoleCode("admin")).thenReturn(role(3L, "admin", "管理员", ""));
         when(sysUserMapper.selectByIdForUpdate(5L)).thenReturn(user(5L, "teacher"));
         when(sysRoleMapper.selectRoleCodesByUserIdFresh(5L)).thenReturn(List.of("admin", "teacher"));
+        when(sysUserMapper.touchUpdatedByAdmin(eq(5L), eq("1"), any())).thenReturn(1);
         when(userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
                 eq(5L), eq(1L), eq("ROLE_CHANGED"), eq("127.0.0.1"))).thenReturn(1);
 

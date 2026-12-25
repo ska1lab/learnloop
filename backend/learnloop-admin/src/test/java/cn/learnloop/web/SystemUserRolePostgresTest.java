@@ -210,12 +210,18 @@ class SystemUserRolePostgresTest {
             assertEquals(403, putRoles(client, dualSession.accessToken(), studentId, "{\"roles\":[\"student\",\"admin\"]}").statusCode());
             assertEquals(403, putRoles(client, dualSession.accessToken(), adminId, "{\"roles\":[\"admin\"]}").statusCode());
             assertEquals(200, get(client, "/api/web/auth/me", dualSession.accessToken()).statusCode());
+            assertEquals(5, countAudit("MANAGEMENT_SCOPE_DENIED", dualId),
+                    "B06: all 5 dual-role teacher role requests must record MANAGEMENT_SCOPE_DENIED");
 
             // 3. B09: student & normal teacher cannot modify own roles
             assertEquals(403, putRoles(client, studentSession.accessToken(), studentId, "{\"roles\":[\"student\",\"admin\"]}").statusCode());
             assertEquals(403, putRoles(client, teacherSession.accessToken(), teacherId, "{\"roles\":[\"teacher\",\"admin\"]}").statusCode());
             assertEquals(List.of("student"), queryRoles(studentId));
             assertEquals(List.of("teacher"), queryRoles(teacherId));
+            assertEquals(1, countAudit("ACCESS_DENIED", studentId),
+                    "B09: student cross-client/unauthorized role edit must record ACCESS_DENIED");
+            assertEquals(1, countAudit("ACCESS_DENIED", teacherId),
+                    "B09: normal teacher unauthorized role edit must record ACCESS_DENIED");
 
             // 4. Illegal combinations, self-modification, forged fields, nonexistent target
             assertTrue(putRoles(client, adminSession.accessToken(), adminId, "{\"roles\":[\"admin\"]}").body().contains("\"code\":400"));
@@ -225,6 +231,7 @@ class SystemUserRolePostgresTest {
             assertTrue(putRoles(client, adminSession.accessToken(), teacherId, "{\"roles\":[\"teacher\",\"admin\"],\"userType\":\"admin\"}").body().contains("\"code\":400"));
             assertTrue(putRoles(client, adminSession.accessToken(), teacherId, "{\"roles\":[\"teacher\",\"teacher\"]}").body().contains("\"code\":400"));
             assertTrue(putRoles(client, adminSession.accessToken(), teacherId, "{\"roles\":[\"unknown\"]}").body().contains("\"code\":400"));
+            assertTrue(putRoles(client, adminSession.accessToken(), teacherId, "{\"roles\":[\" teacher \"]}").body().contains("\"code\":400"));
             assertTrue(putRoles(client, adminSession.accessToken(), 999999L, "{\"roles\":[\"teacher\",\"admin\"]}").body().contains("\"code\":101003"));
             assertEquals(List.of("teacher"), queryRoles(teacherId));
             assertEquals(403, get(client, "/api/web/system/users", teacherSession.accessToken()).statusCode());
@@ -238,12 +245,14 @@ class SystemUserRolePostgresTest {
             assertEquals(200, get(client, "/api/web/auth/me", teacherSession.accessToken()).statusCode(),
                     "Grant failure must roll back session revocation");
             assertEquals(0, countOutbox(), "Grant failure must not leave outbox rows behind");
+            assertEquals(0, countAudit("ROLE_GRANTED", adminId), "Failed grant must not write ROLE_GRANTED");
 
             // 6. B05: Grant admin role to normal teacher -> old session immediately invalid, re-login gets scoped admin access
             HttpResponse<String> grantOk = putRoles(client, adminSession.accessToken(), teacherId, "{\"roles\":[\"teacher\",\"admin\"]}");
             assertEquals(200, grantOk.statusCode(), grantOk.body());
             assertTrue(grantOk.body().contains("\"code\":0"), grantOk.body());
             assertEquals(List.of("admin", "teacher"), queryRoles(teacherId));
+            assertEquals(1, countAudit("ROLE_GRANTED", adminId), "Successful grant must record ROLE_GRANTED");
             assertEquals(401, get(client, "/api/web/auth/me", teacherSession.accessToken()).statusCode());
             assertEquals(401, refresh(client, teacherSession.refreshCookie()).statusCode());
 
@@ -376,6 +385,18 @@ class SystemUserRolePostgresTest {
                 roles.add(rs.getString(1));
             }
             return roles;
+        }
+    }
+
+    private int countAudit(String eventType, long actorUserId) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = ? AND actor_user_id = ?")) {
+            ps.setString(1, eventType);
+            ps.setLong(2, actorUserId);
+            ResultSet rs = ps.executeQuery();
+            rs.next();
+            return rs.getInt(1);
         }
     }
 

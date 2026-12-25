@@ -743,9 +743,10 @@ public class SystemUserServiceImpl implements ISystemUserService {
             if (currentCodes != null) {
                 for (String code : currentCodes) {
                     RoleCode parsed = RoleCode.fromCode(code);
-                    if (parsed != null) {
-                        currentRoles.add(parsed);
+                    if (parsed == null) {
+                        throw new ServiceException(GlobalErrorCodeConstants.INTERNAL_SERVER_ERROR, "账号现有角色数据异常");
                     }
+                    currentRoles.add(parsed);
                 }
             }
             if (currentRoles.equals(desiredRoles)) {
@@ -764,7 +765,9 @@ public class SystemUserServiceImpl implements ISystemUserService {
             } else {
                 sysUserRoleMapper.deleteRelation(targetUserId, adminRole.getId());
             }
-            sysUserMapper.touchUpdatedByAdmin(targetUserId, operator, nowUtc);
+            if (sysUserMapper.touchUpdatedByAdmin(targetUserId, operator, nowUtc) != 1) {
+                throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+            }
 
             int revokedCount = userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
                     targetUserId, actor.getUserId(), "ROLE_CHANGED", clientIp);
@@ -812,8 +815,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
     private static Set<RoleCode> parseAndValidateRoleSet(List<String> rawRoles) {
         Set<RoleCode> result = EnumSet.noneOf(RoleCode.class);
         for (String raw : rawRoles) {
-            String trimmed = trimToNull(raw);
-            RoleCode parsed = RoleCode.fromCode(trimmed);
+            RoleCode parsed = RoleCode.fromCode(raw);
             if (parsed == null) {
                 throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "包含不支持的系统角色");
             }
