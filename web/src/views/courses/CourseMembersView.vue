@@ -1,21 +1,30 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { History, UserCheck, Users } from 'lucide-vue-next'
+import CourseTeacherTeamPanel from '@/components/courses/CourseTeacherTeamPanel.vue'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ROUTE_NAMES } from '@/config/pages'
 import { useCourseContextStore } from '@/stores/courseContext'
 
 type MemberTab = 'students' | 'teachers' | 'events'
 
+const router = useRouter()
 const courseContext = useCourseContextStore()
 const course = computed(() => courseContext.currentCourse)
-const activeTab = ref<MemberTab>('students')
+const activeTab = ref<MemberTab>('teachers')
 
 const tabs: Array<{ key: MemberTab; label: string; icon: typeof Users }> = [
   { key: 'students', label: '学生成员', icon: Users },
   { key: 'teachers', label: '教师团队', icon: UserCheck },
   { key: 'events', label: '成员变更记录', icon: History },
 ]
+
+function handleTeacherLeft() {
+  courseContext.reset()
+  router.replace({ name: ROUTE_NAMES.courses })
+}
 </script>
 
 <template>
@@ -26,7 +35,7 @@ const tabs: Array<{ key: MemberTab; label: string; icon: typeof Users }> = [
       <div class="flex flex-col gap-1">
         <div class="flex items-center gap-2">
           <CardTitle class="text-base">成员管理</CardTitle>
-          <Badge variant="outline" class="text-[11px]">M2.1 T02 / T03 待接入</Badge>
+          <Badge variant="outline" class="text-[11px]">教师团队已接入</Badge>
         </div>
         <CardDescription>
           当前课程：{{ course.name }}（{{ course.className }}），学生
@@ -60,10 +69,10 @@ const tabs: Array<{ key: MemberTab; label: string; icon: typeof Users }> = [
       </button>
     </div>
 
-    <CardContent class="py-10">
+    <CardContent class="py-6">
       <div
         v-if="activeTab === 'students'"
-        class="mx-auto flex max-w-lg flex-col items-center gap-2 text-center"
+        class="mx-auto flex max-w-lg flex-col items-center gap-2 py-4 text-center"
         data-testid="members-panel-students"
       >
         <Users class="size-8 text-muted-foreground/60" aria-hidden="true" />
@@ -74,29 +83,19 @@ const tabs: Array<{ key: MemberTab; label: string; icon: typeof Users }> = [
         </p>
       </div>
 
-      <div
-        v-else-if="activeTab === 'teachers'"
-        class="mx-auto flex max-w-lg flex-col items-center gap-2 text-center"
-        data-testid="members-panel-teachers"
-      >
-        <UserCheck class="size-8 text-muted-foreground/60" aria-hidden="true" />
-        <p class="text-sm font-medium text-foreground">教师团队管理待 M2.1 T02 接入</p>
-        <p class="text-xs leading-relaxed text-muted-foreground">
-          接入后将展示课程负责人（当前：{{
-            course.owner.realName
-          }}）与协作教师，并按权限提供添加、移除、负责人转让与协作退出操作。
-        </p>
+      <div v-else-if="activeTab === 'teachers'" data-testid="members-panel-teachers">
+        <CourseTeacherTeamPanel :course-id="course.id" @left="handleTeacherLeft" />
       </div>
 
       <div
         v-else
-        class="mx-auto flex max-w-lg flex-col items-center gap-2 text-center"
+        class="mx-auto flex max-w-lg flex-col items-center gap-2 py-4 text-center"
         data-testid="members-panel-events"
       >
         <History class="size-8 text-muted-foreground/60" aria-hidden="true" />
-        <p class="text-sm font-medium text-foreground">成员变更记录待 M2.1 T02 / T03 接入</p>
+        <p class="text-sm font-medium text-foreground">成员变更记录界面待 M2.1 T03 接入</p>
         <p class="text-xs leading-relaxed text-muted-foreground">
-          接入后将分页展示加入、退出、移除、重新加入及教师团队变更记录（不暴露平台管理审计详情）。
+          后端变更记录接口（/member-events）已就绪，完整分页筛选面板将在 M2.1 T03 接入。
         </p>
       </div>
     </CardContent>

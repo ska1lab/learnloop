@@ -16,11 +16,14 @@ import cn.learnloop.system.course.domain.enums.CourseMemberStatus;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
 import cn.learnloop.system.course.domain.team.bo.AddCollaboratorBO;
 import cn.learnloop.system.course.domain.team.bo.TeacherLookupBO;
+import cn.learnloop.system.course.domain.team.bo.TeacherMemberEventPageQueryBO;
 import cn.learnloop.system.course.domain.team.bo.TeacherMemberPageQueryBO;
 import cn.learnloop.system.course.domain.team.bo.TransferOwnerBO;
 import cn.learnloop.system.course.domain.team.vo.CourseTransferResultVO;
 import cn.learnloop.system.course.domain.team.vo.TeacherAccountLookupRow;
 import cn.learnloop.system.course.domain.team.vo.TeacherLookupVO;
+import cn.learnloop.system.course.domain.team.vo.TeacherMemberEventItemVO;
+import cn.learnloop.system.course.domain.team.vo.TeacherMemberEventRow;
 import cn.learnloop.system.course.domain.team.vo.TeacherMemberItemVO;
 import cn.learnloop.system.course.domain.team.vo.TeacherMemberRow;
 import cn.learnloop.system.course.domain.vo.CourseLifecycleRecordVO;
@@ -121,6 +124,40 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
             return new PageResult<>(list, total);
         } catch (DataAccessException ex) {
             log.error("[course-team][db error on pageTeacherMembers courseId={} err={}]",
+                    courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public PageResult<TeacherMemberEventItemVO> pageMemberEvents(LoginUser actor,
+                                                                 Long courseId,
+                                                                 TeacherMemberEventPageQueryBO query,
+                                                                 HttpRequestMeta meta,
+                                                                 String requestPath) {
+        CourseAccessRequirement requirement = new CourseAccessRequirement(
+                CourseMemberRole.TEACHER, false, null, "LIST_MEMBER_EVENTS");
+        courseAccessService.requireAccess(actor, courseId, requirement, meta, requestPath);
+
+        TeacherMemberEventPageQueryBO effectiveQuery = query != null ? query : new TeacherMemberEventPageQueryBO();
+        String memberRole = normalizeOptionalMemberRole(effectiveQuery.getMemberRole());
+        String eventType = normalizeOptionalEventType(effectiveQuery.getEventType());
+
+        try {
+            long total = teamMapper.countCourseMemberEvents(courseId, memberRole, eventType);
+            if (total == 0L) {
+                return PageResult.empty(0L);
+            }
+            long offset = (long) (effectiveQuery.getPageNo() - 1) * effectiveQuery.getPageSize();
+            List<TeacherMemberEventRow> rows = teamMapper.selectCourseMemberEventPage(
+                    courseId, memberRole, eventType, offset, effectiveQuery.getPageSize());
+            List<TeacherMemberEventItemVO> list = new ArrayList<>(rows.size());
+            for (TeacherMemberEventRow row : rows) {
+                list.add(toMemberEventItemVO(row));
+            }
+            return new PageResult<>(list, total);
+        } catch (DataAccessException ex) {
+            log.error("[course-team][db error on pageMemberEvents courseId={} err={}]",
                     courseId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
@@ -813,6 +850,55 @@ public class CourseTeacherTeamServiceImpl implements ICourseTeacherTeamService {
             }
         }
         throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "成员状态筛选参数不正确");
+    }
+
+    private String normalizeOptionalMemberRole(String raw) {
+        String trimmed = CourseRules.trimToNull(raw);
+        if (trimmed == null) {
+            return null;
+        }
+        String upper = trimmed.toUpperCase(Locale.ROOT);
+        for (CourseMemberRole role : CourseMemberRole.values()) {
+            if (role.name().equals(upper)) {
+                return upper;
+            }
+        }
+        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "成员角色筛选参数不正确");
+    }
+
+    private String normalizeOptionalEventType(String raw) {
+        String trimmed = CourseRules.trimToNull(raw);
+        if (trimmed == null) {
+            return null;
+        }
+        String upper = trimmed.toUpperCase(Locale.ROOT);
+        for (CourseMemberEventType type : CourseMemberEventType.values()) {
+            if (type.name().equals(upper)) {
+                return upper;
+            }
+        }
+        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "成员事件类型筛选参数不正确");
+    }
+
+    private TeacherMemberEventItemVO toMemberEventItemVO(TeacherMemberEventRow row) {
+        TeacherMemberEventItemVO vo = new TeacherMemberEventItemVO();
+        vo.setId(String.valueOf(row.getId()));
+        vo.setCourseId(String.valueOf(row.getCourseId()));
+        vo.setUserId(String.valueOf(row.getUserId()));
+        vo.setUsername(row.getUsername());
+        vo.setRealName(row.getRealName());
+        vo.setMemberRole(row.getMemberRole());
+        vo.setActorUserId(String.valueOf(row.getActorUserId()));
+        vo.setActorUsername(row.getActorUsername());
+        vo.setActorRealName(row.getActorRealName());
+        vo.setOperationId(row.getOperationId());
+        vo.setEventType(row.getEventType());
+        vo.setBeforeStatus(row.getBeforeStatus());
+        vo.setAfterStatus(row.getAfterStatus());
+        vo.setSource(row.getSource());
+        vo.setReason(row.getReason());
+        vo.setOccurredAt(UtcTimeUtils.formatUtc(row.getOccurredAt()));
+        return vo;
     }
 
     private String appendHistory(String existingJson, CourseLifecycleRecordVO record) {

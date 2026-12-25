@@ -4,10 +4,12 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.course.domain.team.bo.AddCollaboratorBO;
 import cn.learnloop.system.course.domain.team.bo.TeacherLookupBO;
+import cn.learnloop.system.course.domain.team.bo.TeacherMemberEventPageQueryBO;
 import cn.learnloop.system.course.domain.team.bo.TeacherMemberPageQueryBO;
 import cn.learnloop.system.course.domain.team.bo.TransferOwnerBO;
 import cn.learnloop.system.course.domain.team.vo.CourseTransferResultVO;
 import cn.learnloop.system.course.domain.team.vo.TeacherLookupVO;
+import cn.learnloop.system.course.domain.team.vo.TeacherMemberEventItemVO;
 import cn.learnloop.system.course.domain.team.vo.TeacherMemberItemVO;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 
@@ -21,6 +23,12 @@ public interface ICourseTeacherTeamService {
                                                        TeacherMemberPageQueryBO query,
                                                        HttpRequestMeta meta,
                                                        String requestPath);
+
+    PageResult<TeacherMemberEventItemVO> pageMemberEvents(LoginUser actor,
+                                                          Long courseId,
+                                                          TeacherMemberEventPageQueryBO query,
+                                                          HttpRequestMeta meta,
+                                                          String requestPath);
 
     TeacherLookupVO lookupTeacher(LoginUser actor,
                                   Long courseId,

@@ -242,6 +242,30 @@ public class CourseHandoverServiceImpl implements ICourseHandoverService {
                 if (course == null || !Objects.equals(course.getOwnerUserId(), preOwnerId)) {
                     throw new ServiceException(CourseErrorCodeConstants.COURSE_HANDOVER_CONDITION_CHANGED);
                 }
+
+                Map<Long, CourseMember> lockedMembers = new HashMap<>(2);
+                for (Long uid : CourseTeamRules.sortedUniqueLockIds(preOwnerId, targetUserId)) {
+                    lockedMembers.put(uid, teamMapper.selectMemberForUpdate(courseId, uid));
+                }
+
+                // 锁定当前管理员会话后，立即复核会话、角色与权限（先鉴权再判断业务条件，防止向失效会话泄露版本/状态）
+                Long sessionId = actor.getSessionId();
+                SysSession session = sessionId != null ? sysSessionMapper.selectByIdForUpdate(sessionId) : null;
+                LocalDateTime nowUtc = nowUtcMicros();
+                if (session == null
+                        || !Objects.equals(actorId, session.getUserId())
+                        || session.getRevokedAt() != null
+                        || session.getExpiresAt() == null
+                        || !session.getExpiresAt().isAfter(nowUtc)) {
+                    throw new ScopeDeniedInTxException("ADMIN_SESSION_INVALID");
+                }
+                List<String> freshRoles = sysRoleMapper.selectRoleCodesByUserIdFresh(actorId);
+                List<String> freshPerms = sysPermissionMapper.selectPermissionCodesByUserId(actorId);
+                if (freshRoles == null || !freshRoles.contains(RoleCode.ADMIN.getCode())
+                        || freshPerms == null || !freshPerms.contains("system:course-handover:transfer")) {
+                    throw new ScopeDeniedInTxException("ADMIN_PERM_REVOKED");
+                }
+
                 if (!Objects.equals(course.getVersion(), expectedVersion)) {
                     throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
                 }
@@ -270,29 +294,6 @@ public class CourseHandoverServiceImpl implements ICourseHandoverService {
                         course.getName(), course.getClassName(), course.getId());
                 if (dupStatus != null) {
                     throw new ServiceException(CourseErrorCodeConstants.COURSE_HANDOVER_DUPLICATE_OFFERING);
-                }
-
-                Map<Long, CourseMember> lockedMembers = new HashMap<>(2);
-                for (Long uid : CourseTeamRules.sortedUniqueLockIds(preOwnerId, targetUserId)) {
-                    lockedMembers.put(uid, teamMapper.selectMemberForUpdate(courseId, uid));
-                }
-
-                // 锁定当前管理员会话后，再重新读取最新角色与权限（严格遵循先加锁后重读）
-                Long sessionId = actor.getSessionId();
-                SysSession session = sessionId != null ? sysSessionMapper.selectByIdForUpdate(sessionId) : null;
-                LocalDateTime nowUtc = nowUtcMicros();
-                if (session == null
-                        || !Objects.equals(actorId, session.getUserId())
-                        || session.getRevokedAt() != null
-                        || session.getExpiresAt() == null
-                        || !session.getExpiresAt().isAfter(nowUtc)) {
-                    throw new ScopeDeniedInTxException("ADMIN_SESSION_INVALID");
-                }
-                List<String> freshRoles = sysRoleMapper.selectRoleCodesByUserIdFresh(actorId);
-                List<String> freshPerms = sysPermissionMapper.selectPermissionCodesByUserId(actorId);
-                if (freshRoles == null || !freshRoles.contains(RoleCode.ADMIN.getCode())
-                        || freshPerms == null || !freshPerms.contains("system:course-handover:transfer")) {
-                    throw new ScopeDeniedInTxException("ADMIN_PERM_REVOKED");
                 }
 
                 CourseMember oldOwnerMember = lockedMembers.get(preOwnerId);

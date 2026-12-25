@@ -3,6 +3,7 @@ package cn.learnloop.system.course.mapper;
 import cn.learnloop.system.course.domain.entity.Course;
 import cn.learnloop.system.course.domain.entity.CourseMember;
 import cn.learnloop.system.course.domain.team.vo.TeacherAccountLookupRow;
+import cn.learnloop.system.course.domain.team.vo.TeacherMemberEventRow;
 import cn.learnloop.system.course.domain.team.vo.TeacherMemberRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -67,4 +68,14 @@ public interface CourseTeacherTeamMapper {
                                      @Param("lifecycleHistory") String lifecycleHistory,
                                      @Param("updater") String updater,
                                      @Param("updatedAt") LocalDateTime updatedAt);
+
+    long countCourseMemberEvents(@Param("courseId") Long courseId,
+                                 @Param("memberRole") String memberRole,
+                                 @Param("eventType") String eventType);
+
+    List<TeacherMemberEventRow> selectCourseMemberEventPage(@Param("courseId") Long courseId,
+                                                            @Param("memberRole") String memberRole,
+                                                            @Param("eventType") String eventType,
+                                                            @Param("offset") long offset,
+                                                            @Param("limit") int limit);
 }

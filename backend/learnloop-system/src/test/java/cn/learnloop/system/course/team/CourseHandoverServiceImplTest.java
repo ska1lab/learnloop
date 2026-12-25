@@ -268,6 +268,9 @@ class CourseHandoverServiceImplTest {
         when(sysUserMapper.selectByIdForUpdate(1L)).thenReturn(user(1L, "admin", "admin", "ENABLED"));
         when(sysUserMapper.selectByIdForUpdate(15L)).thenReturn(user(15L, "T00015", "teacher", "ENABLED"));
         when(teamMapper.selectActiveCourseByIdForUpdate(9L)).thenReturn(archivedCourse(9L, 40L, 4));
+        when(sysSessionMapper.selectByIdForUpdate(100L)).thenReturn(activeSession(100L, 1L));
+        when(sysRoleMapper.selectRoleCodesByUserIdFresh(1L)).thenReturn(List.of("admin"));
+        when(sysPermissionMapper.selectPermissionCodesByUserId(1L)).thenReturn(List.of("system:course-handover:transfer"));
 
         HandoverTransferBO bo = new HandoverTransferBO();
         bo.setTargetUserId("15");
@@ -289,5 +292,28 @@ class CourseHandoverServiceImplTest {
                 () -> service.executeHandover(admin, 9L, bo, META, "/api/web/system/course-handovers/9/transfer"));
         assertEquals(CourseErrorCodeConstants.COURSE_HANDOVER_DUPLICATE_OFFERING.code(), dupEx.getCode());
         verify(handoverMapper, never()).updateCourseOwnerForHandover(anyLong(), anyLong(), anyInt(), anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void executeHandoverRejectsRevokedAdminSessionBeforeVersionCheck() {
+        LoginUser admin = independentAdmin(1L, 100L);
+        when(sysUserMapper.selectById(1L)).thenReturn(user(1L, "admin", "admin", "ENABLED"));
+        when(handoverMapper.selectActiveCourseOwnerId(9L)).thenReturn(40L);
+        when(sysUserMapper.selectByIdForUpdate(1L)).thenReturn(user(1L, "admin", "admin", "ENABLED"));
+        when(sysUserMapper.selectByIdForUpdate(15L)).thenReturn(user(15L, "T00015", "teacher", "ENABLED"));
+        when(sysUserMapper.selectByIdForUpdate(40L)).thenReturn(user(40L, "T00040", "teacher", "DISABLED"));
+        when(teamMapper.selectActiveCourseByIdForUpdate(9L)).thenReturn(archivedCourse(9L, 40L, 4));
+        SysSession revoked = activeSession(100L, 1L);
+        revoked.setRevokedAt(NOW_UTC.minusMinutes(1));
+        when(sysSessionMapper.selectByIdForUpdate(100L)).thenReturn(revoked);
+
+        HandoverTransferBO bo = new HandoverTransferBO();
+        bo.setTargetUserId("15");
+        bo.setVersion(1); // intentionally stale version
+        bo.setReason("原负责人离职交接验证");
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> service.executeHandover(admin, 9L, bo, META, "/api/web/system/course-handovers/9/transfer"));
+        assertEquals(GlobalErrorCodeConstants.FORBIDDEN.code(), ex.getCode());
     }
 }

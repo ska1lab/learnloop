@@ -5,11 +5,13 @@ import cn.learnloop.common.exception.enums.CourseErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.course.domain.bo.CreateCourseBO;
+import cn.learnloop.system.course.domain.bo.UpdateCourseBO;
 import cn.learnloop.system.course.domain.team.bo.AddCollaboratorBO;
 import cn.learnloop.system.course.domain.team.bo.HandoverLookupBO;
 import cn.learnloop.system.course.domain.team.bo.HandoverPageQueryBO;
 import cn.learnloop.system.course.domain.team.bo.HandoverTransferBO;
 import cn.learnloop.system.course.domain.team.bo.TeacherLookupBO;
+import cn.learnloop.system.course.domain.team.bo.TeacherMemberEventPageQueryBO;
 import cn.learnloop.system.course.domain.team.bo.TransferOwnerBO;
 import cn.learnloop.system.course.domain.team.vo.CourseHandoverResultVO;
 import cn.learnloop.system.course.domain.team.vo.CourseTransferResultVO;
@@ -51,11 +53,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真实 PostgreSQL + Redis 集成测试（Issue #72：教师团队、并发转让、异常交接与收权补偿）。
  * <p>并行开发阶段不执行，由主控集成阶段设置隔离 DB_URL / DB_PASSWORD / REDIS_DATABASE 后串行补跑。</p>
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 class CourseTeacherTeamHandoverPostgresTest {
 
     private static final HttpRequestMeta META = new HttpRequestMeta("127.0.0.1", "IntegrationTest", "IntegrationTest");
+    private static final String REDIS_PREFIX = "learnloop:it:m2team:" + UUID.randomUUID().toString().replace("-", "").substring(0, 8) + ":";
 
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
@@ -65,6 +68,9 @@ class CourseTeacherTeamHandoverPostgresTest {
         }
         registry.add("spring.datasource.password", () -> System.getenv("DB_PASSWORD"));
         registry.add("learnloop.retention.enabled", () -> "false");
+        registry.add("learnloop.bootstrap.admin.username", () -> "");
+        registry.add("learnloop.bootstrap.admin.password", () -> "");
+        registry.add("learnloop.redis.key-prefix", () -> REDIS_PREFIX);
     }
 
     @Autowired
@@ -110,7 +116,8 @@ class CourseTeacherTeamHandoverPostgresTest {
                     teacherTeamService.transferOwner(owner.loginUser, courseId, bo, META, "/transfer");
                     successCount.incrementAndGet();
                 } catch (ServiceException ex) {
-                    if (CourseErrorCodeConstants.COURSE_VERSION_CONFLICT.code().equals(ex.getCode())) {
+                    if (CourseErrorCodeConstants.COURSE_VERSION_CONFLICT.code().equals(ex.getCode())
+                            || GlobalErrorCodeConstants.FORBIDDEN.code().equals(ex.getCode())) {
                         conflictCount.incrementAndGet();
                     }
                 } catch (InterruptedException ignored) {
@@ -127,7 +134,8 @@ class CourseTeacherTeamHandoverPostgresTest {
                     teacherTeamService.transferOwner(owner.loginUser, courseId, bo, META, "/transfer");
                     successCount.incrementAndGet();
                 } catch (ServiceException ex) {
-                    if (CourseErrorCodeConstants.COURSE_VERSION_CONFLICT.code().equals(ex.getCode())) {
+                    if (CourseErrorCodeConstants.COURSE_VERSION_CONFLICT.code().equals(ex.getCode())
+                            || GlobalErrorCodeConstants.FORBIDDEN.code().equals(ex.getCode())) {
                         conflictCount.incrementAndGet();
                     }
                 } catch (InterruptedException ignored) {
@@ -144,6 +152,11 @@ class CourseTeacherTeamHandoverPostgresTest {
 
         assertEquals(1, successCount.get());
         assertEquals(1, conflictCount.get());
+
+        Long finalOwnerId = jdbcTemplate.queryForObject("SELECT owner_user_id FROM course WHERE id = ?", Long.class, courseId);
+        assertTrue(Set.of(collabA.userId, collabB.userId).contains(finalOwnerId));
+        Integer finalVersion = jdbcTemplate.queryForObject("SELECT version FROM course WHERE id = ?", Integer.class, courseId);
+        assertEquals(course.getVersion() + 1, finalVersion);
 
         Integer transferEventCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM course_member_event WHERE course_id = ? AND event_type IN ('OWNER_TRANSFERRED_OUT','OWNER_TRANSFERRED_IN')",
@@ -286,6 +299,75 @@ class CourseTeacherTeamHandoverPostgresTest {
         } else {
             assertEquals(owner.userId, finalOwner);
         }
+    }
+
+    @Test
+    void collaboratorPermissionsOwnerSelfLeaveAndDuplicateTransferHandoverRejection() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        SeedUser owner = seedUser("T72B1_" + suffix, "teacher", Set.of("teacher"));
+        SeedUser collab = seedUser("T72B2_" + suffix, "teacher", Set.of("teacher"));
+        SeedUser conflictTarget = seedUser("T72B3_" + suffix, "teacher", Set.of("teacher"));
+        SeedUser admin = seedUser("A72B4_" + suffix, "admin", Set.of("admin"));
+
+        String courseName = "重复冲突课-" + suffix;
+        CourseDetailVO course = createCourse(owner.loginUser, courseName, "1班");
+        Long courseId = Long.parseLong(course.getId());
+        addCollab(owner.loginUser, courseId, collab);
+        addCollab(owner.loginUser, courseId, conflictTarget);
+
+        // B01: collaborator can read course & list events, but cannot update course or manage team
+        assertNotNull(courseService.getCourseDetail(collab.loginUser, courseId, META, "/c"));
+        assertTrue(teacherTeamService.pageMemberEvents(collab.loginUser, courseId, new TeacherMemberEventPageQueryBO(), META, "/events").getTotal() >= 2);
+        UpdateCourseBO updateBo = new UpdateCourseBO();
+        updateBo.setVersion(course.getVersion());
+        updateBo.setName("越权修改");
+        ServiceException collabUpdateDenied = assertThrows(ServiceException.class,
+                () -> courseService.updateCourse(collab.loginUser, courseId, updateBo, META, "/update"));
+        assertEquals(GlobalErrorCodeConstants.FORBIDDEN.code(), collabUpdateDenied.getCode());
+
+        // B02: owner direct leave rejected -> 200102
+        ServiceException ownerLeaveEx = assertThrows(ServiceException.class,
+                () -> teacherTeamService.leaveCourse(owner.loginUser, courseId, META, "/leave"));
+        assertEquals(CourseErrorCodeConstants.COURSE_MEMBER_CONDITION_NOT_MET.code(), ownerLeaveEx.getCode());
+
+        // B04: normal transfer duplicate offering rejected with 200001 and zero partial writes
+        createCourse(conflictTarget.loginUser, courseName, "1班");
+        TransferOwnerBO dupTransfer = new TransferOwnerBO();
+        dupTransfer.setTargetUserId(String.valueOf(conflictTarget.userId));
+        dupTransfer.setVersion(course.getVersion());
+        ServiceException dupTransferEx = assertThrows(ServiceException.class,
+                () -> teacherTeamService.transferOwner(owner.loginUser, courseId, dupTransfer, META, "/transfer"));
+        assertEquals(CourseErrorCodeConstants.COURSE_DUPLICATE_OFFERING.code(), dupTransferEx.getCode());
+        assertEquals(owner.userId, jdbcTemplate.queryForObject("SELECT owner_user_id FROM course WHERE id = ?", Long.class, courseId));
+
+        // B04: handover duplicate offering rejected with 200702 and zero partial writes
+        jdbcTemplate.update("UPDATE sys_user SET status = 'DISABLED' WHERE id = ?", owner.userId);
+        HandoverTransferBO dupHandover = new HandoverTransferBO();
+        dupHandover.setTargetUserId(String.valueOf(conflictTarget.userId));
+        dupHandover.setVersion(course.getVersion());
+        dupHandover.setReason("重复开课异常交接冲突测试");
+        ServiceException dupHandoverEx = assertThrows(ServiceException.class,
+                () -> handoverService.executeHandover(admin.loginUser, courseId, dupHandover, META, "/handover"));
+        assertEquals(CourseErrorCodeConstants.COURSE_HANDOVER_DUPLICATE_OFFERING.code(), dupHandoverEx.getCode());
+        assertEquals(owner.userId, jdbcTemplate.queryForObject("SELECT owner_user_id FROM course WHERE id = ?", Long.class, courseId));
+
+        // Re-enable owner, transfer to non-conflicting collab, then old owner leaves and loses access
+        jdbcTemplate.update("UPDATE sys_user SET status = 'ENABLED' WHERE id = ?", owner.userId);
+        TransferOwnerBO okTransfer = new TransferOwnerBO();
+        okTransfer.setTargetUserId(String.valueOf(collab.userId));
+        okTransfer.setVersion(course.getVersion());
+        CourseTransferResultVO transferRes = teacherTeamService.transferOwner(owner.loginUser, courseId, okTransfer, META, "/transfer");
+        assertEquals(String.valueOf(collab.userId), transferRes.getNewOwnerUserId());
+
+        teacherTeamService.leaveCourse(owner.loginUser, courseId, META, "/leave");
+        auditLogService.flushOutboxBatch(20);
+        auditLogService.flushOutboxBatch(20); // idempotent replay
+        assertThrows(ServiceException.class,
+                () -> courseService.getCourseDetail(owner.loginUser, courseId, META, "/c"));
+        Integer leaveAuditCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_TEACHER_LEFT' AND actor_user_id = ?",
+                Integer.class, owner.userId);
+        assertEquals(1, leaveAuditCount);
     }
 
     private void addCollab(LoginUser owner, Long courseId, SeedUser target) {
