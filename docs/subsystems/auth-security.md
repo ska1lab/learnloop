@@ -1,6 +1,6 @@
 # M1 安全与审计
 
-> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；M1.2 全部安全审计能力（#41 资料与改名审计、#42 启停并发咨询锁与统一 outbox 合并补写、#43 `ROLE_GRANTED` 直写回滚与 `ROLE_REVOKED` outbox 补写及独立管理员范围拦截、#44 管理员重置密码、#46 主动改密限流与全会话撤销）均已实现；审计查询范围隔离（T22）、留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
+> **实施状态**：M1.1 范围（密码策略、Redis Lua 原子限流、`Origin` + `X-LearnLoop-Request: 1` 防护、Redis/PG 故障降级与权威撤销校验、审计 outbox 定时幂等补偿及 `ACCESS_DENIED` 审计发布）已随 **#31–#38 及本轮 Review 整改实现**；M1.2 全部安全审计能力（#41–#46）及 M1.3 #51 审计查询范围隔离与只读脱敏已实现；留存清理（T23）及移除 `VITE_ENABLE_DEV_AUTH`（T24）待 M1.3 实现。相关设计见[认证与权限](auth-permission.md)、[接口契约](auth-api.md)和[数据模型](auth-database.md)。
 
 ## 密码与登录
 
@@ -59,7 +59,13 @@ Redis 计数随窗口过期。登录成功清除对应账号失败计数。临�
 
 ### 查看范围
 
-独立管理员可查询全平台安全事件。兼任管理员的教师仅可查看授权范围内普通师生的账号管理日志，须同时过滤操作者、目标用户和事件类型。其他管理员的操作、管理员授权变化、涉及管理员的登录事件与全平台安全异常均不可见。筛选、分页总数和详情执行相同限制。普通教师与学生仅可查看本人有效会话，无审计查询权限。M1 不提供审计导出。
+独立管理员可查询全平台安全事件。兼任管理员的教师仅可查看授权范围内普通师生的账号管理日志，须同时过滤以下三个维度（已随 #51 落地）：
+
+- **操作者维度**：`actor_user_id = 当前兼管教师 ID`（排除独立管理员、其他兼管教师及匿名/系统事件）。
+- **事件类型白名单（7 项）**：仅允许 `USER_CREATED`、`USER_IMPORTED`、`USER_UPDATED`、`USERNAME_CHANGED`、`USER_ENABLED`、`USER_DISABLED`、`PASSWORD_RESET`；`SESSION_REVOKED`、管理员授权变化（`ROLE_GRANTED` / `ROLE_REVOKED`）、登录事件与全平台安全异常均不可见。
+- **目标用户维度**：目标须为未删除且不持有 `admin` 角色的普通师生（自动排除本人及后续升权为兼管者的教师）；仅对 `USER_IMPORTED` 兼容 `target_user_id IS NULL`（批次汇总）。
+
+筛选、分页总数和详情执行相同限制。兼管教师直接查询越权或不存在的事件 ID 均统一返回 HTTP `403`（事务外记录 `MANAGEMENT_SCOPE_DENIED`，不泄露 `targetUserId`，保留会话）以防存在性探测；独立管理员查不存在 ID 返回业务码 `404`。读取端再次经白名单过滤 `detail` 并复用 `SessionDisplaySanitizer.maskIp` 脱敏 IP。普通教师与学生仅可查看本人有效会话，无审计查询权限。M1 严格只读，不提供编辑、任意删除或审计导出。
 
 ## 留存与环境
 

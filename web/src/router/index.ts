@@ -88,7 +88,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: APP_PAGES[ROUTE_NAMES.systemAudit].path,
         name: ROUTE_NAMES.systemAudit,
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/SystemAuditView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.systemAudit),
       },
       {
