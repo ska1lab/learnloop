@@ -620,7 +620,7 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
-  async function clearSessionAfterPasswordChange(snapshot?: {
+  async function clearLocalSessionAfterRevoke(snapshot?: {
     loginEpoch?: number
     sessionId?: string
   }): Promise<boolean> {
@@ -651,6 +651,13 @@ export const useAuthStore = defineStore('auth', () => {
     })
   }
 
+  async function clearSessionAfterPasswordChange(snapshot?: {
+    loginEpoch?: number
+    sessionId?: string
+  }): Promise<boolean> {
+    return clearLocalSessionAfterRevoke(snapshot)
+  }
+
   return {
     accessToken,
     user,
@@ -668,6 +675,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     logout,
     invalidateSession,
+    clearLocalSessionAfterRevoke,
     clearSessionAfterPasswordChange,
     setSession,
     refreshSession,

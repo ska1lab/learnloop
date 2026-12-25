@@ -53,6 +53,12 @@ public class WebAuthController {
                 authService, authProperties, cookieRequestGuard, ClientType.WEB, request, response);
     }
 
+    @PostMapping("/logout-all")
+    public CommonResult<Void> logoutAll(HttpServletRequest request, HttpServletResponse response) {
+        return AuthControllerSupport.handleLogoutAll(
+                authService, authProperties, ClientType.WEB, request, response);
+    }
+
     @GetMapping("/me")
     public CommonResult<AuthMeVO> me(HttpServletResponse response) {
         return AuthControllerSupport.handleMe(authService, response);

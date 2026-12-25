@@ -25,6 +25,11 @@ public interface IAuthService {
     boolean logout(ClientType clientType, String accessToken, String refreshCookieToken, HttpRequestMeta meta);
 
     /**
+     * 退出当前登录用户的全部设备会话，并递增凭据版本以立即失效未过期受限凭据。
+     */
+    void logoutAll(LoginUser actor, HttpRequestMeta meta, String requestPath);
+
+    /**
      * 使用受限凭据完成强制改密。
      */
     void changeRequiredPassword(ClientType clientType,

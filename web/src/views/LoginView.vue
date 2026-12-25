@@ -31,9 +31,31 @@ const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordChangeError = ref('')
 const noticeDismissed = ref(false)
-const showPasswordChangedNotice = computed(
-  () => !noticeDismissed.value && route.query.reason === 'password-changed',
-)
+const sessionNotice = computed(() => {
+  if (noticeDismissed.value) return null
+  if (route.query.reason === 'password-changed') {
+    return {
+      title: '密码已修改',
+      description: '全部登录设备已下线，请使用新密码重新登录。',
+      testId: 'password-changed-notice',
+    }
+  }
+  if (route.query.reason === 'logout-all') {
+    return {
+      title: '已退出全部设备',
+      description: '全部登录设备及旧凭据已失效，请重新登录。',
+      testId: 'logout-all-notice',
+    }
+  }
+  if (route.query.reason === 'session-revoked') {
+    return {
+      title: '当前设备已退出',
+      description: '当前设备会话已撤销，请重新登录。',
+      testId: 'session-revoked-notice',
+    }
+  }
+  return null
+})
 
 function validateNewPasswordPolicy(): boolean {
   const err = validateNewPasswordInput(newPassword.value, confirmPassword.value)
@@ -218,14 +240,10 @@ async function handleSubmit() {
           </AlertDescription>
         </Alert>
 
-        <Alert
-          v-if="showPasswordChangedNotice"
-          variant="accent"
-          data-testid="password-changed-notice"
-        >
+        <Alert v-if="sessionNotice" variant="accent" :data-testid="sessionNotice.testId">
           <Info />
-          <AlertTitle>密码已修改</AlertTitle>
-          <AlertDescription>全部登录设备已下线，请使用新密码重新登录。</AlertDescription>
+          <AlertTitle>{{ sessionNotice.title }}</AlertTitle>
+          <AlertDescription>{{ sessionNotice.description }}</AlertDescription>
         </Alert>
 
         <Alert v-if="errorMessage" variant="destructive">

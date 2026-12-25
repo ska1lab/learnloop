@@ -1,6 +1,6 @@
 # M1 认证与用户管理 API
 
-> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）实现**；Web 用户管理与角色接口（`GET/POST /system/users`、`GET/PATCH /system/users/{id}`、`PUT /system/users/{id}/status`、`POST /system/users/{id}/reset-password`、`GET /system/roles`、`PUT /system/users/{id}/roles`）及双端个人中心接口（`GET/PATCH /profile`、`POST /profile/change-password`）已随 **M1.2（#39–#46）全部实现**（`/auth/logout-all`、批量导入、头像、会话管理与审计查询接口待 M1.3 实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
+> **实施状态**：双端认证接口（`/auth/login`、`/auth/refresh`、`/auth/logout`、`/auth/logout-all`、`/auth/me`、`/auth/change-required-password`、`/auth/cancel-password-change`）已随 **M1.1（#31–#36）与 M1.3（#49）实现**；Web 用户管理与角色接口（`GET/POST /system/users`、`GET/PATCH /system/users/{id}`、`PUT /system/users/{id}/status`、`POST /system/users/{id}/reset-password`、`GET /system/roles`、`PUT /system/users/{id}/roles`）及双端个人中心接口（`GET/PATCH /profile`、`POST /profile/change-password`、`GET /profile/sessions`、`DELETE /profile/sessions/{id}`）已随 **M1.2（#39–#46）与 M1.3（#49）实现**（批量导入、头像、管理端会话管理与审计查询接口待 M1.3 后续任务实现）。当前底座行为见[统一 API 契约](api-contract.md)。字段示例用于说明结构，敏感值均为占位符。
 
 ## 调用约定
 
@@ -18,7 +18,7 @@ Web 与 Mobile 使用独立 Controller，共享业务服务。下表相对路径
 | POST | /auth/login | JSON 仅 username、password | 正常登录或强制改密，见下文 |
 | POST | /auth/refresh | 当前终端刷新 Cookie | 新访问令牌及剩余时限，轮换 Cookie |
 | POST | /auth/logout | 当前会话凭据 | null，撤销当前会话并清对应 Cookie，重复退出成功，不影响后续新会话 |
-| POST | /auth/logout-all | 访问令牌 | null，撤销本人所有会话 |
+| POST | /auth/logout-all | 访问令牌（`no-store`，不进匿名白名单） | null（已实现 #49：锁用户行、递增 `credential_version` 使未过期受限凭据立即失效、经 `UserSessionRevocationService` 撤销本人全部活跃会话并清当前终端刷新 Cookie，写入汇总 `LOGOUT` / `SESSION_REVOKED` outbox 审计） |
 | GET | /auth/me | 访问令牌 | 当前用户身份、角色和权限 |
 | POST | /auth/change-required-password | 请求头携带受限凭据，正文 newPassword | null，凭据失效，重新登录 |
 | POST | /auth/cancel-password-change | 请求头携带受限凭据 | null，取消本次流程，仍须改密 |
@@ -65,8 +65,8 @@ GET /auth/me 的 data 示例，权限集合已简化。
 | GET | /profile | 无 | 本人可见的公共资料与身份资料（已实现 #45，排除 `remark` 与敏感凭据） |
 | PATCH | /profile | mobile、email 中的变更字段 | null（已实现 #45，严格白名单，禁止未知/受限字段及指定用户查询参数，均返回 `400`；显式 `null` 或空白串清空可选字段；不撤销当前会话并记录脱敏 `USER_UPDATED` 审计） |
 | POST | /profile/change-password | oldPassword、newPassword | null（已实现 #46，严格白名单、禁指定用户参数、`no-store`；原密码错误返回 `101002` 并按 `userId` 限流 `5 次/10 分钟 → 15 分钟 429`；新密码策略不合格返回 `100012` 且不计入失败次数；成功后递增 `credential_version`、撤销全部活跃会话及旧受限凭据、清除当前终端刷新 Cookie、记录脱敏 `PASSWORD_CHANGED`/`SESSION_REVOKED` 审计） |
-| GET | /profile/sessions | 无 | 本人有效会话数组 |
-| DELETE | /profile/sessions/{id} | 本人会话 ID | null |
+| GET | /profile/sessions | 无 | 本人有效会话数组（已实现 #49：`MySessionVO[]`，按 `login_at DESC, id DESC` 排序，含 `id`/`clientType`/`deviceInfo`/`maskedIp`/`loginAt`/`lastActiveAt`/`expiresAt`/`current`，禁止指定用户参数与 `no-store`，IPv4 脱敏为 `a.b.*.*`、IPv6 脱敏为 `g0:g1:*:*` 或 `::*`，`deviceInfo` 为可读浏览器/系统摘要，不含真实令牌、摘要或原始 UA） |
+| DELETE | /profile/sessions/{id} | 本人会话 ID | null（已实现 #49：禁止指定用户参数与 `no-store`；本人有效会话撤销后未选中设备保持有效，撤销当前会话时顺带清除刷新 Cookie 并记 `LOGOUT`，撤销其他本人会话记 `SESSION_REVOKED` / `USER_REVOKE_SESSION`；本人已撤销或已过期会话幂等返回 `200 / data: null`；他人或不存在会话 ID 统一返 HTTP `403` 并事务外独立记录 `ACCESS_DENIED` / `SESSION_OWNER_MISMATCH`） |
 | POST | /profile/avatar | 图片文件 | `{"avatarUrl":"..."}` |
 
 `GET /profile` 的 `data` 示例（学生端；教师端 `studentProfile` 为 `null` 并返回 `teacherProfile`，独立管理员两者均为 `null`；绝不包含 `remark` 或任何凭据字段）：

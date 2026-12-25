@@ -36,6 +36,17 @@ export interface ChangeMobilePasswordPayload {
   newPassword: string
 }
 
+export interface MobileMySession {
+  id: string
+  clientType: 'Web' | 'Mobile'
+  deviceInfo: string
+  maskedIp: string | null
+  loginAt: string
+  lastActiveAt: string
+  expiresAt: string
+  current: boolean
+}
+
 export function fetchMobileProfileApi(): Promise<MobileUserProfile> {
   return http<MobileUserProfile>({
     url: '/api/mobile/profile',
@@ -58,6 +69,23 @@ export async function changeMobilePasswordApi(payload: ChangeMobilePasswordPaylo
     url: '/api/mobile/profile/change-password',
     method: 'POST',
     data: payload,
+    hideErrorToast: true,
+  })
+}
+
+export function fetchMobileMySessionsApi(): Promise<MobileMySession[]> {
+  return http<MobileMySession[]>({
+    url: '/api/mobile/profile/sessions',
+    method: 'GET',
+    hideErrorToast: true,
+  })
+}
+
+export async function revokeMobileMySessionApi(id: string): Promise<void> {
+  await httpRaw<null>({
+    url: `/api/mobile/profile/sessions/${encodeURIComponent(id)}`,
+    method: 'DELETE',
+    withCredentials: true,
     hideErrorToast: true,
   })
 }

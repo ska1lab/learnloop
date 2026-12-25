@@ -2,7 +2,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { changeWebPasswordApi, fetchWebProfileApi, updateWebProfileApi } from '@/api/profile'
+import {
+  changeWebPasswordApi,
+  fetchWebMySessionsApi,
+  fetchWebProfileApi,
+  revokeWebMySessionApi,
+  updateWebProfileApi,
+} from '@/api/profile'
 import { ROUTE_NAMES } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
 import type { UserProfile } from '@/types/user'
@@ -13,11 +19,25 @@ vi.mock('@/api/profile', () => ({
   fetchWebProfileApi: vi.fn(),
   updateWebProfileApi: vi.fn(),
   changeWebPasswordApi: vi.fn(),
+  fetchWebMySessionsApi: vi.fn(),
+  revokeWebMySessionApi: vi.fn(),
+}))
+
+vi.mock('@/api/auth', () => ({
+  loginWebApi: vi.fn(),
+  refreshWebApi: vi.fn(),
+  logoutWebApi: vi.fn(),
+  logoutAllWebApi: vi.fn(),
+  fetchMeApi: vi.fn(),
+  changeRequiredPasswordWebApi: vi.fn(),
+  cancelPasswordChangeWebApi: vi.fn(),
 }))
 
 const mockedFetch = vi.mocked(fetchWebProfileApi)
 const mockedUpdate = vi.mocked(updateWebProfileApi)
 const mockedChangePassword = vi.mocked(changeWebPasswordApi)
+const mockedFetchSessions = vi.mocked(fetchWebMySessionsApi)
+const mockedRevokeSession = vi.mocked(revokeWebMySessionApi)
 
 const teacherProfile: UserProfile = {
   id: '2',
@@ -78,6 +98,20 @@ describe('ProfileView', () => {
     mockedFetch.mockReset()
     mockedUpdate.mockReset()
     mockedChangePassword.mockReset()
+    mockedFetchSessions.mockReset()
+    mockedRevokeSession.mockReset()
+    mockedFetchSessions.mockResolvedValue([
+      {
+        id: '1001',
+        clientType: 'Web',
+        deviceInfo: 'Chrome · Windows',
+        maskedIp: '127.0.*.*',
+        loginAt: '2026-12-25T02:00:00Z',
+        lastActiveAt: '2026-12-25T02:10:00Z',
+        expiresAt: '2027-01-01T02:00:00Z',
+        current: true,
+      },
+    ])
     container = document.createElement('div')
     document.body.appendChild(container)
   })

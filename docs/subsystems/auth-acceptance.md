@@ -119,6 +119,12 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 - 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `./backend/mvnw -f backend/pom.xml test package`。[SystemUserUpdatePostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserUpdatePostgresTest.java) 验证越权、禁用账号、双会话撤销、重复重置、受限凭据与新密码登录，以及日志和审计脱敏。
 - 在 `web/` 运行 `pnpm test:unit`。[SystemUsersView.spec.ts](../../web/src/views/__tests__/SystemUsersView.spec.ts) 验证入口权限、取消、确认、防重复提交、一次性交付、清除、详情刷新和失败提示。
 
+### #49 个人登录设备查询及会话撤销回归
+
+- 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `.\backend\mvnw.cmd -f backend/pom.xml test package`。[SessionDisplaySanitizerTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/session/SessionDisplaySanitizerTest.java)、[MySessionServiceTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/session/MySessionServiceTest.java) 与 [MySessionPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MySessionPostgresTest.java) 覆盖多设备识别当前设备、IP/UA 脱敏、跨用户及不存在 ID 拒绝（`403` + `ACCESS_DENIED`）、指定撤销不影响其他设备、重复撤销幂等、跨端令牌隔离、`logout-all` 递增 `credential_version` 失效全部旧会话/刷新 Cookie/受限凭据，以及响应与审计零泄露。
+- 在 `web/` 运行 `pnpm test:unit`。[MyDevicesCard.spec.ts](../../web/src/components/profile/__tests__/MyDevicesCard.spec.ts) 与 [ProfileView.spec.ts](../../web/src/views/__tests__/ProfileView.spec.ts) 覆盖列表、当前设备标识、加载/空/错重试、指定退出（当前与非当前）、全部退出、失败保留会话及预览模式隔离。
+- 在 `mobile/` 先运行 `pnpm build:h5` 再运行 `pnpm test:run`。[profile.spec.ts](../../mobile/src/api/__tests__/profile.spec.ts) 与 [useMobileDevices.spec.ts](../../mobile/src/composables/__tests__/useMobileDevices.spec.ts) 覆盖设备 API、`withCredentials`、指定/当前/全部退出、错误保留会话与预览模式拦截。
+
 ### M1.2 完整阶段验收记录（`main @ de2e5b8`，2026-12-25）
 
 - **代码与迁移基线**：`#39–#46` 均已合并并关闭（`main` 与 `origin/main` 同步）；`sql/migrations/` 含 `V001–V005`（无 `V006`），本地 PostgreSQL `pgvector 1.0.0` 就绪，`flyway_schema_history` 五条均成功，打包 JAR `BOOT-INF/classes/db/migration/` 校验包含 `V001–V005`。

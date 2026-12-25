@@ -65,6 +65,15 @@ export async function logoutWebApi(accessToken?: string): Promise<void> {
   })
 }
 
+export async function logoutAllWebApi(): Promise<void> {
+  await requestRaw<null>({
+    url: '/api/web/auth/logout-all',
+    method: 'POST',
+    withCredentials: true,
+    skipAuthRefresh: true,
+  })
+}
+
 export function fetchMeApi(accessToken?: string): Promise<AuthMePayload> {
   return request<AuthMePayload>({
     url: '/api/web/auth/me',

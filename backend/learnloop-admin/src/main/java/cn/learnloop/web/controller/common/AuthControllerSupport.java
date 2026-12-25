@@ -89,6 +89,18 @@ public final class AuthControllerSupport {
         return CommonResult.success();
     }
 
+    public static CommonResult<Void> handleLogoutAll(IAuthService authService,
+                                                     AuthProperties authProperties,
+                                                     ClientType clientType,
+                                                     HttpServletRequest request,
+                                                     HttpServletResponse response) {
+        setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        authService.logoutAll(actor, extractMeta(request), request.getRequestURI());
+        clearRefreshCookie(response, clientType, authProperties);
+        return CommonResult.success();
+    }
+
     public static CommonResult<AuthMeVO> handleMe(IAuthService authService, HttpServletResponse response) {
         setNoStoreHeaders(response);
         LoginUser loginUser = SecurityFrameworkUtils.getLoginUser().orElse(null);

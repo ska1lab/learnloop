@@ -71,6 +71,17 @@ export async function logoutMobileApi(accessToken?: string): Promise<void> {
   })
 }
 
+export async function logoutAllMobileApi(): Promise<void> {
+  await httpRaw<null>({
+    url: '/api/mobile/auth/logout-all',
+    method: 'POST',
+    withCredentials: true,
+    skipAuthRedirect: true,
+    skipAuthRefresh: true,
+    hideErrorToast: true,
+  })
+}
+
 export function fetchMobileMeApi(accessToken?: string): Promise<MobileAuthMeResponse> {
   return http<MobileAuthMeResponse>({
     url: '/api/mobile/auth/me',

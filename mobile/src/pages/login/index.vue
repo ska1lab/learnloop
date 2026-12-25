@@ -21,10 +21,21 @@ const errorMessage = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordChangeError = ref('')
-const showPasswordChangedNotice = ref(false)
+const sessionNotice = ref('')
 
 onLoad((query) => {
-  showPasswordChangedNotice.value = query?.reason === 'password-changed'
+  if (query?.reason === 'password-changed') {
+    sessionNotice.value = '密码已修改，全部登录设备已下线，请使用新密码重新登录。'
+  }
+  else if (query?.reason === 'logout-all') {
+    sessionNotice.value = '已退出全部设备，全部旧凭据已失效，请重新登录。'
+  }
+  else if (query?.reason === 'session-revoked') {
+    sessionNotice.value = '当前设备会话已退出，请重新登录。'
+  }
+  else {
+    sessionNotice.value = ''
+  }
 })
 
 async function handleRequiredPasswordSubmit() {
@@ -92,7 +103,7 @@ async function handleRetryRestore() {
 }
 
 async function handleSubmit() {
-  showPasswordChangedNotice.value = false
+  sessionNotice.value = ''
   errorMessage.value = ''
   const trimmedUsername = username.value.trim()
 
@@ -167,14 +178,14 @@ async function handleSubmit() {
         </view>
       </view>
 
-      <!-- 密码已修改提示 -->
+      <!-- 会话退出 / 改密提示 -->
       <view
-        v-if="showPasswordChangedNotice"
+        v-if="sessionNotice"
         class="mb-5 flex items-start gap-2.5 border border-[#c6deda] rounded-12px bg-[#e4eeeb] px-3.5 py-3"
       >
         <view class="i-carbon-checkmark-outline mt-0.5 shrink-0 text-16px text-[#1f5e5b]" />
         <view class="text-12px text-[#164442] leading-relaxed">
-          密码已修改，全部登录设备已下线，请使用新密码重新登录。
+          {{ sessionNotice }}
         </view>
       </view>
 
