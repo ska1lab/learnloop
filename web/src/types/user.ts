@@ -107,6 +107,10 @@ export interface UpdateUserPayload {
   teacherProfile?: UpdateUserTeacherProfilePayload | null
 }
 
+export interface UpdateUserStatusPayload {
+  status: UserStatus
+}
+
 export interface UserPageQuery {
   pageNo?: number
   pageSize?: number

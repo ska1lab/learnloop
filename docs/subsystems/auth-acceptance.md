@@ -1,6 +1,6 @@
 # M1 用户认证与权限管理交付与验收
 
-> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试（Backend 68/68 为 R10 实测基线，R11 未改后端；Web 138/138 通过、Mobile 40/40 通过；R10 前已通过隔离环境实时浏览器 E2E 冒烟 5/5，R10/R11 提交后待复跑浏览器 E2E）；M1.2 已完成 **#39（T10 用户查询与管理入口权限控制，B04/B06/C09）**、**#40（T11 创建师生及独立管理员账号，B01/B02/A07/A08）**、**#41（T12 管理员维护用户资料与登录名，B02/B06/登录名变更）**、**#44（T15 管理员重置密码，C07/A07/A08）**、**#45（T16 查看及维护个人资料，B10 资料部分）** 与 **#46（T17 主动修改密码及全会话撤销规则）**，其余 M1.2（#42/#43）与 M1.3（#47–#53）尚未开发。
+> 八轮访谈已完成并冻结 M1 范围。**当前进度**：M1.1（#30–#38）已完成全部 Code Review 整改与三端回归测试（Backend 68/68 为 R10 实测基线，R11 未改后端；Web 138/138 通过、Mobile 40/40 通过；R10 前已通过隔离环境实时浏览器 E2E 冒烟 5/5，R10/R11 提交后待复跑浏览器 E2E）；M1.2 已完成 **#39（T10 用户查询与管理入口权限控制，B04/B06/C09）**、**#40（T11 创建师生及独立管理员账号，B01/B02/A07/A08）**、**#41（T12 管理员维护用户资料与登录名，B02/B06/登录名变更）**、**#42（T13 账号启停与独立管理员保护，B07/B08/C06/D05）**、**#44（T15 管理员重置密码，C07/A07/A08）**、**#45（T16 查看及维护个人资料，B10 资料部分）** 与 **#46（T17 主动修改密码及全会话撤销规则）**，其余 M1.2（#43）与 M1.3（#47–#53）尚未开发。
 
 ## 交付顺序
 
@@ -103,6 +103,11 @@ M1 不开放自主注册、手机或邮箱登录、验证码、MFA、自定义�
 - 每个 Issue 运行相关测试。阶段结束执行[编码与验收规范](../code-standards.md)中涉及端的完整检查，移动端另执行 `pnpm test:run`。M1 最终执行三端构建与测试，逐项记录场景编号、实际结果、证据和未运行项。
 - 以 M1 规格为父 Issue，三个阶段分别组织可独立验收的子任务。按 [GitHub Issues 约定](../agents/issue-tracker.md)记录原生阻塞关系。独立工程准备工作可作为前置任务。
 - 每个任务使用独立会话，通常对应一个功能分支及一个 Draft PR。先读规格和子系统文档，编写失败测试、实现行为、验证并审查，同步文档，遵循 magpie 提交规范。审查合并并关闭前置任务后解锁后续工作。
+
+### #42 账号启停与独立管理员保护回归
+
+- 配置 PostgreSQL、Redis 和 `DB_PASSWORD` 后运行 `.\backend\mvnw.cmd -f backend/pom.xml test package`。[SystemUserStatusServiceTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/system/service/user/SystemUserStatusServiceTest.java) 与 [SystemUserStatusPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/SystemUserStatusPostgresTest.java) 覆盖 B07 最后一名保护、B08 双独立管理员多轮并发互禁、C06 全会话与受限凭据撤销、D03 Redis 故障恢复不放行、D05 启用直写失败回滚 / 禁用 outbox 失败回滚 / 正式审计失败后并发及重复补写去重，以及 D07 脱敏。
+- 在 `web/` 运行 `pnpm test:unit`。[SystemUsersView.spec.ts](../../web/src/views/__tests__/SystemUsersView.spec.ts) 验证启停按钮权限/范围/本人显隐、二次确认、取消、防重复提交、列表与详情刷新及 `400`/`403`/`101003` 错误处理。
 
 ### #44 重置密码回归
 

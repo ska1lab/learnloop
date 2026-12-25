@@ -9,6 +9,7 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserStatusBO;
 import cn.learnloop.system.system.domain.bo.UserPageFilter;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.entity.SysRole;
@@ -536,19 +537,126 @@ public class SystemUserServiceImpl implements ISystemUserService {
                 auditLogService.enqueueOutboxInCurrentTx(AuditEventType.PASSWORD_RESET, actor.getUserId(),
                         targetUserId, actor.getSessionId(), actor.getClientType(), clientIp,
                         true, "ADMIN_PASSWORD_RESET", Map.of("count", count));
+                auditLogService.scheduleOutboxFlushAfterCommit(Math.max(20, count + 5));
                 return locked.getUsername();
             });
         } catch (ScopeDeniedUnderLockException ex) {
             throw managementScopeGuard.scopeDenied(actor, targetUserId, meta, requestPath, ex.targetUserType);
         }
 
-        // 没有活跃会话时撤销服务不会触发补写，仍需投递重置事件。
-        try {
-            auditLogService.flushOutboxBatch(20);
-        } catch (Exception ex) {
-            log.warn("[audit][password reset pending replay err={}]", ex.getClass().getSimpleName());
-        }
         return new ResetPasswordVO(targetUserId.toString(), username, temporaryPassword);
+    }
+
+    @Override
+    public void updateUserStatus(LoginUser actor,
+                                 Long targetUserId,
+                                 UpdateUserStatusBO bo,
+                                 HttpRequestMeta meta,
+                                 String requestPath) {
+        managementScopeGuard.requireAnyScope(actor, meta, requestPath);
+        if (targetUserId == null || targetUserId <= 0) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "用户 ID 不合法");
+        }
+        if (bo == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求体不能为空");
+        }
+        if (bo.hasUnknownFields()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "包含不支持或受限字段");
+        }
+        if (!bo.isStatusPresent()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "账号状态不能为空");
+        }
+        UserStatus nextStatus = UserStatus.fromCode(trimToNull(bo.getStatus()));
+        if (nextStatus == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "不支持的账号状态");
+        }
+
+        UserQueryRow target = requireManagedTarget(actor, targetUserId, meta, requestPath);
+        if (targetUserId.equals(actor.getUserId())) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "禁止修改当前登录账号的状态");
+        }
+
+        String operator = String.valueOf(actor.getUserId());
+        String clientIp = meta == null ? null : AuditLogService.sanitizeIp(meta.clientIp());
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        try {
+            txTemplate.executeWithoutResult(status -> {
+                // 固定无死锁锁序：独立管理员禁用先获取事务级咨询锁，再锁目标用户行与会话行
+                if (UserType.ADMIN.getCode().equals(target.getUserType()) && nextStatus == UserStatus.DISABLED) {
+                    sysUserMapper.lockIndependentAdminGuard();
+                }
+
+                SysUser locked = lockManagedTarget(actor, targetUserId, target.getUserType());
+                if (nextStatus.getCode().equals(locked.getStatus())) {
+                    return;
+                }
+
+                LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+                if (nextStatus == UserStatus.DISABLED) {
+                    if (UserType.ADMIN.getCode().equals(locked.getUserType())
+                            && sysUserMapper.countEnabledIndependentAdmins() <= 1L) {
+                        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
+                                "系统至少须保留一名启用的独立管理员");
+                    }
+                    int updated = sysUserMapper.disableUserByAdmin(targetUserId, operator, nowUtc);
+                    if (updated != 1) {
+                        throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+                    }
+                    int revokedCount = userSessionRevocationService.revokeAllUserSessionsInCurrentTx(
+                            targetUserId, actor.getUserId(), "ACCOUNT_DISABLED", clientIp);
+
+                    Map<String, Object> detail = statusAuditDetail(
+                            actor, locked.getStatus(), UserStatus.DISABLED.getCode(), requestPath);
+                    detail.put("count", revokedCount);
+                    auditLogService.enqueueOutboxInCurrentTx(
+                            AuditEventType.USER_DISABLED,
+                            actor.getUserId(),
+                            targetUserId,
+                            actor.getSessionId(),
+                            actor.getClientType(),
+                            clientIp,
+                            true,
+                            "ADMIN_USER_DISABLED",
+                            detail
+                    );
+                    auditLogService.scheduleOutboxFlushAfterCommit(Math.max(20, revokedCount + 5));
+                } else {
+                    int updated = sysUserMapper.enableUserByAdmin(targetUserId, operator, nowUtc);
+                    if (updated != 1) {
+                        throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+                    }
+                    Map<String, Object> detail = statusAuditDetail(
+                            actor, locked.getStatus(), UserStatus.ENABLED.getCode(), requestPath);
+                    auditLogService.recordInCurrentTx(
+                            AuditEventType.USER_ENABLED,
+                            actor.getUserId(),
+                            targetUserId,
+                            actor.getSessionId(),
+                            actor.getClientType(),
+                            clientIp,
+                            true,
+                            "ADMIN_USER_ENABLED",
+                            detail
+                    );
+                }
+            });
+        } catch (ScopeDeniedUnderLockException ex) {
+            throw managementScopeGuard.scopeDenied(actor, targetUserId, meta, requestPath, ex.targetUserType);
+        }
+    }
+
+    private static Map<String, Object> statusAuditDetail(LoginUser actor,
+                                                         String oldStatus,
+                                                         String newStatus,
+                                                         String requestPath) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("oldStatus", oldStatus);
+        detail.put("newStatus", newStatus);
+        detail.put("path", requestPath == null ? "" : requestPath);
+        if (actor.getClientType() != null) {
+            detail.put("clientType", actor.getClientType());
+        }
+        return detail;
     }
 
     private UserQueryRow requireManagedTarget(LoginUser actor, Long targetUserId, HttpRequestMeta meta, String requestPath) {

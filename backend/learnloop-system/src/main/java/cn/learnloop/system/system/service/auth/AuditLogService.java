@@ -9,6 +9,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -36,8 +38,10 @@ public class AuditLogService {
     private static final Set<String> ALLOWED_DETAIL_KEYS = Set.of(
             "username", "reason", "clientType", "path", "origin", "evictedSessionId",
             "revokedSessionId", "roleCode", "oldUsername", "newUsername", "count",
-            "updatedFields", "userType"
+            "updatedFields", "userType", "oldStatus", "newStatus"
     );
+
+    private static final Object OUTBOX_FLUSH_SYNC_KEY = new Object();
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
@@ -146,6 +150,58 @@ public class AuditLogService {
         String payloadJson = objectMapper.writeValueAsString(payload);
         sysAuditMapper.insertOutbox(eventId, eventType.name(), payloadJson, nowUtc, nowUtc);
         return eventId;
+    }
+
+    /**
+     * 在当前事务提交后合并执行一次尽力 outbox 补写（同一事务多次调用仅注册一次同步回调）。
+     * <p>事务回滚时不执行；补写失败仅记录脱敏告警，留待 {@link AuditOutboxScheduler} 定时幂等重试。</p>
+     */
+    public void scheduleOutboxFlushAfterCommit(int batchSize) {
+        int safeBatchSize = Math.max(1, batchSize);
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            flushOutboxBestEffort(safeBatchSize);
+            return;
+        }
+        Object existing = TransactionSynchronizationManager.getResource(OUTBOX_FLUSH_SYNC_KEY);
+        if (existing instanceof PendingOutboxFlush pending) {
+            pending.raiseBatchSize(safeBatchSize);
+            return;
+        }
+        PendingOutboxFlush pending = new PendingOutboxFlush(safeBatchSize);
+        TransactionSynchronizationManager.bindResource(OUTBOX_FLUSH_SYNC_KEY, pending);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                flushOutboxBestEffort(pending.batchSize);
+            }
+
+            @Override
+            public void afterCompletion(int status) {
+                TransactionSynchronizationManager.unbindResourceIfPossible(OUTBOX_FLUSH_SYNC_KEY);
+            }
+        });
+    }
+
+    private void flushOutboxBestEffort(int batchSize) {
+        try {
+            flushOutboxBatch(batchSize);
+        } catch (Exception ex) {
+            log.warn("[audit][afterCommit outbox flush failed err={}]", ex.getClass().getSimpleName());
+        }
+    }
+
+    private static final class PendingOutboxFlush {
+        private int batchSize;
+
+        private PendingOutboxFlush(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        private void raiseBatchSize(int candidate) {
+            if (candidate > this.batchSize) {
+                this.batchSize = candidate;
+            }
+        }
     }
 
     /**

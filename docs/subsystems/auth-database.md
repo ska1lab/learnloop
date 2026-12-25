@@ -45,7 +45,7 @@ erDiagram
 | college | VARCHAR(128) | 可选学院 |
 | status | VARCHAR(20) | ENABLED、DISABLED，创建时启用 |
 | must_change_password | BOOLEAN | 是否须先修改密码 |
-| credential_version | BIGINT | 凭据版本，改密或重置时递增 |
+| credential_version | BIGINT | 凭据版本，改密、重置或禁用账号时递增（立即失效未过期受限凭据） |
 | password_changed_at, last_login_at | TIMESTAMP | 最近改密、最近登录，尚未发生时可空 |
 | remark | VARCHAR(500) | 可选管理员备注 |
 

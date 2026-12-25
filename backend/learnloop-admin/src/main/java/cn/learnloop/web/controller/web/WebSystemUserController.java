@@ -6,6 +6,7 @@ import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.framework.security.SecurityFrameworkUtils;
 import cn.learnloop.system.system.domain.bo.CreateUserBO;
 import cn.learnloop.system.system.domain.bo.UpdateUserBO;
+import cn.learnloop.system.system.domain.bo.UpdateUserStatusBO;
 import cn.learnloop.system.system.domain.bo.UserPageQueryBO;
 import cn.learnloop.system.system.domain.vo.CreateUserVO;
 import cn.learnloop.system.system.domain.vo.ResetPasswordVO;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -101,6 +103,24 @@ public class WebSystemUserController {
         AuthControllerSupport.setNoStoreHeaders(response);
         LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
         systemUserService.updateUser(
+                actor,
+                id,
+                bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        );
+        return CommonResult.success(null);
+    }
+
+    @PutMapping("/{id}/status")
+    @PreAuthorize("@ss.hasPermission('system:user:change-status')")
+    public CommonResult<Void> updateUserStatus(@PathVariable("id") Long id,
+                                               @RequestBody UpdateUserStatusBO bo,
+                                               HttpServletRequest request,
+                                               HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        systemUserService.updateUserStatus(
                 actor,
                 id,
                 bo,
