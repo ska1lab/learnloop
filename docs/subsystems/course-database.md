@@ -1,6 +1,6 @@
 # M2 课程数据模型与迁移
 
-> **M2.1（4 张表）、M2.2（2 张知识点表）与 M2.3（6 张任务表）已实现**。V007–V017 的迁移与权限见下文。M2.4 表仍为设计基线。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
+> **M2.1（4 张表）、M2.2（2 张知识点表）与 M2.3（6 张任务表）已实现**。V007–V018 的迁移与权限见下文。M2.4 表仍为设计基线。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
 
 ## 关系与存储约定
 
@@ -95,7 +95,8 @@ erDiagram
 - `#75`（M2.2 T05）已落地 [V013__create_knowledge_point_tables.sql](../../sql/migrations/V013__create_knowledge_point_tables.sql)（`knowledge_point` 与 `knowledge_point_prerequisite` 2 张表，含 `(course_id, id)` 唯一键与同课复合外键、根层与非根层未删除同级名称部分唯一索引 `uk_knowledge_point_root_name_active` / `uk_knowledge_point_child_name_active`、章节专属字段与 `status='ACTIVE'` CHECK、可选创建幂等键索引及反向前置索引，未提前建 M2.3/M2.4 表）与 [V014__seed_knowledge_point_permissions.sql](../../sql/migrations/V014__seed_knowledge_point_permissions.sql)（仅向 `teacher` 授予 8 项显式 `course:knowledge:*` 权限，不授予 `admin` 任何教学权限）。
 - `#76`（M2.2 T06）已落地 [V015__seed_knowledge_import_and_mobile_permissions.sql](../../sql/migrations/V015__seed_knowledge_import_and_mobile_permissions.sql)（新增 `course:knowledge:import` 仅授予 `teacher`，并将既有 `course:knowledge:list`、`course:knowledge:query` 授予 `student`；不新增表、不修改表结构、不授予 `admin` 任何教学权限）。
 - `#77`（M2.3 T07）已落地 [V016__create_course_task_tables.sql](../../sql/migrations/V016__create_course_task_tables.sql)（建立 M2.3 六张表：`course_task`、`course_task_knowledge_point`、`course_task_assignment`、`course_task_progress`、`course_task_event`、`course_task_progress_event`，含 `(course_id, id)` 复合外键、UTC 分钟对齐 `CHECK`、发布必填 `CHECK` 与幂等键索引，未提前建 M2.4 快照表）与 [V017__seed_course_task_permissions.sql](../../sql/migrations/V017__seed_course_task_permissions.sql)（仅向 `teacher` 授予 6 项显式 `course:task:*` 权限，不授予 `admin` 任何教学权限）。
+- `#78`（M2.3 T08）已落地 [V018__seed_student_task_permissions.sql](../../sql/migrations/V018__seed_student_task_permissions.sql)（仅新增学生端任务执行权限种子：向 `student` 授予 `course:task:list`、`course:task:query`、`course:task:todo`、`course:task:view`、`course:task:complete`、`course:task:history` 共 6 项，`ON CONFLICT DO NOTHING` 幂等；不新增或修改表结构，不授予 `admin`，不改变 `teacher` 现有集合，不含 T09 的撤回/进度查询权限）。查看写入复用 `course_task_progress` 的查看时间列与 `INSERT ... ON CONFLICT DO UPDATE`，完成/撤销复用 `course_task_progress.version` 与 `course_task_progress_event` 的 `(course_id, task_id, student_id, progress_version)` 唯一键，无需额外迁移。
 
 1. 空库执行扩展初始化及全部迁移，重复启动应无新增迁移。使用 V006 及 V012 存量库验证升级，保留 M1 与 M2.1 数据。检查 JAR 内迁移资源。
 2. M2.4 对升级时仍已归档且缺少当前批次快照的课程，按可得数据幂等生成 `UPGRADE_BASELINE`。展示及导出标明“升级时补建”与采集时间，无法还原的历史事实不能推算成原始归档结果。正常归档使用 `ARCHIVE`。
-3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（当前为 17 次迁移、`V001 → V017` 16 次迁移、`V006 → V017` 11 次迁移、`V012 → V017` 5 次迁移、`V015 → V017` 2 次迁移；`admin`=14、`teacher`=36、`student`=7）。演示数据单独初始化，见[验收方案](course-acceptance.md)。
+3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（当前为 18 次迁移、`V001 → V018` 17 次迁移、`V006 → V018` 12 次迁移、`V012 → V018` 6 次迁移、`V015 → V018` 3 次迁移、`V017 → V018` 1 次迁移；`admin`=14、`teacher`=36、`student`=13）。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 核对类路径打包资源完整包含 `V001–V018`。演示数据单独初始化，见[验收方案](course-acceptance.md)。

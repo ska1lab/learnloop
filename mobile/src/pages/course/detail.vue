@@ -1,14 +1,23 @@
 <script setup lang="ts">
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
-import { computed, ref } from 'vue'
+import type { MobileTaskSummary } from '@/api/courseTasks'
+import { onLoad, onPageScroll, onShow, onUnload } from '@dcloudio/uni-app'
+import { computed, nextTick, ref } from 'vue'
+import {
+  formatTaskPriority,
+  formatTaskProgressState,
+  taskProgressBadgeClass,
+} from '@/api/courseTasks'
 import {
   formatMobileCourseSemester,
   formatMobileCourseStatus,
   resolveMobileCoverGradient,
 } from '@/api/courses'
 import MobileKnowledgeTab from '@/components/MobileKnowledgeTab.vue'
+import MobileTaskTab from '@/components/MobileTaskTab.vue'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
+import { useMobileTasksStore } from '@/store/mobileTasks'
+import { formatBeijingDateTime } from '@/utils/beijingTime'
 
 definePage({
   style: {
@@ -20,6 +29,7 @@ type DetailTab = 'overview' | 'tasks' | 'knowledge' | 'progress'
 
 const courseStore = useMobileCourseStore()
 const knowledgeStore = useMobileKnowledgeStore()
+const tasksStore = useMobileTasksStore()
 const courseId = ref('')
 const activeTab = ref<DetailTab>('overview')
 let skipNextShow = false
@@ -37,10 +47,73 @@ const course = computed(() => {
   return courseStore.currentCourse
 })
 
+const recentTasks = computed<MobileTaskSummary[]>(() => {
+  if (tasksStore.recentCourseId !== courseId.value)
+    return []
+  return tasksStore.recentTasks
+})
+
+const loadingRecent = computed(() => tasksStore.loadingRecent && tasksStore.recentCourseId === courseId.value)
+const recentError = computed(() => tasksStore.recentCourseId === courseId.value && tasksStore.recentError ? tasksStore.recentError : '')
+
 async function fetchDetail() {
   if (!courseId.value)
     return
   await courseStore.loadCourseDetail(courseId.value)
+}
+
+function switchTab(key: DetailTab) {
+  if (activeTab.value === key)
+    return
+  activeTab.value = key
+  if (key === 'overview' && courseId.value) {
+    void tasksStore.loadRecentTasks(courseId.value)
+  }
+}
+
+function openTask(task: MobileTaskSummary) {
+  if (!courseId.value)
+    return
+  uni.navigateTo({
+    url: `/pages/course/task-detail?courseId=${encodeURIComponent(courseId.value)}&taskId=${encodeURIComponent(task.id)}`,
+  })
+}
+
+async function refreshTasksTabWithScrollRestore() {
+  if (!courseId.value)
+    return
+  const cid = courseId.value
+  const restoreTop = tasksStore.getListScrollTop(cid)
+  await fetchDetail()
+  if (courseId.value !== cid)
+    return
+  if (courseStore.detailErrorType === 'forbidden') {
+    tasksStore.clearCourseCache(cid)
+    return
+  }
+  await tasksStore.loadTaskList(cid)
+  if (courseId.value !== cid || activeTab.value !== 'tasks')
+    return
+  if (tasksStore.listErrorType === 'forbidden') {
+    handleTaskForbidden(tasksStore.listError || '无权访问该课程任务')
+    return
+  }
+  if (restoreTop > 0) {
+    await nextTick()
+    if (typeof uni.pageScrollTo === 'function') {
+      uni.pageScrollTo({ scrollTop: restoreTop, duration: 0 })
+    }
+  }
+}
+
+function refreshOverviewTasks() {
+  if (!courseId.value)
+    return
+  void fetchDetail().then(() => {
+    if (courseId.value && !courseStore.detailErrorType) {
+      void tasksStore.loadRecentTasks(courseId.value)
+    }
+  })
 }
 
 function goBackToCourseList() {
@@ -54,6 +127,17 @@ function goBackToCourseList() {
 
 function handleKnowledgeForbidden(message: string) {
   knowledgeStore.clearTree(courseId.value)
+  tasksStore.clearCourseCache(courseId.value)
+  courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
+  courseStore.currentCourse = null
+  courseStore.detailErrorType = 'forbidden'
+  courseStore.detailError = message
+}
+
+function handleTaskForbidden(message: string) {
+  tasksStore.clearCourseCache(courseId.value)
+  knowledgeStore.clearTree(courseId.value)
+  knowledgeStore.clearDetail(courseId.value)
   courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
   courseStore.currentCourse = null
   courseStore.detailErrorType = 'forbidden'
@@ -118,7 +202,11 @@ onLoad((options) => {
   courseId.value = raw.trim()
   activeTab.value = 'overview'
   skipNextShow = true
-  void fetchDetail()
+  void fetchDetail().then(() => {
+    if (courseId.value && !courseStore.detailErrorType) {
+      void tasksStore.loadRecentTasks(courseId.value)
+    }
+  })
 })
 
 onShow(() => {
@@ -126,16 +214,31 @@ onShow(() => {
     skipNextShow = false
     return
   }
-  if (courseId.value) {
+  if (!courseId.value)
+    return
+  if (activeTab.value === 'tasks') {
+    void refreshTasksTabWithScrollRestore()
+  }
+  else if (activeTab.value === 'knowledge') {
     void fetchDetail()
-    if (activeTab.value === 'knowledge') {
-      void knowledgeStore.loadTree(courseId.value)
-    }
+    void knowledgeStore.loadTree(courseId.value)
+  }
+  else {
+    refreshOverviewTasks()
+  }
+})
+
+onPageScroll((event) => {
+  if (activeTab.value === 'tasks' && courseId.value) {
+    tasksStore.setListScrollTop(courseId.value, event.scrollTop)
   }
 })
 
 onUnload(() => {
   knowledgeStore.clearTree(courseId.value)
+  knowledgeStore.clearDetail(courseId.value)
+  tasksStore.clearList(courseId.value)
+  tasksStore.clearRecentTasks(courseId.value)
   courseStore.clearCourseDetail(courseId.value)
 })
 </script>
@@ -236,7 +339,7 @@ onUnload(() => {
           :class="activeTab === tab.key
             ? 'bg-white text-[#17211f] shadow-sm'
             : 'bg-transparent text-[#5a6663]'"
-          @click="activeTab = tab.key"
+          @click="switchTab(tab.key)"
         >
           {{ tab.label }}
         </button>
@@ -257,6 +360,76 @@ onUnload(() => {
           </view>
           <view v-if="course.startDate || course.endDate" class="mt-2.5 border-t border-[#eef2f0] pt-2.5 text-12px text-[#5a6663]">
             参考日期：{{ course.startDate || '未设置' }} 至 {{ course.endDate || '未设置' }}
+          </view>
+        </view>
+
+        <!-- 近期必做任务（复用任务列表接口，不写查看） -->
+        <view class="ll-card mb-3 p-4">
+          <view class="mb-1 flex items-center justify-between gap-2">
+            <view class="text-14px text-[#17211f] font-600">
+              近期必做任务
+            </view>
+            <text class="text-12px text-[#1f5e5b] font-500" @click="switchTab('tasks')">
+              查看全部任务 →
+            </text>
+          </view>
+          <view class="mb-2 text-11px text-[#5a6663]">
+            按逾期优先、截止时间由近到远展示前 3 项未完成必做。
+          </view>
+
+          <view v-if="loadingRecent && recentTasks.length === 0" class="flex flex-col gap-2">
+            <view v-for="n in 2" :key="n" class="h-40px rounded-10px bg-[#eef2f0]" />
+          </view>
+
+          <view v-else-if="recentError" class="rounded-10px bg-[#fdf2f0] px-3 py-2.5">
+            <view class="text-12px text-[#b43e32] leading-relaxed">
+              {{ recentError }}
+            </view>
+            <button
+              class="mt-2 h-32px w-full border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#17211f]"
+              @click="courseId && tasksStore.loadRecentTasks(courseId)"
+            >
+              重试
+            </button>
+          </view>
+
+          <view v-else-if="recentTasks.length === 0" class="rounded-10px bg-[#f7f8f6] px-3 py-3 text-12px text-[#5a6663]">
+            暂无待完成的必做任务。
+          </view>
+
+          <view v-else class="flex flex-col border border-[#e4ebe8] rounded-12px bg-[#fbfcfb] divide-y divide-[#eef2f0]">
+            <view
+              v-for="task in recentTasks"
+              :key="`recent-${task.id}`"
+              class="flex items-center justify-between gap-2 px-3 py-2.5 active:bg-[#f7f8f6]"
+              @click="openTask(task)"
+            >
+              <view class="min-w-0 flex-1">
+                <view class="flex flex-wrap items-center gap-1.5">
+                  <text class="text-13px text-[#17211f] font-500 leading-snug">
+                    {{ task.title }}
+                  </text>
+                  <view class="rounded-full px-2 py-0.5 text-10px" :class="taskProgressBadgeClass(task.progressState)">
+                    {{ formatTaskProgressState(task.progressState) }}
+                  </view>
+                  <view
+                    v-if="task.priority === 'URGENT' || task.priority === 'IMPORTANT'"
+                    class="rounded-full px-2 py-0.5 text-10px"
+                    :class="task.priority === 'URGENT'
+                      ? 'bg-[#fdf2f0] text-[#b43e32]'
+                      : 'bg-[#fef3e2] text-[#9a5b13]'"
+                  >
+                    {{ formatTaskPriority(task.priority) }}
+                  </view>
+                </view>
+                <view class="mt-1 text-11px text-[#5a6663]">
+                  {{ task.dueAt ? `截止 ${formatBeijingDateTime(task.dueAt)}（北京时间）` : '无截止时间' }}
+                </view>
+              </view>
+              <text class="shrink-0 text-12px text-[#1f5e5b]">
+                去完成 →
+              </text>
+            </view>
           </view>
         </view>
 
@@ -301,14 +474,12 @@ onUnload(() => {
         </view>
       </template>
 
-      <view v-else-if="activeTab === 'tasks'" class="ll-card p-6 text-center">
-        <view class="text-14px text-[#17211f] font-600">
-          教学任务待 M2.3 接入
-        </view>
-        <view class="mt-1.5 text-12px text-[#5a6663]">
-          接入后将按必做、选做与历史补学分类展示本课程已发布任务。
-        </view>
-      </view>
+      <MobileTaskTab
+        v-else-if="activeTab === 'tasks'"
+        :course-id="course.id"
+        :read-only="course.readOnly"
+        @forbidden="handleTaskForbidden"
+      />
 
       <MobileKnowledgeTab
         v-else-if="activeTab === 'knowledge'"

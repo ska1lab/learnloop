@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import type { MobileCourseCard } from '@/api/courses'
+import type { MobileTaskSummary } from '@/api/courseTasks'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import {
+  formatTaskPriority,
+  formatTaskProgressState,
+  isOverdueTaskState,
+  taskProgressBadgeWithPrefixClass,
+} from '@/api/courseTasks'
 import {
   fetchMobileCoursesApi,
   formatMobileCourseSemester,
@@ -10,6 +17,8 @@ import {
 import { isMobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
 import { useMobileCourseStore } from '@/store/mobileCourse'
+import { useMobileTasksStore } from '@/store/mobileTasks'
+import { formatBeijingDateTime } from '@/utils/beijingTime'
 
 definePage({
   type: 'home',
@@ -22,47 +31,58 @@ definePage({
 
 const authStore = useAuthStore()
 const courseStore = useMobileCourseStore()
+const tasksStore = useMobileTasksStore()
 
-const loading = ref(false)
-const errorMessage = ref('')
-const ongoingCount = ref<number | null>(null)
-const archivedCount = ref<number | null>(null)
+const loadingCourses = ref(false)
+const courseError = ref('')
 const recentCourses = ref<MobileCourseCard[]>([])
 let homeSeq = 0
 
-async function loadHomeSummary() {
+const todo = computed(() => tasksStore.todo)
+const loading = computed(() => tasksStore.loadingTodo || loadingCourses.value)
+const requiredTasks = computed(() => todo.value?.requiredTasks ?? [])
+const optionalTasks = computed(() => todo.value?.optionalTasks ?? [])
+const hasTodoData = computed(() => Boolean(todo.value))
+const hasAnyPending = computed(() => {
+  if (!todo.value)
+    return false
+  return todo.value.pendingCount > 0 || requiredTasks.value.length > 0 || optionalTasks.value.length > 0
+})
+
+async function loadTodo() {
+  await tasksStore.loadTodo()
+}
+
+async function loadRecentCourses() {
   const seq = ++homeSeq
-  loading.value = true
-  errorMessage.value = ''
+  loadingCourses.value = true
+  courseError.value = ''
   try {
-    const [ongoingRes, archivedRes] = await Promise.all([
-      fetchMobileCoursesApi({ pageNo: 1, pageSize: 4, status: 'ONGOING' }),
-      fetchMobileCoursesApi({ pageNo: 1, pageSize: 1, status: 'ARCHIVED' }),
-    ])
+    const res = await fetchMobileCoursesApi({ pageNo: 1, pageSize: 4, status: 'ONGOING' })
     if (seq !== homeSeq)
       return
-    ongoingCount.value = ongoingRes.total
-    archivedCount.value = archivedRes.total
-    recentCourses.value = ongoingRes.list
+    recentCourses.value = res.list
   }
   catch (err) {
     if (seq !== homeSeq)
       return
-    ongoingCount.value = null
-    archivedCount.value = null
     recentCourses.value = []
     if (isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)) {
-      errorMessage.value = '当前账号无权读取课程信息，登录会话保持有效'
+      courseError.value = '当前账号无权读取课程信息，登录会话保持有效'
     }
     else {
-      errorMessage.value = err instanceof Error && err.message ? err.message : '加载首页数据失败，请稍后重试'
+      courseError.value = err instanceof Error && err.message ? err.message : '加载课程失败，请稍后重试'
     }
   }
   finally {
     if (seq === homeSeq) {
-      loading.value = false
+      loadingCourses.value = false
     }
   }
+}
+
+async function loadHome() {
+  await Promise.all([loadTodo(), loadRecentCourses()])
 }
 
 function goCourseList() {
@@ -78,13 +98,19 @@ function openCourseDetail(course: MobileCourseCard) {
   })
 }
 
+function openTaskDetail(task: MobileTaskSummary) {
+  uni.navigateTo({
+    url: `/pages/course/task-detail?courseId=${encodeURIComponent(task.courseId)}&taskId=${encodeURIComponent(task.id)}`,
+  })
+}
+
 onShow(() => {
-  void loadHomeSummary()
+  void loadHome()
 })
 
 onPullDownRefresh(async () => {
   try {
-    await loadHomeSummary()
+    await loadHome()
   }
   finally {
     uni.stopPullDownRefresh()
@@ -107,22 +133,9 @@ onPullDownRefresh(async () => {
       <button
         class="m-0 border border-[#cfd8d4] rounded-8px bg-white px-3 py-1.5 text-12px text-[#17211f] leading-none"
         :disabled="loading"
-        @click="loadHomeSummary"
+        @click="loadHome"
       >
         刷新
-      </button>
-    </view>
-
-    <!-- 错误提示 -->
-    <view v-if="errorMessage" class="ll-card mb-4 p-4">
-      <view class="text-13px text-[#b43e32] leading-relaxed">
-        {{ errorMessage }}
-      </view>
-      <button
-        class="mt-3 h-36px w-full center border border-[#cfd8d4] rounded-9px bg-white text-12px text-[#17211f]"
-        @click="loadHomeSummary"
-      >
-        重试
       </button>
     </view>
 
@@ -133,40 +146,183 @@ onPullDownRefresh(async () => {
           进行中课程
         </view>
         <view class="mt-1 text-20px text-[#1f5e5b] font-600">
-          {{ ongoingCount === null ? '—' : ongoingCount }}
-        </view>
-      </view>
-      <view class="ll-card p-3.5 text-center">
-        <view class="text-11px text-[#5a6663]">
-          已归档课程
-        </view>
-        <view class="mt-1 text-20px text-[#17211f] font-600">
-          {{ archivedCount === null ? '—' : archivedCount }}
+          {{ todo ? todo.ongoingCourseCount : '—' }}
         </view>
       </view>
       <view class="ll-card p-3.5 text-center">
         <view class="text-11px text-[#5a6663]">
           待完成任务
         </view>
-        <view class="mt-1 text-13px text-[#5a6663] font-500">
-          待接入
+        <view class="mt-1 text-20px text-[#17211f] font-600">
+          {{ todo ? todo.pendingCount : '—' }}
+        </view>
+      </view>
+      <view class="ll-card p-3.5 text-center">
+        <view class="text-11px text-[#5a6663]">
+          已逾期必做
+        </view>
+        <view class="mt-1 text-20px font-600" :class="todo && todo.overdueRequiredCount > 0 ? 'text-[#b43e32]' : 'text-[#17211f]'">
+          {{ todo ? todo.overdueRequiredCount : '—' }}
         </view>
       </view>
     </view>
 
-    <!-- 待办任务占位 -->
+    <!-- 待办任务 -->
     <view class="ll-card mb-4 p-4">
-      <view class="flex items-center justify-between">
+      <view class="flex items-center justify-between gap-2">
         <view class="text-15px text-[#17211f] font-600">
           待办任务
         </view>
-        <view class="ll-badge ll-badge-muted">
-          M2.3 待接入
+        <view v-if="todo" class="ll-badge">
+          未完成 {{ todo.pendingCount }} 项
         </view>
       </view>
-      <view class="mt-2 text-12px text-[#5a6663] leading-relaxed">
-        进行中课程的逾期必做、近期截止任务将在 M2.3 教学任务接入后汇总展示。当前不展示虚构任务或逾期数字。
+      <view class="mt-1 text-11px text-[#5a6663]">
+        汇总本人进行中课程的逾期必做与待完成选做，历史补学请前往对应课程任务页查看。
       </view>
+
+      <!-- 待办加载态 -->
+      <view v-if="tasksStore.loadingTodo && !hasTodoData" class="mt-3 flex flex-col gap-2">
+        <view v-for="n in 3" :key="n" class="h-52px rounded-10px bg-[#eef2f0]" />
+      </view>
+
+      <!-- 待办错误（含 403 / 503） -->
+      <view v-else-if="tasksStore.todoError" class="mt-3 border border-[#f0d3cf] rounded-12px bg-[#fdf2f0] p-3">
+        <view class="text-13px text-[#b43e32] leading-relaxed">
+          {{ tasksStore.todoError }}
+        </view>
+        <button
+          class="mt-2.5 h-34px w-full border border-[#cfd8d4] rounded-9px bg-white text-12px text-[#17211f]"
+          @click="loadTodo"
+        >
+          重试加载待办
+        </button>
+      </view>
+
+      <template v-else-if="todo">
+        <!-- 空态 -->
+        <view v-if="!hasAnyPending" class="mt-3 rounded-12px bg-[#f7f8f6] px-4 py-5 text-center">
+          <view class="text-13px text-[#17211f] font-500">
+            暂无待办任务
+          </view>
+          <view class="mt-1 text-11px text-[#5a6663] leading-relaxed">
+            {{ todo.ongoingCourseCount === 0 ? '您暂无进行中的课程，可前往课程页查看已归档课程。' : '当前进行中课程没有未完成的必做或选做任务。' }}
+          </view>
+        </view>
+
+        <view v-else class="mt-3 flex flex-col gap-3">
+          <!-- 必做（服务端已按逾期优先、截止升序、无截止优先级排好） -->
+          <view>
+            <view class="mb-1.5 flex items-center justify-between gap-2">
+              <view class="flex items-center gap-1.5">
+                <text class="text-13px text-[#17211f] font-600">必做任务</text>
+                <view class="rounded-full bg-[#e4eeeb] px-2 py-0.5 text-10px text-[#1f5e5b]">
+                  {{ requiredTasks.length }} 项未完成
+                </view>
+              </view>
+              <text v-if="todo.overdueRequiredCount > 0" class="text-11px text-[#b43e32]">
+                {{ todo.overdueRequiredCount }} 项已逾期
+              </text>
+            </view>
+            <view v-if="requiredTasks.length === 0" class="rounded-10px bg-[#f7f8f6] px-3 py-3 text-12px text-[#5a6663]">
+              必做任务已全部完成。
+            </view>
+            <view v-else class="flex flex-col border border-[#e4ebe8] rounded-12px bg-[#fbfcfb] divide-y divide-[#eef2f0]">
+              <view
+                v-for="task in requiredTasks"
+                :key="`required-${task.id}`"
+                class="flex items-start gap-2 px-3 py-2.5 active:bg-[#f7f8f6]"
+                @click="openTaskDetail(task)"
+              >
+                <view class="min-w-0 flex-1">
+                  <view class="flex flex-wrap items-center gap-1.5">
+                    <text class="text-13px text-[#17211f] font-500 leading-snug">
+                      {{ task.title }}
+                    </text>
+                    <view :class="taskProgressBadgeWithPrefixClass(task.progressState)">
+                      {{ formatTaskProgressState(task.progressState) }}
+                    </view>
+                    <view
+                      v-if="task.priority === 'URGENT' || task.priority === 'IMPORTANT'"
+                      class="rounded-full px-2 py-0.5 text-10px"
+                      :class="task.priority === 'URGENT'
+                        ? 'bg-[#fdf2f0] text-[#b43e32]'
+                        : 'bg-[#fef3e2] text-[#9a5b13]'"
+                    >
+                      {{ formatTaskPriority(task.priority) }}
+                    </view>
+                  </view>
+                  <view class="mt-1 text-11px text-[#5a6663]">
+                    {{ task.courseName }}
+                    <text v-if="task.dueAt">
+                      · 截止 {{ formatBeijingDateTime(task.dueAt) }}（北京时间）
+                    </text>
+                    <text v-else>
+                      · 无截止时间
+                    </text>
+                  </view>
+                </view>
+                <text class="mt-0.5 shrink-0 text-11px" :class="isOverdueTaskState(task.progressState) ? 'text-[#b43e32]' : 'text-[#1f5e5b]'">
+                  去完成 →
+                </text>
+              </view>
+            </view>
+          </view>
+
+          <!-- 选做（与必做分开） -->
+          <view>
+            <view class="mb-1.5 flex items-center gap-1.5">
+              <text class="text-13px text-[#17211f] font-600">选做任务</text>
+              <view class="rounded-full bg-[#fef3e2] px-2 py-0.5 text-10px text-[#9a5b13]">
+                {{ optionalTasks.length }} 项可选
+              </view>
+            </view>
+            <view v-if="optionalTasks.length === 0" class="rounded-10px bg-[#f7f8f6] px-3 py-3 text-12px text-[#5a6663]">
+              暂无选做任务，可查看课程任务了解历史补学。
+            </view>
+            <view v-else class="flex flex-col border border-[#e4ebe8] rounded-12px bg-[#fbfcfb] divide-y divide-[#eef2f0]">
+              <view
+                v-for="task in optionalTasks"
+                :key="`optional-${task.id}`"
+                class="flex items-start gap-2 px-3 py-2.5 active:bg-[#f7f8f6]"
+                @click="openTaskDetail(task)"
+              >
+                <view class="min-w-0 flex-1">
+                  <view class="flex flex-wrap items-center gap-1.5">
+                    <text class="text-13px text-[#17211f] font-500 leading-snug">
+                      {{ task.title }}
+                    </text>
+                    <view :class="taskProgressBadgeWithPrefixClass(task.progressState)">
+                      {{ formatTaskProgressState(task.progressState) }}
+                    </view>
+                    <view
+                      v-if="task.priority === 'URGENT' || task.priority === 'IMPORTANT'"
+                      class="rounded-full px-2 py-0.5 text-10px"
+                      :class="task.priority === 'URGENT'
+                        ? 'bg-[#fdf2f0] text-[#b43e32]'
+                        : 'bg-[#fef3e2] text-[#9a5b13]'"
+                    >
+                      {{ formatTaskPriority(task.priority) }}
+                    </view>
+                  </view>
+                  <view class="mt-1 text-11px text-[#5a6663]">
+                    {{ task.courseName }}
+                    <text v-if="task.dueAt">
+                      · 截止 {{ formatBeijingDateTime(task.dueAt) }}（北京时间）
+                    </text>
+                    <text v-else>
+                      · 无截止时间
+                    </text>
+                  </view>
+                </view>
+                <text class="mt-0.5 shrink-0 text-11px text-[#1f5e5b]">
+                  去完成 →
+                </text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </template>
     </view>
 
     <!-- 我的进行中课程 -->
@@ -180,7 +336,19 @@ onPullDownRefresh(async () => {
         </text>
       </view>
 
-      <view v-if="loading && recentCourses.length === 0" class="py-6 text-center text-12px text-[#5a6663]">
+      <view v-if="courseError" class="rounded-10px bg-[#fdf2f0] px-3 py-2.5">
+        <view class="text-12px text-[#b43e32] leading-relaxed">
+          {{ courseError }}
+        </view>
+        <button
+          class="mt-2 h-32px w-full border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#17211f]"
+          @click="loadRecentCourses"
+        >
+          重试
+        </button>
+      </view>
+
+      <view v-else-if="loadingCourses && recentCourses.length === 0" class="py-6 text-center text-12px text-[#5a6663]">
         正在加载课程…
       </view>
 

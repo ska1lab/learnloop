@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.MobileCourseTaskMapper">
+
+    <sql id="studentTaskColumns">
+        t.id AS task_id,
+        t.course_id,
+        c.name AS course_name,
+        c.class_name,
+        c.status AS course_status,
+        t.title,
+        t.task_type,
+        t.priority,
+        t.requirement,
+        t.due_at,
+        a.required_for_student,
+        COALESCE(p.completed, FALSE) AS completed,
+        p.completed_at,
+        p.first_viewed_at,
+        p.last_viewed_at,
+        COALESCE(p.version, 1) AS progress_version
+    </sql>
+
+    <sql id="studentTaskDetailColumns">
+        <include refid="studentTaskColumns"/>,
+        t.instructions,
+        t.learning_objective,
+        t.estimated_minutes
+    </sql>
+
+    <sql id="studentTaskFrom">
+        FROM course_task_assignment a
+        INNER JOIN course_task t ON t.course_id = a.course_id AND t.id = a.task_id
+        INNER JOIN course c ON c.id = a.course_id
+        INNER JOIN course_member cm ON cm.course_id = a.course_id
+            AND cm.user_id = a.student_id
+            AND cm.member_role = 'STUDENT'
+            AND cm.member_status = 'ACTIVE'
+        LEFT JOIN course_task_progress p ON p.course_id = a.course_id
+            AND p.task_id = a.task_id
+            AND p.student_id = a.student_id
+    </sql>
+
+    <select id="countOngoingCourses" resultType="long" flushCache="true">
+        SELECT COUNT(DISTINCT c.id)
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        WHERE cm.user_id = #{studentId}
+          AND cm.member_role = 'STUDENT'
+          AND cm.member_status = 'ACTIVE'
+          AND c.deleted = FALSE
+          AND c.status = 'ONGOING'
+    </select>
+
+    <select id="selectTodoRows"
+            resultType="cn.learnloop.system.course.domain.task.MobileTaskRow"
+            flushCache="true">
+        SELECT
+        <include refid="studentTaskColumns"/>
+        <include refid="studentTaskFrom"/>
+        WHERE a.student_id = #{studentId}
+          AND t.status = 'PUBLISHED'
+          AND t.deleted = FALSE
+          AND c.deleted = FALSE
+          AND c.status = 'ONGOING'
+        ORDER BY t.course_id ASC, t.id ASC
+    </select>
+
+    <select id="selectStudentCourseTaskRows"
+            resultType="cn.learnloop.system.course.domain.task.MobileTaskRow"
+            flushCache="true">
+        SELECT
+        <include refid="studentTaskColumns"/>
+        <include refid="studentTaskFrom"/>
+        WHERE a.course_id = #{courseId}
+          AND a.student_id = #{studentId}
+          AND t.status = 'PUBLISHED'
+          AND t.deleted = FALSE
+          AND c.deleted = FALSE
+        ORDER BY t.id ASC
+    </select>
+
+    <select id="selectStudentCourseTaskRow"
+            resultType="cn.learnloop.system.course.domain.task.MobileTaskRow"
+            flushCache="true">
+        SELECT
+        <include refid="studentTaskDetailColumns"/>
+        <include refid="studentTaskFrom"/>
+        WHERE a.course_id = #{courseId}
+          AND a.task_id = #{taskId}
+          AND a.student_id = #{studentId}
+          AND t.status = 'PUBLISHED'
+          AND t.deleted = FALSE
+          AND c.deleted = FALSE
+        LIMIT 1
+    </select>
+
+    <select id="selectLinkedTasksByPointId"
+            resultType="cn.learnloop.system.course.domain.task.MobileTaskRow"
+            flushCache="true">
+        SELECT
+        <include refid="studentTaskColumns"/>
+        <include refid="studentTaskFrom"/>
+        INNER JOIN course_task_knowledge_point tkp ON tkp.course_id = t.course_id
+            AND tkp.task_id = t.id
+            AND tkp.point_id = #{pointId}
+        WHERE a.course_id = #{courseId}
+          AND a.student_id = #{studentId}
+          AND t.status = 'PUBLISHED'
+          AND t.deleted = FALSE
+          AND c.deleted = FALSE
+        ORDER BY t.id ASC
+    </select>
+
+</mapper>

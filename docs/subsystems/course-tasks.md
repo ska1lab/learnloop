@@ -1,6 +1,6 @@
 # M2 教学任务与学习进度
 
-> **M2.3 T07（#77）已实现**教师端草稿协作、发布预览与确认、五入口补分配及 A05/C04 删除保护。学生端查看/标记/撤销完成（T08 #78）及发布后受限编辑/延期/撤回/复制（T09 #79）待实现。统计分母、汇总时点与可见范围见[学情统计与数据隐私](course-analytics.md)。
+> **M2.3 T07（#77）与 T08（#78）已实现**：T07 交付教师端草稿协作、发布预览与确认、五入口补分配及 A05/C04 删除保护；T08 交付学生端 H5 待办首页、课程任务列表/详情、查看上报、自主完成/撤销与进度历史，以及知识点关联任务与个人进度（见 [MobileCourseTaskServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/MobileCourseTaskServiceImpl.java)、[StudentTaskRules](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/StudentTaskRules.java)）。发布后受限编辑/延期/撤回/复制与教师进度查询（T09 #79）待实现。统计分母、汇总时点与可见范围见[学情统计与数据隐私](course-analytics.md)。
 
 ## 任务内容
 
@@ -72,3 +72,11 @@
 
 - 仅课程进行中、任务已发布且学生仍具有访问权时，学生可操作本人进度。超过截止时间仍可补完成或撤销完成。课程归档、任务撤回或成员资格失效后禁止操作。教师不能代学生标记完成。
 - 撤销须二次确认。再次完成时以新的完成时间判断是否逾期。每次有效完成、撤销均记录时间并保留历史。重复提交相同操作不重复写入记录。
+
+#### 查看、版本与幂等（T08 实现口径）
+
+- 仅显式上报 `POST M/tasks/{taskId}/views` 写入首次与最近查看时间（进行中课程、已发布、本人有分配）。`GET M/tasks`、`GET M/tasks/{taskId}`、待办与知识点关联任务列表只读，加载或预取均不产生查看记录；`GET` 详情也不写库。上报不改变完成状态与进度版本、不写进度事件或安全审计；归档返回 `200002` 且零写入。
+- `progressVersion` 在无进度行时为 `1`，首次查看插入空进度行仍为 `1`；仅有效完成或撤销时加 `1` 并追加一条 `COMPLETED`/`REVOKED` 事件（唯一键 `(course_id, task_id, student_id, progress_version)` 防重），锁后重新读取不复用一级缓存。
+- 完成/撤销请求携带目标 `completed` 与预期 `progressVersion`：目标与当前状态相同直接幂等返回，不递增版本也不追加事件（即使请求版本较旧）；目标相反但版本不符返回 `200501`，旧版本不能覆盖此后的相反操作。有效完成写入服务器 UTC 当前时间（撤销后再次完成取新时间），有效撤销清空当前完成时间并记录 `last_revoked_at`。
+- 写操作与归档、撤回、成员移除/退课、补分配共用课程行锁串行化：完成先提交则归档保留该进度；归档先提交则完成/查看返回 `200002` 且无残留写入。归档后课程列表/详情/进度历史仍只读可查（`readOnly=true`、`canComplete=false`），已撤回任务返回 `200402`，失去资格返回 `403` 并记 `COURSE_ACCESS_DENIED`。
+- `progressState` 与 `overdue` 始终按服务器时钟、当前有效 `course_task.due_at` 与 `completed_at` 派生；无进度行且未查看的必做任务为 `NOT_STARTED`，首次查看后为 `PENDING`。选做与历史补学恒不逾期（`COMPLETED`/`INCOMPLETE`），历史补学可正常标记与撤销但不计入待办、逾期及必做/选做统计。列表与待办排序：待办必做逾期优先，其次有截止按 `due_at` 升序，无截止按优先级（紧急 > 重要 > 普通），再按 `taskId` 升序；选做单列同规则；课程任务列表未完成在前，再按逾期、截止升序（空靠后）、优先级、`taskId`。

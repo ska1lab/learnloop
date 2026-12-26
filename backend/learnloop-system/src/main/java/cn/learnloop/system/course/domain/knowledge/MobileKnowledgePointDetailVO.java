@@ -1,5 +1,6 @@
 package cn.learnloop.system.course.domain.knowledge;
 
+import cn.learnloop.system.course.domain.task.MobileTaskSummaryVO;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
@@ -7,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Mobile H5 学生端知识点详情视图（不含未接入的任务/资料/问答假数据与教师管理字段）。
+ * Mobile H5 学生端知识点详情视图（含本人关联任务完成摘要；不含资料/问答假数据与教师管理字段）。
  */
 @Data
 public class MobileKnowledgePointDetailVO {
@@ -46,4 +47,7 @@ public class MobileKnowledgePointDetailVO {
     private List<MobileKnowledgePointRefVO> prerequisites = new ArrayList<>();
 
     private List<MobileKnowledgePointRefVO> dependents = new ArrayList<>();
+
+    /** 本知识点关联、已向当前学生开放的已发布任务摘要（含本人完成状态），排序与任务列表一致。 */
+    private List<MobileTaskSummaryVO> linkedTasks = new ArrayList<>();
 }

@@ -1,0 +1,45 @@
+package cn.learnloop.web;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.InputStream;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+/**
+ * 校验打包资源中随 JAR 提供的 V001–V018 Flyway 迁移脚本完整存在（不依赖数据库）。
+ */
+class MigrationResourcesTest {
+
+    private static final List<String> EXPECTED_MIGRATIONS = List.of(
+            "V001__create_user_and_profile_tables.sql",
+            "V002__create_rbac_tables.sql",
+            "V003__seed_rbac.sql",
+            "V004__create_session_and_token_tables.sql",
+            "V005__create_audit_tables.sql",
+            "V006__add_audit_and_retention_indexes.sql",
+            "V007__create_course_core_tables.sql",
+            "V008__seed_course_base_permissions.sql",
+            "V009__seed_course_team_and_handover_permissions.sql",
+            "V010__seed_course_student_and_mobile_permissions.sql",
+            "V011__create_course_invitation_table.sql",
+            "V012__seed_course_invitation_permissions.sql",
+            "V013__create_knowledge_point_tables.sql",
+            "V014__seed_knowledge_point_permissions.sql",
+            "V015__seed_knowledge_import_and_mobile_permissions.sql",
+            "V016__create_course_task_tables.sql",
+            "V017__seed_course_task_permissions.sql",
+            "V018__seed_student_task_permissions.sql"
+    );
+
+    @Test
+    void classpathContainsAllReleasedMigrationsIncludingV018() throws Exception {
+        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        for (String migration : EXPECTED_MIGRATIONS) {
+            try (InputStream in = loader.getResourceAsStream("db/migration/" + migration)) {
+                assertNotNull(in, "missing migration resource: " + migration);
+            }
+        }
+    }
+}

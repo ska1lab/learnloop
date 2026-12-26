@@ -1,6 +1,7 @@
 package cn.learnloop.system.course.mapper;
 
 import cn.learnloop.system.course.domain.entity.CourseTask;
+import cn.learnloop.system.course.domain.entity.CourseTaskAssignment;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -106,4 +107,25 @@ public interface CourseTaskAssignmentMapper {
                                               @Param("source") String source,
                                               @Param("requiredForStudent") boolean requiredForStudent,
                                               @Param("dueAtAssignment") LocalDateTime dueAtAssignment);
+
+    @Select("""
+            SELECT course_id, task_id, student_id, assigned_at, source, required_for_student, due_at_assignment
+            FROM course_task_assignment
+            WHERE course_id = #{courseId} AND task_id = #{taskId} AND student_id = #{studentId}
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    CourseTaskAssignment selectByKey(@Param("courseId") Long courseId,
+                                     @Param("taskId") Long taskId,
+                                     @Param("studentId") Long studentId);
+
+    @Select("""
+            SELECT course_id, task_id, student_id, assigned_at, source, required_for_student, due_at_assignment
+            FROM course_task_assignment
+            WHERE course_id = #{courseId} AND task_id = #{taskId} AND student_id = #{studentId}
+            FOR UPDATE
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    CourseTaskAssignment selectForUpdate(@Param("courseId") Long courseId,
+                                         @Param("taskId") Long taskId,
+                                         @Param("studentId") Long studentId);
 }

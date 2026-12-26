@@ -1,6 +1,6 @@
 # M2 课程 API 与权限清单
 
-> **M2.1（#71–#74）与 M2.2（#75–#76）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口，以及 Web 知识点目录树/前置关系/引用保护 8 项、Web 知识点 Excel 导入 3 项与 Mobile H5 知识点只读浏览 2 项接口。M2.3–M2.4 为契约草案。
+> **M2.1（#71–#74）、M2.2（#75–#76）与 M2.3 T07–T08（#77–#78）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口、Web 知识点目录树/前置关系/引用保护 8 项、Web 知识点 Excel 导入 3 项、Web 教学任务 7 项，以及 Mobile H5 知识点只读浏览 2 项与学生任务待办/列表/详情/查看/完成/进度事件 6 项接口。M2.3 T09 与 M2.4 为契约草案。
 
 ## 通用契约
 
@@ -59,7 +59,7 @@
 | 方法与路径 | 操作权限 | 输入与结果 |
 | --- | --- | --- |
 | `GET W/knowledge-points` | `course:knowledge:list` | 有序目录，支持 `keyword` 名称搜索与 `includeArchived`（默认 `false`）筛选，返回 `archivedCount`、完整路径 `fullPath` 与命中标记（已实现，见 [WebKnowledgePointController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebKnowledgePointController.java)）。 |
-| `GET W/knowledge-points/{pointId}` | `course:knowledge:query` | 节点属性、完整路径、前置/后继知识点、`linkedTasks`（M2.3 接入前为空）、`deleteBlockedReason`、可用动作与版本（已实现）。 |
+| `GET W/knowledge-points/{pointId}` | `course:knowledge:query` | 节点属性、完整路径、前置/后继知识点、`linkedTasks`（本课任务关联摘要）、`deleteBlockedReason`、可用动作与版本（已实现）。 |
 | `POST W/knowledge-points` | `course:knowledge:create` | 类型（`CHAPTER`/`POINT`）、名称、父节点及选填属性，支持可选 `Idempotency-Key`（已实现）。 |
 | `PATCH W/knowledge-points/{pointId}` | `course:knowledge:update` | 带 `version` 局部编辑属性（省略保持、显式 `null` 清空可选字段），严格拒绝 `nodeType`/`parentId`/`status`/`sortOrder` 等白名单外字段（已实现）。 |
 | `PUT W/knowledge-points/{pointId}/position` | `course:knowledge:move` | 提交 `version`、`targetParentId`（根层 `null`）、`targetIndex`，原地更新保留稳定 ID（已实现）。 |
@@ -92,16 +92,16 @@
 | `GET M` | `course:course:query` | 课程信息、教师团队与本人可见内容，不返回学生名单。 |
 | `POST M/leave` | `course:member:leave` | 本人主动退课。 |
 | `GET M/knowledge-points` | `course:knowledge:list` | 本课 `ACTIVE` 目录与名称搜索（`keyword`），筹备课 `403`、归档课 `readOnly=true`（已实现，见 [MobileKnowledgePointController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileKnowledgePointController.java)）。 |
-| `GET M/knowledge-points/{pointId}` | `course:knowledge:query` | 说明、目标、属性、同课 `ACTIVE` 前置/后继知识点；跨课 `403`，未接入的关联任务与个人进度留待 T08（已实现）。 |
-| `GET /api/mobile/tasks/todo` | `course:task:todo` | 仅本人有权访问的进行中课程，逐条带课程标识；[待办顺序](course-interaction.md#底部导航与学习首页)。 |
-| `GET M/tasks` | `course:task:list` | 仅已发布任务，区分个人必做、选做、历史补学。 |
-| `GET M/tasks/{taskId}` | `course:task:query` | 学生版任务详情和本人进度，不因列表加载或预取产生查看记录。 |
-| `POST M/tasks/{taskId}/views` | `course:task:view` | 进行中课程实际打开详情后上报，服务器维护首次和最近查看时间。 |
-| `PUT M/tasks/{taskId}/completion` | `course:task:complete` | `completed` 为目标布尔状态，带进度版本。返回本人当前状态、完成时间与新版本。 |
-| `GET M/tasks/{taskId}/progress-events` | `course:task:history` | 仅本人可见任务的完成与撤销历史。 |
+| `GET M/knowledge-points/{pointId}` | `course:knowledge:query` | 说明、目标、属性、同课 `ACTIVE` 前置/后继知识点及 `linkedTasks`（仅该点关联、已向本人开放的 `PUBLISHED` 任务与个人完成摘要，按任务列表规则排序，不记查看）；跨课 `403`，关联列表加载不写入查看记录（已实现）。 |
+| `GET /api/mobile/tasks/todo` | `course:task:todo` | 仅本人有权访问的进行中课程，逐条带课程标识；返回 `ongoingCourseCount`、`pendingCount`、`overdueRequiredCount`、`requiredTasks`（未完成必做，逾期优先）与 `optionalTasks`（未完成选做，独立列表）；`HISTORICAL` 不进入待办与逾期计数，排序见[底部导航与学习首页](course-interaction.md#底部导航与学习首页)（已实现，见 [MobileTaskTodoController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileTaskTodoController.java)）。 |
+| `GET M/tasks` | `course:task:list` | 仅本人分配、本课 `PUBLISHED` 且未删除任务；可选筛选 `scope=REQUIRED\|OPTIONAL\|HISTORICAL`、`completion=INCOMPLETE\|COMPLETED`、`due=OVERDUE\|WITH_DUE\|NO_DUE`（非法值 `400`）。返回 `courseId`、`courseStatus`、`readOnly`、`counts`（筛选前各范围总数与未完成数）与 `items`；归档课程只读可看（已实现，见 [MobileCourseTaskController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileCourseTaskController.java)）。 |
+| `GET M/tasks/{taskId}` | `course:task:query` | 学生版任务详情、本人进度与关联 `ACTIVE` 知识点，只读且不写查看记录或进度。未发布/未删除校验失败或本人无分配 `403`；已撤回 `200402`；筹备课 `403`；归档可读（已实现）。 |
+| `POST M/tasks/{taskId}/views` | `course:task:view` | 进行中课程实际打开详情后显式上报：首次查看时间仅首次写入，最近查看时间更新为服务器当前时间，无进度行时新建 `version=1`；不改变完成状态/版本、不写进度事件或安全审计。返回 `firstViewedAt`、`lastViewedAt`、`progressVersion`；归档 `200002` 零写入（已实现）。 |
+| `PUT M/tasks/{taskId}/completion` | `course:task:complete` | 请求体严格为 `{"completed": boolean, "progressVersion": 正整数}`（缺失/未知字段/非法版本 `400`）。返回本人 `completed`、`completedAt`、`progressState`、`overdue`、`progressVersion`、`viewed`、`canComplete`、`readOnly`。相同目标状态重复提交幂等无新事件（旧版本亦直接返回当前状态）；目标相反且版本不符返 `200501`；归档 `200002`、撤回 `200402`（已实现）。 |
+| `GET M/tasks/{taskId}/progress-events` | `course:task:history` | 仅本人任务的完成与撤销历史 `{ taskId, events: [{ id, eventType, progressVersion, occurredAt }] }`，按时间与 ID 倒序；查看不产生事件，已撤回 `200402`（已实现）。 |
 | `GET M/analytics/me` | `course:analytics:me` | 仅本人课程概览、趋势及知识点进度。 |
 
-任务视图分开返回 `requirement`（教师要求）、`assignmentScope`（`REQUIRED/OPTIONAL/HISTORICAL`）、`completed`、`completedAt`、`dueAt`、`progressVersion`、`canComplete`。`HISTORICAL` 表示[历史补学](course-tasks.md#发布范围与中途入课)，不能由客户端按当前截止时间反推。归档只读，不上报查看或修改进度。
+任务视图分开返回 `requirement`（教师要求）、`assignmentScope`（`REQUIRED/OPTIONAL/HISTORICAL`）、`completed`、`completedAt`、`firstViewedAt`、`lastViewedAt`、`progressVersion`、`progressState`、`viewed`、`overdue`、`canComplete`、`readOnly`，详情另含 `instructions`、`learningObjective`、`estimatedMinutes` 与 `knowledgePoints`。`progressState` 由服务端时钟按当前有效 `due_at` 派生（`NOT_STARTED`、`PENDING`、`OVERDUE`、`COMPLETED`、`OVERDUE_COMPLETED`，选做/历史为 `COMPLETED` 或 `INCOMPLETE` 且 `overdue=false`），`progressVersion` 无进度行时为 `1`，仅有效完成/撤销递增，详见[教学任务](course-tasks.md#标记与撤销完成)。`HISTORICAL` 表示[历史补学](course-tasks.md#发布范围与中途入课)，不能由客户端按当前截止时间反推。归档只读，不上报查看或修改进度。全部 Mobile 任务接口仅从登录会话确定学生，不接受 `studentId` 参数，不存在教师代标或查看他人进度的入口。
 
 ## Web 学情与导出
 
@@ -130,7 +130,7 @@
 | `2002xx` 邀请 | `200201` 邀请码不可用 | [预览和加入](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileCourseInvitationController.java)仅收 `code`。空白或额外业务字段返回 `400`。非空无效码统一计次。有效码遇已加入、被移除分别返回 `200101`、`200102`。 |
 | `2003xx` 知识点 | `200301` 同级重名、`200302` 结构冲突、`200303` 已引用 | 纠正目录或改为停用 |
 | `2004xx` 任务 | `200401` 发布条件不足、`200402` 已撤回、`200403` 不允许的修改 | 核对知识点或刷新任务 |
-| `2005xx` 进度 | `200501` 当前进度不可更改 | 刷新本人进度 |
+| `2005xx` 进度 | `200501` 当前进度不可更改（进展版本冲突/并发相反操作） | 刷新本人进度后重试 |
 | `2006xx` 学情 | `200601` 统计批次不可用 | 核对批次，不用实时值伪装历史 |
 | `2007xx` 异常交接 | `200701` 交接条件变化、`200702` 重复开课冲突 | 刷新待交接清单或重选教师 |
 | `2008xx` 导入 | `200801` 文件或行数超限、`200802` 模板无效、`200803` 预览已变化 | 修正文件或重新预览 |
