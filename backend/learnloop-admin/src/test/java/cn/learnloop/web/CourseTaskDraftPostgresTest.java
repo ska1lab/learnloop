@@ -131,10 +131,12 @@ class CourseTaskDraftPostgresTest {
         long collabId = insertUser("T77002", "协作教师", "teacher");
         long outsiderId = insertUser("T77003", "外部教师", "teacher");
         long studentId = insertUser("2023007001", "学生甲", "student");
+        insertUser("admin_t77d", "独立管理员", "admin");
 
         String ownerToken = loginWeb("T77001");
         String collabToken = loginWeb("T77002");
         String outsiderToken = loginWeb("T77003");
+        String adminToken = loginWeb("admin_t77d");
         String studentToken = loginMobile("2023007001");
 
         // Create preparing course C1 & add collaborator
@@ -197,9 +199,10 @@ class CourseTaskDraftPostgresTest {
         assertEquals(403, postRaw(ownerToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/tasks",
                 "{\"title\":\"跨课点\",\"pointIds\":[\"" + otherKpId + "\"]}").statusCode());
 
-        // Reject student & outsider accessing draft (403)
+        // Reject student, outsider, and independent admin accessing draft (403)
         assertEquals(403, getRaw(studentToken, MOBILE_ORIGIN, "/api/web/courses/" + c1Id + "/tasks/" + taskId).statusCode());
         assertEquals(403, getRaw(outsiderToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/tasks/" + taskId).statusCode());
+        assertEquals(403, getRaw(adminToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/tasks/" + taskId).statusCode());
 
         // 2. C04: Knowledge point referenced by draft cannot be deleted (200303); teacher detail shows linked task summary
         JsonNode kpDetail = getJson(ownerToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/knowledge-points/" + kp1Id);
@@ -227,13 +230,27 @@ class CourseTaskDraftPostgresTest {
                 "{\"version\":1,\"title\":\"覆盖尝试\"}");
         assertEquals(200901, stale.path("code").asInt());
 
-        // 4. D03: Collaborator cannot delete owner's draft (403); collaborator can delete own draft; owner can delete any draft
+        // Explicit null for non-nullable priority / requirement rejected with 400 (never silently reset to default)
+        assertEquals(400, patchJson(ownerToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/tasks/" + taskId,
+                "{\"version\":2,\"priority\":null}").path("code").asInt());
+        assertEquals(400, patchJson(ownerToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/tasks/" + taskId,
+                "{\"version\":2,\"requirement\":null}").path("code").asInt());
+
+        // 4. D03: Collaborator cannot delete owner's draft (403); collaborator who leaves can no longer delete own draft (403)
         assertEquals(403, deleteRaw(collabToken, WEB_ORIGIN,
                 "/api/web/courses/" + c1Id + "/tasks/" + taskId + "?version=2").statusCode());
         long collabDraftId = postJson(collabToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/tasks",
                 "{\"title\":\"协作草稿\"}").path("data").path("id").asLong();
         assertEquals(0, deleteJson(collabToken, WEB_ORIGIN,
                 "/api/web/courses/" + c1Id + "/tasks/" + collabDraftId + "?version=1").path("code").asInt());
+        long collabDraft2Id = postJson(collabToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/tasks",
+                "{\"title\":\"退出前草稿\"}").path("data").path("id").asLong();
+        assertEquals(0, postJson(collabToken, WEB_ORIGIN, "/api/web/courses/" + c1Id + "/leave", "{}").path("code").asInt());
+        assertEquals(403, deleteRaw(collabToken, WEB_ORIGIN,
+                "/api/web/courses/" + c1Id + "/tasks/" + collabDraft2Id + "?version=1").statusCode());
+        // Owner can still delete departed collaborator's draft
+        assertEquals(0, deleteJson(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + c1Id + "/tasks/" + collabDraft2Id + "?version=1").path("code").asInt());
 
         // Owner deletes draft -> releases C04 knowledge point reference
         assertEquals(0, deleteJson(ownerToken, WEB_ORIGIN,

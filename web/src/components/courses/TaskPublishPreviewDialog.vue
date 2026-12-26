@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, Send, Users } from 'lucide-vue-next'
 import { fetchTaskPublishPreviewApi, publishCourseTaskApi } from '@/api/courseTasks'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -44,19 +44,47 @@ const canConfirm = computed(
   () => Boolean(preview.value?.canPublish) && !loading.value && !publishing.value,
 )
 
+let previewSeq = 0
+let abortController: AbortController | null = null
+
+function abortPreview() {
+  abortController?.abort()
+  abortController = null
+}
+
 async function loadPreview() {
+  abortPreview()
   if (!props.open || !props.courseId || !props.taskId) return
+  const cid = props.courseId
+  const tid = props.taskId
+  const seq = ++previewSeq
+  const controller = new AbortController()
+  abortController = controller
   loading.value = true
   error.value = ''
   preview.value = null
   try {
-    preview.value = await fetchTaskPublishPreviewApi(props.courseId, props.taskId)
+    const data = await fetchTaskPublishPreviewApi(cid, tid, controller.signal)
+    if (seq !== previewSeq || !props.open || props.courseId !== cid || props.taskId !== tid) return
+    preview.value = data
   } catch (err) {
+    if (seq !== previewSeq || !props.open || props.courseId !== cid || props.taskId !== tid) return
+    if (isApiError(err) && err.kind === 'canceled') return
     error.value = err instanceof Error && err.message ? err.message : '加载发布预览失败'
   } finally {
-    loading.value = false
+    if (seq === previewSeq) {
+      loading.value = false
+      if (abortController === controller) {
+        abortController = null
+      }
+    }
   }
 }
+
+onBeforeUnmount(() => {
+  abortPreview()
+  previewSeq += 1
+})
 
 async function confirmPublish() {
   if (!preview.value || !canConfirm.value) return
@@ -96,8 +124,11 @@ watch(
     if (isOpen) {
       loadPreview()
     } else {
+      abortPreview()
+      previewSeq += 1
       error.value = ''
       preview.value = null
+      loading.value = false
     }
   },
   { immediate: true },

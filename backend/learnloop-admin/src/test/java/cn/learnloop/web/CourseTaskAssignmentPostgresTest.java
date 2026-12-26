@@ -1,6 +1,7 @@
 package cn.learnloop.web;
 
 import cn.learnloop.web.support.TestRedisClientFactory;
+import org.dhatim.fastexcel.Workbook;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,10 +20,12 @@ import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -41,7 +44,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -209,9 +211,9 @@ class CourseTaskAssignmentPostgresTest {
 
         // Now sRejoin leaves, sDisabled & sRemoved are disabled, and sRemoved is removed while disabled
         assertEquals(0, postJson(rejoinToken, MOBILE_ORIGIN, "/api/mobile/courses/" + courseId + "/leave", "{}").path("code").asInt());
-        assertEquals(0, patchJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + sDisabledId + "/status",
+        assertEquals(0, putJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + sDisabledId + "/status",
                 "{\"status\":\"DISABLED\"}").path("code").asInt());
-        assertEquals(0, patchJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + sRemovedId + "/status",
+        assertEquals(0, putJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + sRemovedId + "/status",
                 "{\"status\":\"DISABLED\"}").path("code").asInt());
         assertEquals(0, deleteJson(teacherToken, WEB_ORIGIN,
                 "/api/web/courses/" + courseId + "/members/" + sRemovedId).path("code").asInt());
@@ -240,9 +242,9 @@ class CourseTaskAssignmentPostgresTest {
                 "{\"code\":\"" + inviteCode + "\"}").path("code").asInt());
 
         // E03: Admin enables sDisabled & sRemoved on Dec 8 02:00 UTC (even before first login!)
-        assertEquals(0, patchJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + sDisabledId + "/status",
+        assertEquals(0, putJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + sDisabledId + "/status",
                 "{\"status\":\"ENABLED\"}").path("code").asInt());
-        assertEquals(0, patchJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + sRemovedId + "/status",
+        assertEquals(0, putJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + sRemovedId + "/status",
                 "{\"status\":\"ENABLED\"}").path("code").asInt());
 
         // Test teacher single-add backfill on a late student using Dec 8 clock
@@ -309,7 +311,7 @@ class CourseTaskAssignmentPostgresTest {
                 "{\"nodeType\":\"POINT\",\"name\":\"锁机制\"}").path("data").path("id").asLong();
 
         // Disable student before racing enable vs publish
-        assertEquals(0, patchJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + studentId + "/status",
+        assertEquals(0, putJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + studentId + "/status",
                 "{\"status\":\"DISABLED\"}").path("code").asInt());
 
         long draftId = postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/tasks", """
@@ -335,7 +337,7 @@ class CourseTaskAssignmentPostgresTest {
                 };
                 Callable<JsonNode> enableStudent = () -> {
                     start.await(5, TimeUnit.SECONDS);
-                    return patchJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + studentId + "/status",
+                    return putJson(adminToken, WEB_ORIGIN, "/api/web/system/users/" + studentId + "/status",
                             "{\"status\":\"ENABLED\"}");
                 };
                 Callable<JsonNode> addStudent = () -> {
@@ -349,7 +351,7 @@ class CourseTaskAssignmentPostgresTest {
                 Future<JsonNode> fAdd = pool.submit(addStudent);
                 start.countDown();
 
-                waitForLockWaiters(2);
+                waitForLockWaiters(3);
                 lockConn.commit();
 
                 assertEquals(0, fPub.get(20, TimeUnit.SECONDS).path("code").asInt());
@@ -367,7 +369,140 @@ class CourseTaskAssignmentPostgresTest {
             assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_task_assignment WHERE task_id=" + draftId + " AND student_id=" + studentId));
             assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_task_assignment WHERE task_id=" + draftId + " AND student_id=" + student2Id));
         }
-        assertFalse(false);
+    }
+
+    @Test
+    void batchImportAndConcurrentPublishBackfillWithoutDuplicateOrMiss() throws Exception {
+        insertUser("T77401", "负责人", "teacher", "ENABLED");
+        long sNewId = insertUser("2023007401", "导入新生", "student", "ENABLED");
+        long sLeftId = insertUser("2023007402", "导入重入生", "student", "ENABLED");
+        long sRaceId = insertUser("2023007403", "并发导入生", "student", "ENABLED");
+
+        String teacherToken = loginWeb("T77401");
+        String leftToken = loginMobile("2023007402");
+
+        long courseId = postJson(teacherToken, WEB_ORIGIN, "/api/web/courses", """
+                {"name":"批量导入并发课","className":"1班","academicYear":2026,"term":"FIRST"}
+                """).path("data").path("id").asLong();
+        postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/open", "{\"version\":1}");
+        long kpId = postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/knowledge-points",
+                "{\"nodeType\":\"POINT\",\"name\":\"索引并发\"}").path("data").path("id").asLong();
+
+        // Add sLeft and let them leave before publishing tasks
+        postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/members",
+                "{\"userId\":\"" + sLeftId + "\",\"username\":\"2023007402\",\"memberRole\":\"STUDENT\"}");
+        long baseTaskId = createAndPublish(teacherToken, courseId, kpId, "基线任务", "REQUIRED", "2026-12-03T15:59:00Z");
+        assertEquals(0, postJson(leftToken, MOBILE_ORIGIN, "/api/mobile/courses/" + courseId + "/leave", "{}").path("code").asInt());
+
+        // Publish one past-due and one upcoming task while sNew is not enrolled and sLeft has left
+        long pastTaskId = createAndPublish(teacherToken, courseId, kpId, "已截止必做", "REQUIRED", "2026-12-05T15:59:00Z");
+        long futureTaskId = createAndPublish(teacherToken, courseId, kpId, "未截止必做", "REQUIRED", "2026-12-10T15:59:00Z");
+
+        FIXED_NOW = Instant.parse("2026-12-08T02:00:00Z");
+        byte[] xlsxFirst = buildStudentImportXlsx(new String[][]{
+                {"2023007401", "导入新生"},
+                {"2023007402", "导入重入生"}
+        });
+        JsonNode importRes = postMultipartXlsx(teacherToken, "/api/web/courses/" + courseId + "/members/import", xlsxFirst);
+        assertEquals(0, importRes.path("code").asInt(), importRes.toString());
+        assertEquals(2, importRes.path("data").path("successCount").asInt());
+
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            // New student gets STUDENT_IMPORT; past task -> HISTORICAL (false), future task -> REQUIRED (true)
+            assertEquals("STUDENT_IMPORT", queryString(stmt, "SELECT source FROM course_task_assignment WHERE task_id=" + pastTaskId + " AND student_id=" + sNewId));
+            assertEquals("false", queryString(stmt, "SELECT required_for_student::text FROM course_task_assignment WHERE task_id=" + pastTaskId + " AND student_id=" + sNewId));
+            assertEquals("true", queryString(stmt, "SELECT required_for_student::text FROM course_task_assignment WHERE task_id=" + futureTaskId + " AND student_id=" + sNewId));
+
+            // Left student preserves original PUBLISH assignment and gets STUDENT_REJOIN on missing tasks
+            assertEquals("PUBLISH", queryString(stmt, "SELECT source FROM course_task_assignment WHERE task_id=" + baseTaskId + " AND student_id=" + sLeftId));
+            assertEquals("STUDENT_REJOIN", queryString(stmt, "SELECT source FROM course_task_assignment WHERE task_id=" + pastTaskId + " AND student_id=" + sLeftId));
+            assertEquals("false", queryString(stmt, "SELECT required_for_student::text FROM course_task_assignment WHERE task_id=" + pastTaskId + " AND student_id=" + sLeftId));
+            assertEquals("true", queryString(stmt, "SELECT required_for_student::text FROM course_task_assignment WHERE task_id=" + futureTaskId + " AND student_id=" + sLeftId));
+        }
+
+        // G05: Race batch import of sRace against publishing a brand-new task behind course FOR UPDATE lock
+        long raceDraftId = postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/tasks", """
+                {"title":"并发发布导入任务","taskType":"STUDY","instructions":"验证 G05",
+                 "requirement":"REQUIRED","pointIds":["%d"]}
+                """.formatted(kpId)).path("data").path("id").asLong();
+        byte[] xlsxRace = buildStudentImportXlsx(new String[][]{
+                {"2023007403", "并发导入生"}
+        });
+
+        try (Connection lockConn = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
+            lockConn.setAutoCommit(false);
+            try (PreparedStatement ps = lockConn.prepareStatement("SELECT id FROM course WHERE id = ? FOR UPDATE")) {
+                ps.setLong(1, courseId);
+                ps.executeQuery().close();
+            }
+
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                CountDownLatch start = new CountDownLatch(1);
+                Future<JsonNode> fPub = pool.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/tasks/" + raceDraftId + "/publish",
+                            "{\"version\":1}");
+                });
+                Future<JsonNode> fImp = pool.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return postMultipartXlsx(teacherToken, "/api/web/courses/" + courseId + "/members/import", xlsxRace);
+                });
+                start.countDown();
+
+                waitForLockWaiters(2);
+                lockConn.commit();
+
+                assertEquals(0, fPub.get(20, TimeUnit.SECONDS).path("code").asInt());
+                assertEquals(0, fImp.get(20, TimeUnit.SECONDS).path("code").asInt());
+            } finally {
+                lockConn.rollback();
+                pool.shutdownNow();
+            }
+        }
+
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_task_assignment WHERE task_id=" + raceDraftId + " AND student_id=" + sRaceId));
+            assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_task_assignment WHERE task_id=" + futureTaskId + " AND student_id=" + sRaceId));
+        }
+    }
+
+    private byte[] buildStudentImportXlsx(String[][] rows) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (Workbook wb = new Workbook(out, "LearnLoop", "1.0")) {
+            var sheet = wb.newWorksheet("学生入课");
+            sheet.value(0, 0, "学号");
+            sheet.value(0, 1, "姓名");
+            for (int i = 0; i < rows.length; i++) {
+                sheet.value(i + 1, 0, rows[i][0]);
+                sheet.value(i + 1, 1, rows[i][1]);
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private JsonNode postMultipartXlsx(String token, String path, byte[] xlsxBytes) throws Exception {
+        String boundary = "----LearnLoopBoundary" + UUID.randomUUID().toString().replace("-", "");
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        String partHeader = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"file\"; filename=\"students.xlsx\"\r\n"
+                + "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n";
+        body.write(partHeader.getBytes(StandardCharsets.UTF_8));
+        body.write(xlsxBytes);
+        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+        HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + token)
+                .header("Origin", WEB_ORIGIN)
+                .header("X-LearnLoop-Request", "1")
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, resp.statusCode(), resp.body());
+        return objectMapper.readTree(resp.body());
     }
 
     private void waitForLockWaiters(int expected) throws Exception {
@@ -479,7 +614,7 @@ class CourseTaskAssignmentPostgresTest {
         return objectMapper.readTree(resp.body());
     }
 
-    private JsonNode patchJson(String token, String origin, String path, String body) throws Exception {
+    private JsonNode putJson(String token, String origin, String path, String body) throws Exception {
         HttpResponse<String> resp = http.send(HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + port + path))
                 .header("Authorization", "Bearer " + token)

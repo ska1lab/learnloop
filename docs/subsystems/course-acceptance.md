@@ -208,7 +208,27 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`（格式化 2 个新增文件后通过）、`pnpm type-check`、`pnpm test:unit`（25 文件，231 项）、`pnpm build-only` 均通过。 |
 | Mobile H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（11 文件，71 项）均通过。 |
 
-> 任务草稿引用复核（T07 #77）、知识点详情关联任务与个人进度（T08 #78）、M2.3–M2.4（D、E、F 组及 G05、H04–H06）均尚未实施与验收；移动端仅验收 H5，未运行原生 App 或小程序。
+> 任务草稿引用复核（T07 #77）已见下方 M2.3 T07 阶段证据；知识点详情个人进度（T08 #78）、发布后受限编辑/延期/撤回/复制（T09 #79）及 M2.4（F 组与归档快照）尚未实施与验收；移动端仅验收 H5，未运行原生 App 或小程序。
+
+### M2.3 T07 阶段证据（#77）
+
+2026-12-26 在 `issue-77-course-tasks`（基于 `main @ f8b6668`）完成 #77 交付并经双轴 `code-review` 补修：
+
+| 编号 | 阶段结论与证据 | 后续复验 |
+| --- | --- | --- |
+| A05 | 任务删除保护通过。[TaskCourseDeletableChecker](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/TaskCourseDeletableChecker.java) 与 [CourseTaskDraftPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseTaskDraftPostgresTest.java) 验证含任务草稿的筹备课拒删 `200003`，删除草稿后恢复可删。 | 资料模块删除保护 |
+| C04 | 全部通过。[TaskKnowledgePointReferenceChecker](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/TaskKnowledgePointReferenceChecker.java)、[CourseTaskDraftPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseTaskDraftPostgresTest.java) 与 [CourseTaskPublishPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseTaskPublishPostgresTest.java) 覆盖任务引用拒删 `200303`、删草稿释放引用、教师详情展示关联摘要、发布前停用点阻断 `200401` 及发布后停用保留关联。 | 无 |
+| D01–D03 | 通过。覆盖不完整草稿、`Idempotency-Key`、拒挂章节/跨课点、学生/外部教师/独立管理员 `403`、筹备课禁发 `200002`、停用点禁发 `200401`、双教师 `version` 冲突 `200901` 不覆盖、`PATCH` 显式 `null` 拒改 `priority`/`requirement`（`400`）、保留创建/修改/发布者、仅在课创建者或负责人可删草稿（退出协作教师拒删本人草稿 `403`）。 | D04–D05（T09 #79） |
+| E01–E03 | 分配部分通过。[CourseTaskAssignmentPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseTaskAssignmentPostgresTest.java) 以可控 UTC 时钟验证发布、单加、批量导入（真实 XLSX）、凭码加入、主动退课重入（保留原 `PUBLISH` 分配）及账号重新启用五入口补分配：按真实启用时点（而非首次登录）判定，已截止必做标 `HISTORICAL`（`required_for_student=false`），选做独立，已移除者不因启用而恢复分配。 | 学生自主标记/撤销与延期联动（T08 #78 / T09 #79） |
+| G01 / G05 / G07 | 通过。[FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 验证空库 17 次、`V015 → V017` 2 次、重跑 0 次、`teacher`=36/`admin`=14/`student`=7 且无 M2.4 快照表；`CourseTaskPublishPostgresTest` 用真实 PG 触发器验证 `COURSE_TASK_PUBLISHED` 审计失败整事务回滚；`CourseTaskAssignmentPostgresTest` 验证发布 × 账号启用 × 单加及发布 × 批量导入并发无死锁、无重复、无漏配。 | 完成写入与归档并发（T08 / M2.4） |
+
+| 范围 | 2026-12-26 命令与结果 |
+| --- | --- |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PostgreSQL 17 + Redis 7）：`learnloop-common` 4、`learnloop-framework` 11、`learnloop-system` 156、`learnloop-admin` 146，合计 317 项 0 失败 0 跳过。 |
+| Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（29 文件，236 项）、`pnpm build-only` 均通过。 |
+| Mobile H5 | 本任务未修改 `mobile/`，按规范未运行。 |
+
+> 真实浏览器双端联调（H04）留待 T08 #78 联调一并验收。
 
 ### 历史记录
 

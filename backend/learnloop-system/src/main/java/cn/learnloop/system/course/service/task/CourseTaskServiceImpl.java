@@ -158,19 +158,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                 requestPath
         );
         try {
-            CourseTask target = taskMapper.selectAnyById(taskId);
-            courseAccessService.verifyResourceBelongsToCourse(
-                    courseId,
-                    target != null ? target.getCourseId() : null,
-                    actor,
-                    "COURSE_TASK",
-                    "QUERY_TASK",
-                    meta,
-                    requestPath
-            );
-            if (Boolean.TRUE.equals(target.getDeleted())) {
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED, "任务不存在或已删除");
-            }
+            requireActiveTaskInCourse(actor, courseId, taskId, "QUERY_TASK", meta, requestPath);
             return loadDetailVO(ctx, taskId);
         } catch (ServiceException ex) {
             throw ex;
@@ -349,8 +337,24 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         Integer estimatedMinutes = bo.isEstimatedMinutesPresent()
                 ? validateOptionalMinutes(bo.getEstimatedMinutes())
                 : current.getEstimatedMinutes();
-        String priority = bo.isPriorityPresent() ? normalizePriorityOrBadRequest(bo.getPriority()) : current.getPriority();
-        String requirement = bo.isRequirementPresent() ? normalizeRequirementOrBadRequest(bo.getRequirement()) : current.getRequirement();
+        String priority;
+        if (bo.isPriorityPresent()) {
+            if (bo.getPriority() == null || CourseTaskRules.trimToNull(bo.getPriority()) == null) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "优先级不能为空");
+            }
+            priority = normalizePriorityOrBadRequest(bo.getPriority());
+        } else {
+            priority = current.getPriority();
+        }
+        String requirement;
+        if (bo.isRequirementPresent()) {
+            if (bo.getRequirement() == null || CourseTaskRules.trimToNull(bo.getRequirement()) == null) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "完成要求不能为空");
+            }
+            requirement = normalizeRequirementOrBadRequest(bo.getRequirement());
+        } else {
+            requirement = current.getRequirement();
+        }
         LocalDateTime dueAt = bo.isDueAtPresent() ? parseDueAtOrBadRequest(bo.getDueAt()) : current.getDueAt();
 
         List<CourseTaskKnowledgePoint> existingLinks = taskKpMapper.selectByTask(courseId, taskId);
@@ -483,19 +487,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                 requestPath
         );
         try {
-            CourseTask task = taskMapper.selectAnyById(taskId);
-            courseAccessService.verifyResourceBelongsToCourse(
-                    courseId,
-                    task != null ? task.getCourseId() : null,
-                    actor,
-                    "COURSE_TASK",
-                    "PREVIEW_PUBLISH_TASK",
-                    meta,
-                    requestPath
-            );
-            if (Boolean.TRUE.equals(task.getDeleted())) {
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED, "任务不存在或已删除");
-            }
+            CourseTask task = requireActiveTaskInCourse(actor, courseId, taskId, "PREVIEW_PUBLISH_TASK", meta, requestPath);
 
             List<CourseTaskKnowledgePoint> links = taskKpMapper.selectByTask(courseId, taskId);
             List<KnowledgePoint> linkedPoints = loadKnowledgePointsForTask(courseId, links);
@@ -612,11 +604,17 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         // 持锁重读全部关联知识点（flushCache=true），逐一核验归属本课、类型为 POINT、未删除且全部为 ACTIVE
         List<CourseTaskKnowledgePoint> links = taskKpMapper.selectByTask(courseId, taskId);
         List<KnowledgePoint> linkedPoints = loadKnowledgePointsForTask(courseId, links);
-        for (KnowledgePoint kp : linkedPoints) {
-            if (kp == null || !Objects.equals(courseId, kp.getCourseId())) {
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_PUBLISH_NOT_READY,
-                        "关联知识点不属于当前课程，请重新选择");
-            }
+        for (int i = 0; i < linkedPoints.size(); i++) {
+            KnowledgePoint kp = linkedPoints.get(i);
+            courseAccessService.verifyResourceBelongsToCourse(
+                    courseId,
+                    kp != null ? kp.getCourseId() : null,
+                    actor,
+                    "KNOWLEDGE_POINT",
+                    "PUBLISH_TASK",
+                    meta,
+                    requestPath
+            );
         }
 
         LocalDateTime publishedAt = nowUtcMicros();
@@ -744,12 +742,12 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         return blockers;
     }
 
-    protected CourseTask loadOwnedTaskForUpdateInTx(LoginUser actor,
-                                                    Long courseId,
-                                                    Long taskId,
-                                                    String action,
-                                                    HttpRequestMeta meta,
-                                                    String requestPath) {
+    private CourseTask requireActiveTaskInCourse(LoginUser actor,
+                                                 Long courseId,
+                                                 Long taskId,
+                                                 String action,
+                                                 HttpRequestMeta meta,
+                                                 String requestPath) {
         CourseTask any = taskMapper.selectAnyById(taskId);
         courseAccessService.verifyResourceBelongsToCourse(
                 courseId,
@@ -763,6 +761,16 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         if (Boolean.TRUE.equals(any.getDeleted())) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED, "任务不存在或已删除");
         }
+        return any;
+    }
+
+    private CourseTask loadOwnedTaskForUpdateInTx(LoginUser actor,
+                                                  Long courseId,
+                                                  Long taskId,
+                                                  String action,
+                                                  HttpRequestMeta meta,
+                                                  String requestPath) {
+        requireActiveTaskInCourse(actor, courseId, taskId, action, meta, requestPath);
         CourseTask locked = taskMapper.selectActiveByIdForUpdate(courseId, taskId);
         if (locked == null) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED, "任务不存在或已删除");
@@ -867,7 +875,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         return filter;
     }
 
-    protected CourseTaskDetailVO loadDetailVO(CourseAccessContext ctx, Long taskId) {
+    private CourseTaskDetailVO loadDetailVO(CourseAccessContext ctx, Long taskId) {
         Long courseId = ctx.course().getId();
         CourseTaskQueryRow row = taskMapper.selectTaskDetailRow(courseId, taskId);
         if (row == null) {
@@ -887,7 +895,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         return vo;
     }
 
-    protected Map<Long, List<CourseTaskKnowledgeRefVO>> loadKnowledgeRefMap(Long courseId,
+    private Map<Long, List<CourseTaskKnowledgeRefVO>> loadKnowledgeRefMap(Long courseId,
                                                                             Collection<CourseTaskKnowledgePoint> links) {
         Map<Long, List<CourseTaskKnowledgeRefVO>> result = new LinkedHashMap<>();
         if (links == null || links.isEmpty()) {
@@ -1102,7 +1110,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         }
     }
 
-    protected LocalDateTime nowUtcMicros() {
+    private LocalDateTime nowUtcMicros() {
         return LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
     }
 

@@ -38,7 +38,7 @@ import {
   type CourseTaskStatus,
   type CourseTaskType,
 } from '@/types/courseTask'
-import { formatUtcToBeijingMinute } from '@/utils/date'
+import { beijingMinuteToUtcIso, formatUtcToBeijingMinute } from '@/utils/date'
 import { isApiError } from '@/utils/request'
 
 const route = useRoute()
@@ -55,6 +55,8 @@ const statusTab = ref<CourseTaskStatus | ''>('')
 const taskTypeFilter = ref<CourseTaskType | ''>('')
 const requirementFilter = ref<CourseTaskRequirement | ''>('')
 const pointIdFilter = ref('')
+const dueFromBeijing = ref('')
+const dueToBeijing = ref('')
 const keyword = ref('')
 const pageNo = ref(1)
 const pageSize = 20
@@ -62,6 +64,7 @@ const pageSize = 20
 const items = ref<CourseTaskListItem[]>([])
 const total = ref(0)
 const knowledgeOptions = ref<KnowledgeTreeNode[]>([])
+const knowledgeLoadError = ref('')
 const loading = ref(false)
 const error = ref('')
 const actionError = ref('')
@@ -89,19 +92,27 @@ function resetState() {
   items.value = []
   total.value = 0
   knowledgeOptions.value = []
+  knowledgeLoadError.value = ''
   error.value = ''
   actionError.value = ''
   confirmDeleteTask.value = null
 }
 
 async function loadKnowledgeOptions(cid: string) {
+  knowledgeLoadError.value = ''
   try {
     const tree = await fetchKnowledgeTreeApi(cid, { includeArchived: true })
     if (courseId.value !== cid) return
     knowledgeOptions.value = flattenKnowledgeTree(tree.nodes).filter((n) => n.nodeType === 'POINT')
-  } catch {
+  } catch (err) {
     if (courseId.value !== cid) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      courseContext.markForbidden(err.message)
+      return
+    }
     knowledgeOptions.value = []
+    knowledgeLoadError.value =
+      err instanceof Error && err.message ? err.message : '知识点筛选选项加载失败'
   }
 }
 
@@ -115,6 +126,14 @@ async function loadTasks() {
   loading.value = true
   error.value = ''
 
+  const dueFromUtc = dueFromBeijing.value ? beijingMinuteToUtcIso(dueFromBeijing.value) : null
+  const dueToUtc = dueToBeijing.value ? beijingMinuteToUtcIso(dueToBeijing.value) : null
+  if (dueFromUtc && dueToUtc && dueFromUtc > dueToUtc) {
+    error.value = '截止时间筛选起点不能晚于终点'
+    loading.value = false
+    return
+  }
+
   try {
     const result = await fetchCourseTasksApi(
       cid,
@@ -125,6 +144,8 @@ async function loadTasks() {
         taskType: taskTypeFilter.value,
         requirement: requirementFilter.value,
         pointId: pointIdFilter.value || undefined,
+        dueFrom: dueFromUtc ?? undefined,
+        dueTo: dueToUtc ?? undefined,
         keyword: keyword.value || undefined,
       },
       controller.signal,
@@ -165,6 +186,8 @@ function resetFilters() {
   taskTypeFilter.value = ''
   requirementFilter.value = ''
   pointIdFilter.value = ''
+  dueFromBeijing.value = ''
+  dueToBeijing.value = ''
   keyword.value = ''
   pageNo.value = 1
   loadTasks()
@@ -196,6 +219,9 @@ async function executeDelete() {
     await deleteCourseTaskDraftApi(cid, target.id, target.version)
     if (courseId.value !== cid) return
     confirmDeleteTask.value = null
+    if (items.value.length === 1 && pageNo.value > 1) {
+      pageNo.value -= 1
+    }
     await loadTasks()
   } catch (err) {
     if (courseId.value !== cid) return
@@ -225,6 +251,8 @@ watch(
     taskTypeFilter.value = ''
     requirementFilter.value = ''
     pointIdFilter.value = ''
+    dueFromBeijing.value = ''
+    dueToBeijing.value = ''
     keyword.value = ''
     pageNo.value = 1
     loadKnowledgeOptions(nextId)
@@ -342,11 +370,44 @@ onBeforeUnmount(() => {
             {{ kp.fullPath }}{{ kp.status === 'ARCHIVED' ? '（已停用）' : '' }}
           </option>
         </select>
+        <Input
+          v-model="dueFromBeijing"
+          type="datetime-local"
+          aria-label="截止时间起点（北京时间）"
+          class="h-8 w-auto text-xs"
+          data-testid="task-due-from-filter"
+          @change="applyFilters"
+        />
+        <span class="text-xs text-muted-foreground">至</span>
+        <Input
+          v-model="dueToBeijing"
+          type="datetime-local"
+          aria-label="截止时间终点（北京时间）"
+          class="h-8 w-auto text-xs"
+          data-testid="task-due-to-filter"
+          @change="applyFilters"
+        />
         <Button type="submit" variant="outline" size="sm" class="h-8 text-xs">筛选</Button>
         <Button type="button" variant="ghost" size="sm" class="h-8 text-xs" @click="resetFilters">
           重置
         </Button>
       </form>
+      <div
+        v-if="knowledgeLoadError"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200"
+        data-testid="task-kp-filter-error"
+      >
+        <span>知识点筛选项加载失败：{{ knowledgeLoadError }}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="h-6 px-2 text-xs"
+          @click="loadKnowledgeOptions(courseId)"
+        >
+          重试
+        </Button>
+      </div>
     </CardHeader>
 
     <CardContent class="flex flex-col gap-4">

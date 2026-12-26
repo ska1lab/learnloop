@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { AlertCircle, ArrowLeft, Loader2, RefreshCw, Save, Send, Trash2 } from 'lucide-vue-next'
 import { fetchKnowledgeTreeApi } from '@/api/courseKnowledge'
 import {
@@ -36,12 +36,7 @@ import {
   type CourseTaskRequirement,
   type CourseTaskType,
 } from '@/types/courseTask'
-import {
-  beijingMinuteToUtcIso,
-  formatDateTime,
-  formatUtcToBeijingMinute,
-  utcIsoToBeijingInput,
-} from '@/utils/date'
+import { beijingMinuteToUtcIso, formatUtcToBeijingMinute, utcIsoToBeijingInput } from '@/utils/date'
 import { isApiError } from '@/utils/request'
 
 const route = useRoute()
@@ -346,6 +341,25 @@ onBeforeRouteLeave(() => {
   if (!isDirty.value || !canEdit.value) return true
   if (typeof window === 'undefined') return true
   return window.confirm('当前任务表单有未保存的修改，确定离开并丢弃吗？')
+})
+
+onBeforeRouteUpdate((to, from) => {
+  if (allowLeaveOnce) {
+    allowLeaveOnce = false
+    return true
+  }
+  // Allow create -> edit redirect for the newly created task
+  if (
+    String(to.params.courseId ?? '') === String(from.params.courseId ?? '') &&
+    to.params.taskId &&
+    !from.params.taskId &&
+    detail.value?.id === String(to.params.taskId)
+  ) {
+    return true
+  }
+  if (!isDirty.value || !canEdit.value) return true
+  if (typeof window === 'undefined') return true
+  return window.confirm('当前任务表单有未保存的修改，确定切换任务并丢弃吗？')
 })
 
 function handleBeforeUnload(e: BeforeUnloadEvent) {
@@ -659,12 +673,14 @@ onBeforeUnmount(() => {
             </div>
             <div>
               <span class="font-medium text-foreground">最后修改：</span>
-              {{ detail.updatedBy?.realName || '—' }} · {{ formatDateTime(detail.updateTime) }}
+              {{ detail.updatedBy?.realName || '—' }} ·
+              {{ formatUtcToBeijingMinute(detail.updateTime) }}
             </div>
             <div>
               <span class="font-medium text-foreground">实际发布：</span>
               <template v-if="detail.publishedBy">
-                {{ detail.publishedBy.realName }} · {{ formatDateTime(detail.publishedAt) }}
+                {{ detail.publishedBy.realName }} ·
+                {{ formatUtcToBeijingMinute(detail.publishedAt) }}
               </template>
               <template v-else>尚未发布</template>
             </div>
