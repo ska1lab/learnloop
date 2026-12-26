@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { BarChart3, ClipboardList, GitFork, Info } from 'lucide-vue-next'
+import { BarChart3, ClipboardList, Info } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ROUTE_NAMES } from '@/config/pages'
@@ -14,14 +14,6 @@ const course = computed(() => courseContext.currentCourse)
 
 const moduleInfo = computed(() => {
   switch (route.name) {
-    case ROUTE_NAMES.courseKnowledge:
-      return {
-        phase: 'M2.2 待接入',
-        title: '知识点管理',
-        description:
-          '接入后将提供课程章节与知识点目录树、前置知识点关系维护以及 Excel 批量导入预览。',
-        icon: GitFork,
-      }
     case ROUTE_NAMES.courseTasks:
       return {
         phase: 'M2.3 待接入',

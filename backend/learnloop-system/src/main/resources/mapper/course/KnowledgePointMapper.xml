@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.KnowledgePointMapper">
+
+    <insert id="insertKnowledgePoint" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO knowledge_point (
+            course_id, parent_id, node_type, name, description, learning_objective,
+            difficulty, estimated_minutes, is_key_point, sort_order, status, version,
+            create_idempotency_key, create_request_hash,
+            creator, create_time, updater, update_time, deleted
+        ) VALUES (
+            #{courseId}, #{parentId}, #{nodeType}, #{name}, #{description}, #{learningObjective},
+            #{difficulty}, #{estimatedMinutes}, #{isKeyPoint}, #{sortOrder}, #{status}, #{version},
+            #{createIdempotencyKey}, #{createRequestHash},
+            #{creator}, #{createTime}, #{updater}, #{updateTime}, FALSE
+        )
+    </insert>
+
+    <select id="selectAnyByIds" resultType="cn.learnloop.system.course.domain.entity.KnowledgePoint" flushCache="true">
+        SELECT id, course_id, parent_id, node_type, name, description, learning_objective,
+               difficulty, estimated_minutes, is_key_point, sort_order, status, version,
+               create_idempotency_key, create_request_hash,
+               creator, create_time, updater, update_time, deleted
+        FROM knowledge_point
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <select id="countActiveSiblingWithSameName" resultType="int" flushCache="true">
+        SELECT COUNT(*)
+        FROM knowledge_point
+        WHERE course_id = #{courseId}
+          AND deleted = FALSE
+          AND lower(btrim(name)) = lower(btrim(#{name}))
+        <choose>
+            <when test="parentId == null">
+                AND parent_id IS NULL
+            </when>
+            <otherwise>
+                AND parent_id = #{parentId}
+            </otherwise>
+        </choose>
+        <if test="excludeId != null">
+            AND id &lt;&gt; #{excludeId}
+        </if>
+    </select>
+
+    <update id="updateAttributes">
+        UPDATE knowledge_point
+        SET name = #{name},
+            description = #{description},
+            learning_objective = #{learningObjective},
+            difficulty = #{difficulty},
+            estimated_minutes = #{estimatedMinutes},
+            is_key_point = #{isKeyPoint},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="updatePositionAndVersion">
+        UPDATE knowledge_point
+        SET parent_id = #{parentId},
+            sort_order = #{sortOrder},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="updateSortOrderOnly">
+        UPDATE knowledge_point
+        SET sort_order = #{sortOrder}
+        WHERE course_id = #{courseId}
+          AND id = #{id}
+          AND deleted = FALSE
+    </update>
+
+    <update id="updateStatus">
+        UPDATE knowledge_point
+        SET status = #{status},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="bumpVersion">
+        UPDATE knowledge_point
+        SET version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="softDelete">
+        UPDATE knowledge_point
+        SET deleted = TRUE,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+</mapper>

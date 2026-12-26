@@ -1,6 +1,6 @@
 # M2 课程 API 与权限清单
 
-> **M2.1（#71–#74）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码和 H5 课程接口。M2.2–M2.4 为契约草案。
+> **M2.1（#71–#74）与 M2.2 T05（#75）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口，以及 Web 知识点目录树、前置关系与引用保护 8 项接口。知识点 Excel 导入、H5 知识点浏览（T06）及 M2.3–M2.4 为契约草案。
 
 ## 通用契约
 
@@ -58,14 +58,14 @@
 
 | 方法与路径 | 操作权限 | 输入与结果 |
 | --- | --- | --- |
-| `GET W/knowledge-points` | `course:knowledge:list` | 有序目录，支持名称搜索、停用筛选，搜索结果带路径。 |
-| `GET W/knowledge-points/{pointId}` | `course:knowledge:query` | 节点属性、前置知识点、可见关联任务和版本。 |
-| `POST W/knowledge-points` | `course:knowledge:create` | 类型、名称、父节点及选填属性。 |
-| `PATCH W/knowledge-points/{pointId}` | `course:knowledge:update` | 编辑属性，不能借此改变类型、层级或状态。 |
-| `PUT W/knowledge-points/{pointId}/position` | `course:knowledge:move` | 目标父节点、同级位置及预期版本。 |
-| `PUT W/knowledge-points/{pointId}/prerequisites` | `course:knowledge:prerequisite` | 完整 `pointIds` 集合，空集合清除前置关系。 |
-| `PUT W/knowledge-points/{pointId}/status` | `course:knowledge:status` | 停用或恢复知识点。 |
-| `DELETE W/knowledge-points/{pointId}` | `course:knowledge:delete` | 删除无引用知识点或空章节。 |
+| `GET W/knowledge-points` | `course:knowledge:list` | 有序目录，支持 `keyword` 名称搜索与 `includeArchived`（默认 `false`）筛选，返回 `archivedCount`、完整路径 `fullPath` 与命中标记（已实现，见 [WebKnowledgePointController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebKnowledgePointController.java)）。 |
+| `GET W/knowledge-points/{pointId}` | `course:knowledge:query` | 节点属性、完整路径、前置/后继知识点、`linkedTasks`（M2.3 接入前为空）、`deleteBlockedReason`、可用动作与版本（已实现）。 |
+| `POST W/knowledge-points` | `course:knowledge:create` | 类型（`CHAPTER`/`POINT`）、名称、父节点及选填属性，支持可选 `Idempotency-Key`（已实现）。 |
+| `PATCH W/knowledge-points/{pointId}` | `course:knowledge:update` | 带 `version` 局部编辑属性（省略保持、显式 `null` 清空可选字段），严格拒绝 `nodeType`/`parentId`/`status`/`sortOrder` 等白名单外字段（已实现）。 |
+| `PUT W/knowledge-points/{pointId}/position` | `course:knowledge:move` | 提交 `version`、`targetParentId`（根层 `null`）、`targetIndex`，原地更新保留稳定 ID（已实现）。 |
+| `PUT W/knowledge-points/{pointId}/prerequisites` | `course:knowledge:prerequisite` | 提交 `version` 与完整 `pointIds` 集合（空集合清空）；课程行锁内全路径无环校验，已有停用关联可保留、禁止新增停用节点（已实现）。 |
+| `PUT W/knowledge-points/{pointId}/status` | `course:knowledge:status` | 提交 `version` 与目标状态（`ACTIVE`/`ARCHIVED`），仅 `POINT` 支持停用或恢复（已实现）。 |
+| `DELETE W/knowledge-points/{pointId}` | `course:knowledge:delete` | 查询参数 `?version={version}`，逻辑删除无引用知识点或空章节（已实现）。 |
 | `GET W/knowledge-points/import-template` | `course:knowledge:import` | 下载标准模板。 |
 | `POST W/knowledge-points/import-preview` | `course:knowledge:import` | 上传 `file`，返回树预览、新增与跳过数、行错误、预览版本，不写库。 |
 | `POST W/knowledge-points/import` | `course:knowledge:import` | 确认同一文件及预览版本，重新校验。目录或文件变化时重新预览，禁止部分写入。 |

@@ -111,7 +111,7 @@ export const APP_PAGES = {
     requiredPermission: 'course:course:query',
     apiPrefix: '/api/web/courses/:courseId/knowledge-points',
     constraint: '按 course_id 严格隔离知识点目录与前置关系',
-    summary: '维护课程章节与知识点目录树及前置关系（待 M2.2 接入）。',
+    summary: '维护课程章节与知识点目录树、前置关系及引用保护。',
   },
   [ROUTE_NAMES.courseTasks]: {
     path: 'tasks',

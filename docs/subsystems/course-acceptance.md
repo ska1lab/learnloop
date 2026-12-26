@@ -1,6 +1,6 @@
 # M2 交付与验收
 
-> **M2.1（#71–#74）课程与成员阶段已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)。后续知识点、任务、进度与快照均未验收。分期范围见[课程总览](course-loop.md#m2-交付范围)。
+> **M2.1（#71–#74）课程与成员阶段及 M2.2 T05（#75）知识点树与引用保护已实现。** 见 [M2.1 汇总证据](#m21-汇总证据) 与 [M2.2 T05 阶段证据](#m22-t05-阶段证据)。知识点 Excel 导入与 H5 浏览（T06）、任务（M2.3）与快照（M2.4）尚未验收。分期范围见[课程总览](course-loop.md#m2-交付范围)。
 
 ## 阶段门槛
 
@@ -174,6 +174,28 @@ Playwright 无头 Chromium 使用独立登录上下文，访问 Web 5173、H5 90
 | H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（10 文件，69 项），均通过。 |
 
 M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端仅验收 H5，未运行 App 或小程序。
+
+### M2.2 T05 阶段证据
+
+2026-12-26 在 `issue-75-knowledge-tree`（基于 `main @ 5c43519`）完成 #75 交付与验收：
+
+| 编号 | 阶段结论与证据 | 后续复验 |
+| --- | --- | --- |
+| A05 | 目录删除保护通过。[KnowledgePointCourseDeletableChecker](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointCourseDeletableChecker.java) 与 [CourseKnowledgePointPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseKnowledgePointPostgresTest.java) 验证含章节/知识点的筹备课拒删 `200003`，节点全部逻辑删除后允许删除空白筹备课。 | 任务与资料删除保护待 T07（#77）及资料模块 |
+| C01 | 通过。[KnowledgePointTreeRulesTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/knowledge/KnowledgePointTreeRulesTest.java)、[CourseKnowledgePointPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseKnowledgePointPostgresTest.java) 与 [WebKnowledgePointControllerTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/WebKnowledgePointControllerTest.java) 覆盖根层直接建知识点、最多三级、禁止三级章节/第四层/知识点下挂子、根层与非根层同级防重（`200301`）、教学属性、完整路径、名称搜索、`Idempotency-Key` 与 `PATCH` 白名单拒绝。 | 无 |
+| C02 | 通过。后端规则单测、PG 集成测试与 [CourseKnowledgeView.spec.ts](../../web/src/views/__tests__/CourseKnowledgeView.spec.ts) 覆盖拖拽与按钮移动排序保留稳定 ID 与既有前置引用、拒绝跨课（403 + 审计）/成环/超深/空章移三级（`200302`）/目标同级重名（`200301`）、`200901` 冲突保输入及窄屏单栏切换。 | H5 目录查阅留待 T06（#76） |
+| C03 | 后端与 Web 通过。覆盖多选同课有效前置、空集合清空、拒绝自引用/直接环/三跳间接环/章节作为前置（`200302`）、跨课前置（403）及禁止新增停用前置。 | H5 不锁定学习顺序浏览留待 T06（#76） |
+| C04 | 节点与前置引用部分通过。覆盖无引用叶子与空章节逻辑删除、非空章节及前置两端引用拒删（`200303`）、停用/恢复保留历史前置关联且禁止新增停用关联、归档课程全写接口拒 `200002`、以及 `KnowledgePointReferenceChecker` 隐私安全 SPI。 | **任务草稿引用阻止删除与发布时停用点复核留待 T07（#77）补齐** |
+| G01 | V013–V014 通过。[FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 验证空库 14 次、V001 升级 13 次、V006 升级 8 次、V012 升级 2 次、重跑 0 次；保留存量课程与成员，核对 V013 根层/非根层唯一索引与复合外键约束及 `admin`=14、`teacher`=29、`student`=5 精确授权，确认未提前建 `course_task`/`course_analytics_snapshot`；JAR 内包含 `V001–V014`。 | 后续迁移 |
+| G02 | 知识点接口通过。覆盖缺权限、非本课教师、独立管理员及跨课访问 C2 `pointId`/`parentId`/`prerequisiteId` 均 403、保会话并写 `COURSE_ACCESS_DENIED` 审计；切课丢弃迟到响应。 | 导入、H5、任务与快照隔离 |
+| G04 | 并发反向前置通过。使用独立 PostgreSQL 锁同步双线程并发提交 `A -> B` 与 `B -> A`，验证在课程行锁串行下恰一方成功、另一方返 `200302`，数据库仅留 1 条有效边且无环无残留。 | 无 |
+
+| 范围 | 2026-12-26 命令与结果（#75） |
+| --- | --- |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package` 通过。四模块分别 4、11、144、136，共 295 项，0 失败，0 跳过；JAR 含完整 `V001–V014`。 |
+| Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（24 文件，228 项）、`pnpm build-only` 均通过。 |
+| Mobile H5 | 本任务未修改 `mobile/`，未运行移动端检查。 |
+| 真实浏览器联调 | 未运行（M2.2 双端浏览器联调 H03 留待 T06 #76 合并后执行）。 |
 
 ### 历史记录
 

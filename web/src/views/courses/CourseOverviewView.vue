@@ -47,7 +47,7 @@ const onboardingSteps = computed(() => {
     {
       key: 'knowledge',
       title: '维护课程知识点体系',
-      detail: '搭建章节目录树、录入知识点与前置关系（待 M2.2 接入）。',
+      detail: '搭建章节目录树、录入知识点教学属性并配置同课前置关系。',
       to: { name: ROUTE_NAMES.courseKnowledge, params: { courseId: course.value.id } },
       icon: GitFork,
     },

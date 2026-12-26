@@ -56,7 +56,7 @@ const routes: RouteRecordRaw[] = [
           {
             path: APP_PAGES[ROUTE_NAMES.courseKnowledge].path,
             name: ROUTE_NAMES.courseKnowledge,
-            component: () => import('@/views/courses/CourseModulePlaceholderView.vue'),
+            component: () => import('@/views/courses/CourseKnowledgeView.vue'),
             meta: toRouteMeta(ROUTE_NAMES.courseKnowledge),
           },
           {
