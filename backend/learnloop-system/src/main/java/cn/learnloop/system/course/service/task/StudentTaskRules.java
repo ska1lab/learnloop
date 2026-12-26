@@ -125,7 +125,6 @@ public final class StudentTaskRules {
      * 排序所需的稳定字段视图（由服务层从查询结果构造）。
      */
     public record OrderItem(boolean completed,
-                            TaskAssignmentScope scope,
                             LocalDateTime dueAt,
                             String priority,
                             long taskId,

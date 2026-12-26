@@ -9,6 +9,7 @@ import {
   formatTaskScope,
   formatTaskType,
   isOverdueTaskState,
+  taskProgressBadgeClass,
 } from '@/api/courseTasks'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 import { formatBeijingDateTime, formatBeijingDateTimeSeconds } from '@/utils/beijingTime'
@@ -148,18 +149,6 @@ function loadEvents() {
   void tasksStore.loadProgressEvents(courseId.value, taskId.value)
 }
 
-function stateBadgeClass(state: string): string {
-  if (state === 'OVERDUE')
-    return 'bg-[#fdf2f0] text-[#b43e32]'
-  if (state === 'OVERDUE_COMPLETED')
-    return 'bg-[#fdf2f0] text-[#9a5b13]'
-  if (state === 'COMPLETED')
-    return 'bg-[#e4eeeb] text-[#1f5e5b]'
-  if (state === 'PENDING')
-    return 'bg-[#fef3e2] text-[#9a5b13]'
-  return 'bg-[#eef2f0] text-[#5a6663]'
-}
-
 onLoad((options) => {
   courseId.value = safeDecode(options?.courseId)
   taskId.value = safeDecode(options?.taskId)
@@ -276,7 +265,7 @@ onUnload(() => {
           >
             {{ formatTaskScope(detail.assignmentScope) }}
           </view>
-          <view class="rounded-full px-2.5 py-0.5 text-11px" :class="stateBadgeClass(detail.progressState)">
+          <view class="rounded-full px-2.5 py-0.5 text-11px" :class="taskProgressBadgeClass(detail.progressState)">
             {{ formatTaskProgressState(detail.progressState) }}
           </view>
           <view class="rounded-full bg-[#eef2f0] px-2.5 py-0.5 text-11px text-[#17211f]">

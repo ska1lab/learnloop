@@ -10,6 +10,8 @@ import {
   isCompletedTaskState,
   isOverdueTaskState,
   reportMobileTaskViewApi,
+  taskProgressBadgeClass,
+  taskProgressBadgeWithPrefixClass,
   updateMobileTaskCompletionApi,
 } from '@/api/courseTasks'
 import { http } from '@/http/http'
@@ -98,5 +100,18 @@ describe('mobile course task api', () => {
     expect(isOverdueTaskState('COMPLETED')).toBe(false)
     expect(isCompletedTaskState('OVERDUE_COMPLETED')).toBe(true)
     expect(isCompletedTaskState('INCOMPLETE')).toBe(false)
+  })
+
+  it('maps progress state badge classes with shared fallbacks', () => {
+    expect(taskProgressBadgeClass('OVERDUE')).toBe('bg-[#fdf2f0] text-[#b43e32]')
+    expect(taskProgressBadgeClass('OVERDUE_COMPLETED')).toBe('bg-[#fdf2f0] text-[#9a5b13]')
+    expect(taskProgressBadgeClass('COMPLETED')).toBe('bg-[#e4eeeb] text-[#1f5e5b]')
+    expect(taskProgressBadgeClass('PENDING')).toBe('bg-[#fef3e2] text-[#9a5b13]')
+    expect(taskProgressBadgeClass('NOT_STARTED')).toBe('bg-[#eef2f0] text-[#5a6663]')
+    expect(taskProgressBadgeClass(null)).toBe('bg-[#eef2f0] text-[#5a6663]')
+    expect(taskProgressBadgeWithPrefixClass('OVERDUE')).toBe('ll-badge !bg-[#fdf2f0] !text-[#b43e32]')
+    expect(taskProgressBadgeWithPrefixClass('COMPLETED')).toBe('ll-badge !bg-[#e4eeeb] !text-[#1f5e5b]')
+    expect(taskProgressBadgeWithPrefixClass('INCOMPLETE')).toBe('ll-badge ll-badge-muted')
+    expect(taskProgressBadgeWithPrefixClass(undefined)).toBe('ll-badge ll-badge-muted')
   })
 })

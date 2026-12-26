@@ -495,9 +495,11 @@ class MobileCourseTaskPostgresTest {
                 "{\"status\":\"DISABLED\"}").path("code").asInt());
         long taskC = createAndPublish(teacherToken, courseId, p1, "必做任务C-已截止", "REQUIRED",
                 "NORMAL", "2026-12-28T15:59:00Z");
-        // 任务 D 稍后直接置为 WITHDRAWN 验证 200402
+        // 任务 D 稍后直接置为 WITHDRAWN 验证 200402；任务 E 无截止，用于验证 E02/E03 无截止任务仍为 REQUIRED
         long taskD = createAndPublish(teacherToken, courseId, p1, "待撤回任务D", "REQUIRED",
                 "NORMAL", "2026-12-31T15:59:00Z");
+        long taskE = createAndPublish(teacherToken, courseId, p1, "必做任务E-无截止", "REQUIRED",
+                "NORMAL", null);
 
         // 时钟推进至 16:00（任务 C 已截止）
         FIXED_NOW = Instant.parse("2026-12-28T16:00:00Z");
@@ -510,10 +512,15 @@ class MobileCourseTaskPostgresTest {
         List<Long> disabledTodoIds = new ArrayList<>(ids(disabledTodo.path("requiredTasks")));
         assertFalse(disabledTodoIds.contains(taskC), "账号启用时已截止的任务应为 HISTORICAL，不进待办");
         assertTrue(disabledTodoIds.contains(taskA));
+        assertTrue(disabledTodoIds.contains(taskD));
+        assertTrue(disabledTodoIds.contains(taskE), "无截止必做任务在启用时补分配并保持 REQUIRED");
         assertEquals(0, disabledTodo.path("overdueRequiredCount").asInt());
         JsonNode disabledList = ok(get(disabledToken, MOBILE_ORIGIN, "/api/mobile/courses/" + courseId + "/tasks"));
         assertEquals("HISTORICAL", findItem(disabledList.path("items"), taskC).path("assignmentScope").asText());
         assertEquals("REQUIRED", findItem(disabledList.path("items"), taskA).path("assignmentScope").asText());
+        assertEquals("REQUIRED", findItem(disabledList.path("items"), taskE).path("assignmentScope").asText());
+        assertTrue(findItem(disabledList.path("items"), taskE).path("dueAt").isNull());
+        assertEquals("NOT_STARTED", findItem(disabledList.path("items"), taskE).path("progressState").asText());
         assertEquals(1, disabledList.path("counts").path("historicalTotal").asInt());
 
         // E02：重入学生经邀请码重入 → 保留任务 A 进度与事件，缺失任务 C 按重入时点补分配为 HISTORICAL
@@ -526,6 +533,8 @@ class MobileCourseTaskPostgresTest {
         assertFalse(rejoinRequired.contains(taskA), "已完成任务 A 不应进待办");
         assertFalse(rejoinRequired.contains(taskC), "重入时已截止任务 C 应为 HISTORICAL");
         assertEquals(taskD, rejoinRequired.stream().filter(id -> id == taskD).findFirst().orElse(-1L));
+        assertEquals(taskE, rejoinRequired.stream().filter(id -> id == taskE).findFirst().orElse(-1L),
+                "重入时补分配的无截止必做任务应进入 REQUIRED 待办");
         JsonNode rejoinList = ok(get(rejoinToken, MOBILE_ORIGIN, "/api/mobile/courses/" + courseId + "/tasks"));
         JsonNode aItem = findItem(rejoinList.path("items"), taskA);
         assertEquals("REQUIRED", aItem.path("assignmentScope").asText());
@@ -533,6 +542,7 @@ class MobileCourseTaskPostgresTest {
         assertEquals("COMPLETED", aItem.path("progressState").asText());
         assertEquals(2, aItem.path("progressVersion").asInt());
         assertEquals("HISTORICAL", findItem(rejoinList.path("items"), taskC).path("assignmentScope").asText());
+        assertEquals("REQUIRED", findItem(rejoinList.path("items"), taskE).path("assignmentScope").asText());
         JsonNode aEvents = ok(get(rejoinToken, MOBILE_ORIGIN,
                 "/api/mobile/courses/" + courseId + "/tasks/" + taskA + "/progress-events"));
         assertEquals(1, aEvents.path("events").size());
@@ -544,6 +554,7 @@ class MobileCourseTaskPostgresTest {
         assertTrue(linkedIds.contains(taskA));
         assertTrue(linkedIds.contains(taskB));
         assertTrue(linkedIds.contains(taskC));
+        assertTrue(linkedIds.contains(taskE));
         assertEquals("HISTORICAL", findItem(p1Detail.path("linkedTasks"), taskC).path("assignmentScope").asText());
         assertEquals("INCOMPLETE", findItem(p1Detail.path("linkedTasks"), taskC).path("progressState").asText());
         JsonNode linkedA = findItem(p1Detail.path("linkedTasks"), taskA);
@@ -702,6 +713,26 @@ class MobileCourseTaskPostgresTest {
                 "{\"completed\":true,\"progressVersion\":1}"));
         assertEquals(403, status("GET", s1Token, MOBILE_ORIGIN, "/api/mobile/courses/" + course1 + "/tasks/" + t2 + "/progress-events", null));
         assertTrue(auditCount("COURSE_ACCESS_DENIED") >= denyBefore + 10);
+        // 越权写单独计数：跨课任务、草稿与未分配任务的查看/完成写入均记 COURSE_ACCESS_DENIED
+        int denyWriteBefore = auditCount("COURSE_ACCESS_DENIED");
+        assertEquals(403, status("PUT", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + course1 + "/tasks/" + t2 + "/completion",
+                "{\"completed\":true,\"progressVersion\":1}"));
+        assertEquals(403, status("POST", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + course1 + "/tasks/" + draftId + "/views", ""));
+        assertEquals(403, status("PUT", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + course1 + "/tasks/" + draftId + "/completion",
+                "{\"completed\":true,\"progressVersion\":1}"));
+        assertEquals(403, status("POST", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + course1 + "/tasks/" + unassignedTask + "/views", ""));
+        assertEquals(403, status("PUT", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + course1 + "/tasks/" + unassignedTask + "/completion",
+                "{\"completed\":true,\"progressVersion\":1}"));
+        assertEquals(denyWriteBefore + 5, auditCount("COURSE_ACCESS_DENIED"),
+                "越权写入应逐次记录 COURSE_ACCESS_DENIED");
+        // 403 拒绝保留登录会话，随后访问本人有权接口仍成功
+        assertEquals(200, status("GET", s1Token, MOBILE_ORIGIN, "/api/mobile/tasks/todo", null));
+        assertEquals(200, status("GET", teacherToken, WEB_ORIGIN, "/api/web/courses/" + course1, null));
 
         // 学生二不能读取学生一课程/任务/事件/进度
         assertEquals(403, status("GET", s2Token, MOBILE_ORIGIN, "/api/mobile/courses/" + course1 + "/tasks", null));
@@ -748,6 +779,37 @@ class MobileCourseTaskPostgresTest {
                     "/api/mobile/courses/" + course1 + "/tasks/" + t1 + "/views", ""));
             // 仅有查询权限的详情/列表仍可使用
             assertEquals(0, ok(get(s3Token, MOBILE_ORIGIN, "/api/mobile/courses/" + course1 + "/tasks/" + t1)).path("code").asInt());
+            // 再移除读取类权限后重新登录，待办/列表/详情/历史均因缺少操作权限返回 403
+            try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                 Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("""
+                        DELETE FROM sys_role_permission rp
+                        USING sys_role r, sys_permission p
+                        WHERE rp.role_id = r.id AND rp.permission_id = p.id
+                          AND r.role_code = 'student'
+                          AND p.permission_code IN ('course:task:list', 'course:task:query', 'course:task:todo', 'course:task:history')
+                        """);
+            }
+            // 六项权限均缺失时重新登录，读取类接口也因缺操作权限返回 403（不保留旧权限快照）
+            String s3MissingReadToken = loginMobile("2023078303");
+            try {
+                assertEquals(403, status("GET", s3MissingReadToken, MOBILE_ORIGIN, "/api/mobile/tasks/todo", null));
+                assertEquals(403, status("GET", s3MissingReadToken, MOBILE_ORIGIN, "/api/mobile/courses/" + course1 + "/tasks", null));
+                assertEquals(403, status("GET", s3MissingReadToken, MOBILE_ORIGIN, "/api/mobile/courses/" + course1 + "/tasks/" + t1, null));
+                assertEquals(403, status("GET", s3MissingReadToken, MOBILE_ORIGIN,
+                        "/api/mobile/courses/" + course1 + "/tasks/" + t1 + "/progress-events", null));
+            } finally {
+                try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                     Statement stmt = conn.createStatement()) {
+                    stmt.executeUpdate("""
+                            INSERT INTO sys_role_permission (role_id, permission_id)
+                            SELECT r.id, p.id FROM sys_role r, sys_permission p
+                            WHERE r.role_code = 'student'
+                              AND p.permission_code IN ('course:task:list', 'course:task:query', 'course:task:todo', 'course:task:history')
+                            ON CONFLICT (role_id, permission_id) DO NOTHING
+                            """);
+                }
+            }
         } finally {
             try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
                  Statement stmt = conn.createStatement()) {
@@ -759,6 +821,9 @@ class MobileCourseTaskPostgresTest {
                         """);
             }
         }
+        // 权限恢复后原会话仍有效：403 不撤销会话，读取接口恢复可用
+        assertEquals(200, status("GET", s3Token, MOBILE_ORIGIN, "/api/mobile/tasks/todo", null));
+        assertEquals(0, ok(get(s3Token, MOBILE_ORIGIN, "/api/mobile/courses/" + course1 + "/tasks/" + t1)).path("code").asInt());
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
              Statement stmt = conn.createStatement()) {
             assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task_progress WHERE student_id=" + s3));
@@ -941,7 +1006,7 @@ class MobileCourseTaskPostgresTest {
                 CountDownLatch start = new CountDownLatch(1);
                 Future<JsonNode> fComplete = pool.submit(() -> {
                     start.await(5, TimeUnit.SECONDS);
-                    return putCompletion(studentToken, removeCourse, removeTask, true, 1);
+                    return putCompletionForRace(studentToken, removeCourse, removeTask, true, 1);
                 });
                 Future<Integer> fRemove = pool.submit(() -> {
                     start.await(5, TimeUnit.SECONDS);
@@ -980,6 +1045,63 @@ class MobileCourseTaskPostgresTest {
                 "{\"completed\":false,\"progressVersion\":2}");
         assertEquals(403, revokeStatus);
         assertEquals(eventsAfterRemove, countTaskEvents(removeCourse));
+
+        // 并发完成 × 学生主动退课：课程行锁串行，无死锁；退课先行则完成 403 且零写入，完成后退课保留既有进度
+        long leaveCourse = createOpenCourse(teacherToken, "并发完成退课", "并发L班");
+        addStudent(teacherToken, leaveCourse, studentId, "2023078401");
+        long leaveKp = createPoint(teacherToken, leaveCourse, "并发退课点");
+        long leaveTask = createAndPublish(teacherToken, leaveCourse, leaveKp, "退课并发任务", "REQUIRED", "NORMAL", "2026-12-30T15:59:00Z");
+        JsonNode leaveCompletionRes;
+        try (Connection lockConn = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
+            lockConn.setAutoCommit(false);
+            try (PreparedStatement ps = lockConn.prepareStatement("SELECT id FROM course WHERE id = ? FOR UPDATE")) {
+                ps.setLong(1, leaveCourse);
+                ps.executeQuery().close();
+            }
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                CountDownLatch start = new CountDownLatch(1);
+                Future<JsonNode> fComplete = pool.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return putCompletionForRace(studentToken, leaveCourse, leaveTask, true, 1);
+                });
+                Future<Integer> fLeave = pool.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return status("POST", studentToken, MOBILE_ORIGIN,
+                            "/api/mobile/courses/" + leaveCourse + "/leave", "{}");
+                });
+                start.countDown();
+                waitForLockWaiters(2);
+                lockConn.commit();
+                leaveCompletionRes = fComplete.get(20, TimeUnit.SECONDS);
+                assertEquals(200, fLeave.get(20, TimeUnit.SECONDS));
+            } finally {
+                lockConn.rollback();
+                pool.shutdownNow();
+            }
+        }
+        int leaveCompletionCode = leaveCompletionRes.path("code").asInt();
+        assertTrue(leaveCompletionCode == 0 || leaveCompletionCode == 403,
+                "完成/主动退课并发只允许成功或 403: " + leaveCompletionRes);
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals("LEFT", queryString(stmt,
+                    "SELECT member_status FROM course_member WHERE course_id=" + leaveCourse + " AND user_id=" + studentId));
+            if (leaveCompletionCode == 0) {
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_task_progress WHERE course_id=" + leaveCourse));
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_task_progress_event WHERE course_id=" + leaveCourse));
+            } else {
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task_progress WHERE course_id=" + leaveCourse));
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task_progress_event WHERE course_id=" + leaveCourse));
+            }
+        }
+        // 退课后尝试撤销既有无进度修改又被拒（403），不新增事件
+        int eventsAfterLeave = countTaskEvents(leaveCourse);
+        int revokeAfterLeaveStatus = status("PUT", studentToken, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + leaveCourse + "/tasks/" + leaveTask + "/completion",
+                "{\"completed\":false,\"progressVersion\":2}");
+        assertEquals(403, revokeAfterLeaveStatus);
+        assertEquals(eventsAfterLeave, countTaskEvents(leaveCourse));
     }
 
     private List<JsonNode> raceSameStudent(long courseId, Callable<JsonNode> first, Callable<JsonNode> second) throws Exception {
@@ -1119,6 +1241,18 @@ class MobileCourseTaskPostgresTest {
         JsonNode archived = postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/archive",
                 "{\"version\":" + version + "}");
         assertEquals(0, archived.path("code").asInt(), archived.toString());
+    }
+
+    private JsonNode putCompletionForRace(String token, long courseId, long taskId, boolean completed, int progressVersion) throws Exception {
+        HttpResponse<String> resp = send("PUT", token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskId + "/completion",
+                "{\"completed\":" + completed + ",\"progressVersion\":" + progressVersion + "}");
+        assertTrue(resp.statusCode() == 200 || resp.statusCode() == 403, resp.body());
+        JsonNode root = objectMapper.readTree(resp.body());
+        if (resp.statusCode() == 403) {
+            assertEquals(403, root.path("code").asInt(), resp.body());
+        }
+        return root;
     }
 
     private JsonNode putCompletion(String token, long courseId, long taskId, boolean completed, int progressVersion) throws Exception {

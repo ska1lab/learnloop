@@ -10,9 +10,6 @@
         c.status AS course_status,
         t.title,
         t.task_type,
-        t.instructions,
-        t.learning_objective,
-        t.estimated_minutes,
         t.priority,
         t.requirement,
         t.due_at,
@@ -22,6 +19,13 @@
         p.first_viewed_at,
         p.last_viewed_at,
         COALESCE(p.version, 1) AS progress_version
+    </sql>
+
+    <sql id="studentTaskDetailColumns">
+        <include refid="studentTaskColumns"/>,
+        t.instructions,
+        t.learning_objective,
+        t.estimated_minutes
     </sql>
 
     <sql id="studentTaskFrom">
@@ -80,7 +84,7 @@
             resultType="cn.learnloop.system.course.domain.task.MobileTaskRow"
             flushCache="true">
         SELECT
-        <include refid="studentTaskColumns"/>
+        <include refid="studentTaskDetailColumns"/>
         <include refid="studentTaskFrom"/>
         WHERE a.course_id = #{courseId}
           AND a.task_id = #{taskId}

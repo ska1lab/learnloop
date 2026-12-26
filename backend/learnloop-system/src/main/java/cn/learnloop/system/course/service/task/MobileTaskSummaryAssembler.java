@@ -69,10 +69,9 @@ public final class MobileTaskSummaryAssembler {
         target.setFirstViewedAt(UtcTimeUtils.formatUtc(row.getFirstViewedAt()));
         target.setLastViewedAt(UtcTimeUtils.formatUtc(row.getLastViewedAt()));
         target.setProgressVersion(row.getProgressVersion() == null ? 1 : row.getProgressVersion());
-        target.setProgressState(StudentTaskRules.deriveProgressState(
-                scope, row.getDueAt(), completed, row.getCompletedAt(), viewed, nowUtc).name());
+        target.setProgressState(resolveState(row, nowUtc).name());
         target.setViewed(viewed);
-        target.setOverdue(StudentTaskRules.isOverdue(scope, row.getDueAt(), completed, nowUtc));
+        target.setOverdue(isOverdue(row, nowUtc));
         boolean ongoing = CourseStatus.ONGOING.name().equals(row.getCourseStatus());
         target.setCanComplete(ongoing);
         target.setReadOnly(CourseStatus.ARCHIVED.name().equals(row.getCourseStatus()));
@@ -96,7 +95,6 @@ public final class MobileTaskSummaryAssembler {
         boolean completed = isCompleted(row);
         return new StudentTaskRules.OrderItem(
                 completed,
-                scope,
                 row.getDueAt(),
                 row.getPriority(),
                 row.getTaskId() == null ? 0L : row.getTaskId(),

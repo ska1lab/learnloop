@@ -7,6 +7,7 @@ import {
   formatTaskPriority,
   formatTaskProgressState,
   isOverdueTaskState,
+  taskProgressBadgeWithPrefixClass,
 } from '@/api/courseTasks'
 import {
   fetchMobileCoursesApi,
@@ -101,18 +102,6 @@ function openTaskDetail(task: MobileTaskSummary) {
   uni.navigateTo({
     url: `/pages/course/task-detail?courseId=${encodeURIComponent(task.courseId)}&taskId=${encodeURIComponent(task.id)}`,
   })
-}
-
-function stateBadgeClass(state: string): string {
-  if (state === 'OVERDUE')
-    return 'll-badge !bg-[#fdf2f0] !text-[#b43e32]'
-  if (state === 'OVERDUE_COMPLETED')
-    return 'll-badge !bg-[#fdf2f0] !text-[#9a5b13]'
-  if (state === 'COMPLETED')
-    return 'll-badge !bg-[#e4eeeb] !text-[#1f5e5b]'
-  if (state === 'PENDING')
-    return 'll-badge !bg-[#fef3e2] !text-[#9a5b13]'
-  return 'll-badge ll-badge-muted'
 }
 
 onShow(() => {
@@ -250,7 +239,7 @@ onPullDownRefresh(async () => {
                     <text class="text-13px text-[#17211f] font-500 leading-snug">
                       {{ task.title }}
                     </text>
-                    <view :class="stateBadgeClass(task.progressState)">
+                    <view :class="taskProgressBadgeWithPrefixClass(task.progressState)">
                       {{ formatTaskProgressState(task.progressState) }}
                     </view>
                     <view
@@ -303,7 +292,7 @@ onPullDownRefresh(async () => {
                     <text class="text-13px text-[#17211f] font-500 leading-snug">
                       {{ task.title }}
                     </text>
-                    <view :class="stateBadgeClass(task.progressState)">
+                    <view :class="taskProgressBadgeWithPrefixClass(task.progressState)">
                       {{ formatTaskProgressState(task.progressState) }}
                     </view>
                     <view

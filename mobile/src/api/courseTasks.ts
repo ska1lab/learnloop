@@ -195,6 +195,28 @@ export function isCompletedTaskState(state?: string | null): boolean {
   return state === 'COMPLETED' || state === 'OVERDUE_COMPLETED'
 }
 
+const TASK_PROGRESS_BADGE_CLASSES: Record<string, string> = {
+  OVERDUE: 'bg-[#fdf2f0] text-[#b43e32]',
+  OVERDUE_COMPLETED: 'bg-[#fdf2f0] text-[#9a5b13]',
+  COMPLETED: 'bg-[#e4eeeb] text-[#1f5e5b]',
+  PENDING: 'bg-[#fef3e2] text-[#9a5b13]',
+}
+
+const TASK_PROGRESS_BADGE_WITH_PREFIX_CLASSES: Record<string, string> = {
+  OVERDUE: 'll-badge !bg-[#fdf2f0] !text-[#b43e32]',
+  OVERDUE_COMPLETED: 'll-badge !bg-[#fdf2f0] !text-[#9a5b13]',
+  COMPLETED: 'll-badge !bg-[#e4eeeb] !text-[#1f5e5b]',
+  PENDING: 'll-badge !bg-[#fef3e2] !text-[#9a5b13]',
+}
+
+export function taskProgressBadgeClass(state?: string | null): string {
+  return TASK_PROGRESS_BADGE_CLASSES[state ?? ''] ?? 'bg-[#eef2f0] text-[#5a6663]'
+}
+
+export function taskProgressBadgeWithPrefixClass(state?: string | null): string {
+  return TASK_PROGRESS_BADGE_WITH_PREFIX_CLASSES[state ?? ''] ?? 'll-badge ll-badge-muted'
+}
+
 export function fetchMobileTaskTodoApi(): Promise<MobileTaskTodo> {
   return http<MobileTaskTodo>({
     url: '/api/mobile/tasks/todo',

@@ -78,16 +78,3 @@ export function formatBeijingDateTimeSeconds(iso?: string | null, fallback = '')
   }
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`
 }
-
-/** 格式化为北京时间 `YYYY-MM-DD`；无效或空值返回 fallback。 */
-export function formatBeijingDate(iso?: string | null, fallback = ''): string {
-  const parts = toBeijingParts(iso)
-  if (!parts) {
-    return fallback
-  }
-  return `${parts.year}-${parts.month}-${parts.day}`
-}
-
-export function isValidUtcIso(iso?: string | null): boolean {
-  return toBeijingParts(iso) !== null
-}

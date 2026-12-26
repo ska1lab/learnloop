@@ -7,6 +7,7 @@ import {
   formatTaskScope,
   formatTaskType,
   isOverdueTaskState,
+  taskProgressBadgeWithPrefixClass,
 } from '@/api/courseTasks'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
@@ -109,18 +110,6 @@ function openTask(task: MobileTaskSummary) {
   uni.navigateTo({
     url: `/pages/course/task-detail?courseId=${encodeURIComponent(props.courseId)}&taskId=${encodeURIComponent(task.id)}`,
   })
-}
-
-function stateBadgeClass(state: string): string {
-  if (state === 'OVERDUE')
-    return 'll-badge !bg-[#fdf2f0] !text-[#b43e32]'
-  if (state === 'OVERDUE_COMPLETED')
-    return 'll-badge !bg-[#fdf2f0] !text-[#9a5b13]'
-  if (state === 'COMPLETED')
-    return 'll-badge !bg-[#e4eeeb] !text-[#1f5e5b]'
-  if (state === 'PENDING')
-    return 'll-badge !bg-[#fef3e2] !text-[#9a5b13]'
-  return 'll-badge ll-badge-muted'
 }
 
 function emptyHint(): string {
@@ -257,7 +246,7 @@ onMounted(() => {
             >
               {{ formatTaskScope(task.assignmentScope) }}
             </view>
-            <view :class="stateBadgeClass(task.progressState)">
+            <view :class="taskProgressBadgeWithPrefixClass(task.progressState)">
               {{ formatTaskProgressState(task.progressState) }}
             </view>
             <view

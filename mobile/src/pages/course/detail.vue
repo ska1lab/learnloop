@@ -5,6 +5,7 @@ import { computed, nextTick, ref } from 'vue'
 import {
   formatTaskPriority,
   formatTaskProgressState,
+  taskProgressBadgeClass,
 } from '@/api/courseTasks'
 import {
   formatMobileCourseSemester,
@@ -54,18 +55,6 @@ const recentTasks = computed<MobileTaskSummary[]>(() => {
 
 const loadingRecent = computed(() => tasksStore.loadingRecent && tasksStore.recentCourseId === courseId.value)
 const recentError = computed(() => tasksStore.recentCourseId === courseId.value && tasksStore.recentError ? tasksStore.recentError : '')
-
-function stateBadgeClass(state: string): string {
-  if (state === 'OVERDUE')
-    return 'bg-[#fdf2f0] text-[#b43e32]'
-  if (state === 'OVERDUE_COMPLETED')
-    return 'bg-[#fdf2f0] text-[#9a5b13]'
-  if (state === 'COMPLETED')
-    return 'bg-[#e4eeeb] text-[#1f5e5b]'
-  if (state === 'PENDING')
-    return 'bg-[#fef3e2] text-[#9a5b13]'
-  return 'bg-[#eef2f0] text-[#5a6663]'
-}
 
 async function fetchDetail() {
   if (!courseId.value)
@@ -420,7 +409,7 @@ onUnload(() => {
                   <text class="text-13px text-[#17211f] font-500 leading-snug">
                     {{ task.title }}
                   </text>
-                  <view class="rounded-full px-2 py-0.5 text-10px" :class="stateBadgeClass(task.progressState)">
+                  <view class="rounded-full px-2 py-0.5 text-10px" :class="taskProgressBadgeClass(task.progressState)">
                     {{ formatTaskProgressState(task.progressState) }}
                   </view>
                   <view
