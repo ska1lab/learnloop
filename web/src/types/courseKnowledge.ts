@@ -50,6 +50,13 @@ export interface KnowledgePointAllowedActions {
   delete: boolean
 }
 
+export interface KnowledgeLinkedTaskSummary {
+  id: string
+  title: string
+  status: 'DRAFT' | 'PUBLISHED' | 'WITHDRAWN'
+  requirement: 'REQUIRED' | 'OPTIONAL'
+}
+
 export interface KnowledgePointDetail {
   id: string
   courseId: string
@@ -70,7 +77,7 @@ export interface KnowledgePointDetail {
   updateTime: string
   prerequisites: KnowledgePointRef[]
   dependents: KnowledgePointRef[]
-  linkedTasks: unknown[]
+  linkedTasks: KnowledgeLinkedTaskSummary[]
   capabilities: {
     tasksReady: boolean
   }

@@ -38,6 +38,17 @@ const workspaceTabs: Array<{ name: AppRouteName; label: string; icon: typeof Boo
   { name: ROUTE_NAMES.courseSettings, label: '课程设置', icon: Settings },
 ]
 
+function isTabActive(tabName: AppRouteName): boolean {
+  if (route.name === tabName) return true
+  if (
+    tabName === ROUTE_NAMES.courseTasks &&
+    (route.name === ROUTE_NAMES.courseTaskNew || route.name === ROUTE_NAMES.courseTaskEdit)
+  ) {
+    return true
+  }
+  return false
+}
+
 let lastForegroundRefreshAt = 0
 const FOREGROUND_REFRESH_COOLDOWN_MS = 3000
 
@@ -224,11 +235,11 @@ onBeforeUnmount(() => {
             v-for="tab in workspaceTabs"
             :key="tab.name"
             :to="{ name: tab.name, params: { courseId: course.id } }"
-            :aria-current="route.name === tab.name ? 'page' : undefined"
+            :aria-current="isTabActive(tab.name) ? 'page' : undefined"
             :data-testid="`workspace-tab-${tab.name}`"
             :class="[
               'inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              route.name === tab.name
+              isTabActive(tab.name)
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:bg-background/60 hover:text-foreground',
             ]"

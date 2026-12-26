@@ -22,6 +22,8 @@ import cn.learnloop.system.course.domain.knowledge.MoveKnowledgePointBO;
 import cn.learnloop.system.course.domain.knowledge.UpdateKnowledgePointBO;
 import cn.learnloop.system.course.domain.knowledge.UpdateKnowledgePointPrerequisitesBO;
 import cn.learnloop.system.course.domain.knowledge.UpdateKnowledgePointStatusBO;
+import cn.learnloop.system.course.domain.task.CourseTaskLinkedSummaryVO;
+import cn.learnloop.system.course.mapper.CourseTaskKnowledgePointMapper;
 import cn.learnloop.system.course.mapper.KnowledgePointMapper;
 import cn.learnloop.system.course.mapper.KnowledgePointPrerequisiteMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
@@ -75,6 +77,7 @@ public class KnowledgePointServiceImpl implements IKnowledgePointService {
 
     private final KnowledgePointMapper knowledgePointMapper;
     private final KnowledgePointPrerequisiteMapper prerequisiteMapper;
+    private final CourseTaskKnowledgePointMapper taskKnowledgePointMapper;
     private final CourseAccessService courseAccessService;
     private final List<KnowledgePointReferenceChecker> referenceCheckers;
     private final PlatformTransactionManager transactionManager;
@@ -1019,8 +1022,11 @@ public class KnowledgePointServiceImpl implements IKnowledgePointService {
         vo.setUpdateTime(UtcTimeUtils.formatUtc(target.getUpdateTime()));
         vo.setPrerequisites(prerequisites);
         vo.setDependents(dependents);
-        vo.setLinkedTasks(List.of());
-        vo.setCapabilities(new KnowledgePointDetailVO.Capabilities(false));
+        List<CourseTaskLinkedSummaryVO> linkedTasks = isPoint
+                ? taskKnowledgePointMapper.selectLinkedTaskSummaries(course.getId(), target.getId())
+                : List.of();
+        vo.setLinkedTasks(linkedTasks != null ? linkedTasks : List.of());
+        vo.setCapabilities(new KnowledgePointDetailVO.Capabilities(true));
         vo.setDeleteBlockedReason(deleteBlockedReason);
         vo.setAllowedActions(new KnowledgePointDetailVO.AllowedActions(
                 writable,
