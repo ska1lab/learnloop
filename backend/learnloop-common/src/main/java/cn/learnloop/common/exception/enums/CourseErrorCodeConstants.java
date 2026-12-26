@@ -32,6 +32,9 @@ public interface CourseErrorCodeConstants {
     ErrorCode COURSE_TASK_WITHDRAWN = new ErrorCode(200402, "任务已撤回，不允许执行该操作");
     ErrorCode COURSE_TASK_UPDATE_NOT_ALLOWED = new ErrorCode(200403, "当前任务状态不允许执行该修改");
 
+    // ========== 2005xx 学生任务执行与个人进度（#78） ==========
+    ErrorCode COURSE_TASK_PROGRESS_NOT_CHANGEABLE = new ErrorCode(200501, "当前学习进度不可更改，请刷新后重试");
+
     // ========== 2007xx 异常交接（供 #72 复用） ==========
     ErrorCode COURSE_HANDOVER_CONDITION_CHANGED = new ErrorCode(200701, "课程交接条件已变化，请刷新后重试");
     ErrorCode COURSE_HANDOVER_DUPLICATE_OFFERING = new ErrorCode(200702, "交接会导致目标教师重复开课冲突");

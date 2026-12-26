@@ -15,17 +15,26 @@ import cn.learnloop.system.course.domain.knowledge.MobileKnowledgePointDetailVO;
 import cn.learnloop.system.course.domain.knowledge.MobileKnowledgePointRefVO;
 import cn.learnloop.system.course.domain.knowledge.MobileKnowledgeTreeNodeVO;
 import cn.learnloop.system.course.domain.knowledge.MobileKnowledgeTreeVO;
+import cn.learnloop.system.course.domain.task.MobileTaskRow;
+import cn.learnloop.system.course.domain.task.MobileTaskSummaryVO;
 import cn.learnloop.system.course.mapper.KnowledgePointMapper;
 import cn.learnloop.system.course.mapper.KnowledgePointPrerequisiteMapper;
+import cn.learnloop.system.course.mapper.MobileCourseTaskMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
+import cn.learnloop.system.course.service.task.MobileTaskSummaryAssembler;
+import cn.learnloop.system.course.service.task.StudentTaskRules;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -52,7 +61,9 @@ public class MobileKnowledgePointServiceImpl implements IMobileKnowledgePointSer
 
     private final KnowledgePointMapper knowledgePointMapper;
     private final KnowledgePointPrerequisiteMapper prerequisiteMapper;
+    private final MobileCourseTaskMapper mobileCourseTaskMapper;
     private final CourseAccessService courseAccessService;
+    private final Clock clock;
 
     @Override
     public MobileKnowledgeTreeVO listKnowledgeTree(LoginUser actor,
@@ -90,6 +101,7 @@ public class MobileKnowledgePointServiceImpl implements IMobileKnowledgePointSer
         KnowledgePoint target;
         List<KnowledgePoint> activeNodes;
         List<KnowledgePointPrerequisite> edges;
+        List<MobileTaskSummaryVO> linkedTasks = new ArrayList<>();
         try {
             target = knowledgePointMapper.selectAnyById(pointId);
             courseAccessService.verifyResourceBelongsToCourse(
@@ -110,6 +122,19 @@ public class MobileKnowledgePointServiceImpl implements IMobileKnowledgePointSer
             }
             activeNodes = filterActiveStatus(knowledgePointMapper.selectActiveByCourseId(courseId));
             edges = prerequisiteMapper.selectByCourseId(courseId);
+            List<MobileTaskRow> linkedRows = mobileCourseTaskMapper.selectLinkedTasksByPointId(
+                    courseId, pointId, actor.getUserId());
+            if (linkedRows != null && !linkedRows.isEmpty()) {
+                LocalDateTime nowUtc = LocalDateTime.now(clock.withZone(ZoneOffset.UTC))
+                        .truncatedTo(ChronoUnit.MICROS);
+                List<MobileTaskRow> sorted = new ArrayList<>(linkedRows);
+                sorted.sort((a, b) -> StudentTaskRules.courseListComparator().compare(
+                        MobileTaskSummaryAssembler.toOrderItem(a, nowUtc),
+                        MobileTaskSummaryAssembler.toOrderItem(b, nowUtc)));
+                for (MobileTaskRow row : sorted) {
+                    linkedTasks.add(MobileTaskSummaryAssembler.toSummary(row, nowUtc));
+                }
+            }
         } catch (ServiceException ex) {
             throw ex;
         } catch (DataAccessException ex) {
@@ -118,7 +143,7 @@ public class MobileKnowledgePointServiceImpl implements IMobileKnowledgePointSer
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
 
-        return buildDetailVO(ctx.course(), target, activeNodes, edges);
+        return buildDetailVO(ctx.course(), target, activeNodes, edges, linkedTasks);
     }
 
     private CourseAccessContext requireStudentVisibleCourse(LoginUser actor,
@@ -257,7 +282,8 @@ public class MobileKnowledgePointServiceImpl implements IMobileKnowledgePointSer
     private static MobileKnowledgePointDetailVO buildDetailVO(Course course,
                                                               KnowledgePoint target,
                                                               List<KnowledgePoint> activeNodes,
-                                                              List<KnowledgePointPrerequisite> edges) {
+                                                              List<KnowledgePointPrerequisite> edges,
+                                                              List<MobileTaskSummaryVO> linkedTasks) {
         Map<Long, KnowledgePoint> byId = new LinkedHashMap<>();
         for (KnowledgePoint node : activeNodes) {
             byId.put(node.getId(), node);
@@ -310,6 +336,7 @@ public class MobileKnowledgePointServiceImpl implements IMobileKnowledgePointSer
         vo.setReadOnly(CourseStatus.ARCHIVED.name().equals(course.getStatus()));
         vo.setPrerequisites(prerequisites);
         vo.setDependents(dependents);
+        vo.setLinkedTasks(linkedTasks != null ? linkedTasks : new ArrayList<>());
         return vo;
     }
 }

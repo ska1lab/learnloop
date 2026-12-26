@@ -1,6 +1,6 @@
 # M2 交付与验收
 
-> **M2.1（#71–#74）课程与成员阶段及 M2.2（#75–#76）知识点体系、Excel 导入与 H5 学习导航已实现。** 见 [M2.1 汇总证据](#m21-汇总证据) 与 [M2.2 汇总证据](#m22-汇总证据)。任务草稿引用复核（T07 #77）、知识点详情关联任务与个人进度（T08 #78）、教学任务（M2.3）与快照（M2.4）尚未验收。分期范围见[课程总览](course-loop.md#m2-交付范围)。
+> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77) 与 [M2.3 T08 阶段证据](#m23-t08-阶段证据78)。同一阶段的 T09（#79）任务延期、撤回、复制与教师进度查询，以及 M2.4 学情统计与快照尚未验收。分期范围见[课程总览](course-loop.md#m2-交付范围)。
 
 ## 阶段门槛
 
@@ -208,7 +208,7 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`（格式化 2 个新增文件后通过）、`pnpm type-check`、`pnpm test:unit`（25 文件，231 项）、`pnpm build-only` 均通过。 |
 | Mobile H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（11 文件，71 项）均通过。 |
 
-> 任务草稿引用复核（T07 #77）已见下方 M2.3 T07 阶段证据；知识点详情个人进度（T08 #78）、发布后受限编辑/延期/撤回/复制（T09 #79）及 M2.4（F 组与归档快照）尚未实施与验收；移动端仅验收 H5，未运行原生 App 或小程序。
+> 任务草稿引用复核（T07 #77）与知识点详情个人进度、学生任务执行（T08 #78）见下方 M2.3 阶段证据；发布后受限编辑/延期/撤回/复制与教师任务进度（T09 #79）及 M2.4（F 组与归档快照）尚未实施与验收；移动端仅验收 H5，未运行原生 App 或小程序。
 
 ### M2.3 T07 阶段证据（#77）
 
@@ -228,7 +228,45 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（29 文件，236 项）、`pnpm build-only` 均通过。 |
 | Mobile H5 | 本任务未修改 `mobile/`，按规范未运行。 |
 
-> 真实浏览器双端联调（H04）留待 T08 #78 联调一并验收。
+> 真实浏览器双端联调（H04）已在 T08（#78）阶段证据中补验，见下。
+
+### M2.3 T08 阶段证据（#78）
+
+2026-12-26 在 `issue-78-student-tasks`（基于 `main @ 0d4f85b`）完成 #78 交付：学生任务执行、个人进度与学习首页。本阶段不包含 T09（#79）的延期、撤回、复制与教师任务进度查询，也不包含 M2.4 学情统计与归档快照。
+
+| 编号 | 阶段结论与证据 | 后续复验 |
+| --- | --- | --- |
+| E01 | 通过。[MobileCourseTaskPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MobileCourseTaskPostgresTest.java) 的 `todoListLifecycleBoundaryAndHistory` 以可控 UTC 时钟验证：晚于截止入课的历史补学任务不进待办、不增加 `overdueRequiredCount` 与必做口径，仅在课程任务列表的 `HISTORICAL` 范围出现；历史补学可完成、撤销并再次完成，状态在 `COMPLETED`/`INCOMPLETE` 间切换且恒不逾期；`rejoinAccountEnableKnowledgeLinkedTasksAndArchivedReadOnly` 覆盖重入与账号启用产生的历史补学。 | 无 |
+| E02 | 通过。`rejoinAccountEnableKnowledgeLinkedTasksAndArchivedReadOnly` 验证学生退课后重入：先前分配、完成状态与进度事件保留，缺失任务按重入时点补分配，已截止者归入 `HISTORICAL` 且仍可查看原进度与历史。 | 无 |
+| E03 | 通过。同一测试验证账号禁用期间发布的必做任务在启用时补分配：启用时已截止的一项为 `HISTORICAL`，未截止项仍为 `REQUIRED`；待办、列表计数与筛选按真实启用时点分类，不按首次登录。 | 无 |
+| E04 | 通过。[StudentTaskRulesTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/task/StudentTaskRulesTest.java) 验证规则层北京时间截止分钟排他上界与状态重算；`todoListLifecycleBoundaryAndHistory` 验证 `15:59:59.999999Z`（北京时间 23:59:59.999999）完成判按时 `COMPLETED`，`16:00:00Z`（次日 00:00）起未完成判 `OVERDUE`、完成后判 `OVERDUE_COMPLETED`，历史事件保留。移动端 [beijingTime.spec.ts](../../mobile/src/utils/__tests__/beijingTime.spec.ts) 覆盖固定 UTC+8 展示不受设备时区影响。 | 无 |
+| E05 | 通过。`todoListLifecycleBoundaryAndHistory` 验证详情 `GET`、列表加载与知识点关联任务均不写查看或进度；显式两次 `POST views` 首次查看时间不变、最近查看更新且不改变完成/版本；完成、重复完成、撤销、重复撤销、再次完成恰产生 3 条有效事件（完成 v2、撤销 v3、完成 v4，按倒序返回），重复同目标请求不新增事件或版本，同目标旧版本幂等成功，相反目标旧版本返回 `200501`，再次完成采用新完成时间且状态判 `OVERDUE_COMPLETED`。 | 无 |
+| E06 | 归档与动态判逾期部分通过。[StudentTaskRulesTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/task/StudentTaskRulesTest.java) 覆盖完成是否逾期按当前截止与完成时间动态重算；`rejoinAccountEnableKnowledgeLinkedTasksAndArchivedReadOnly` 验证归档后详情只读可查、查看上报与完成/撤销均返回 `200002` 且零写入、进度事件保留、待办剔除归档课程；[mobileTasks.spec.ts](../../mobile/src/store/__tests__/mobileTasks.spec.ts) 验证归档详情不再上报查看。 | **逾期完成后教师延期的状态重算与完整 E06 留待 T09（#79）实现延期后复验** |
+| G02 | 通过。`securityRejectsCrossUserTeacherAndRevokedEligibility` 真实 HTTP 验证：教师与独立管理员调用 Mobile 学生接口（含带 `studentId` 的代标尝试）均 `403`；跨课程 `taskId`、非成员课程、草稿、未分配任务、访问他人事件、移除任务权限、主动退课及被教师移除后的读取/查看/完成均 `403` 且无写入，越权写 `COURSE_ACCESS_DENIED`；待办、列表、知识点关联任务与事件仅含本人数据；不存在 Web 代标入口。 | 无 |
+| G05 | 通过。`concurrentCompletionArchiveDuplicateAndRevokeAreConsistent` 用真实 PostgreSQL 行锁与并发线程屏障验证：完成先提交再归档保留进度与事件，归档先提交则完成/查看返回 `200002` 且零写入；并发完成 × 归档任一提交顺序结果自洽且无死锁；并发重复完成仅 1 条事件、版本递增一次；并发完成/撤销由课程行锁串行，仅成功或 `200501`，无重复覆盖；并发完成 × 教师移除无死锁且移除后不再产生越权写入。 | 无 |
+| G01 | 通过。[FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 验证空库 18 次、`V001 → V018` 17 次、`V006 → V018` 12 次、`V012 → V018` 6 次、`V015 → V018` 3 次、`V017 → V018` 1 次及重复启动 0 次；精确授权集合 `admin`=14、`teacher`=36、`student`=13（新增 6 项 `course:task:todo/view/complete/history/list/query`），无通配符、无提前创建 M2.4 快照表。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 与打包 JAR 核对 `V001–V018` 完整存在；V018 仅补充学生权限，无表结构变更。 | 无 |
+| H04 | 通过。真实浏览器双端联调见下方记录：Web 发布任务后，H5 首页、任务列表/详情、知识点关联任务、完成/撤销/重做、筛选与滚动返回、归档只读及零查看/进度写入全部符合预期。 | 无（T09 延期/撤回/复制与教师任务进度除外） |
+
+#### H04 真实浏览器双端演示（2026-12-26）
+
+使用独立空库 `learnloop_h04_demo`（验证后已删除，Redis 隔离库已清空）与打包 JAR `backend/learnloop-admin/target/learnloop-admin-1.0.0-SNAPSHOT.jar`（`dev` profile，`8080`），Web 既有发布页面（`5173`，未改动 `web/`）与 Mobile H5（`9000`）经真实代理联调；移动端仅运行 H5。教师 T10001 在 C1「数据库原理 · 软件1班」通过既有 Web 任务发布 UI 发布 5 项必做与 2 项选做任务，全部关联知识点「索引原理」。为验证逾期态，在隔离库将任务「必做：索引原理预习」截止时间夹具设为 `2026-12-25 23:59`（北京时间）。学生 `2023001001` 的完整操作与核对：
+
+1. **首页待办**：进入首页展示进行中课程 2、待完成 7、已逾期必做 1；必做列表按逾期优先、临近截止在前排序（首项「必做：索引原理预习」标已逾期），选做独立展示且历史补学不混入；首页加载不产生查看或完成请求。
+2. **任务详情与知识点联动**：从首页打开逾期任务详情，仅先 `GET` 详情再显式上报一次查看，截止时间显示 `2026-12-25 23:59（北京时间）`、状态已逾期且仍显示「标记为已完成」；记录首次查看时间。点击「索引原理」进入知识点详情，展示 `共 7 项 · 展示本人进度`，该任务同步显示已逾期，加载与跳转均不写查看或完成。
+3. **完成、二次确认撤销与重做**：从知识点关联任务进入「必做：SQL 查询练习」，先 `GET` 详情再上报一次查看，截止显示 `2026-12-28 18:00（北京时间）`。依次执行：标记完成（提交 `completed=true, progressVersion=1`，版本 2，显示完成时间）；查看记录见「版本 2」；点撤销弹出二次确认弹窗，确认前不提交，确认后提交 `completed=false, progressVersion=2`（版本 3）；再次标记完成提交 `progressVersion=3`（版本 4，取新完成时间）。展开历史倒序展示完成 v4、撤销 v3、完成 v2；后端事件与当前详情一致（恰 3 条有效事件，当前 `COMPLETED`、版本 4、完成时间等于最新事件时间）。
+4. **多入口进度同步**：完成后再进知识点详情，关联任务同步显示已完成；从知识点再次进入逾期任务详情重新上报查看，首次查看时间保持不变；返回首页待办自动移除已完成任务且待完成计数 7→6、逾期必做仍为 1；课程概览「近期必做任务」排除已完成项。移动端自动化测试同时覆盖重复提交禁用与版本冲突刷新。
+5. **课程任务页签与返回保留**：C1 任务页签显示 `必做 5`、`选做 2`、`历史补学 0`，完成项显示已完成且排序在未完成项之后。切换「有截止」筛选发出 `scope=REQUIRED&due=WITH_DUE` 请求，仅保留 4 项带截止任务且选中态正确；滚动到 111px 后进入任务详情再经 H5 导航栏返回，`onShow` 重新加载列表后仍保留「有截止」筛选、选中态、筛选结果与原滚动位置 111px，列表刷新显示最近查看后的状态。
+6. **归档只读与零写入**：教师通过既有 API 归档 C1（Web 归档界面已由 M2.1 验收，本轮未重复点击）后，首页刷新显示「未完成 0 项」「暂无待办任务」，后端待办聚合变为进行中课程 1、待完成 0、逾期 0。直接进入归档课程详情与任务页签，显示归档只读提示且无查看/完成写入；进入任务详情仅 `GET` 读取，显示原截止时间与已逾期，不显示标记完成/撤销按钮，无任何 `POST views` 或 `PUT completion` 请求；核对归档只读访问前后首次/最近查看时间、进度版本与完成状态完全不变。全程浏览器控制台无报错（仅初始会话恢复的预期 `401` 刷新探测）。联调结束后已停止本轮启动的后端、Web 与 H5 开发服务并删除隔离库与临时凭据文件。
+
+#### 完整检查（#78）
+
+| 范围 | 2026-12-26 命令与结果 |
+| --- | --- |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PostgreSQL 17 + Redis 7）：`learnloop-common` 4、`learnloop-framework` 11、`learnloop-system` 163、`learnloop-admin` 152，合计 330 项，0 失败 0 错误 0 跳过；打包 JAR 内确认含 `V001–V018`。 |
+| Mobile H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（14 文件，88 项）均通过。仅验收 H5，未运行原生 App 或微信小程序。 |
+| Web / 浏览器 | 未修改 `web/`，未运行 Web 检查；H04 使用既有 Web 开发页面完成真实发布联调。 |
+
+> 未运行项：T09（#79）任务延期、撤回、复制与教师任务进度查询；E06 中「逾期完成后教师延期」联动待 T09 实现后复验（当前 PG 集成测试仅以直接落库验证已撤回 `200402` 语义）；M2.4 学情统计、归档快照与 H05–H06。移动端未运行原生 App 或小程序。
 
 ### 历史记录
 

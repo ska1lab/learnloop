@@ -1,3 +1,4 @@
+import type { MobileTaskSummary } from './courseTasks'
 import { http } from '@/http/http'
 
 export type MobileKnowledgeNodeType = 'CHAPTER' | 'POINT'
@@ -53,6 +54,7 @@ export interface MobileKnowledgePointDetail {
   readOnly: boolean
   prerequisites: MobileKnowledgePointRef[]
   dependents: MobileKnowledgePointRef[]
+  linkedTasks: MobileTaskSummary[]
 }
 
 const DIFFICULTY_LABELS: Record<MobileKnowledgeDifficulty, string> = {

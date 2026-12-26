@@ -169,14 +169,16 @@ class MobileKnowledgePointPostgresTest {
         assertTrue(search.get("data").toString().contains("第一章 基础 / 索引"));
         assertTrue(search.get("data").toString().contains("第二章 进阶 / 索引"));
 
-        // Detail shows only ACTIVE prerequisites (archived prereq filtered out), dependents, and NO fake task/qa fields
+        // Detail shows only ACTIVE prerequisites (archived prereq filtered out), dependents, and T08 linkedTasks (empty when no published task links it)
         JsonNode detail = getJson("/api/mobile/courses/" + c1 + "/knowledge-points/" + sameName2, s1Token);
         assertEquals(0, detail.get("code").asInt());
         JsonNode data = detail.get("data");
         assertEquals("第二章 进阶 / 索引", data.get("fullPath").asText());
         assertEquals(1, data.get("prerequisites").size());
         assertEquals(String.valueOf(sameName1), data.get("prerequisites").get(0).get("id").asText());
-        assertFalse(data.has("linkedTasks"));
+        assertTrue(data.has("linkedTasks"));
+        assertTrue(data.get("linkedTasks").isArray());
+        assertEquals(0, data.get("linkedTasks").size());
         assertFalse(data.has("version"));
 
         // Can freely inspect prerequisite target too (no lock order)

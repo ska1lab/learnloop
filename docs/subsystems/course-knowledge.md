@@ -1,6 +1,6 @@
 # M2 知识点体系
 
-> **M2.2 T05（#75）与 T06（#76）已实现**：Web 知识点目录树、前置关系、引用保护、课程删除保护扩展、标准 6 列 Excel 预览/导入（见 [WebKnowledgePointImportController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebKnowledgePointImportController.java)、[KnowledgePointImportWorkbook](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointImportWorkbook.java)、[KnowledgePointImportPlanner](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointImportPlanner.java)、[KnowledgePointImportServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointImportServiceImpl.java) 及 [KnowledgePointImportDialog.vue](../../web/src/components/courses/KnowledgePointImportDialog.vue)）以及 Mobile H5 目录浏览、搜索区分同名节点与前置关系详情页（见 [MobileKnowledgePointController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileKnowledgePointController.java)、[MobileKnowledgePointServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/MobileKnowledgePointServiceImpl.java)、[MobileKnowledgeTab.vue](../../mobile/src/components/MobileKnowledgeTab.vue) 及 [knowledge-detail.vue](../../mobile/src/pages/course/knowledge-detail.vue)）。任务草稿引用与发布复核待 T07（#77），知识点详情关联任务与个人进度待 T08（#78）。后续教学资料、RAG、学习记录及智能体仅在此约定衔接规则。
+> **M2.2 T05（#75）与 T06（#76）已实现**：Web 知识点目录树、前置关系、引用保护、课程删除保护扩展、标准 6 列 Excel 预览/导入（见 [WebKnowledgePointImportController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebKnowledgePointImportController.java)、[KnowledgePointImportWorkbook](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointImportWorkbook.java)、[KnowledgePointImportPlanner](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointImportPlanner.java)、[KnowledgePointImportServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/KnowledgePointImportServiceImpl.java) 及 [KnowledgePointImportDialog.vue](../../web/src/components/courses/KnowledgePointImportDialog.vue)）以及 Mobile H5 目录浏览、搜索区分同名节点与前置关系详情页（见 [MobileKnowledgePointController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileKnowledgePointController.java)、[MobileKnowledgePointServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/knowledge/MobileKnowledgePointServiceImpl.java)、[MobileKnowledgeTab.vue](../../mobile/src/components/MobileKnowledgeTab.vue) 及 [knowledge-detail.vue](../../mobile/src/pages/course/knowledge-detail.vue)）。**M2.3 T07（#77）已完成任务草稿引用与发布复核，T08（#78）已接入 Mobile 知识点详情的关联任务与本人个人进度（不记查看、归档只读）**；后续教学资料、RAG、学习记录及智能体仅在此约定衔接规则。
 
 ## 课程目录
 
@@ -57,7 +57,7 @@
 
 ## 学生端浏览
 
-Mobile H5 在课程详情提供知识点入口，可展开目录、按名称搜索并进入知识点详情。详情展示知识点属性、前置知识点、已向该学生开放的关联任务和本人完成状态。
+Mobile H5 在课程详情提供知识点入口，可展开目录、按名称搜索并进入知识点详情。详情展示知识点属性、前置知识点、已向该学生开放的关联任务和本人完成状态。关联任务（`linkedTasks`）仅返回本知识点关联、已发布且本人有分配的任务摘要，包含 `assignmentScope`、`completed`、`progressState`、`dueAt` 等字段，排序与课程任务列表一致；加载列表不写入查看记录，点击进入独立任务详情后才由任务接口按规则上报查看。归档课程只读展示。
 
 后续按模块接入可见资料、知识点问答、本人笔记与错题和个性化建议。未接入的功能不展示虚假数据或无效入口。
 

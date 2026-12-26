@@ -114,6 +114,30 @@ const detailPoint: MobileKnowledgePointDetail = {
   readOnly: false,
   prerequisites: [{ id: '11', name: '索引', fullPath: '第一章 基础 / 索引' }],
   dependents: [],
+  linkedTasks: [
+    {
+      id: '9',
+      courseId: '101',
+      courseName: '数据库原理',
+      className: '软件1班',
+      title: '索引练习',
+      taskType: 'PRACTICE',
+      priority: 'NORMAL',
+      requirement: 'REQUIRED',
+      assignmentScope: 'REQUIRED',
+      dueAt: '2026-12-28T15:59:00Z',
+      completed: false,
+      completedAt: null,
+      firstViewedAt: null,
+      lastViewedAt: null,
+      progressVersion: 1,
+      progressState: 'NOT_STARTED',
+      viewed: false,
+      overdue: false,
+      canComplete: true,
+      readOnly: false,
+    },
+  ],
 }
 
 describe('useMobileKnowledgeStore', () => {
@@ -153,6 +177,26 @@ describe('useMobileKnowledgeStore', () => {
     const loaded = await store.loadDetail('101', '22')
     expect(loaded?.fullPath).toBe('第二章 进阶 / 索引')
     expect(store.currentDetail?.prerequisites).toHaveLength(1)
+    expect(store.currentDetail?.linkedTasks).toHaveLength(1)
+    expect(store.currentDetail?.linkedTasks[0].completed).toBe(false)
+
+    // 从任务详情返回后刷新知识点，关联任务完成状态同步更新
+    mockedDetail.mockResolvedValueOnce({
+      ...detailPoint,
+      linkedTasks: [
+        {
+          ...detailPoint.linkedTasks[0],
+          completed: true,
+          completedAt: '2026-12-28T09:00:00Z',
+          progressState: 'COMPLETED',
+          progressVersion: 2,
+          viewed: true,
+        },
+      ],
+    })
+    await store.loadDetail('101', '22')
+    expect(store.currentDetail?.linkedTasks[0].completed).toBe(true)
+    expect(store.currentDetail?.linkedTasks[0].progressState).toBe('COMPLETED')
 
     mockedDetail.mockRejectedValueOnce(createHttpError({
       type: 'http',

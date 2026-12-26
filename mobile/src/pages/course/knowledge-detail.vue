@@ -1,8 +1,15 @@
 <script setup lang="ts">
+import type { MobileTaskSummary } from '@/api/courseTasks'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
+import {
+  formatTaskPriority,
+  formatTaskProgressState,
+  formatTaskScope,
+} from '@/api/courseTasks'
 import { formatMobileKnowledgeDifficulty } from '@/api/courseKnowledge'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
+import { formatBeijingDateTime } from '@/utils/beijingTime'
 
 definePage({
   style: {
@@ -61,6 +68,28 @@ function openRelatedPoint(targetId: string) {
   uni.navigateTo({
     url: `/pages/course/knowledge-detail?courseId=${encodeURIComponent(courseId.value)}&pointId=${encodeURIComponent(targetId)}`,
   })
+}
+
+function openTask(task: MobileTaskSummary) {
+  if (!courseId.value || !task.id)
+    return
+  uni.navigateTo({
+    url: `/pages/course/task-detail?courseId=${encodeURIComponent(courseId.value)}&taskId=${encodeURIComponent(task.id)}`,
+  })
+}
+
+const linkedTasks = computed(() => detail.value?.linkedTasks ?? [])
+
+function taskStateBadgeClass(state: string): string {
+  if (state === 'OVERDUE')
+    return 'bg-[#fdf2f0] text-[#b43e32]'
+  if (state === 'OVERDUE_COMPLETED')
+    return 'bg-[#fdf2f0] text-[#9a5b13]'
+  if (state === 'COMPLETED')
+    return 'bg-[#e4eeeb] text-[#1f5e5b]'
+  if (state === 'PENDING')
+    return 'bg-[#fef3e2] text-[#9a5b13]'
+  return 'bg-[#eef2f0] text-[#5a6663]'
 }
 
 onLoad((options) => {
@@ -261,9 +290,68 @@ onUnload(() => {
         </view>
       </view>
 
-      <!-- 非交互提示：不提供未接入的任务、资料与问答假入口 -->
+      <!-- 关联教学任务（本人完成状态与任务详情/列表同步） -->
+      <view class="ll-card mb-3 p-4">
+        <view class="mb-1 flex items-center justify-between gap-2">
+          <view class="text-14px text-[#17211f] font-600">
+            关联任务
+          </view>
+          <text class="text-11px text-[#5a6663]">
+            共 {{ linkedTasks.length }} 项 · 展示本人进度
+          </text>
+        </view>
+        <view v-if="linkedTasks.length === 0" class="py-3 text-12px text-[#5a6663]">
+          本知识点暂无已发布的关联任务。
+        </view>
+        <view v-else class="mt-1 flex flex-col divide-y divide-[#eef2f0]">
+          <view
+            v-for="task in linkedTasks"
+            :key="task.id"
+            class="flex items-center justify-between gap-2 py-2.5 active:bg-[#f7f8f6]"
+            @click="openTask(task)"
+          >
+            <view class="min-w-0 flex-1">
+              <view class="flex flex-wrap items-center gap-1.5">
+                <text class="text-14px text-[#17211f] font-500 leading-snug">
+                  {{ task.title }}
+                </text>
+                <view
+                  class="rounded-full px-2 py-0.5 text-10px"
+                  :class="task.assignmentScope === 'REQUIRED'
+                    ? 'bg-[#e4eeeb] text-[#1f5e5b]'
+                    : task.assignmentScope === 'OPTIONAL'
+                      ? 'bg-[#fef3e2] text-[#9a5b13]'
+                      : 'bg-[#eef2f0] text-[#5a6663]'"
+                >
+                  {{ formatTaskScope(task.assignmentScope) }}
+                </view>
+                <view class="rounded-full px-2 py-0.5 text-10px" :class="taskStateBadgeClass(task.progressState)">
+                  {{ formatTaskProgressState(task.progressState) }}
+                </view>
+                <view
+                  v-if="task.priority === 'URGENT' || task.priority === 'IMPORTANT'"
+                  class="rounded-full px-2 py-0.5 text-10px"
+                  :class="task.priority === 'URGENT'
+                    ? 'bg-[#fdf2f0] text-[#b43e32]'
+                    : 'bg-[#fef3e2] text-[#9a5b13]'"
+                >
+                  {{ formatTaskPriority(task.priority) }}
+                </view>
+              </view>
+              <view class="mt-0.5 text-11px text-[#5a6663]">
+                {{ task.dueAt ? `截止 ${formatBeijingDateTime(task.dueAt)}（北京时间）` : '无截止时间' }}
+              </view>
+            </view>
+            <text class="shrink-0 text-12px text-[#1f5e5b]">
+              {{ task.readOnly ? '查看' : task.completed ? '查看' : '去完成' }} →
+            </text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 其他模块提示 -->
       <view class="px-1 pt-1 text-center text-11px text-[#5a6663] leading-relaxed">
-        关联教学任务、个人学习进度与资料问答将在后续模块开放。
+        课程资料与智能问答将在后续模块开放。
       </view>
     </template>
   </view>
