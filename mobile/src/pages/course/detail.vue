@@ -6,7 +6,9 @@ import {
   formatMobileCourseStatus,
   resolveMobileCoverGradient,
 } from '@/api/courses'
+import MobileKnowledgeTab from '@/components/MobileKnowledgeTab.vue'
 import { useMobileCourseStore } from '@/store/mobileCourse'
+import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 
 definePage({
   style: {
@@ -17,6 +19,7 @@ definePage({
 type DetailTab = 'overview' | 'tasks' | 'knowledge' | 'progress'
 
 const courseStore = useMobileCourseStore()
+const knowledgeStore = useMobileKnowledgeStore()
 const courseId = ref('')
 const activeTab = ref<DetailTab>('overview')
 let skipNextShow = false
@@ -41,10 +44,20 @@ async function fetchDetail() {
 }
 
 function goBackToCourseList() {
+  knowledgeStore.clearTree(courseId.value)
+  knowledgeStore.clearDetail(courseId.value)
   courseStore.clearCourseDetail(courseId.value)
   uni.switchTab({
     url: '/pages/course/index',
   })
+}
+
+function handleKnowledgeForbidden(message: string) {
+  knowledgeStore.clearTree(courseId.value)
+  courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
+  courseStore.currentCourse = null
+  courseStore.detailErrorType = 'forbidden'
+  courseStore.detailError = message
 }
 
 function openMoreActions() {
@@ -115,10 +128,14 @@ onShow(() => {
   }
   if (courseId.value) {
     void fetchDetail()
+    if (activeTab.value === 'knowledge') {
+      void knowledgeStore.loadTree(courseId.value)
+    }
   }
 })
 
 onUnload(() => {
+  knowledgeStore.clearTree(courseId.value)
   courseStore.clearCourseDetail(courseId.value)
 })
 </script>
@@ -293,14 +310,12 @@ onUnload(() => {
         </view>
       </view>
 
-      <view v-else-if="activeTab === 'knowledge'" class="ll-card p-6 text-center">
-        <view class="text-14px text-[#17211f] font-600">
-          知识点目录待 M2.2 接入
-        </view>
-        <view class="mt-1.5 text-12px text-[#5a6663]">
-          接入后将展示本课程章节与知识点树、搜索及前置关系。
-        </view>
-      </view>
+      <MobileKnowledgeTab
+        v-else-if="activeTab === 'knowledge'"
+        :course-id="course.id"
+        :read-only="course.readOnly"
+        @forbidden="handleKnowledgeForbidden"
+      />
 
       <view v-else class="ll-card p-6 text-center">
         <view class="text-14px text-[#17211f] font-600">

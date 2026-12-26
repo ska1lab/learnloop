@@ -9,16 +9,16 @@
 | M1 认证与用户管理接口 | [auth-api.md](auth-api.md) | M1 全部认证、个人中心、用户/角色/会话/审计/批量开户/受控头像接口已实现 |
 | M1 安全与审计 | [auth-security.md](auth-security.md) | M1 全部安全审计能力、留存清理与生产环境隔离（#53）已实现 |
 | M1 交付与验收 | [auth-acceptance.md](auth-acceptance.md) | M1 全部子任务（#30–#53）已实现，含 D07/D08 生产隔离与日志脱敏验证 |
-| 课程业务与知识点学习闭环 | [course-loop.md](course-loop.md) | M2.1 与 M2.2 T05（#75）已实现，M2.2 T06 及 M2.3–M2.4 待实现 |
+| 课程业务与知识点学习闭环 | [course-loop.md](course-loop.md) | M2.1 与 M2.2（#75–#76）已实现，M2.3–M2.4 待实现 |
 | M2 课程成员与权限 | [course-members.md](course-members.md) | M2.1 团队、交接、成员、导入及邀请码已实现 |
-| M2 知识点体系 | [course-knowledge.md](course-knowledge.md) | M2.2 T05（#75）知识点树、前置关系、引用保护与 Web 管理已实现；Excel 导入与 H5 浏览待 T06，任务引用复核待 T07 |
+| M2 知识点体系 | [course-knowledge.md](course-knowledge.md) | M2.2（#75–#76）知识点树、前置关系、引用保护、Excel 导入与 H5 浏览已实现；任务引用复核待 T07，任务与进度展示待 T08 |
 | M2 教学任务与学习进度 | [course-tasks.md](course-tasks.md) | 教师协作、发布与撤回、任务分配、截止时间与自主完成规则已确认（待实现） |
 | M2 学情统计与数据隐私 | [course-analytics.md](course-analytics.md) | 师生看板、统计口径、待关注规则、可见范围、归档快照与导出已确认（待实现） |
-| M2 Web 与 Mobile H5 交互 | [course-interaction.md](course-interaction.md) | 已实现 M2.1 Web/H5 课程与成员交互及 M2.2 T05 Web 知识点管理 |
-| M2 课程数据模型与迁移 | [course-database.md](course-database.md) | M2.1 四张表与 M2.2 两张知识点表已落地至 V014，M2.3–M2.4 表为设计基线 |
-| M2 课程 API 与权限清单 | [course-api.md](course-api.md) | M2.1 全部与 M2.2 T05 Web 知识点 8 项接口/权限已实现，导入/H5/M2.3–M2.4 为草案 |
-| M2 课程访问、安全与事务 | [course-security.md](course-security.md) | M2.1 与 M2.2 T05 双重权限、并发锁、跨课隔离与审计已实现 |
-| M2 交付与验收 | [course-acceptance.md](course-acceptance.md) | 含 M2.1 与 M2.2 T05（#75）阶段证据及后续待验项 |
+| M2 Web 与 Mobile H5 交互 | [course-interaction.md](course-interaction.md) | 已实现 M2.1 Web/H5 课程与成员交互及 M2.2 Web/H5 知识点管理、导入与学习导航 |
+| M2 课程数据模型与迁移 | [course-database.md](course-database.md) | M2.1 四张表与 M2.2 两张知识点表已落地至 V015，M2.3–M2.4 表为设计基线 |
+| M2 课程 API 与权限清单 | [course-api.md](course-api.md) | M2.1 全部与 M2.2 Web 知识点（11 项）/ Mobile 知识点（2 项）接口及权限已实现，M2.3–M2.4 为草案 |
+| M2 课程访问、安全与事务 | [course-security.md](course-security.md) | M2.1 与 M2.2 双重权限、并发锁、跨课隔离、导入绑定预览与审计已实现 |
+| M2 交付与验收 | [course-acceptance.md](course-acceptance.md) | 含 M2.1 与 M2.2（#75–#76）阶段证据及后续待验项 |
 | 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现） |
 | 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |
 | 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 全部接口（#39–#46）与 `101001`/`101002`/`101003` 错误码已实现 |

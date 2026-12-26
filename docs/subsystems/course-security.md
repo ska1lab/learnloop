@@ -1,6 +1,6 @@
 # M2 课程访问、安全与事务
 
-> **M2.1 已实现**，覆盖双重权限、锁内复核、独立拒绝审计、上传限制与邀请码保护。接口见[课程 API](course-api.md)，约束见[数据模型](course-database.md)。
+> **M2.1 与 M2.2（#75–#76）已实现**，覆盖双重权限、锁内复核、独立拒绝审计、上传限制、邀请码保护与知识点导入绑定预览。接口见[课程 API](course-api.md)，约束见[数据模型](course-database.md)。
 
 ## 课程访问与资源归属
 
@@ -58,7 +58,7 @@
 [现有 multipart 配置](../../backend/learnloop-admin/src/main/resources/application.yaml)为单文件 2 MB、请求 3 MB。实现 M2 导入时须协调代理、Servlet 单文件上限与总请求上限，为 5 MiB 文件和表单边界留足空间。**全局放宽不能替代接口独立校验**。回归真实 HTTP 上传，与直接调用业务服务分开验证。
 
 - 限制单个 `file`，核对扩展名、实际格式、模板、工作表、压缩包条目及实际解压大小。参照 [M1 工作簿校验](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/UserImportWorkbook.java)，不执行公式、宏和外部链接。非法文件、越权、系统故障不能伪装成部分成功。所有路径及时清理临时文件。
-- 知识点预览关联操作者、目标课、文件内容及目录版本，正式写入时复核。学生批量入课不创建新账号，错误明细只含本次提交所必需的信息。
+- 知识点预览关联操作者、目标课、文件内容 SHA-256 及目录版本，正式写入时在课程行锁内复核。`previewVersion` 复用已受生产启动校验保护的 `LEARNLOOP_COURSE_INVITATION_SECRET`（`learnloop.course.invitation.verifier-secret`），以独立域分离前缀 `learnloop:kp-import-preview:v1|` 生成 HMAC-SHA256 并常量时间比对；轮换该密钥会使未提交的在途预览失效并要求重做预览。学生批量入课不创建新账号，错误明细只含本次提交所必需的信息。
 - [学情导出](course-analytics.md#excel-学情导出)前复核成员、范围、快照归属，先成功记录审计再交付文件。失败明细与导出均按文本安全写入用户输入，保留学号前导零。含个人信息的文件禁止公共缓存。
 
 ## 业务历史与安全审计
