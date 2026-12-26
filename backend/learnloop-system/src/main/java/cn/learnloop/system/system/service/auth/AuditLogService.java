@@ -42,7 +42,8 @@ public class AuditLogService {
             "updatedFields", "userType", "oldStatus", "newStatus", "roles",
             "courseId", "courseNo", "action", "oldCourseStatus", "newCourseStatus",
             "memberRole", "operationId", "resourceType", "skippedCount", "failedCount",
-            "invitationVersion", "validForSeconds", "invitationState"
+            "invitationVersion", "validForSeconds", "invitationState",
+            "createdChapterCount", "createdPointCount"
     );
 
     private static final Object OUTBOX_FLUSH_SYNC_KEY = new Object();

@@ -50,6 +50,10 @@ learnloop:
   avatar:
     storage-dir: ${AVATAR_STORAGE_DIR:${user.home}/.learnloop/avatars}
   course:
+    knowledge-import:
+      max-file-bytes: ${LEARNLOOP_COURSE_KNOWLEDGE_IMPORT_MAX_FILE_BYTES:5242880}
+      max-rows: ${LEARNLOOP_COURSE_KNOWLEDGE_IMPORT_MAX_ROWS:500}
+      max-uncompressed-bytes: ${LEARNLOOP_COURSE_KNOWLEDGE_IMPORT_MAX_UNCOMPRESSED_BYTES:67108864}
     student-import:
       max-file-bytes: ${LEARNLOOP_COURSE_STUDENT_IMPORT_MAX_FILE_BYTES:5242880}
       max-rows: ${LEARNLOOP_COURSE_STUDENT_IMPORT_MAX_ROWS:1000}
