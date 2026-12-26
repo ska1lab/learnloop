@@ -49,4 +49,13 @@ public class MobileTaskRow {
     private LocalDateTime lastViewedAt;
 
     private Integer progressVersion;
+
+    /** 任务当前版本（发布后修改/延期递增） */
+    private Integer taskVersion;
+
+    /** 发布后是否存在 UPDATED / DUE_EXTENDED 事件 */
+    private Boolean updatedAfterPublish;
+
+    /** 发布后最近一次修改/延期时间（UTC） */
+    private LocalDateTime latestUpdateAt;
 }

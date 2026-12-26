@@ -1,6 +1,6 @@
 # M2 课程访问、安全与事务
 
-> **M2.1、M2.2（#75–#76）与 M2.3 T07–T08（#77–#78）已实现**，覆盖双重权限、锁内复核、独立拒绝审计、上传限制、邀请码保护、知识点导入绑定预览及学生查看/完成/撤销进度事务。接口见[课程 API](course-api.md)，约束见[数据模型](course-database.md)。
+> **M2.1、M2.2（#75–#76）与 M2.3 T07–T09（#77–#79）已实现**，覆盖双重权限、锁内复核、独立拒绝审计、上传限制、邀请码保护、知识点导入绑定预览及学生查看/完成/撤销、教师发布后受限编辑/延期/撤回/复制、只读任务进度与工作台事务。接口见[课程 API](course-api.md)，约束见[数据模型](course-database.md)。
 
 ## 课程访问与资源归属
 
@@ -33,6 +33,8 @@
 | 兑码与重置、关闭、归档 | 先定位课程，课程锁后重新核对邀请码版本、有效期、当前码和成员状态。预览后发生的变更不能被旧确认覆盖。 |
 | 完成、撤销、撤回、移除 | 复核当前有效分配与写资格。以目标状态更新，重复设置相同状态无新增事件，旧版本不得覆盖此后相反的操作。 |
 | 学生查看上报、完成/撤销（T08） | 写事务经 `lockAndRequireAccessInTx` 按 `sys_user → course → course_member → sys_session` 加锁复核，再按 `course_task → course_task_assignment → course_task_progress` 读取/加锁且锁后 `flushCache=true` 重读。课程行锁串行化完成/撤销、查看、归档、撤回、移除/退课与补分配；相同目标重复完成幂等（不递增版本、不追加事件），相反目标版本冲突返回 `200501`，`(course_id,task_id,student_id,progress_version)` 唯一键兜底。仅从登录会话确定学生，拒绝 `studentId` 等白名单外字段；查看/完成/撤销成功不写安全审计。 |
+| 发布后受限编辑/延期、撤回、复制（T09） | 写事务按同一锁序 `sys_user → course → course_member → sys_session → course_task → course_task_assignment → course_task_progress` 加锁并 `flushCache=true` 重读；任务按 `(course_id, id)` 归属校验，跨课 ID 返回 `403` 并记 `COURSE_ACCESS_DENIED`。受限编辑/延期仅允许字段白名单（标题、说明、学习目标、预计时长、优先级、仅延长/保持的截止时间），冻结字段即使同值也拒 `200403`；撤回要求版本与原因，同事务写任务事件和 `COURSE_TASK_WITHDRAWN` 审计，已撤回不再重复写入；复制仅生成新草稿，不复制分配/进度/事件，可选幂等键防重。归档课程全部任务写入返回 `200002` 零写入，与撤回/延期/复制/学生进度并发由课程行锁串行，先提交者保留、后到者按已提交状态拒绝。 |
+| 只读任务进度、教师工作台（T09） | `GET .../progress` 需 `course:task:progress` 与当前课程教师成员资格，仅允许 `ONGOING`/`ARCHIVED` 课程中 `PUBLISHED`/`WITHDRAWN` 任务（草稿 `200403`）；查询条件、总数、分页均先应用课程、任务与成员范围，绝不跨课聚合；只返回必要身份与学习进度事实，不提供修改/代标接口，成功查询不写安全审计。`GET /api/web/teaching-overview` 复用当前登录教师身份按有效教师成员范围聚合在授课程、真实草稿数、7 天窗口内任务截止与课程起止安排，不读取未授权课程，失败返回 `503`。 |
 | 归档与教学写入 | 所有相关写入与归档以同一课程为并发边界。归档快照包含先提交的变更，归档成功后迟到写入被拒绝。空课程也须有快照头。 |
 
 状态转换按原状态与版本判定。已经成功的操作因网络重试不能重复生成分配、成员事件、快照或审计。创建、复制等不能仅靠目标状态去重的请求应绑定用户、课程、操作与请求标识，重试先核对既有结果；涉及一次性明文时不得重发。提交结果不明时客户端先刷新核实，不盲目重复导入或重置。M2 不引入分布式锁框架。
@@ -73,11 +75,13 @@
 | 开启、重置、关闭邀请码 | 当前邀请状态与版本 | 每次记录，不含码或校验值 |
 | 批量入课、知识点导入 | 实际成员变更或目录结果 | 每批汇总，不含文件内容 |
 | 普通知识点编辑 | 节点及版本 | 不逐次记安全日志 |
-| 发布、修改、延期、撤回任务 | 任务版本事件与必要变更内容 | 发布、撤回记安全日志 |
+| 发布、修改、延期、撤回任务 | 任务版本事件与必要变更内容 | 仅发布、撤回记安全日志（`COURSE_TASK_PUBLISHED`/`COURSE_TASK_WITHDRAWN`）；修改/延期不逐次记安全日志 |
+| 撤回原因与安全审计 | `course_task_event.reason` 仅供课程教师追溯，不进入 `sys_audit_log` | `COURSE_TASK_WITHDRAWN` 仅记录课程/任务标识、`taskVersion`、`assignedCount`、`completedCount`、`action`、`operationId`，不含撤回原因正文、任务正文或学生明细 |
+| 教师任务进度、复制草稿 | 只读核对或新草稿事件 | 成功不写安全审计；越权拒绝记 `COURSE_ACCESS_DENIED` |
 | 查看、完成、撤销完成 | 查看时间或个人进度事件 | 不逐次记安全日志（成功不写审计，越权拒绝仍记 `COURSE_ACCESS_DENIED`） |
 | 学情导出、越权拒绝 | 不生成教学事件 | 导出人、时间、课程与范围；越权记 `COURSE_ACCESS_DENIED` |
 
-沿用 [AuditLogService](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuditLogService.java) 与 [M1 写入和查看边界](auth-security.md#写入与失败)。扩展事件枚举、详情读写白名单及对应测试，不扩大兼任管理员可查的账号审计范围。详情仅允许必要标识、动作、结果、范围和计数；不含教学正文、个人学习内容、邀请码、校验值或表格数据。
+沿用 [AuditLogService](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuditLogService.java) 与 [M1 写入和查看边界](auth-security.md#写入与失败)。扩展事件枚举、详情读写白名单及对应测试，不扩大兼任管理员可查的账号审计范围。详情仅允许必要标识、动作、结果、范围和计数；不含教学正文、个人学习内容、邀请码、校验值、撤回原因正文或表格数据。任务发布与撤回分别使用 `COURSE_TASK_PUBLISHED`（既有）与 `COURSE_TASK_WITHDRAWN`；撤回审计白名单字段为 `courseId`、`courseNo`、`taskId`、`taskVersion`、`assignedCount`、`completedCount`、`action`、`operationId`，不记录学生个人行或任务说明。
 
 - 普通敏感变更直写审计，失败回滚。发布与分配、导入与合法行写入不可拆开提交。
 - 移除成员、关闭或重置旧码等紧急收权与 `sys_audit_outbox` 同事务。提交即收权，正式审计失败可按 `event_id` 幂等补写。补偿事件本身写入失败不得报告收权成功。归档引起的关码随整个归档事务一起提交或回滚。

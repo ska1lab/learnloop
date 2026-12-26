@@ -28,8 +28,8 @@ const sampleOverview: TeachingOverview = {
   ongoingCourseCount: 2,
   preparingCourseCount: 1,
   archivedCourseCount: 3,
-  pendingDraftTaskCount: null,
-  upcomingDueTaskCount: null,
+  pendingDraftTaskCount: 4,
+  upcomingDueTaskCount: 2,
   recentCourses: [
     {
       id: '11',
@@ -52,8 +52,37 @@ const sampleOverview: TeachingOverview = {
       updateTime: '2026-12-20T08:00:00Z',
     },
   ],
-  upcomingArrangements: [],
-  capabilities: { tasksReady: false, analyticsReady: false },
+  upcomingArrangements: [
+    {
+      type: 'TASK_DUE',
+      courseId: '11',
+      courseName: '编译原理',
+      className: '计科 2024 级 1班',
+      courseStatus: 'ONGOING',
+      taskId: '88',
+      title: '词法分析练习',
+      taskType: 'PRACTICE',
+      requirement: 'REQUIRED',
+      priority: 'URGENT',
+      dueAt: '2026-12-28T15:59:00Z',
+      date: null,
+    },
+    {
+      type: 'COURSE_END',
+      courseId: '11',
+      courseName: '编译原理',
+      className: '计科 2024 级 1班',
+      courseStatus: 'ONGOING',
+      taskId: null,
+      title: null,
+      taskType: null,
+      requirement: null,
+      priority: null,
+      dueAt: null,
+      date: '2026-12-31',
+    },
+  ],
+  capabilities: { tasksReady: true, analyticsReady: false },
 }
 
 async function flushAsync() {
@@ -69,6 +98,11 @@ function makeTestRouter() {
     routes: [
       { path: '/dashboard', name: ROUTE_NAMES.dashboard, component: { template: '<div />' } },
       { path: '/courses', name: ROUTE_NAMES.courses, component: { template: '<div />' } },
+      {
+        path: '/courses/:courseId/tasks',
+        name: ROUTE_NAMES.courseTasks,
+        component: { template: '<div />' },
+      },
       {
         path: '/courses/:courseId/overview',
         name: ROUTE_NAMES.courseOverview,
@@ -137,7 +171,7 @@ describe('DashboardView', () => {
     await flushAsync()
   }
 
-  it('renders teacher workbench with real course counts, pending task labels, and no tech-stack cards', async () => {
+  it('renders teacher workbench with real counts, upcoming arrangements and no tech-stack cards', async () => {
     mockedOverview.mockResolvedValueOnce(sampleOverview)
     await mountDashboard({
       userType: 'teacher',
@@ -150,14 +184,23 @@ describe('DashboardView', () => {
     expect(container!.querySelector('[data-testid="stat-ongoing"]')?.textContent).toContain('2')
     expect(container!.querySelector('[data-testid="stat-preparing"]')?.textContent).toContain('1')
     expect(container!.querySelector('[data-testid="stat-archived"]')?.textContent).toContain('3')
-    expect(container!.querySelector('[data-testid="stat-draft-tasks"]')?.textContent).toContain(
-      '待接入',
-    )
+    expect(container!.querySelector('[data-testid="stat-draft-tasks"]')?.textContent).toContain('4')
     expect(container!.querySelector('[data-testid="stat-upcoming-tasks"]')?.textContent).toContain(
-      '待接入',
+      '2',
     )
     expect(text).toContain('编译原理')
-    expect(text).toContain('M2.3 教学任务接入后展示')
+    expect(text).not.toContain('M2.3 教学任务接入后展示')
+    const dueCard = container!.querySelector('[data-testid="upcoming-arrangement-TASK_DUE-88"]')
+    expect(dueCard).not.toBeNull()
+    expect(dueCard?.textContent).toContain('任务截止')
+    expect(dueCard?.textContent).toContain('词法分析练习')
+    expect(dueCard?.textContent).toContain('2026-12-28 23:59（北京时间）')
+    expect(dueCard?.textContent).toContain('练习')
+    expect(dueCard?.textContent).toContain('必做')
+    expect(dueCard?.textContent).toContain('紧急')
+    const endCard = container!.querySelector('[data-testid="upcoming-arrangement-COURSE_END-11"]')
+    expect(endCard?.textContent).toContain('课程结束')
+    expect(endCard?.textContent).toContain('2026-12-31（北京时间）')
     // Must NOT include old engineering placeholders
     expect(text).not.toContain('Spring Boot')
     expect(text).not.toContain('GET /api/health')
@@ -165,6 +208,28 @@ describe('DashboardView', () => {
     // Normal teacher must NOT see admin shortcuts
     expect(container!.querySelector('[data-testid="dual-role-admin-shortcuts"]')).toBeNull()
     expect(container!.querySelector('[data-testid="admin-dashboard-section"]')).toBeNull()
+  })
+
+  it('renders explicit empty state when no upcoming arrangements in window', async () => {
+    mockedOverview.mockResolvedValueOnce({
+      ...sampleOverview,
+      pendingDraftTaskCount: 0,
+      upcomingDueTaskCount: 0,
+      upcomingArrangements: [],
+    })
+    await mountDashboard({
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:overview'],
+    })
+
+    expect(container!.querySelector('[data-testid="stat-draft-tasks"]')?.textContent).toContain('0')
+    expect(container!.querySelector('[data-testid="stat-upcoming-tasks"]')?.textContent).toContain(
+      '0',
+    )
+    expect(
+      container!.querySelector('[data-testid="upcoming-arrangements-empty"]')?.textContent,
+    ).toContain('未来 7 天内暂无教学安排')
   })
 
   it('renders teacher workbench plus admin shortcuts for dual-role teacher', async () => {

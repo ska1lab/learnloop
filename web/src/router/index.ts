@@ -78,6 +78,12 @@ const routes: RouteRecordRaw[] = [
             meta: toRouteMeta(ROUTE_NAMES.courseTaskEdit),
           },
           {
+            path: APP_PAGES[ROUTE_NAMES.courseTaskProgress].path,
+            name: ROUTE_NAMES.courseTaskProgress,
+            component: () => import('@/views/courses/CourseTaskProgressView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseTaskProgress),
+          },
+          {
             path: APP_PAGES[ROUTE_NAMES.courseAnalytics].path,
             name: ROUTE_NAMES.courseAnalytics,
             component: () => import('@/views/courses/CourseModulePlaceholderView.vue'),

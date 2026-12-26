@@ -44,7 +44,7 @@ public class AuditLogService {
             "memberRole", "operationId", "resourceType", "skippedCount", "failedCount",
             "invitationVersion", "validForSeconds", "invitationState",
             "createdChapterCount", "createdPointCount",
-            "taskId", "taskVersion", "requirement", "assignedCount", "knowledgePointCount"
+            "taskId", "taskVersion", "requirement", "assignedCount", "completedCount", "knowledgePointCount"
     );
 
     private static final Object OUTBOX_FLUSH_SYNC_KEY = new Object();

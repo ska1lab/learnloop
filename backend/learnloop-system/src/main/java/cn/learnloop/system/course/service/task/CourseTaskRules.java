@@ -33,6 +33,9 @@ public final class CourseTaskRules {
     public static final int MAX_OBJECTIVE_LENGTH = 2000;
     public static final int MAX_ESTIMATED_MINUTES = 10_080;
     public static final int MAX_KNOWLEDGE_POINTS = 50;
+    public static final int MAX_WITHDRAW_REASON_LENGTH = 500;
+    public static final int UPCOMING_WINDOW_DAYS = 7;
+    public static final int MAX_OVERVIEW_ARRANGEMENTS = 20;
 
     public static final String BLOCKER_COURSE_NOT_ONGOING = "COURSE_NOT_ONGOING";
     public static final String BLOCKER_MISSING_TITLE = "MISSING_TITLE";
@@ -160,6 +163,55 @@ public final class CourseTaskRules {
         return parsed.name();
     }
 
+    public static String normalizeWithdrawReason(String raw) {
+        String trimmed = trimToNull(raw);
+        if (trimmed == null) {
+            throw new IllegalArgumentException("撤回原因不能为空");
+        }
+        if (trimmed.length() > MAX_WITHDRAW_REASON_LENGTH) {
+            throw new IllegalArgumentException("撤回原因不能超过 " + MAX_WITHDRAW_REASON_LENGTH + " 个字符");
+        }
+        return trimmed;
+    }
+
+    /**
+     * 已发布任务截止时间变更分类：只允许保持或严格延后，禁止缩短、清空或在原本无截止时新增截止。
+     */
+    public enum DeadlineChange {
+        UNCHANGED,
+        EXTENDED,
+        INVALID
+    }
+
+    public static DeadlineChange classifyDeadlineChange(LocalDateTime oldDueUtc, LocalDateTime newDueUtc) {
+        if (oldDueUtc == null && newDueUtc == null) {
+            return DeadlineChange.UNCHANGED;
+        }
+        if (oldDueUtc == null || newDueUtc == null) {
+            return DeadlineChange.INVALID;
+        }
+        if (newDueUtc.isBefore(oldDueUtc)) {
+            return DeadlineChange.INVALID;
+        }
+        return newDueUtc.isAfter(oldDueUtc) ? DeadlineChange.EXTENDED : DeadlineChange.UNCHANGED;
+    }
+
+    /**
+     * 是否处于教师工作台“近期截止”窗口：尚未逾期（含当前分钟）且不晚于 nowUtc + 7 天。
+     */
+    public static boolean isWithinUpcomingWindow(LocalDateTime dueAtUtc, LocalDateTime nowUtc) {
+        if (dueAtUtc == null || nowUtc == null) {
+            return false;
+        }
+        return !isPastDue(dueAtUtc, nowUtc)
+                && !dueAtUtc.isAfter(nowUtc.plusDays(UPCOMING_WINDOW_DAYS));
+    }
+
+    public static String computeCopyRequestHash(Long sourceTaskId) {
+        String canonical = "copy:\u001f" + (sourceTaskId == null ? "" : sourceTaskId);
+        return sha256Hex(canonical);
+    }
+
     public static String normalizeRequirement(String raw) {
         String trimmed = trimToNull(raw);
         if (trimmed == null) {
@@ -199,6 +251,10 @@ public final class CourseTaskRules {
                 nullToEmpty(requirement),
                 dueAtUtc == null ? "" : dueAtUtc.toString(),
                 sortedPoints.toString());
+        return sha256Hex(canonical);
+    }
+
+    private static String sha256Hex(String canonical) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(md.digest(canonical.getBytes(StandardCharsets.UTF_8)));

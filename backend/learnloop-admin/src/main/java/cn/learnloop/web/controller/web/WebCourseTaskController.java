@@ -7,10 +7,13 @@ import cn.learnloop.framework.security.SecurityFrameworkUtils;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
 import cn.learnloop.system.course.domain.task.CourseTaskListItemVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPageQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPublishPreviewVO;
 import cn.learnloop.system.course.domain.task.CreateCourseTaskBO;
 import cn.learnloop.system.course.domain.task.PublishCourseTaskBO;
 import cn.learnloop.system.course.domain.task.UpdateCourseTaskBO;
+import cn.learnloop.system.course.domain.task.WithdrawCourseTaskBO;
 import cn.learnloop.system.course.service.task.ICourseTaskService;
 import cn.learnloop.web.controller.common.AuthControllerSupport;
 import jakarta.servlet.http.HttpServletRequest;
@@ -165,6 +168,63 @@ public class WebCourseTaskController {
                 courseId,
                 taskId,
                 bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
+    }
+
+    @PostMapping("/{taskId}/withdraw")
+    @PreAuthorize("@ss.hasPermission('course:task:withdraw')")
+    public CommonResult<CourseTaskDetailVO> withdrawTask(@PathVariable("courseId") Long courseId,
+                                                         @PathVariable("taskId") Long taskId,
+                                                         @Valid @RequestBody WithdrawCourseTaskBO bo,
+                                                         HttpServletRequest request,
+                                                         HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(courseTaskService.withdrawTask(
+                actor,
+                courseId,
+                taskId,
+                bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
+    }
+
+    @PostMapping("/{taskId}/copy")
+    @PreAuthorize("@ss.hasPermission('course:task:create')")
+    public CommonResult<CourseTaskDetailVO> copyTask(@PathVariable("courseId") Long courseId,
+                                                     @PathVariable("taskId") Long taskId,
+                                                     @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+                                                     HttpServletRequest request,
+                                                     HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(courseTaskService.copyTask(
+                actor,
+                courseId,
+                taskId,
+                idempotencyKey,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
+    }
+
+    @GetMapping("/{taskId}/progress")
+    @PreAuthorize("@ss.hasPermission('course:task:progress')")
+    public CommonResult<CourseTaskProgressVO> getTaskProgress(@PathVariable("courseId") Long courseId,
+                                                              @PathVariable("taskId") Long taskId,
+                                                              @Valid CourseTaskProgressQueryBO query,
+                                                              HttpServletRequest request,
+                                                              HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(courseTaskService.getTaskProgress(
+                actor,
+                courseId,
+                taskId,
+                query,
                 AuthControllerSupport.extractMeta(request),
                 request.getRequestURI()
         ));

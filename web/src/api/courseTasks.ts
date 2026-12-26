@@ -3,9 +3,12 @@ import type {
   CourseTaskDetail,
   CourseTaskListItem,
   CourseTaskListQuery,
+  CourseTaskProgress,
+  CourseTaskProgressQuery,
   CourseTaskPublishPreview,
   CreateCourseTaskPayload,
   UpdateCourseTaskPayload,
+  WithdrawCourseTaskPayload,
 } from '@/types/courseTask'
 import { request, requestRaw } from '@/utils/request'
 
@@ -109,5 +112,49 @@ export function publishCourseTaskApi(
     url: `${basePath(courseId)}/${encodeURIComponent(taskId)}/publish`,
     method: 'POST',
     data: { version },
+  })
+}
+
+export function withdrawCourseTaskApi(
+  courseId: string,
+  taskId: string,
+  payload: WithdrawCourseTaskPayload,
+): Promise<CourseTaskDetail> {
+  return request<CourseTaskDetail>({
+    url: `${basePath(courseId)}/${encodeURIComponent(taskId)}/withdraw`,
+    method: 'POST',
+    data: { version: payload.version, reason: payload.reason },
+  })
+}
+
+export function copyCourseTaskApi(
+  courseId: string,
+  taskId: string,
+  idempotencyKey: string,
+): Promise<CourseTaskDetail> {
+  return request<CourseTaskDetail>({
+    url: `${basePath(courseId)}/${encodeURIComponent(taskId)}/copy`,
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+  })
+}
+
+export function fetchCourseTaskProgressApi(
+  courseId: string,
+  taskId: string,
+  query: CourseTaskProgressQuery = {},
+  signal?: AbortSignal,
+): Promise<CourseTaskProgress> {
+  const params: Record<string, string | number> = {
+    pageNo: query.pageNo ?? 1,
+    pageSize: query.pageSize ?? 20,
+  }
+  if (query.completion) params.completion = query.completion
+  if (query.scope) params.scope = query.scope
+  return request<CourseTaskProgress>({
+    url: `${basePath(courseId)}/${encodeURIComponent(taskId)}/progress`,
+    method: 'GET',
+    params,
+    signal,
   })
 }

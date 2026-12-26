@@ -67,6 +67,23 @@ export interface CourseDetail extends CourseCard {
   lifecycleHistory: CourseLifecycleRecord[]
 }
 
+export type UpcomingArrangementType = 'TASK_DUE' | 'COURSE_START' | 'COURSE_END'
+
+export interface UpcomingArrangement {
+  type: UpcomingArrangementType | string
+  courseId: string
+  courseName: string
+  className: string
+  courseStatus: CourseStatus | string
+  taskId: string | null
+  title: string | null
+  taskType: string | null
+  priority: string | null
+  requirement: string | null
+  dueAt: string | null
+  date: string | null
+}
+
 export interface TeachingOverview {
   ongoingCourseCount: number
   preparingCourseCount: number
@@ -74,7 +91,7 @@ export interface TeachingOverview {
   pendingDraftTaskCount: number | null
   upcomingDueTaskCount: number | null
   recentCourses: CourseCard[]
-  upcomingArrangements: unknown[]
+  upcomingArrangements: UpcomingArrangement[]
   capabilities: {
     tasksReady: boolean
     analyticsReady: boolean

@@ -24,9 +24,32 @@ public class TeachingOverviewVO {
 
     private List<CourseCardVO> recentCourses;
 
-    private List<Object> upcomingArrangements;
+    private List<UpcomingArrangement> upcomingArrangements;
 
     private Capabilities capabilities;
+
+    /**
+     * 近期教学安排条目：窗口内任务截止或课程开课/结课日期。
+     */
+    @Data
+    @NoArgsConstructor
+    public static class UpcomingArrangement {
+        /** TASK_DUE / COURSE_START / COURSE_END */
+        private String type;
+        private String courseId;
+        private String courseName;
+        private String className;
+        private String courseStatus;
+        private String taskId;
+        private String title;
+        private String taskType;
+        private String priority;
+        private String requirement;
+        /** 任务截止时间（UTC ISO-8601），仅 TASK_DUE */
+        private String dueAt;
+        /** 课程开课/结课日期（yyyy-MM-dd，北京时间语义），仅 COURSE_START / COURSE_END */
+        private String date;
+    }
 
     @Data
     @NoArgsConstructor

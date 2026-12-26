@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { MobileCourseCard } from '@/api/courses'
 import type { MobileTaskSummary } from '@/api/courseTasks'
-import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
 import {
   formatTaskPriority,
@@ -14,6 +14,7 @@ import {
   formatMobileCourseSemester,
   resolveMobileCoverGradient,
 } from '@/api/courses'
+import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
 import { isMobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
 import { useMobileCourseStore } from '@/store/mobileCourse'
@@ -104,8 +105,26 @@ function openTaskDetail(task: MobileTaskSummary) {
   })
 }
 
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    void loadHome()
+  }
+}
+
+onLoad(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
+})
+
 onShow(() => {
   void loadHome()
+})
+
+onUnload(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
 })
 
 onPullDownRefresh(async () => {
@@ -251,6 +270,7 @@ onPullDownRefresh(async () => {
                     >
                       {{ formatTaskPriority(task.priority) }}
                     </view>
+                    <MobileTaskUpdateBadge :task="task" />
                   </view>
                   <view class="mt-1 text-11px text-[#5a6663]">
                     {{ task.courseName }}
@@ -304,6 +324,7 @@ onPullDownRefresh(async () => {
                     >
                       {{ formatTaskPriority(task.priority) }}
                     </view>
+                    <MobileTaskUpdateBadge :task="task" />
                   </view>
                   <view class="mt-1 text-11px text-[#5a6663]">
                     {{ task.courseName }}

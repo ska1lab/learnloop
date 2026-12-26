@@ -499,15 +499,19 @@ class CourseLifecyclePostgresTest {
         assertEquals(3, allPage.path("total").asInt());
         assertEquals("ONGOING", allPage.path("list").get(0).path("status").asString());
 
-        // teaching-overview 诚实空值与 capabilities
+        // teaching-overview 真实汇总与 capabilities（无草稿/近期截止任务；c1 开课日期在 7 天窗口内）
         JsonNode overview = expectCode(getReq("/api/web/teaching-overview", ownerToken), 0).path("data");
         assertEquals(1, overview.path("ongoingCourseCount").asInt());
         assertEquals(2, overview.path("preparingCourseCount").asInt());
         assertEquals(0, overview.path("archivedCourseCount").asInt());
-        assertTrue(overview.path("pendingDraftTaskCount").isNull());
-        assertTrue(overview.path("upcomingDueTaskCount").isNull());
-        assertEquals(0, overview.path("upcomingArrangements").size());
-        assertFalse(overview.path("capabilities").path("tasksReady").asBoolean());
+        assertEquals(0, overview.path("pendingDraftTaskCount").asInt());
+        assertEquals(0, overview.path("upcomingDueTaskCount").asInt());
+        assertEquals(1, overview.path("upcomingArrangements").size());
+        JsonNode arrangement = overview.path("upcomingArrangements").get(0);
+        assertEquals("COURSE_START", arrangement.path("type").asString());
+        assertEquals(String.valueOf(c1Id), arrangement.path("courseId").asString());
+        assertEquals("2026-09-01", arrangement.path("date").asString());
+        assertTrue(overview.path("capabilities").path("tasksReady").asBoolean());
         assertFalse(overview.path("capabilities").path("analyticsReady").asBoolean());
         assertEquals(3, overview.path("recentCourses").size());
         assertEquals("ONGOING", overview.path("recentCourses").get(0).path("status").asString());

@@ -101,6 +101,38 @@ public interface CourseTaskMapper extends BaseMapper<CourseTask> {
                       @Param("publishedAt") LocalDateTime publishedAt,
                       @Param("updater") String updater);
 
+    int updatePublishedTask(@Param("courseId") Long courseId,
+                            @Param("taskId") Long taskId,
+                            @Param("expectedVersion") int expectedVersion,
+                            @Param("title") String title,
+                            @Param("instructions") String instructions,
+                            @Param("learningObjective") String learningObjective,
+                            @Param("estimatedMinutes") Integer estimatedMinutes,
+                            @Param("priority") String priority,
+                            @Param("dueAt") LocalDateTime dueAt,
+                            @Param("updatedBy") Long updatedBy,
+                            @Param("updater") String updater,
+                            @Param("updatedAt") LocalDateTime updatedAt);
+
+    int withdrawTask(@Param("courseId") Long courseId,
+                     @Param("taskId") Long taskId,
+                     @Param("expectedVersion") int expectedVersion,
+                     @Param("updatedBy") Long updatedBy,
+                     @Param("updater") String updater,
+                     @Param("withdrawnAt") LocalDateTime withdrawnAt);
+
+    long countPendingDraftTasks(@Param("teacherId") Long teacherId);
+
+    long countUpcomingDueTasks(@Param("teacherId") Long teacherId,
+                               @Param("dueAfterExclusive") LocalDateTime dueAfterExclusive,
+                               @Param("windowEnd") LocalDateTime windowEnd);
+
+    List<cn.learnloop.system.course.domain.vo.TeachingOverviewVO.UpcomingArrangement> selectUpcomingDueArrangements(
+            @Param("teacherId") Long teacherId,
+            @Param("dueAfterExclusive") LocalDateTime dueAfterExclusive,
+            @Param("windowEnd") LocalDateTime windowEnd,
+            @Param("limit") int limit);
+
     int softDeleteDraft(@Param("courseId") Long courseId,
                         @Param("taskId") Long taskId,
                         @Param("expectedVersion") int expectedVersion,

@@ -18,7 +18,18 @@
         p.completed_at,
         p.first_viewed_at,
         p.last_viewed_at,
-        COALESCE(p.version, 1) AS progress_version
+        COALESCE(p.version, 1) AS progress_version,
+        t.version AS task_version,
+        EXISTS (
+            SELECT 1 FROM course_task_event e
+            WHERE e.course_id = t.course_id
+              AND e.task_id = t.id
+              AND e.event_type IN ('UPDATED', 'DUE_EXTENDED')
+        ) AS updated_after_publish,
+        (SELECT MAX(e.occurred_at) FROM course_task_event e
+         WHERE e.course_id = t.course_id
+           AND e.task_id = t.id
+           AND e.event_type IN ('UPDATED', 'DUE_EXTENDED')) AS latest_update_at
     </sql>
 
     <sql id="studentTaskDetailColumns">

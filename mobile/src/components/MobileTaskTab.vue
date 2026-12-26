@@ -9,6 +9,7 @@ import {
   isOverdueTaskState,
   taskProgressBadgeWithPrefixClass,
 } from '@/api/courseTasks'
+import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 
@@ -258,6 +259,7 @@ onMounted(() => {
             >
               {{ formatTaskPriority(task.priority) }}
             </view>
+            <MobileTaskUpdateBadge :task="task" />
           </view>
           <view class="mt-1 text-11px text-[#5a6663]">
             {{ formatTaskType(task.taskType) }}

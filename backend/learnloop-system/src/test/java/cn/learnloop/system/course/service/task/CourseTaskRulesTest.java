@@ -112,4 +112,47 @@ class CourseTaskRulesTest {
         assertEquals(h1, h2);
         assertNotEquals(h1, h3);
     }
+
+    @Test
+    void classifiesPublishedDeadlineChangesAndUpcomingWindow() {
+        LocalDateTime oldDue = LocalDateTime.of(2026, 12, 28, 15, 59);
+        assertEquals(CourseTaskRules.DeadlineChange.UNCHANGED,
+                CourseTaskRules.classifyDeadlineChange(null, null));
+        assertEquals(CourseTaskRules.DeadlineChange.UNCHANGED,
+                CourseTaskRules.classifyDeadlineChange(oldDue, oldDue));
+        assertEquals(CourseTaskRules.DeadlineChange.EXTENDED,
+                CourseTaskRules.classifyDeadlineChange(oldDue, oldDue.plusMinutes(1)));
+        assertEquals(CourseTaskRules.DeadlineChange.INVALID,
+                CourseTaskRules.classifyDeadlineChange(oldDue, oldDue.minusMinutes(1)));
+        assertEquals(CourseTaskRules.DeadlineChange.INVALID,
+                CourseTaskRules.classifyDeadlineChange(oldDue, null));
+        assertEquals(CourseTaskRules.DeadlineChange.INVALID,
+                CourseTaskRules.classifyDeadlineChange(null, oldDue));
+
+        LocalDateTime now = LocalDateTime.of(2026, 12, 28, 15, 59, 30);
+        // 当前分钟尚未逾期：同分钟截止任务仍在窗口内
+        assertTrue(CourseTaskRules.isWithinUpcomingWindow(LocalDateTime.of(2026, 12, 28, 15, 59), now));
+        // 已逾期一毫秒（进入下一分钟）即不在窗口内
+        assertFalse(CourseTaskRules.isWithinUpcomingWindow(LocalDateTime.of(2026, 12, 28, 15, 58), now));
+        // 正好第 7 天包含在内，超出即排除
+        assertTrue(CourseTaskRules.isWithinUpcomingWindow(now.plusDays(7), now));
+        assertFalse(CourseTaskRules.isWithinUpcomingWindow(now.plusDays(7).plusNanos(1), now));
+        assertFalse(CourseTaskRules.isWithinUpcomingWindow(null, now));
+    }
+
+    @Test
+    void normalizesWithdrawReasonAndCopyRequestHash() {
+        assertEquals("内容有误，需撤回", CourseTaskRules.normalizeWithdrawReason("  内容有误，需撤回  "));
+        assertThrows(IllegalArgumentException.class, () -> CourseTaskRules.normalizeWithdrawReason("   "));
+        assertThrows(IllegalArgumentException.class, () -> CourseTaskRules.normalizeWithdrawReason(null));
+        assertThrows(IllegalArgumentException.class, () -> CourseTaskRules.normalizeWithdrawReason("x".repeat(501)));
+        assertEquals(500, CourseTaskRules.normalizeWithdrawReason("x".repeat(500)).length());
+
+        String copy1 = CourseTaskRules.computeCopyRequestHash(10L);
+        String copy2 = CourseTaskRules.computeCopyRequestHash(10L);
+        String copy3 = CourseTaskRules.computeCopyRequestHash(11L);
+        assertEquals(copy1, copy2);
+        assertNotEquals(copy1, copy3);
+        assertEquals(64, copy1.length());
+    }
 }

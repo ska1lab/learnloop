@@ -29,7 +29,8 @@ public interface CourseTaskEventMapper {
     @Select("""
             SELECT e.id, e.event_type, e.task_version, e.actor_user_id,
                    u.username AS actor_username, u.real_name AS actor_real_name,
-                   e.reason, e.occurred_at
+                   e.reason, e.occurred_at,
+                   e.before_data::text AS before_data, e.after_data::text AS after_data
             FROM course_task_event e
             LEFT JOIN sys_user u ON u.id = e.actor_user_id
             WHERE e.course_id = #{courseId} AND e.task_id = #{taskId}
@@ -46,7 +47,9 @@ public interface CourseTaskEventMapper {
             String actorUsername,
             String actorRealName,
             String reason,
-            java.time.LocalDateTime occurredAt
+            java.time.LocalDateTime occurredAt,
+            String beforeData,
+            String afterData
     ) {
     }
 }

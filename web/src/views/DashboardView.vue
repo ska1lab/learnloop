@@ -29,9 +29,20 @@ import {
   formatCourseDateReminder,
   formatCourseRole,
   formatCourseSemester,
+  formatCourseStatus,
   type CourseDetail,
   type TeachingOverview,
+  type UpcomingArrangement,
 } from '@/types/course'
+import {
+  formatTaskPriority,
+  formatTaskRequirement,
+  formatTaskType,
+  type CourseTaskPriority,
+  type CourseTaskRequirement,
+  type CourseTaskType,
+} from '@/types/courseTask'
+import { formatUtcToBeijingMinute } from '@/utils/date'
 import { isApiError } from '@/utils/request'
 
 const router = useRouter()
@@ -78,6 +89,7 @@ const adminShortcuts = computed(() =>
 const statCards = computed(() => {
   if (!overview.value) return []
   const data = overview.value
+  const tasksReady = data.capabilities.tasksReady
   return [
     {
       key: 'ongoing',
@@ -103,19 +115,51 @@ const statCards = computed(() => {
     {
       key: 'draft-tasks',
       label: '待发布草稿',
-      value: data.pendingDraftTaskCount !== null ? String(data.pendingDraftTaskCount) : '待接入',
-      hint: data.capabilities.tasksReady ? '尚未确认发布的任务' : 'M2.3 教学任务接入后汇总',
-      pending: data.pendingDraftTaskCount === null,
+      value:
+        tasksReady && data.pendingDraftTaskCount !== null
+          ? String(data.pendingDraftTaskCount)
+          : '待接入',
+      hint: tasksReady ? '可写课程中尚未发布的草稿任务' : '教学任务统计接入后汇总',
+      pending: !tasksReady || data.pendingDraftTaskCount === null,
     },
     {
       key: 'upcoming-tasks',
       label: '近期截止任务',
-      value: data.upcomingDueTaskCount !== null ? String(data.upcomingDueTaskCount) : '待接入',
-      hint: data.capabilities.tasksReady ? '近期即将截止的必做任务' : 'M2.3 教学任务接入后汇总',
-      pending: data.upcomingDueTaskCount === null,
+      value:
+        tasksReady && data.upcomingDueTaskCount !== null
+          ? String(data.upcomingDueTaskCount)
+          : '待接入',
+      hint: tasksReady ? '进行中课程未来 7 天内到期的已发布任务' : '教学任务统计接入后汇总',
+      pending: !tasksReady || data.upcomingDueTaskCount === null,
     },
   ]
 })
+
+function arrangementTypeLabel(type: string): string {
+  if (type === 'TASK_DUE') return '任务截止'
+  if (type === 'COURSE_START') return '课程开始'
+  if (type === 'COURSE_END') return '课程结束'
+  return type
+}
+
+function arrangementTaskType(item: UpcomingArrangement): string {
+  return formatTaskType((item.taskType as CourseTaskType | null) ?? null)
+}
+
+function arrangementTaskRequirement(item: UpcomingArrangement): string {
+  return formatTaskRequirement((item.requirement as CourseTaskRequirement | null) ?? null)
+}
+
+function arrangementTaskPriority(item: UpcomingArrangement): string {
+  return formatTaskPriority((item.priority as CourseTaskPriority | null) ?? null)
+}
+
+function arrangementTime(item: UpcomingArrangement): string {
+  if (item.type === 'TASK_DUE') {
+    return formatUtcToBeijingMinute(item.dueAt)
+  }
+  return item.date ? `${item.date}（北京时间）` : '—'
+}
 
 async function loadOverview() {
   if (!isTeacherView.value) return
@@ -126,6 +170,7 @@ async function loadOverview() {
   abortController = controller
   const seq = ++requestSeq
   loading.value = true
+  overview.value = null
   errorMessage.value = ''
   isServiceUnavailable.value = false
   isForbidden.value = false
@@ -478,21 +523,102 @@ onBeforeUnmount(() => {
         </Card>
       </section>
 
-      <!-- Upcoming Arrangements Placeholder -->
-      <section class="flex flex-col gap-3" data-testid="upcoming-arrangements-section">
-        <div class="flex items-center gap-2">
-          <ClipboardList class="size-4 text-primary" aria-hidden="true" />
-          <h2 class="text-base font-semibold tracking-tight text-foreground">近期教学安排</h2>
-          <Badge variant="outline" class="px-1.5 py-0 text-[11px]">待 M2.3 接入</Badge>
+      <!-- Upcoming Arrangements -->
+      <section
+        v-if="overview || loading"
+        class="flex flex-col gap-3"
+        data-testid="upcoming-arrangements-section"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <ClipboardList class="size-4 text-primary" aria-hidden="true" />
+            <h2 class="text-base font-semibold tracking-tight text-foreground">近期教学安排</h2>
+            <Badge variant="outline" class="px-1.5 py-0 text-[11px]">未来 7 天</Badge>
+          </div>
+          <span v-if="overview" class="text-xs text-muted-foreground">
+            共 {{ overview.upcomingArrangements.length }} 项
+          </span>
         </div>
-        <Card>
+
+        <div
+          v-if="loading && !overview"
+          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          aria-label="加载近期安排中"
+          data-testid="upcoming-arrangements-loading"
+        >
+          <div
+            v-for="n in 3"
+            :key="n"
+            class="h-28 animate-pulse rounded-xl border border-border bg-muted/50"
+          />
+        </div>
+
+        <Card
+          v-else-if="overview && overview.upcomingArrangements.length === 0"
+          data-testid="upcoming-arrangements-empty"
+        >
           <CardContent class="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
-            <p class="text-sm font-medium text-muted-foreground">
-              近期教学安排将在 M2.3 教学任务接入后展示
+            <p class="text-sm font-medium text-muted-foreground">未来 7 天内暂无教学安排</p>
+            <p class="text-xs text-muted-foreground">
+              窗口内没有已发布任务到期，也没有筹备课程开课或进行中课程结课日期。
             </p>
-            <p class="text-xs text-muted-foreground">当前不展示虚构任务或截止提醒数据。</p>
           </CardContent>
         </Card>
+
+        <div
+          v-else-if="overview"
+          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          data-testid="upcoming-arrangements-list"
+        >
+          <RouterLink
+            v-for="(item, idx) in overview.upcomingArrangements"
+            :key="`${item.type}-${item.taskId ?? item.courseId}-${idx}`"
+            :to="
+              item.type === 'TASK_DUE'
+                ? { name: ROUTE_NAMES.courseTasks, params: { courseId: item.courseId } }
+                : { name: ROUTE_NAMES.courseOverview, params: { courseId: item.courseId } }
+            "
+            :data-testid="`upcoming-arrangement-${item.type}-${item.taskId ?? item.courseId}`"
+            class="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <Badge
+                :variant="item.type === 'TASK_DUE' ? 'destructive' : 'outline'"
+                class="px-1.5 py-0 text-[11px]"
+              >
+                {{ arrangementTypeLabel(item.type) }}
+              </Badge>
+              <span class="line-clamp-1 text-[11px] text-muted-foreground">
+                {{ item.courseName }}
+              </span>
+            </div>
+            <h3 class="line-clamp-2 text-sm font-semibold text-foreground">
+              {{ item.type === 'TASK_DUE' ? item.title || '未命名任务' : item.courseName }}
+            </h3>
+            <p class="line-clamp-1 text-xs text-muted-foreground">
+              {{
+                item.type === 'TASK_DUE'
+                  ? `${item.className} · 任务截止`
+                  : `${item.className} · 课程${formatCourseStatus(item.courseStatus)}`
+              }}
+            </p>
+            <div class="mt-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+              <CalendarClock class="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{{ arrangementTime(item) }}</span>
+            </div>
+            <div v-if="item.type === 'TASK_DUE'" class="flex flex-wrap gap-1">
+              <Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+                {{ arrangementTaskType(item) }}
+              </Badge>
+              <Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+                {{ arrangementTaskRequirement(item) }}
+              </Badge>
+              <Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+                {{ arrangementTaskPriority(item) }}
+              </Badge>
+            </div>
+          </RouterLink>
+        </div>
       </section>
 
       <!-- Dual-role teacher extra management shortcuts -->

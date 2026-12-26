@@ -42,6 +42,15 @@ public class MobileTaskSummaryVO {
 
     private int progressVersion;
 
+    /** 任务当前版本（发布后修改/延期递增） */
+    private int taskVersion;
+
+    /** 发布后是否更新过内容或延期 */
+    private boolean updatedAfterPublish;
+
+    /** 发布后最近一次修改/延期时间（UTC ISO-8601） */
+    private String latestUpdateAt;
+
     /** NOT_STARTED / PENDING / OVERDUE / COMPLETED / OVERDUE_COMPLETED / INCOMPLETE */
     private String progressState;
 

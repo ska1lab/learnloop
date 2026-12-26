@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真实 PostgreSQL 迁移与约束集成测试（含 M1 基线、M2.1 V007–V012、M2.2 V013–V015 与 M2.3 V016–V018 升级/约束验证）。
+ * 真实 PostgreSQL 迁移与约束集成测试（含 M1 基线、M2.1 V007–V012、M2.2 V013–V015 与 M2.3 V016–V019 升级/约束验证）。
  * <p>每次创建临时隔离数据库并在测试结束时清理，不污染共享开发库。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
@@ -48,7 +48,8 @@ class FlywayMigrationPostgresTest {
             "course:knowledge:update", "course:knowledge:move", "course:knowledge:prerequisite",
             "course:knowledge:status", "course:knowledge:delete", "course:knowledge:import",
             "course:task:list", "course:task:create", "course:task:query",
-            "course:task:update", "course:task:publish", "course:task:delete"
+            "course:task:update", "course:task:publish", "course:task:delete",
+            "course:task:withdraw", "course:task:progress"
     );
 
     private static final Set<String> EXPECTED_M2_STUDENT_PERMISSIONS = Set.of(
@@ -77,7 +78,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(18, first.migrationsExecuted);
+            assertEquals(19, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -435,7 +436,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(12, upgrade.migrationsExecuted);
+            assertEquals(13, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -500,7 +501,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(17, upgrade.migrationsExecuted);
+            assertEquals(18, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -560,7 +561,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(6, upgrade.migrationsExecuted);
+            assertEquals(7, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -657,7 +658,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(3, upgrade.migrationsExecuted);
+            assertEquals(4, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -729,7 +730,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(1, upgrade.migrationsExecuted);
+            assertEquals(2, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)

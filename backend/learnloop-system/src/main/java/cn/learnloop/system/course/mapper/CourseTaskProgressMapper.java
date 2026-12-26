@@ -1,6 +1,7 @@
 package cn.learnloop.system.course.mapper;
 
 import cn.learnloop.system.course.domain.entity.CourseTaskProgress;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressRow;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -9,6 +10,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 学生个人任务进度表 {@code course_task_progress} Mapper。
@@ -110,4 +112,26 @@ public interface CourseTaskProgressMapper {
                         @Param("studentId") Long studentId,
                         @Param("expectedVersion") int expectedVersion,
                         @Param("revokedAt") LocalDateTime revokedAt);
+
+    // ---------- 教师只读任务进度查询（XML：CourseTaskProgressMapper.xml） ----------
+
+    long countAssignmentsByTask(@Param("courseId") Long courseId, @Param("taskId") Long taskId);
+
+    long countCompletedByTask(@Param("courseId") Long courseId, @Param("taskId") Long taskId);
+
+    long countViewedByTask(@Param("courseId") Long courseId, @Param("taskId") Long taskId);
+
+    long countProgressRows(@Param("courseId") Long courseId,
+                           @Param("taskId") Long taskId,
+                           @Param("requirement") String requirement,
+                           @Param("completion") String completion,
+                           @Param("scope") String scope);
+
+    List<CourseTaskProgressRow> selectProgressRows(@Param("courseId") Long courseId,
+                                                   @Param("taskId") Long taskId,
+                                                   @Param("requirement") String requirement,
+                                                   @Param("completion") String completion,
+                                                   @Param("scope") String scope,
+                                                   @Param("offset") long offset,
+                                                   @Param("limit") int limit);
 }

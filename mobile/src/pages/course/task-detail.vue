@@ -27,6 +27,13 @@ const eventsOpen = ref(false)
 let skipNextShow = false
 let loadToken = 0
 
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible' && courseId.value && taskId.value) {
+    // H5 页面重新可见时拉取最新任务版本、截止时间与派生状态，避免继续展示旧缓存
+    void refreshDetail()
+  }
+}
+
 const detail = computed(() => {
   const cur = tasksStore.currentDetail
   if (!cur || cur.courseId !== courseId.value || cur.id !== taskId.value)
@@ -153,6 +160,9 @@ onLoad((options) => {
   courseId.value = safeDecode(options?.courseId)
   taskId.value = safeDecode(options?.taskId)
   skipNextShow = true
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
   void refreshDetail()
 })
 
@@ -168,6 +178,9 @@ onShow(() => {
 })
 
 onUnload(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
   tasksStore.clearTaskDetail(courseId.value, taskId.value)
 })
 </script>
@@ -246,6 +259,19 @@ onUnload(() => {
         该课程已归档，当前仅支持只读查看，不能上报查看或更改完成状态。
       </view>
 
+      <view
+        v-if="detail.updatedAfterPublish"
+        class="mb-3 border border-[#b7d6d0] rounded-12px bg-[#e4eeeb] px-4 py-2.5 text-12px text-[#1f5e5b]"
+        data-testid="task-updated-notice"
+      >
+        <view class="font-600">
+          任务已更新
+        </view>
+        <view class="mt-0.5 text-[#5a6663] leading-relaxed">
+          授课教师已调整任务内容或截止时间（v{{ detail.taskVersion }}<text v-if="detail.latestUpdateAt"> · 最近更新 {{ formatBeijingDateTime(detail.latestUpdateAt) }}（北京时间）</text>）。请以当前截止时间与状态为准，历史完成记录保持不变。
+        </view>
+      </view>
+
       <!-- 标题与状态 -->
       <view class="ll-card mb-3 p-4">
         <view class="text-11px text-[#5a6663] leading-relaxed">
@@ -270,6 +296,12 @@ onUnload(() => {
           </view>
           <view class="rounded-full bg-[#eef2f0] px-2.5 py-0.5 text-11px text-[#17211f]">
             {{ formatTaskType(detail.taskType) }}
+          </view>
+          <view
+            v-if="detail.updatedAfterPublish"
+            class="rounded-full bg-[#e4eeeb] px-2.5 py-0.5 text-11px text-[#1f5e5b] font-500"
+          >
+            任务已更新
           </view>
           <view
             v-if="detail.priority === 'URGENT' || detail.priority === 'IMPORTANT'"

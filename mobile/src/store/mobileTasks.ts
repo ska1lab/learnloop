@@ -114,6 +114,9 @@ function summaryFromDetail(detail: MobileTaskDetail): MobileTaskSummary {
     firstViewedAt: detail.firstViewedAt,
     lastViewedAt: detail.lastViewedAt,
     progressVersion: detail.progressVersion,
+    taskVersion: detail.taskVersion,
+    updatedAfterPublish: detail.updatedAfterPublish,
+    latestUpdateAt: detail.latestUpdateAt,
     progressState: detail.progressState,
     viewed: detail.viewed,
     overdue: detail.overdue,
@@ -579,6 +582,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
       if (seq !== detailSeq || detailCourseId.value !== normalizedCourse || detailTaskId.value !== normalizedTask)
         return null
       currentDetail.value = detail
+      patchSummaryInCaches(normalizedCourse, normalizedTask, summaryFromDetail(detail))
       return detail
     }
     catch (err) {

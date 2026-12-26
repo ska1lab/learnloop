@@ -20,6 +20,7 @@ import cn.learnloop.system.course.domain.enums.CourseTaskStatus;
 import cn.learnloop.system.course.domain.enums.CourseTaskType;
 import cn.learnloop.system.course.domain.enums.KnowledgeNodeType;
 import cn.learnloop.system.course.domain.enums.KnowledgePointStatus;
+import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
 import cn.learnloop.system.course.domain.task.CourseTaskActorVO;
 import cn.learnloop.system.course.domain.task.CourseTaskAllowedActionsVO;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
@@ -28,15 +29,21 @@ import cn.learnloop.system.course.domain.task.CourseTaskFilter;
 import cn.learnloop.system.course.domain.task.CourseTaskKnowledgeRefVO;
 import cn.learnloop.system.course.domain.task.CourseTaskListItemVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPageQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressItemVO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressRow;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPublishPreviewVO;
 import cn.learnloop.system.course.domain.task.CourseTaskQueryRow;
 import cn.learnloop.system.course.domain.task.CreateCourseTaskBO;
 import cn.learnloop.system.course.domain.task.PublishCourseTaskBO;
 import cn.learnloop.system.course.domain.task.UpdateCourseTaskBO;
+import cn.learnloop.system.course.domain.task.WithdrawCourseTaskBO;
 import cn.learnloop.system.course.mapper.CourseTaskAssignmentMapper;
 import cn.learnloop.system.course.mapper.CourseTaskEventMapper;
 import cn.learnloop.system.course.mapper.CourseTaskKnowledgePointMapper;
 import cn.learnloop.system.course.mapper.CourseTaskMapper;
+import cn.learnloop.system.course.mapper.CourseTaskProgressMapper;
 import cn.learnloop.system.course.mapper.KnowledgePointMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.service.access.CourseAccessDeniedInTxException;
@@ -55,6 +62,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
@@ -90,6 +98,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
     private final CourseTaskKnowledgePointMapper taskKpMapper;
     private final CourseTaskEventMapper taskEventMapper;
     private final CourseTaskAssignmentMapper taskAssignmentMapper;
+    private final CourseTaskProgressMapper progressMapper;
     private final KnowledgePointMapper knowledgePointMapper;
     private final CourseAccessService courseAccessService;
     private final AuditLogService auditLogService;
@@ -319,11 +328,15 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
         }
         if (CourseTaskStatus.WITHDRAWN.name().equals(current.getStatus())) {
-            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_WITHDRAWN);
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED,
+                    "已撤回任务不可编辑，请复制为新草稿后再发布");
+        }
+        if (CourseTaskStatus.PUBLISHED.name().equals(current.getStatus())) {
+            return updatePublishedTaskInTx(actor, ctx, current, bo);
         }
         if (!CourseTaskStatus.DRAFT.name().equals(current.getStatus())) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED,
-                    "已发布任务的受限修改将在后续版本开放，当前仅支持编辑草稿");
+                    "当前任务状态不允许编辑");
         }
 
         String title = bo.isTitlePresent() ? optionalMax(bo.getTitle(), CourseTaskRules.MAX_TITLE_LENGTH, "任务标题") : current.getTitle();
@@ -408,6 +421,120 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         return loadDetailVO(ctx, taskId);
     }
 
+    private CourseTaskDetailVO updatePublishedTaskInTx(LoginUser actor,
+                                                        CourseAccessContext ctx,
+                                                        CourseTask current,
+                                                        UpdateCourseTaskBO bo) {
+        if (bo.hasFrozenFieldForPublished()) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED,
+                    "已发布任务不可修改活动类型、必做/选做要求或关联知识点，请复制为新草稿");
+        }
+        if (!CourseStatus.ONGOING.name().equals(ctx.course().getStatus())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED,
+                    "仅进行中课程可修改已发布任务");
+        }
+
+        String title = current.getTitle();
+        if (bo.isTitlePresent()) {
+            title = optionalMax(bo.getTitle(), CourseTaskRules.MAX_TITLE_LENGTH, "任务标题");
+            if (title == null) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "已发布任务标题不能为空");
+            }
+        }
+        String instructions = current.getInstructions();
+        if (bo.isInstructionsPresent()) {
+            instructions = optionalMax(bo.getInstructions(), CourseTaskRules.MAX_INSTRUCTIONS_LENGTH, "任务说明");
+            if (instructions == null) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "已发布任务说明不能为空");
+            }
+        }
+        String learningObjective = bo.isLearningObjectivePresent()
+                ? optionalMax(bo.getLearningObjective(), CourseTaskRules.MAX_OBJECTIVE_LENGTH, "学习目标")
+                : current.getLearningObjective();
+        Integer estimatedMinutes = bo.isEstimatedMinutesPresent()
+                ? validateOptionalMinutes(bo.getEstimatedMinutes())
+                : current.getEstimatedMinutes();
+        String priority = current.getPriority();
+        if (bo.isPriorityPresent()) {
+            if (bo.getPriority() == null || CourseTaskRules.trimToNull(bo.getPriority()) == null) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "优先级不能为空");
+            }
+            priority = normalizePriorityOrBadRequest(bo.getPriority());
+        }
+        LocalDateTime dueAt = current.getDueAt();
+        if (bo.isDueAtPresent()) {
+            LocalDateTime requestedDueAt = parseDueAtOrBadRequest(bo.getDueAt());
+            CourseTaskRules.DeadlineChange change =
+                    CourseTaskRules.classifyDeadlineChange(current.getDueAt(), requestedDueAt);
+            if (change == CourseTaskRules.DeadlineChange.INVALID) {
+                String message;
+                if (current.getDueAt() == null) {
+                    message = "原本未设置截止时间的已发布任务不能新增截止时间";
+                } else if (requestedDueAt == null) {
+                    message = "已发布任务不能清空截止时间";
+                } else {
+                    message = "已发布任务只能延长截止时间，不能缩短";
+                }
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED, message);
+            }
+            dueAt = requestedDueAt;
+        }
+
+        Map<String, Object> beforeData = new LinkedHashMap<>();
+        Map<String, Object> afterData = new LinkedHashMap<>();
+        putIfChanged(beforeData, afterData, "title", current.getTitle(), title);
+        putIfChanged(beforeData, afterData, "instructions", current.getInstructions(), instructions);
+        putIfChanged(beforeData, afterData, "learningObjective", current.getLearningObjective(), learningObjective);
+        putIfChanged(beforeData, afterData, "estimatedMinutes", current.getEstimatedMinutes(), estimatedMinutes);
+        putIfChanged(beforeData, afterData, "priority", current.getPriority(), priority);
+        boolean dueChanged = !Objects.equals(current.getDueAt(), dueAt);
+        if (dueChanged) {
+            beforeData.put("dueAt", UtcTimeUtils.formatUtc(current.getDueAt()));
+            afterData.put("dueAt", UtcTimeUtils.formatUtc(dueAt));
+        }
+
+        if (beforeData.isEmpty()) {
+            return loadDetailVO(ctx, current.getId());
+        }
+
+        Long actorId = actor.getUserId();
+        LocalDateTime nowUtc = nowUtcMicros();
+        int updated = taskMapper.updatePublishedTask(
+                current.getCourseId(), current.getId(), bo.getVersion(),
+                title, instructions, learningObjective, estimatedMinutes, priority, dueAt,
+                actorId, String.valueOf(actorId), nowUtc
+        );
+        if (updated != 1) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+        }
+        int newVersion = bo.getVersion() + 1;
+        boolean extended = dueChanged && dueAt != null && current.getDueAt() != null
+                && dueAt.isAfter(current.getDueAt());
+        CourseTaskEvent event = new CourseTaskEvent();
+        event.setCourseId(current.getCourseId());
+        event.setTaskId(current.getId());
+        event.setActorUserId(actorId);
+        event.setEventType(extended ? CourseTaskEventType.DUE_EXTENDED.name() : CourseTaskEventType.UPDATED.name());
+        event.setTaskVersion(newVersion);
+        event.setBeforeData(objectMapper.writeValueAsString(beforeData));
+        event.setAfterData(objectMapper.writeValueAsString(afterData));
+        event.setReason(null);
+        event.setOccurredAt(nowUtc);
+        taskEventMapper.insertEvent(event);
+        return loadDetailVO(ctx, current.getId());
+    }
+
+    private static void putIfChanged(Map<String, Object> beforeData,
+                                     Map<String, Object> afterData,
+                                     String key,
+                                     Object before,
+                                     Object after) {
+        if (!Objects.equals(before, after)) {
+            beforeData.put(key, before);
+            afterData.put(key, after);
+        }
+    }
+
     @Override
     public void deleteDraft(LoginUser actor,
                             Long courseId,
@@ -471,6 +598,375 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                     courseId, taskId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
+    }
+
+    @Override
+    public CourseTaskDetailVO withdrawTask(LoginUser actor,
+                                           Long courseId,
+                                           Long taskId,
+                                           WithdrawCourseTaskBO bo,
+                                           HttpRequestMeta meta,
+                                           String requestPath) {
+        if (bo == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求体不能为空");
+        }
+        if (bo.hasUnknownFields()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求包含不支持的字段");
+        }
+        validateVersion(bo.getVersion());
+        String reason;
+        try {
+            reason = CourseTaskRules.normalizeWithdrawReason(bo.getReason());
+        } catch (IllegalArgumentException ex) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, ex.getMessage());
+        }
+        int expectedVersion = bo.getVersion();
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            return tx.execute(status -> withdrawTaskInTx(
+                    actor, courseId, taskId, expectedVersion, reason, meta, requestPath));
+        } catch (CourseAccessDeniedInTxException ex) {
+            courseAccessService.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[task][db error withdrawing task courseId={} taskId={} err={}]",
+                    courseId, taskId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    private CourseTaskDetailVO withdrawTaskInTx(LoginUser actor,
+                                                Long courseId,
+                                                Long taskId,
+                                                int expectedVersion,
+                                                String reason,
+                                                HttpRequestMeta meta,
+                                                String requestPath) {
+        CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.TEACHER, false, WRITABLE_COURSE_STATUSES, "WITHDRAW_TASK"),
+                "course:task:withdraw",
+                meta,
+                requestPath
+        );
+        CourseTask current = loadOwnedTaskForUpdateInTx(actor, courseId, taskId, "WITHDRAW_TASK", meta, requestPath);
+        if (!Objects.equals(current.getVersion(), expectedVersion)) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+        }
+        if (CourseTaskStatus.WITHDRAWN.name().equals(current.getStatus())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_WITHDRAWN);
+        }
+        if (!CourseTaskStatus.PUBLISHED.name().equals(current.getStatus())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED, "仅已发布任务可撤回");
+        }
+        if (!CourseStatus.ONGOING.name().equals(ctx.course().getStatus())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED, "仅进行中课程可撤回已发布任务");
+        }
+
+        long completedCount = progressMapper.countCompletedByTask(courseId, taskId);
+        long assignedCount = progressMapper.countAssignmentsByTask(courseId, taskId);
+        Long actorId = actor.getUserId();
+        LocalDateTime nowUtc = nowUtcMicros();
+        int updated = taskMapper.withdrawTask(
+                courseId, taskId, expectedVersion, actorId, String.valueOf(actorId), nowUtc);
+        if (updated != 1) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+        }
+        int newVersion = expectedVersion + 1;
+
+        Map<String, Object> beforeData = new LinkedHashMap<>();
+        beforeData.put("status", CourseTaskStatus.PUBLISHED.name());
+        Map<String, Object> afterData = new LinkedHashMap<>();
+        afterData.put("status", CourseTaskStatus.WITHDRAWN.name());
+        afterData.put("withdrawnAt", UtcTimeUtils.formatUtc(nowUtc));
+        afterData.put("completedCount", completedCount);
+        afterData.put("assignedCount", assignedCount);
+
+        CourseTaskEvent event = new CourseTaskEvent();
+        event.setCourseId(courseId);
+        event.setTaskId(taskId);
+        event.setActorUserId(actorId);
+        event.setEventType(CourseTaskEventType.WITHDRAWN.name());
+        event.setTaskVersion(newVersion);
+        event.setBeforeData(objectMapper.writeValueAsString(beforeData));
+        event.setAfterData(objectMapper.writeValueAsString(afterData));
+        event.setReason(reason);
+        event.setOccurredAt(nowUtc);
+        taskEventMapper.insertEvent(event);
+
+        // 敏感撤回：审计仅记录标识、版本与计数，绝不记录撤回原因正文或学生个人列表。
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("courseId", String.valueOf(courseId));
+        detail.put("courseNo", ctx.course().getCourseNo());
+        detail.put("taskId", String.valueOf(taskId));
+        detail.put("taskVersion", newVersion);
+        detail.put("completedCount", completedCount);
+        detail.put("assignedCount", assignedCount);
+        detail.put("action", "WITHDRAW_TASK");
+        detail.put("operationId", UUID.randomUUID().toString());
+        auditLogService.recordInCurrentTx(
+                AuditEventType.COURSE_TASK_WITHDRAWN,
+                actorId,
+                null,
+                actor.getSessionId(),
+                actor.getClientType(),
+                meta != null ? meta.clientIp() : null,
+                true,
+                null,
+                detail
+        );
+        return loadDetailVO(ctx, taskId);
+    }
+
+    @Override
+    public CourseTaskDetailVO copyTask(LoginUser actor,
+                                       Long courseId,
+                                       Long taskId,
+                                       String idempotencyKey,
+                                       HttpRequestMeta meta,
+                                       String requestPath) {
+        if (idempotencyKey != null && !CourseRules.isValidIdempotencyKey(idempotencyKey)) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "Idempotency-Key 格式不正确");
+        }
+        String requestHash = CourseTaskRules.computeCopyRequestHash(taskId);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            return tx.execute(status -> copyTaskInTx(
+                    actor, courseId, taskId, idempotencyKey, requestHash, meta, requestPath));
+        } catch (CourseAccessDeniedInTxException ex) {
+            courseAccessService.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (DuplicateKeyException ex) {
+            if (idempotencyKey != null) {
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_IDEMPOTENCY_CONFLICT);
+            }
+            throw ex;
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[task][db error copying task courseId={} taskId={} err={}]",
+                    courseId, taskId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    private CourseTaskDetailVO copyTaskInTx(LoginUser actor,
+                                            Long courseId,
+                                            Long taskId,
+                                            String idempotencyKey,
+                                            String requestHash,
+                                            HttpRequestMeta meta,
+                                            String requestPath) {
+        CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.TEACHER, false, WRITABLE_COURSE_STATUSES, "COPY_TASK"),
+                "course:task:create",
+                meta,
+                requestPath
+        );
+        Long actorId = actor.getUserId();
+        if (idempotencyKey != null) {
+            CourseTask existing = taskMapper.selectByCourseCreatorAndIdempotencyKey(courseId, actorId, idempotencyKey);
+            if (existing != null) {
+                if (!Objects.equals(existing.getCreateRequestHash(), requestHash)
+                        || Boolean.TRUE.equals(existing.getDeleted())) {
+                    throw new ServiceException(CourseErrorCodeConstants.COURSE_IDEMPOTENCY_CONFLICT);
+                }
+                return loadDetailVO(ctx, existing.getId());
+            }
+        }
+
+        CourseTask source = loadOwnedTaskForUpdateInTx(actor, courseId, taskId, "COPY_TASK", meta, requestPath);
+        List<CourseTaskKnowledgePoint> sourceLinks = taskKpMapper.selectByTask(courseId, taskId);
+        Set<Long> sourcePointIds = new LinkedHashSet<>();
+        if (sourceLinks != null) {
+            for (CourseTaskKnowledgePoint link : sourceLinks) {
+                sourcePointIds.add(link.getPointId());
+            }
+        }
+
+        LocalDateTime nowUtc = nowUtcMicros();
+        String actorKey = String.valueOf(actorId);
+        CourseTask copy = new CourseTask();
+        copy.setCourseId(courseId);
+        copy.setTitle(source.getTitle());
+        copy.setTaskType(source.getTaskType());
+        copy.setInstructions(source.getInstructions());
+        copy.setLearningObjective(source.getLearningObjective());
+        copy.setEstimatedMinutes(source.getEstimatedMinutes());
+        copy.setPriority(source.getPriority());
+        copy.setRequirement(source.getRequirement());
+        copy.setDueAt(source.getDueAt());
+        copy.setStatus(CourseTaskStatus.DRAFT.name());
+        copy.setSource(CourseTaskSource.MANUAL.name());
+        copy.setCreatedBy(actorId);
+        copy.setUpdatedBy(actorId);
+        copy.setPublishedBy(null);
+        copy.setPublishedAt(null);
+        copy.setWithdrawnAt(null);
+        copy.setVersion(1);
+        copy.setCreateIdempotencyKey(idempotencyKey);
+        copy.setCreateRequestHash(idempotencyKey != null ? requestHash : null);
+        copy.setCreator(actorKey);
+        copy.setCreateTime(nowUtc);
+        copy.setUpdater(actorKey);
+        copy.setUpdateTime(nowUtc);
+        copy.setDeleted(false);
+        taskMapper.insertTask(copy);
+
+        // 仅复制知识点关联；不复制分配、进度、进度事件或发布后任务事件。
+        if (!sourcePointIds.isEmpty()) {
+            taskKpMapper.batchInsert(courseId, copy.getId(), sourcePointIds);
+        }
+        return loadDetailVO(ctx, copy.getId());
+    }
+
+    @Override
+    public CourseTaskProgressVO getTaskProgress(LoginUser actor,
+                                                 Long courseId,
+                                                 Long taskId,
+                                                 CourseTaskProgressQueryBO query,
+                                                 HttpRequestMeta meta,
+                                                 String requestPath) {
+        if (query == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "查询参数不能为空");
+        }
+        String completionFilter = normalizeProgressCompletion(query.getCompletion());
+        String scopeFilter = normalizeProgressScope(query.getScope());
+        try {
+            CourseAccessContext ctx = courseAccessService.requireAccess(
+                    actor,
+                    courseId,
+                    new CourseAccessRequirement(
+                            CourseMemberRole.TEACHER,
+                            false,
+                            EnumSet.of(CourseStatus.ONGOING, CourseStatus.ARCHIVED),
+                            "VIEW_TASK_PROGRESS"),
+                    meta,
+                    requestPath
+            );
+            CourseTask task = requireActiveTaskInCourse(actor, courseId, taskId, "VIEW_TASK_PROGRESS", meta, requestPath);
+            if (!CourseTaskStatus.PUBLISHED.name().equals(task.getStatus())
+                    && !CourseTaskStatus.WITHDRAWN.name().equals(task.getStatus())) {
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED,
+                        "仅已发布或已撤回任务可查看进度");
+            }
+
+            long assignedCount = progressMapper.countAssignmentsByTask(courseId, taskId);
+            long completedCount = progressMapper.countCompletedByTask(courseId, taskId);
+            long viewedCount = progressMapper.countViewedByTask(courseId, taskId);
+            int pageNo = query.getPageNo() == null ? 1 : query.getPageNo();
+            int pageSize = query.getPageSize() == null ? 10 : query.getPageSize();
+
+            CourseTaskProgressVO vo = new CourseTaskProgressVO();
+            vo.setTaskId(String.valueOf(taskId));
+            vo.setCourseId(String.valueOf(courseId));
+            vo.setCourseName(ctx.course().getName());
+            vo.setClassName(ctx.course().getClassName());
+            vo.setCourseStatus(ctx.course().getStatus());
+            vo.setTitle(task.getTitle());
+            vo.setTaskType(task.getTaskType());
+            vo.setPriority(task.getPriority());
+            vo.setRequirement(task.getRequirement());
+            vo.setStatus(task.getStatus());
+            vo.setDueAt(UtcTimeUtils.formatUtc(task.getDueAt()));
+            vo.setWithdrawnAt(UtcTimeUtils.formatUtc(task.getWithdrawnAt()));
+            vo.setTaskVersion(task.getVersion() == null ? 1 : task.getVersion());
+            vo.setReadOnly(CourseTaskStatus.WITHDRAWN.name().equals(task.getStatus())
+                    || CourseStatus.ARCHIVED.name().equals(ctx.course().getStatus()));
+            vo.setAssignedCount(Math.toIntExact(assignedCount));
+            vo.setCompletedCount(Math.toIntExact(completedCount));
+            vo.setIncompleteCount(Math.toIntExact(Math.max(0L, assignedCount - completedCount)));
+            vo.setViewedCount(Math.toIntExact(viewedCount));
+            vo.setPageNo(pageNo);
+            vo.setPageSize(pageSize);
+
+            long total = progressMapper.countProgressRows(
+                    courseId, taskId, task.getRequirement(), completionFilter, scopeFilter);
+            vo.setTotal(total);
+            if (total > 0) {
+                long offset = (long) (pageNo - 1) * pageSize;
+                List<CourseTaskProgressRow> rows = progressMapper.selectProgressRows(
+                        courseId, taskId, task.getRequirement(), completionFilter, scopeFilter, offset, pageSize);
+                LocalDateTime nowUtc = nowUtcMicros();
+                boolean deriveCurrentState = CourseTaskStatus.PUBLISHED.name().equals(task.getStatus())
+                        && CourseStatus.ONGOING.name().equals(ctx.course().getStatus());
+                List<CourseTaskProgressItemVO> items = new ArrayList<>();
+                if (rows != null) {
+                    for (CourseTaskProgressRow row : rows) {
+                        CourseTaskProgressItemVO item = new CourseTaskProgressItemVO();
+                        TaskAssignmentScope scope = CourseTaskRules.deriveAssignmentScope(
+                                task.getRequirement(), Boolean.TRUE.equals(row.getRequiredForStudent()));
+                        boolean completed = Boolean.TRUE.equals(row.getCompleted());
+                        item.setStudentId(String.valueOf(row.getStudentId()));
+                        item.setUsername(row.getUsername());
+                        item.setRealName(row.getRealName());
+                        item.setMemberStatus(row.getMemberStatus());
+                        item.setAssignmentSource(row.getAssignmentSource());
+                        item.setAssignedAt(UtcTimeUtils.formatUtc(row.getAssignedAt()));
+                        item.setRequiredForStudent(Boolean.TRUE.equals(row.getRequiredForStudent()));
+                        item.setDueAtAssignment(UtcTimeUtils.formatUtc(row.getDueAtAssignment()));
+                        item.setAssignmentScope(scope.name());
+                        item.setCompleted(completed);
+                        item.setCompletedAt(UtcTimeUtils.formatUtc(row.getCompletedAt()));
+                        item.setFirstViewedAt(UtcTimeUtils.formatUtc(row.getFirstViewedAt()));
+                        item.setLastViewedAt(UtcTimeUtils.formatUtc(row.getLastViewedAt()));
+                        item.setProgressVersion(row.getProgressVersion() == null ? 1 : row.getProgressVersion());
+                        if (deriveCurrentState) {
+                            item.setProgressState(StudentTaskRules.deriveProgressState(
+                                    scope,
+                                    task.getDueAt(),
+                                    completed,
+                                    row.getCompletedAt(),
+                                    row.getFirstViewedAt() != null,
+                                    nowUtc
+                            ).name());
+                            item.setOverdue(StudentTaskRules.isOverdue(
+                                    scope, task.getDueAt(), completed, nowUtc));
+                        }
+                        items.add(item);
+                    }
+                }
+                vo.setItems(items);
+            }
+            return vo;
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[task][db error querying task progress courseId={} taskId={} err={}]",
+                    courseId, taskId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    private static String normalizeProgressCompletion(String raw) {
+        String trimmed = CourseTaskRules.trimToNull(raw);
+        if (trimmed == null) {
+            return null;
+        }
+        String upper = trimmed.toUpperCase(java.util.Locale.ROOT);
+        if ("COMPLETED".equals(upper) || "INCOMPLETE".equals(upper)) {
+            return upper;
+        }
+        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "完成状态筛选仅支持 COMPLETED 或 INCOMPLETE");
+    }
+
+    private static String normalizeProgressScope(String raw) {
+        String trimmed = CourseTaskRules.trimToNull(raw);
+        if (trimmed == null) {
+            return null;
+        }
+        String upper = trimmed.toUpperCase(java.util.Locale.ROOT);
+        for (TaskAssignmentScope scope : TaskAssignmentScope.values()) {
+            if (scope.name().equals(upper)) {
+                return upper;
+            }
+        }
+        throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "任务范围筛选仅支持 REQUIRED、OPTIONAL 或 HISTORICAL");
     }
 
     @Override
@@ -942,9 +1438,19 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
             vo.setActor(toActorVO(row.actorUserId(), row.actorUsername(), row.actorRealName()));
             vo.setReason(row.reason());
             vo.setOccurredAt(UtcTimeUtils.formatUtc(row.occurredAt()));
+            vo.setBeforeData(parseEventData(row.beforeData()));
+            vo.setAfterData(parseEventData(row.afterData()));
             list.add(vo);
         }
         return list;
+    }
+
+    private Map<String, Object> parseEventData(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return objectMapper.readValue(raw, new TypeReference<Map<String, Object>>() {
+        });
     }
 
     private void populateListItem(CourseTaskListItemVO target,
@@ -978,10 +1484,16 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         target.setCreateTime(UtcTimeUtils.formatUtc(row.getCreateTime()));
         target.setUpdateTime(UtcTimeUtils.formatUtc(row.getUpdateTime()));
         target.setKnowledgePoints(knowledgePoints);
+        boolean isPublished = CourseTaskStatus.PUBLISHED.name().equals(row.getStatus());
+        boolean isWithdrawn = CourseTaskStatus.WITHDRAWN.name().equals(row.getStatus());
+        boolean isOngoing = CourseStatus.ONGOING.name().equals(course.getStatus());
         target.setAllowedActions(new CourseTaskAllowedActionsVO(
+                courseWritable && (isDraft || (isPublished && isOngoing)),
                 courseWritable && isDraft,
-                courseWritable && isDraft,
-                courseWritable && isDraft && (ctx.owner() || isCreator)
+                courseWritable && isDraft && (ctx.owner() || isCreator),
+                courseWritable && isOngoing && isPublished,
+                courseWritable,
+                isPublished || isWithdrawn
         ));
     }
 

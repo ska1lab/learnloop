@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseTaskProgressMapper">
+
+    <sql id="progressFrom">
+        FROM course_task_assignment a
+        INNER JOIN sys_user u ON u.id = a.student_id AND u.deleted = FALSE
+        LEFT JOIN course_member cm ON cm.course_id = a.course_id AND cm.user_id = a.student_id
+        LEFT JOIN course_task_progress p ON p.course_id = a.course_id
+            AND p.task_id = a.task_id
+            AND p.student_id = a.student_id
+    </sql>
+
+    <sql id="progressFilters">
+        WHERE a.course_id = #{courseId}
+          AND a.task_id = #{taskId}
+        <if test="completion == 'COMPLETED'">
+            AND COALESCE(p.completed, FALSE) = TRUE
+        </if>
+        <if test="completion == 'INCOMPLETE'">
+            AND COALESCE(p.completed, FALSE) = FALSE
+        </if>
+        <if test="scope == 'REQUIRED'">
+            AND #{requirement} &lt;&gt; 'OPTIONAL'
+            AND a.required_for_student = TRUE
+        </if>
+        <if test="scope == 'OPTIONAL'">
+            AND #{requirement} = 'OPTIONAL'
+        </if>
+        <if test="scope == 'HISTORICAL'">
+            AND #{requirement} &lt;&gt; 'OPTIONAL'
+            AND a.required_for_student = FALSE
+        </if>
+    </sql>
+
+    <select id="countAssignmentsByTask" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_task_assignment a
+        WHERE a.course_id = #{courseId} AND a.task_id = #{taskId}
+    </select>
+
+    <select id="countCompletedByTask" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_task_progress p
+        INNER JOIN course_task_assignment a
+            ON a.course_id = p.course_id AND a.task_id = p.task_id AND a.student_id = p.student_id
+        WHERE p.course_id = #{courseId}
+          AND p.task_id = #{taskId}
+          AND p.completed = TRUE
+    </select>
+
+    <select id="countViewedByTask" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_task_progress p
+        INNER JOIN course_task_assignment a
+            ON a.course_id = p.course_id AND a.task_id = p.task_id AND a.student_id = p.student_id
+        WHERE p.course_id = #{courseId}
+          AND p.task_id = #{taskId}
+          AND p.first_viewed_at IS NOT NULL
+    </select>
+
+    <select id="countProgressRows" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        <include refid="progressFrom"/>
+        <include refid="progressFilters"/>
+    </select>
+
+    <select id="selectProgressRows"
+            resultType="cn.learnloop.system.course.domain.task.CourseTaskProgressRow"
+            flushCache="true">
+        SELECT a.student_id,
+               u.username,
+               u.real_name,
+               cm.member_status,
+               a.source AS assignment_source,
+               a.assigned_at,
+               a.required_for_student,
+               a.due_at_assignment,
+               COALESCE(p.completed, FALSE) AS completed,
+               p.completed_at,
+               p.first_viewed_at,
+               p.last_viewed_at,
+               COALESCE(p.version, 1) AS progress_version
+        <include refid="progressFrom"/>
+        <include refid="progressFilters"/>
+        ORDER BY a.student_id ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>

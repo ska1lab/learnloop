@@ -45,6 +45,9 @@ function makeSummary(overrides: Partial<MobileTaskSummary> = {}): MobileTaskSumm
     firstViewedAt: null,
     lastViewedAt: null,
     progressVersion: 1,
+    taskVersion: 1,
+    updatedAfterPublish: false,
+    latestUpdateAt: null,
     progressState: 'NOT_STARTED',
     viewed: false,
     overdue: false,
@@ -454,5 +457,155 @@ describe('useMobileTasksStore', () => {
     await store.loadProgressEvents('101', '9')
     expect(store.eventsErrorType).toBe('withdrawn')
     expect(store.progressEvents).toHaveLength(0)
+  })
+
+  it('syncs updated-after-publish marker, extended due time and recalculated state into detail, list, todo and recent caches', async () => {
+    const staleOverdue = makeSummary({
+      id: '9',
+      progressState: 'OVERDUE',
+      overdue: true,
+      dueAt: '2026-12-28T15:59:00Z',
+      taskVersion: 1,
+    })
+    mockedTodo.mockResolvedValueOnce(makeTodo({
+      pendingCount: 1,
+      overdueRequiredCount: 1,
+      requiredTasks: [staleOverdue],
+    }))
+    mockedList
+      .mockResolvedValueOnce(makeList([staleOverdue]))
+      .mockResolvedValueOnce(makeList([staleOverdue]))
+    mockedDetail.mockResolvedValueOnce(makeDetail({
+      dueAt: '2026-12-31T15:59:00Z',
+      taskVersion: 4,
+      updatedAfterPublish: true,
+      latestUpdateAt: '2026-12-26T03:00:00Z',
+      progressState: 'PENDING',
+      overdue: false,
+      viewed: true,
+      lastViewedAt: '2026-12-26T04:00:00Z',
+      progressVersion: 2,
+    }))
+
+    const store = useMobileTasksStore()
+    await store.loadTodo()
+    await store.loadTaskList('101')
+    await store.loadRecentTasks('101')
+    await store.loadTaskDetail('101', '9')
+
+    expect(store.currentDetail?.updatedAfterPublish).toBe(true)
+    expect(store.currentDetail?.taskVersion).toBe(4)
+    expect(store.currentDetail?.latestUpdateAt).toBe('2026-12-26T03:00:00Z')
+    expect(store.currentDetail?.dueAt).toBe('2026-12-31T15:59:00Z')
+    expect(store.currentDetail?.progressState).toBe('PENDING')
+    expect(store.taskList?.items[0]).toMatchObject({
+      dueAt: '2026-12-31T15:59:00Z',
+      taskVersion: 4,
+      updatedAfterPublish: true,
+      latestUpdateAt: '2026-12-26T03:00:00Z',
+      progressState: 'PENDING',
+      overdue: false,
+    })
+    expect(store.todo?.requiredTasks[0]).toMatchObject({
+      dueAt: '2026-12-31T15:59:00Z',
+      taskVersion: 4,
+      updatedAfterPublish: true,
+      progressState: 'PENDING',
+      overdue: false,
+    })
+    expect(store.recentTasks[0]).toMatchObject({
+      dueAt: '2026-12-31T15:59:00Z',
+      taskVersion: 4,
+      updatedAfterPublish: true,
+      progressState: 'PENDING',
+    })
+  })
+
+  it('refreshes latest update marker and due time into caches after completion conflict reload', async () => {
+    mockedTodo.mockResolvedValueOnce(makeTodo())
+    mockedList.mockResolvedValueOnce(makeList([makeSummary()]))
+    mockedDetail
+      .mockResolvedValueOnce(makeDetail())
+      .mockResolvedValueOnce(makeDetail({
+        dueAt: '2026-12-31T15:59:00Z',
+        taskVersion: 4,
+        updatedAfterPublish: true,
+        latestUpdateAt: '2026-12-26T03:00:00Z',
+        progressState: 'OVERDUE',
+        overdue: true,
+        progressVersion: 3,
+      }))
+    mockedCompletion.mockRejectedValueOnce(createHttpError({
+      type: 'business',
+      statusCode: 200,
+      code: 200501,
+      message: '当前学习进度不可更改，请刷新后重试',
+    }))
+
+    const store = useMobileTasksStore()
+    await store.loadTodo()
+    await store.loadTaskList('101')
+    await store.openTaskDetail('101', '9')
+    const result = await store.updateTaskCompletion('101', '9', true)
+
+    expect(result.ok).toBe(false)
+    expect(result.conflict).toBe(true)
+    for (const item of [store.currentDetail, store.taskList?.items[0], store.todo?.requiredTasks[0]]) {
+      expect(item).toMatchObject({
+        dueAt: '2026-12-31T15:59:00Z',
+        taskVersion: 4,
+        updatedAfterPublish: true,
+        latestUpdateAt: '2026-12-26T03:00:00Z',
+        progressVersion: 3,
+      })
+    }
+  })
+
+  it('clears detail, list, todo and recent caches when detail refresh finds task withdrawn (200402)', async () => {
+    const item = makeSummary()
+    mockedTodo.mockResolvedValueOnce(makeTodo())
+    mockedList
+      .mockResolvedValueOnce(makeList([item]))
+      .mockResolvedValueOnce(makeList([item]))
+    mockedDetail.mockRejectedValueOnce(createHttpError({
+      type: 'business',
+      statusCode: 200,
+      code: 200402,
+      message: '任务已撤回，无法查看',
+    }))
+
+    const store = useMobileTasksStore()
+    await store.loadTodo()
+    await store.loadTaskList('101')
+    await store.loadRecentTasks('101')
+    expect(store.recentTasks).toHaveLength(1)
+
+    await store.loadTaskDetail('101', '9')
+
+    expect(store.currentDetail).toBeNull()
+    expect(store.detailErrorType).toBe('withdrawn')
+    expect(store.taskList?.items).toHaveLength(0)
+    expect(store.todo?.requiredTasks).toHaveLength(0)
+    expect(store.todo?.pendingCount).toBe(0)
+    expect(store.recentTasks).toHaveLength(0)
+  })
+
+  it('keeps archived read-only detail and does not report view or write progress', async () => {
+    mockedDetail.mockResolvedValueOnce(makeDetail({
+      readOnly: true,
+      canComplete: false,
+      taskVersion: 2,
+      updatedAfterPublish: false,
+    }))
+    const store = useMobileTasksStore()
+    await store.openTaskDetail('101', '9')
+
+    expect(mockedReportView).not.toHaveBeenCalled()
+    expect(store.currentDetail?.readOnly).toBe(true)
+    expect(store.currentDetail?.canComplete).toBe(false)
+    const result = await store.updateTaskCompletion('101', '9', true)
+    expect(result.ok).toBe(false)
+    expect(result.archived).toBe(true)
+    expect(mockedCompletion).not.toHaveBeenCalled()
   })
 })

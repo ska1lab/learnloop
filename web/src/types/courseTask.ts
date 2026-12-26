@@ -25,6 +25,9 @@ export interface CourseTaskAllowedActions {
   edit: boolean
   publish: boolean
   delete: boolean
+  withdraw: boolean
+  copy: boolean
+  progress: boolean
 }
 
 export interface CourseTaskEvent {
@@ -34,6 +37,8 @@ export interface CourseTaskEvent {
   actor: CourseTaskActor | null
   reason: string | null
   occurredAt: string
+  beforeData: Record<string, unknown> | null
+  afterData: Record<string, unknown> | null
 }
 
 export interface CourseTaskListItem {
@@ -135,9 +140,72 @@ export interface UpdateCourseTaskPayload {
   pointIds?: string[]
 }
 
+export interface WithdrawCourseTaskPayload {
+  version: number
+  reason: string
+}
+
+export type CourseTaskProgressState =
+  'NOT_STARTED' | 'PENDING' | 'OVERDUE' | 'COMPLETED' | 'OVERDUE_COMPLETED' | 'INCOMPLETE'
+
+export type CourseTaskProgressCompletionFilter = '' | 'COMPLETED' | 'INCOMPLETE'
+export type CourseTaskProgressScopeFilter = '' | 'REQUIRED' | 'OPTIONAL' | 'HISTORICAL'
+
+export interface CourseTaskProgressQuery {
+  pageNo?: number
+  pageSize?: number
+  completion?: CourseTaskProgressCompletionFilter
+  scope?: CourseTaskProgressScopeFilter
+}
+
+export interface CourseTaskProgressItem {
+  studentId: string
+  username: string | null
+  realName: string | null
+  memberStatus: string | null
+  assignmentSource: string | null
+  assignedAt: string | null
+  requiredForStudent: boolean
+  dueAtAssignment: string | null
+  assignmentScope: 'REQUIRED' | 'OPTIONAL' | 'HISTORICAL'
+  completed: boolean
+  completedAt: string | null
+  firstViewedAt: string | null
+  lastViewedAt: string | null
+  progressVersion: number
+  progressState: CourseTaskProgressState | null
+  overdue: boolean
+}
+
+export interface CourseTaskProgress {
+  taskId: string
+  courseId: string
+  courseName: string
+  className: string
+  courseStatus: string
+  title: string | null
+  taskType: CourseTaskType | null
+  priority: CourseTaskPriority
+  requirement: CourseTaskRequirement
+  status: CourseTaskStatus
+  dueAt: string | null
+  withdrawnAt: string | null
+  taskVersion: number
+  readOnly: boolean
+  assignedCount: number
+  completedCount: number
+  incompleteCount: number
+  viewedCount: number
+  total: number
+  pageNo: number
+  pageSize: number
+  items: CourseTaskProgressItem[]
+}
+
 export const COURSE_TASK_PUBLISH_NOT_READY_CODE = 200401
 export const COURSE_TASK_WITHDRAWN_CODE = 200402
 export const COURSE_TASK_UPDATE_NOT_ALLOWED_CODE = 200403
+export const COURSE_TASK_PROGRESS_CONFLICT_CODE = 200501
 
 export const COURSE_TASK_TYPE_OPTIONS: Array<{ value: CourseTaskType; label: string }> = [
   { value: 'PREVIEW', label: '预习' },
@@ -197,4 +265,40 @@ export function formatTaskRequirement(req: CourseTaskRequirement | null | undefi
 
 export function formatTaskStatus(status: CourseTaskStatus): string {
   return STATUS_LABELS[status] ?? status
+}
+
+const EVENT_TYPE_LABELS: Record<string, string> = {
+  PUBLISHED: '发布任务',
+  UPDATED: '修改已发布任务',
+  DUE_EXTENDED: '延期截止时间',
+  WITHDRAWN: '撤回任务',
+}
+
+const PROGRESS_STATE_LABELS: Record<string, string> = {
+  NOT_STARTED: '未开始',
+  PENDING: '已查看待完成',
+  OVERDUE: '已逾期',
+  COMPLETED: '已完成',
+  OVERDUE_COMPLETED: '逾期完成',
+  INCOMPLETE: '未完成',
+}
+
+const PROGRESS_SCOPE_LABELS: Record<string, string> = {
+  REQUIRED: '必做',
+  OPTIONAL: '选做',
+  HISTORICAL: '历史补学',
+}
+
+export function formatTaskEventType(eventType: string): string {
+  return EVENT_TYPE_LABELS[eventType] ?? eventType
+}
+
+export function formatTaskProgressState(state: string | null | undefined): string {
+  if (!state) return '—'
+  return PROGRESS_STATE_LABELS[state] ?? state
+}
+
+export function formatTaskProgressScope(scope: string | null | undefined): string {
+  if (!scope) return '—'
+  return PROGRESS_SCOPE_LABELS[scope] ?? scope
 }
