@@ -49,5 +49,8 @@ public enum AuditEventType {
     COURSE_STUDENT_JOINED_BY_CODE,
 
     // M2.2 知识点导入批次审计（#76）
-    COURSE_KNOWLEDGE_IMPORTED
+    COURSE_KNOWLEDGE_IMPORTED,
+
+    // M2.3 教学任务发布审计（#77）
+    COURSE_TASK_PUBLISHED
 }

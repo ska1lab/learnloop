@@ -7,10 +7,12 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.course.domain.entity.Course;
 import cn.learnloop.system.course.domain.entity.CourseTask;
+import cn.learnloop.system.course.domain.entity.CourseTaskEvent;
 import cn.learnloop.system.course.domain.entity.CourseTaskKnowledgePoint;
 import cn.learnloop.system.course.domain.entity.KnowledgePoint;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
+import cn.learnloop.system.course.domain.enums.CourseTaskEventType;
 import cn.learnloop.system.course.domain.enums.CourseTaskPriority;
 import cn.learnloop.system.course.domain.enums.CourseTaskRequirement;
 import cn.learnloop.system.course.domain.enums.CourseTaskSource;
@@ -26,9 +28,12 @@ import cn.learnloop.system.course.domain.task.CourseTaskFilter;
 import cn.learnloop.system.course.domain.task.CourseTaskKnowledgeRefVO;
 import cn.learnloop.system.course.domain.task.CourseTaskListItemVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPageQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskPublishPreviewVO;
 import cn.learnloop.system.course.domain.task.CourseTaskQueryRow;
 import cn.learnloop.system.course.domain.task.CreateCourseTaskBO;
+import cn.learnloop.system.course.domain.task.PublishCourseTaskBO;
 import cn.learnloop.system.course.domain.task.UpdateCourseTaskBO;
+import cn.learnloop.system.course.mapper.CourseTaskAssignmentMapper;
 import cn.learnloop.system.course.mapper.CourseTaskEventMapper;
 import cn.learnloop.system.course.mapper.CourseTaskKnowledgePointMapper;
 import cn.learnloop.system.course.mapper.CourseTaskMapper;
@@ -39,7 +44,9 @@ import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
 import cn.learnloop.system.course.service.knowledge.KnowledgePointTreeRules;
 import cn.learnloop.system.course.service.lifecycle.CourseRules;
+import cn.learnloop.system.system.domain.enums.AuditEventType;
 import cn.learnloop.system.system.service.UtcTimeUtils;
+import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +55,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -64,6 +72,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 课程教学任务管理服务实现（Step ①：草稿协作、筛选、多知识点关联与删草稿权限）。
@@ -80,8 +89,11 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
     private final CourseTaskMapper taskMapper;
     private final CourseTaskKnowledgePointMapper taskKpMapper;
     private final CourseTaskEventMapper taskEventMapper;
+    private final CourseTaskAssignmentMapper taskAssignmentMapper;
     private final KnowledgePointMapper knowledgePointMapper;
     private final CourseAccessService courseAccessService;
+    private final AuditLogService auditLogService;
+    private final ObjectMapper objectMapper;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
 
@@ -455,6 +467,281 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                     courseId, taskId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
+    }
+
+    @Override
+    public CourseTaskPublishPreviewVO getPublishPreview(LoginUser actor,
+                                                        Long courseId,
+                                                        Long taskId,
+                                                        HttpRequestMeta meta,
+                                                        String requestPath) {
+        CourseAccessContext ctx = courseAccessService.requireAccess(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.TEACHER, false, null, "PREVIEW_PUBLISH_TASK"),
+                meta,
+                requestPath
+        );
+        try {
+            CourseTask task = taskMapper.selectAnyById(taskId);
+            courseAccessService.verifyResourceBelongsToCourse(
+                    courseId,
+                    task != null ? task.getCourseId() : null,
+                    actor,
+                    "COURSE_TASK",
+                    "PREVIEW_PUBLISH_TASK",
+                    meta,
+                    requestPath
+            );
+            if (Boolean.TRUE.equals(task.getDeleted())) {
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED, "任务不存在或已删除");
+            }
+
+            List<CourseTaskKnowledgePoint> links = taskKpMapper.selectByTask(courseId, taskId);
+            List<KnowledgePoint> linkedPoints = loadKnowledgePointsForTask(courseId, links);
+            List<CourseTaskKnowledgeRefVO> kpRefs = loadKnowledgeRefMap(courseId, links)
+                    .getOrDefault(taskId, List.of());
+            List<CourseTaskKnowledgeRefVO> archivedRefs = kpRefs.stream()
+                    .filter(r -> !KnowledgePointStatus.ACTIVE.name().equals(r.getStatus()))
+                    .toList();
+
+            LocalDateTime nowUtc = nowUtcMicros();
+            List<String> blockerCodes = CourseTaskRules.collectPublishBlockers(
+                    ctx.course().getStatus(), task, linkedPoints, nowUtc);
+            List<CourseTaskPublishPreviewVO.Blocker> blockers = buildBlockers(blockerCodes, archivedRefs);
+            if (!CourseTaskStatus.DRAFT.name().equals(task.getStatus())) {
+                blockers.add(0, new CourseTaskPublishPreviewVO.Blocker(
+                        "TASK_NOT_DRAFT", "仅草稿状态任务可以确认发布"));
+            }
+
+            long eligibleCount = taskAssignmentMapper.countEligibleActiveStudents(courseId);
+            Course course = ctx.course();
+            CourseTaskPublishPreviewVO preview = new CourseTaskPublishPreviewVO();
+            preview.setTaskId(String.valueOf(task.getId()));
+            preview.setCourseId(String.valueOf(course.getId()));
+            preview.setCourseName(course.getName());
+            preview.setClassName(course.getClassName());
+            preview.setAcademicYear(course.getAcademicYear());
+            preview.setTerm(course.getTerm());
+            preview.setCourseStatus(course.getStatus());
+            preview.setTaskStatus(task.getStatus());
+            preview.setVersion(task.getVersion() == null ? 1 : task.getVersion());
+            preview.setTitle(task.getTitle());
+            preview.setTaskType(task.getTaskType());
+            preview.setInstructions(task.getInstructions());
+            preview.setLearningObjective(task.getLearningObjective());
+            preview.setEstimatedMinutes(task.getEstimatedMinutes());
+            preview.setPriority(task.getPriority());
+            preview.setRequirement(task.getRequirement());
+            preview.setDueAt(UtcTimeUtils.formatUtc(task.getDueAt()));
+            preview.setEligibleStudentCount(eligibleCount);
+            preview.setKnowledgePoints(kpRefs);
+            preview.setArchivedKnowledgePoints(archivedRefs);
+            preview.setCanPublish(blockers.isEmpty());
+            preview.setBlockingReasons(blockers);
+            return preview;
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[task][db error previewing publish courseId={} taskId={} err={}]",
+                    courseId, taskId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public CourseTaskDetailVO publishTask(LoginUser actor,
+                                          Long courseId,
+                                          Long taskId,
+                                          PublishCourseTaskBO bo,
+                                          HttpRequestMeta meta,
+                                          String requestPath) {
+        if (bo == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求体不能为空");
+        }
+        if (bo.hasUnknownFields()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求包含不支持的字段");
+        }
+        validateVersion(bo.getVersion());
+
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            return tx.execute(status -> publishTaskInTx(actor, courseId, taskId, bo.getVersion(), meta, requestPath));
+        } catch (CourseAccessDeniedInTxException ex) {
+            courseAccessService.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[task][db error publishing task courseId={} taskId={} err={}]",
+                    courseId, taskId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    private CourseTaskDetailVO publishTaskInTx(LoginUser actor,
+                                               Long courseId,
+                                               Long taskId,
+                                               int expectedVersion,
+                                               HttpRequestMeta meta,
+                                               String requestPath) {
+        // 全局无死锁锁序：sys_user(T) -> course(C) -> course_member(T) -> sys_session(T) -> course_task(K)。
+        // 绝不在持有 course(C) 锁后对学生 sys_user 加 FOR UPDATE 锁，避免与账号启用事务死锁。
+        CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.TEACHER, false, null, "PUBLISH_TASK"),
+                "course:task:publish",
+                meta,
+                requestPath
+        );
+        CourseTask current = loadOwnedTaskForUpdateInTx(actor, courseId, taskId, "PUBLISH_TASK", meta, requestPath);
+        if (!Objects.equals(current.getVersion(), expectedVersion)) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+        }
+        if (CourseTaskStatus.WITHDRAWN.name().equals(current.getStatus())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_WITHDRAWN);
+        }
+        if (!CourseTaskStatus.DRAFT.name().equals(current.getStatus())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED, "该任务已发布，无需重复发布");
+        }
+        if (!CourseStatus.ONGOING.name().equals(ctx.course().getStatus())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED, "仅进行中课程可以发布教学任务");
+        }
+
+        // 持锁重读全部关联知识点（flushCache=true），逐一核验归属本课、类型为 POINT、未删除且全部为 ACTIVE
+        List<CourseTaskKnowledgePoint> links = taskKpMapper.selectByTask(courseId, taskId);
+        List<KnowledgePoint> linkedPoints = loadKnowledgePointsForTask(courseId, links);
+        for (KnowledgePoint kp : linkedPoints) {
+            if (kp == null || !Objects.equals(courseId, kp.getCourseId())) {
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_PUBLISH_NOT_READY,
+                        "关联知识点不属于当前课程，请重新选择");
+            }
+        }
+
+        LocalDateTime publishedAt = nowUtcMicros();
+        List<String> blockerCodes = CourseTaskRules.collectPublishBlockers(
+                ctx.course().getStatus(), current, linkedPoints, publishedAt);
+        if (!blockerCodes.isEmpty()) {
+            List<CourseTaskKnowledgeRefVO> archivedRefs = loadKnowledgeRefMap(courseId, links)
+                    .getOrDefault(taskId, List.of()).stream()
+                    .filter(r -> !KnowledgePointStatus.ACTIVE.name().equals(r.getStatus()))
+                    .toList();
+            List<CourseTaskPublishPreviewVO.Blocker> blockers = buildBlockers(blockerCodes, archivedRefs);
+            String msg = blockers.stream().map(CourseTaskPublishPreviewVO.Blocker::getMessage)
+                    .collect(java.util.stream.Collectors.joining("；"));
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_PUBLISH_NOT_READY, msg);
+        }
+
+        Long actorId = actor.getUserId();
+        int updated = taskMapper.markPublished(
+                courseId, taskId, expectedVersion, actorId, publishedAt, String.valueOf(actorId));
+        if (updated != 1) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+        }
+        int newVersion = expectedVersion + 1;
+
+        boolean requiredForStudent = CourseTaskRequirement.REQUIRED.name().equals(current.getRequirement());
+        int assignedCount = taskAssignmentMapper.insertOnPublish(
+                courseId, taskId, publishedAt, requiredForStudent, current.getDueAt());
+
+        Map<String, Object> afterData = new LinkedHashMap<>();
+        afterData.put("status", CourseTaskStatus.PUBLISHED.name());
+        afterData.put("requirement", current.getRequirement());
+        afterData.put("priority", current.getPriority());
+        afterData.put("dueAt", UtcTimeUtils.formatUtc(current.getDueAt()));
+        afterData.put("knowledgePointCount", linkedPoints.size());
+        afterData.put("assignedCount", assignedCount);
+
+        CourseTaskEvent event = new CourseTaskEvent();
+        event.setCourseId(courseId);
+        event.setTaskId(taskId);
+        event.setActorUserId(actorId);
+        event.setEventType(CourseTaskEventType.PUBLISHED.name());
+        event.setTaskVersion(newVersion);
+        event.setBeforeData(null);
+        event.setAfterData(objectMapper.writeValueAsString(afterData));
+        event.setReason(null);
+        event.setOccurredAt(publishedAt);
+        taskEventMapper.insertEvent(event);
+
+        // 普通敏感变更：直写安全审计，失败整事务回滚，不留部分发布或半截分配。
+        // 严格白名单脱敏：仅记录标识与计数，不写任务标题、正文、知识点名或学生个人列表。
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("courseId", String.valueOf(courseId));
+        detail.put("courseNo", ctx.course().getCourseNo());
+        detail.put("taskId", String.valueOf(taskId));
+        detail.put("taskVersion", newVersion);
+        detail.put("requirement", current.getRequirement());
+        detail.put("assignedCount", assignedCount);
+        detail.put("knowledgePointCount", linkedPoints.size());
+        detail.put("action", "PUBLISH_TASK");
+        detail.put("operationId", UUID.randomUUID().toString());
+        auditLogService.recordInCurrentTx(
+                AuditEventType.COURSE_TASK_PUBLISHED,
+                actorId,
+                null,
+                actor.getSessionId(),
+                actor.getClientType(),
+                meta != null ? meta.clientIp() : null,
+                true,
+                null,
+                detail
+        );
+
+        return loadDetailVO(ctx, taskId);
+    }
+
+    private List<KnowledgePoint> loadKnowledgePointsForTask(Long courseId,
+                                                            List<CourseTaskKnowledgePoint> links) {
+        if (links == null || links.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> ids = new LinkedHashSet<>();
+        for (CourseTaskKnowledgePoint link : links) {
+            ids.add(link.getPointId());
+        }
+        List<KnowledgePoint> found = knowledgePointMapper.selectAnyByIds(ids);
+        Map<Long, KnowledgePoint> byId = new HashMap<>();
+        if (found != null) {
+            for (KnowledgePoint kp : found) {
+                if (Objects.equals(courseId, kp.getCourseId())) {
+                    byId.put(kp.getId(), kp);
+                }
+            }
+        }
+        List<KnowledgePoint> result = new ArrayList<>(ids.size());
+        for (Long id : ids) {
+            result.add(byId.get(id));
+        }
+        return result;
+    }
+
+    private List<CourseTaskPublishPreviewVO.Blocker> buildBlockers(List<String> codes,
+                                                                   List<CourseTaskKnowledgeRefVO> archivedRefs) {
+        List<CourseTaskPublishPreviewVO.Blocker> blockers = new ArrayList<>(codes.size());
+        for (String code : codes) {
+            String message = switch (code) {
+                case CourseTaskRules.BLOCKER_COURSE_NOT_ONGOING -> "仅进行中课程可以确认发布任务，请先开启课程";
+                case CourseTaskRules.BLOCKER_MISSING_TITLE -> "请填写任务标题";
+                case CourseTaskRules.BLOCKER_MISSING_TASK_TYPE -> "请选择活动类型";
+                case CourseTaskRules.BLOCKER_MISSING_INSTRUCTIONS -> "请填写任务说明";
+                case CourseTaskRules.BLOCKER_DUE_AT_PAST -> "截止时间须晚于当前时间，请调整或清除截止时间";
+                case CourseTaskRules.BLOCKER_NO_KNOWLEDGE_POINT -> "请至少关联 1 个本课程有效知识点";
+                case CourseTaskRules.BLOCKER_INVALID_KNOWLEDGE_POINTS -> "存在无效或已删除的关联知识点，请先移除或替换";
+                case CourseTaskRules.BLOCKER_ARCHIVED_KNOWLEDGE_POINTS -> {
+                    String names = archivedRefs.stream()
+                            .map(CourseTaskKnowledgeRefVO::getFullPath)
+                            .collect(java.util.stream.Collectors.joining("、"));
+                    yield names.isEmpty()
+                            ? "存在已停用知识点，请先移除或替换为正常使用的知识点"
+                            : "以下关联知识点已停用，须先移除或替换后再发布：" + names;
+                }
+                default -> "任务不满足发布条件";
+            };
+            blockers.add(new CourseTaskPublishPreviewVO.Blocker(code, message));
+        }
+        return blockers;
     }
 
     protected CourseTask loadOwnedTaskForUpdateInTx(LoginUser actor,

@@ -4,7 +4,9 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.handler.GlobalExceptionHandler;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPageQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskPublishPreviewVO;
 import cn.learnloop.system.course.domain.task.CreateCourseTaskBO;
+import cn.learnloop.system.course.domain.task.PublishCourseTaskBO;
 import cn.learnloop.system.course.domain.task.UpdateCourseTaskBO;
 import cn.learnloop.system.course.service.task.ICourseTaskService;
 import cn.learnloop.web.controller.web.WebCourseTaskController;
@@ -73,6 +75,16 @@ class WebCourseTaskControllerTest {
                 "deleteDraft", Long.class, Long.class, Integer.class,
                 HttpServletRequest.class, HttpServletResponse.class);
         assertEquals("@ss.hasPermission('course:task:delete')", del.getAnnotation(PreAuthorize.class).value());
+
+        Method preview = WebCourseTaskController.class.getMethod(
+                "getPublishPreview", Long.class, Long.class,
+                HttpServletRequest.class, HttpServletResponse.class);
+        assertEquals("@ss.hasPermission('course:task:query')", preview.getAnnotation(PreAuthorize.class).value());
+
+        Method publish = WebCourseTaskController.class.getMethod(
+                "publishTask", Long.class, Long.class, PublishCourseTaskBO.class,
+                HttpServletRequest.class, HttpServletResponse.class);
+        assertEquals("@ss.hasPermission('course:task:publish')", publish.getAnnotation(PreAuthorize.class).value());
     }
 
     @Test
@@ -109,5 +121,23 @@ class WebCourseTaskControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
         verify(taskService).deleteDraft(any(), eq(10L), eq(55L), eq(1), any(), any());
+
+        CourseTaskPublishPreviewVO previewVO = new CourseTaskPublishPreviewVO();
+        previewVO.setTaskId("55");
+        previewVO.setCourseId("10");
+        previewVO.setCanPublish(true);
+        when(taskService.getPublishPreview(any(), eq(10L), eq(55L), any(), any())).thenReturn(previewVO);
+        mockMvc.perform(get("/api/web/courses/10/tasks/55/publish-preview"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.data.canPublish").value(true));
+
+        when(taskService.publishTask(any(), eq(10L), eq(55L), any(), any(), any())).thenReturn(created);
+        mockMvc.perform(post("/api/web/courses/10/tasks/55/publish")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.code").value(0));
     }
 }

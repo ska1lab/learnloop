@@ -7,7 +7,9 @@ import cn.learnloop.framework.security.SecurityFrameworkUtils;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
 import cn.learnloop.system.course.domain.task.CourseTaskListItemVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPageQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskPublishPreviewVO;
 import cn.learnloop.system.course.domain.task.CreateCourseTaskBO;
+import cn.learnloop.system.course.domain.task.PublishCourseTaskBO;
 import cn.learnloop.system.course.domain.task.UpdateCourseTaskBO;
 import cn.learnloop.system.course.service.task.ICourseTaskService;
 import cn.learnloop.web.controller.common.AuthControllerSupport;
@@ -130,5 +132,41 @@ public class WebCourseTaskController {
                 request.getRequestURI()
         );
         return CommonResult.success(null);
+    }
+
+    @GetMapping("/{taskId}/publish-preview")
+    @PreAuthorize("@ss.hasPermission('course:task:query')")
+    public CommonResult<CourseTaskPublishPreviewVO> getPublishPreview(@PathVariable("courseId") Long courseId,
+                                                                      @PathVariable("taskId") Long taskId,
+                                                                      HttpServletRequest request,
+                                                                      HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(courseTaskService.getPublishPreview(
+                actor,
+                courseId,
+                taskId,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
+    }
+
+    @PostMapping("/{taskId}/publish")
+    @PreAuthorize("@ss.hasPermission('course:task:publish')")
+    public CommonResult<CourseTaskDetailVO> publishTask(@PathVariable("courseId") Long courseId,
+                                                        @PathVariable("taskId") Long taskId,
+                                                        @Valid @RequestBody PublishCourseTaskBO bo,
+                                                        HttpServletRequest request,
+                                                        HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(courseTaskService.publishTask(
+                actor,
+                courseId,
+                taskId,
+                bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
     }
 }

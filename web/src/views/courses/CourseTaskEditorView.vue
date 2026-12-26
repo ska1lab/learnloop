@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { AlertCircle, ArrowLeft, Loader2, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
+import { AlertCircle, ArrowLeft, Loader2, RefreshCw, Save, Send, Trash2 } from 'lucide-vue-next'
 import { fetchKnowledgeTreeApi } from '@/api/courseKnowledge'
 import {
   createCourseTaskDraftApi,
@@ -10,6 +10,7 @@ import {
   updateCourseTaskDraftApi,
 } from '@/api/courseTasks'
 import TaskKnowledgePointPicker from '@/components/courses/TaskKnowledgePointPicker.vue'
+import TaskPublishPreviewDialog from '@/components/courses/TaskPublishPreviewDialog.vue'
 import TaskStatusBadge from '@/components/courses/TaskStatusBadge.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -71,6 +72,7 @@ const loading = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const confirmDelete = ref(false)
+const previewOpen = ref(false)
 const loadError = ref('')
 const saveError = ref('')
 const saveMessage = ref('')
@@ -115,6 +117,13 @@ const canDelete = computed(
     isEditMode.value &&
     Boolean(detail.value?.allowedActions.delete) &&
     hasPermission('course:task:delete'),
+)
+
+const canPublish = computed(
+  () =>
+    course.value?.status !== 'ARCHIVED' &&
+    hasPermission('course:task:publish') &&
+    (!isEditMode.value || Boolean(detail.value?.allowedActions.publish)),
 )
 
 function applyDetail(data: CourseTaskDetail) {
@@ -314,6 +323,21 @@ function goBackList() {
   router.push({ name: ROUTE_NAMES.courseTasks, params: { courseId: courseId.value } })
 }
 
+async function openPublishPreview() {
+  if (!canPublish.value) return
+  if (!isEditMode.value || isDirty.value) {
+    const saved = await saveDraft()
+    if (!saved) return
+  }
+  previewOpen.value = true
+}
+
+function handlePublished(published: CourseTaskDetail) {
+  applyDetail(published)
+  saveError.value = ''
+  saveMessage.value = `任务已发布（v${published.version}，已为 ${published.assignedCount} 名在课启用学生生成分配）。`
+}
+
 onBeforeRouteLeave(() => {
   if (allowLeaveOnce) {
     allowLeaveOnce = false
@@ -388,6 +412,7 @@ onBeforeUnmount(() => {
           <Button
             v-if="canEdit"
             type="button"
+            variant="outline"
             size="sm"
             :disabled="saving || loading"
             data-testid="save-draft-btn"
@@ -396,6 +421,17 @@ onBeforeUnmount(() => {
             <Loader2 v-if="saving" class="animate-spin" />
             <Save v-else />
             <span>{{ saving ? '保存中...' : '保存草稿' }}</span>
+          </Button>
+          <Button
+            v-if="canPublish"
+            type="button"
+            size="sm"
+            :disabled="saving || loading"
+            data-testid="preview-publish-btn"
+            @click="openPublishPreview"
+          >
+            <Send />
+            <span>预览并发布</span>
           </Button>
         </div>
       </div>
@@ -636,5 +672,19 @@ onBeforeUnmount(() => {
         </template>
       </template>
     </CardContent>
+
+    <TaskPublishPreviewDialog
+      v-if="detail"
+      v-model:open="previewOpen"
+      :course-id="courseId"
+      :task-id="detail.id"
+      @published="handlePublished"
+      @conflict="
+        (msg) => {
+          versionConflict = true
+          saveError = msg
+        }
+      "
+    />
   </Card>
 </template>

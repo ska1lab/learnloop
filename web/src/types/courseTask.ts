@@ -1,3 +1,5 @@
+import type { CourseTerm } from '@/types/course'
+
 export type CourseTaskType = 'PREVIEW' | 'STUDY' | 'REVIEW' | 'PRACTICE' | 'OTHER'
 
 export type CourseTaskPriority = 'NORMAL' | 'IMPORTANT' | 'URGENT'
@@ -77,7 +79,7 @@ export interface CourseTaskPublishPreview {
   courseName: string
   className: string
   academicYear: number
-  term: string
+  term: CourseTerm
   courseStatus: string
   taskStatus: CourseTaskStatus
   version: number

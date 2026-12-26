@@ -10,10 +10,12 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   Trash2,
 } from 'lucide-vue-next'
 import { fetchKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { deleteCourseTaskDraftApi, fetchCourseTasksApi } from '@/api/courseTasks'
+import TaskPublishPreviewDialog from '@/components/courses/TaskPublishPreviewDialog.vue'
 import TaskStatusBadge from '@/components/courses/TaskStatusBadge.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -65,6 +67,8 @@ const error = ref('')
 const actionError = ref('')
 const confirmDeleteTask = ref<CourseTaskListItem | null>(null)
 const deletingId = ref('')
+const previewTaskId = ref('')
+const previewOpen = ref(false)
 
 let loadSeq = 0
 let abortController: AbortController | null = null
@@ -164,6 +168,11 @@ function resetFilters() {
   keyword.value = ''
   pageNo.value = 1
   loadTasks()
+}
+
+function openPreview(taskId: string) {
+  previewTaskId.value = taskId
+  previewOpen.value = true
 }
 
 function goCreate() {
@@ -514,6 +523,22 @@ onBeforeUnmount(() => {
               <td class="px-3.5 py-3 text-right whitespace-nowrap">
                 <div class="inline-flex items-center gap-1">
                   <Button
+                    v-if="
+                      item.status === 'DRAFT' &&
+                      item.allowedActions.publish &&
+                      hasPermission('course:task:publish')
+                    "
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="h-7 px-2 text-xs"
+                    :data-testid="`publish-task-btn-${item.id}`"
+                    @click="openPreview(item.id)"
+                  >
+                    <Send class="size-3" />
+                    <span>发布</span>
+                  </Button>
+                  <Button
                     type="button"
                     variant="outline"
                     size="sm"
@@ -585,5 +610,13 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </CardContent>
+
+    <TaskPublishPreviewDialog
+      v-model:open="previewOpen"
+      :course-id="courseId"
+      :task-id="previewTaskId"
+      @published="loadTasks"
+      @conflict="loadTasks"
+    />
   </Card>
 </template>

@@ -1,0 +1,63 @@
+package cn.learnloop.system.course.mapper;
+
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.time.LocalDateTime;
+
+/**
+ * 个人任务分配表 {@code course_task_assignment} Mapper。
+ */
+@Mapper
+public interface CourseTaskAssignmentMapper {
+
+    /**
+     * 统计当前课程内符合发布分配条件的学生人数（ACTIVE 成员且平台账号 ENABLED、未删除）。
+     */
+    @Select("""
+            SELECT COUNT(*)
+            FROM course_member cm
+            JOIN sys_user u ON u.id = cm.user_id
+            WHERE cm.course_id = #{courseId}
+              AND cm.member_role = 'STUDENT'
+              AND cm.member_status = 'ACTIVE'
+              AND u.user_type = 'student'
+              AND u.status = 'ENABLED'
+              AND u.deleted = FALSE
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    long countEligibleActiveStudents(@Param("courseId") Long courseId);
+
+    /**
+     * 发布任务时为当前全体有效且启用的在课学生生成个人分配（冲突忽略保留原行）。
+     */
+    @Insert("""
+            INSERT INTO course_task_assignment (
+                course_id, task_id, student_id, assigned_at, source, required_for_student, due_at_assignment
+            )
+            SELECT cm.course_id,
+                   #{taskId},
+                   cm.user_id,
+                   #{assignedAt},
+                   'PUBLISH',
+                   #{requiredForStudent},
+                   #{dueAtAssignment}
+            FROM course_member cm
+            JOIN sys_user u ON u.id = cm.user_id
+            WHERE cm.course_id = #{courseId}
+              AND cm.member_role = 'STUDENT'
+              AND cm.member_status = 'ACTIVE'
+              AND u.user_type = 'student'
+              AND u.status = 'ENABLED'
+              AND u.deleted = FALSE
+            ON CONFLICT (course_id, task_id, student_id) DO NOTHING
+            """)
+    int insertOnPublish(@Param("courseId") Long courseId,
+                        @Param("taskId") Long taskId,
+                        @Param("assignedAt") LocalDateTime assignedAt,
+                        @Param("requiredForStudent") boolean requiredForStudent,
+                        @Param("dueAtAssignment") LocalDateTime dueAtAssignment);
+}

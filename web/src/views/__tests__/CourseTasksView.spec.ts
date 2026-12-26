@@ -67,6 +67,7 @@ describe('CourseTasksView', () => {
     auth.user = {
       id: '1',
       username: 'T10001',
+      displayName: '张老师',
       realName: '张老师',
       userType: 'teacher',
       role: 'teacher',
@@ -128,6 +129,7 @@ describe('CourseTasksView', () => {
       code: 0,
       msg: 'ok',
       data: null,
+      success: true,
     })
 
     const router = createRouter({

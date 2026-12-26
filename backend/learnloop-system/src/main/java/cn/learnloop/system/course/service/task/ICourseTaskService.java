@@ -5,7 +5,9 @@ import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
 import cn.learnloop.system.course.domain.task.CourseTaskListItemVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPageQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskPublishPreviewVO;
 import cn.learnloop.system.course.domain.task.CreateCourseTaskBO;
+import cn.learnloop.system.course.domain.task.PublishCourseTaskBO;
 import cn.learnloop.system.course.domain.task.UpdateCourseTaskBO;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 
@@ -46,4 +48,17 @@ public interface ICourseTaskService {
                      Integer version,
                      HttpRequestMeta meta,
                      String requestPath);
+
+    CourseTaskPublishPreviewVO getPublishPreview(LoginUser actor,
+                                                 Long courseId,
+                                                 Long taskId,
+                                                 HttpRequestMeta meta,
+                                                 String requestPath);
+
+    CourseTaskDetailVO publishTask(LoginUser actor,
+                                   Long courseId,
+                                   Long taskId,
+                                   PublishCourseTaskBO bo,
+                                   HttpRequestMeta meta,
+                                   String requestPath);
 }
