@@ -128,6 +128,9 @@ onShow(() => {
   }
   if (courseId.value) {
     void fetchDetail()
+    if (activeTab.value === 'knowledge') {
+      void knowledgeStore.loadTree(courseId.value)
+    }
   }
 })
 

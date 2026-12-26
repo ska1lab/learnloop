@@ -66,12 +66,14 @@ const commitResult = ref<KnowledgePointImportResult | null>(null)
 
 let previewSeq = 0
 let commitSeq = 0
+let downloadSeq = 0
 let unmounted = false
 
 onBeforeUnmount(() => {
   unmounted = true
   previewSeq += 1
   commitSeq += 1
+  downloadSeq += 1
 })
 
 const hasChangesToCommit = computed(() => {
@@ -108,10 +110,12 @@ const flatPreviewRows = computed(() => {
 function resetState() {
   previewSeq += 1
   commitSeq += 1
+  downloadSeq += 1
   selectedFile.value = null
   preview.value = null
   commitResult.value = null
   errorMessage.value = ''
+  downloadBusy.value = false
   previewBusy.value = false
   commitBusy.value = false
   if (fileInputRef.value) {
@@ -180,18 +184,19 @@ function clearFile() {
 
 async function handleDownloadTemplate() {
   if (downloadBusy.value || !props.courseId) return
+  const seq = ++downloadSeq
   downloadBusy.value = true
   errorMessage.value = ''
   const cid = props.courseId
   try {
     const blob = await downloadKnowledgeImportTemplateApi(cid)
-    if (unmounted || props.courseId !== cid) return
+    if (unmounted || seq !== downloadSeq || props.courseId !== cid) return
     saveWorkbook(blob, 'learnloop-knowledge-point-import-template.xlsx')
   } catch (err) {
-    if (unmounted || props.courseId !== cid) return
+    if (unmounted || seq !== downloadSeq || props.courseId !== cid) return
     handleRequestError(err, '下载导入模板失败，请重试。')
   } finally {
-    if (!unmounted) {
+    if (!unmounted && seq === downloadSeq) {
       downloadBusy.value = false
     }
   }
@@ -264,6 +269,7 @@ function handleRequestError(err: unknown, fallback: string) {
       return
     }
     if (err.businessCode === COURSE_STATUS_NOT_ALLOWED_CODE) {
+      preview.value = null
       errorMessage.value = err.message || '课程已归档，当前仅支持只读查阅。'
       emit('statusChanged')
       return

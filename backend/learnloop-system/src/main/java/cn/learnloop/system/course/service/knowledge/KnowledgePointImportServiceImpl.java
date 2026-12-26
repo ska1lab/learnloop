@@ -40,11 +40,11 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -59,6 +59,8 @@ import java.util.UUID;
 public class KnowledgePointImportServiceImpl implements IKnowledgePointImportService {
 
     private static final String IMPORT_PERMISSION = "course:knowledge:import";
+    private static final EnumSet<CourseStatus> WRITABLE_COURSE_STATUSES =
+            EnumSet.of(CourseStatus.PREPARING, CourseStatus.ONGOING);
 
     private final KnowledgePointMapper knowledgePointMapper;
     private final CourseAccessService courseAccessService;
@@ -93,11 +95,8 @@ public class KnowledgePointImportServiceImpl implements IKnowledgePointImportSer
                                                        HttpRequestMeta meta,
                                                        String requestPath) {
         CourseAccessRequirement requirement = new CourseAccessRequirement(
-                CourseMemberRole.TEACHER, false, null, "PREVIEW_KNOWLEDGE_IMPORT");
+                CourseMemberRole.TEACHER, false, WRITABLE_COURSE_STATUSES, "PREVIEW_KNOWLEDGE_IMPORT");
         CourseAccessContext ctx = courseAccessService.requireAccess(actor, courseId, requirement, meta, requestPath);
-        if (CourseStatus.ARCHIVED.name().equals(ctx.course().getStatus())) {
-            throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED);
-        }
 
         KnowledgePointImportWorkbook.ReadResult read = KnowledgePointImportWorkbook.readWithBytes(
                 file, maxFileBytes, maxRows, maxUncompressedBytes);
@@ -141,11 +140,8 @@ public class KnowledgePointImportServiceImpl implements IKnowledgePointImportSer
                                                       HttpRequestMeta meta,
                                                       String requestPath) {
         CourseAccessRequirement requirement = new CourseAccessRequirement(
-                CourseMemberRole.TEACHER, false, null, "CONFIRM_KNOWLEDGE_IMPORT");
-        CourseAccessContext preCtx = courseAccessService.requireAccess(actor, courseId, requirement, meta, requestPath);
-        if (CourseStatus.ARCHIVED.name().equals(preCtx.course().getStatus())) {
-            throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED);
-        }
+                CourseMemberRole.TEACHER, false, WRITABLE_COURSE_STATUSES, "CONFIRM_KNOWLEDGE_IMPORT");
+        courseAccessService.requireAccess(actor, courseId, requirement, meta, requestPath);
         String submittedPreviewVersion = previewVersion == null ? "" : previewVersion.strip();
         if (submittedPreviewVersion.isEmpty() || submittedPreviewVersion.length() > 128) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_IMPORT_PREVIEW_CHANGED, "缺少有效的预览版本，请重新预览");
@@ -176,13 +172,10 @@ public class KnowledgePointImportServiceImpl implements IKnowledgePointImportSer
                                                      HttpRequestMeta meta,
                                                      String requestPath) {
         CourseAccessRequirement requirement = new CourseAccessRequirement(
-                CourseMemberRole.TEACHER, false, null, "CONFIRM_KNOWLEDGE_IMPORT");
+                CourseMemberRole.TEACHER, false, WRITABLE_COURSE_STATUSES, "CONFIRM_KNOWLEDGE_IMPORT");
         CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
                 actor, courseId, requirement, IMPORT_PERMISSION, meta, requestPath);
         Course course = ctx.course();
-        if (CourseStatus.ARCHIVED.name().equals(course.getStatus())) {
-            throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED);
-        }
 
         List<KnowledgePoint> activeNodes = knowledgePointMapper.selectActiveByCourseId(courseId);
         String currentCatalogVersion = KnowledgePointImportPlanner.computeCatalogVersion(course, activeNodes);
@@ -200,12 +193,16 @@ public class KnowledgePointImportServiceImpl implements IKnowledgePointImportSer
             );
         }
 
+        String operationId = UUID.randomUUID().toString();
+        if (plan.newChapterCount() == 0 && plan.newPointCount() == 0) {
+            return new KnowledgePointImportResultVO(operationId, plan.totalRows(), 0, 0, plan.skipCount(), 0);
+        }
+
         LocalDateTime nowUtc = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
         String actorKey = String.valueOf(actor.getUserId());
-        String operationId = UUID.randomUUID().toString();
 
         // Build lookup map of existing path keys -> DB IDs and per-parent next sortOrder
-        Map<String, Long> nodeIdByKey = buildExistingPathKeyToIdMap(activeNodes);
+        Map<String, Long> nodeIdByKey = KnowledgePointImportPlanner.buildExistingPathKeyToIdMap(activeNodes);
         Map<Long, Integer> nextSortOrderByParent = buildNextSortOrderByParent(activeNodes);
 
         // Insert missing chapters (level-1 before level-2)
@@ -301,29 +298,6 @@ public class KnowledgePointImportServiceImpl implements IKnowledgePointImportSer
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "导入预览校验密钥未配置");
         }
         return secret.strip();
-    }
-
-    private static Map<String, Long> buildExistingPathKeyToIdMap(List<KnowledgePoint> activeNodes) {
-        Map<Long, KnowledgePoint> byId = new LinkedHashMap<>();
-        for (KnowledgePoint node : activeNodes) {
-            if (node != null && node.getId() != null && !Boolean.TRUE.equals(node.getDeleted())) {
-                byId.put(node.getId(), node);
-            }
-        }
-        List<KnowledgePoint> ordered = new ArrayList<>(byId.values());
-        ordered.sort(Comparator.comparingInt(n -> KnowledgePointTreeRules.computeDepth(n.getId(), byId)));
-
-        Map<Long, String> keyById = new HashMap<>();
-        Map<String, Long> idByPathKey = new HashMap<>();
-        String root = KnowledgePointImportPlanner.rootKey();
-        for (KnowledgePoint node : ordered) {
-            String parentKey = node.getParentId() == null ? root : keyById.getOrDefault(node.getParentId(), root);
-            String norm = KnowledgePointTreeRules.normalizeNameKey(node.getName());
-            String pathKey = parentKey + "/" + norm.length() + ":" + norm;
-            keyById.put(node.getId(), pathKey);
-            idByPathKey.put(pathKey, node.getId());
-        }
-        return idByPathKey;
     }
 
     private static Map<Long, Integer> buildNextSortOrderByParent(List<KnowledgePoint> activeNodes) {

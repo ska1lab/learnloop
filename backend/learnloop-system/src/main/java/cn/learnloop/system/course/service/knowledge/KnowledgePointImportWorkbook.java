@@ -86,7 +86,7 @@ public final class KnowledgePointImportWorkbook {
             throw invalidTemplate("仅支持 .xlsx 格式文件");
         }
         if (file.getSize() > maxFileBytes) {
-            throw limitExceeded("导入文件大小超过 5 MiB 限制");
+            throw limitExceeded(formatSizeLimitMessage(maxFileBytes));
         }
         try {
             byte[] bytes = file.getBytes();
@@ -94,7 +94,7 @@ public final class KnowledgePointImportWorkbook {
                 throw invalidTemplate("请选择非空的 .xlsx 文件");
             }
             if (bytes.length > maxFileBytes) {
-                throw limitExceeded("导入文件大小超过 5 MiB 限制");
+                throw limitExceeded(formatSizeLimitMessage(maxFileBytes));
             }
             checkArchive(bytes, maxUncompressedBytes);
             List<ParsedRow> entries = parseWorkbookBytes(bytes, maxRows);
@@ -376,6 +376,14 @@ public final class KnowledgePointImportWorkbook {
 
     private static ServiceException invalidTemplate(String message) {
         return new ServiceException(CourseErrorCodeConstants.COURSE_IMPORT_TEMPLATE_INVALID, message);
+    }
+
+    private static String formatSizeLimitMessage(long maxFileBytes) {
+        long mib = 1024L * 1024L;
+        if (maxFileBytes % mib == 0) {
+            return "导入文件大小超过 " + (maxFileBytes / mib) + " MiB 限制";
+        }
+        return "导入文件大小超过上限（" + maxFileBytes + " 字节）";
     }
 
     private static ServiceException limitExceeded(String message) {

@@ -90,6 +90,26 @@ class KnowledgePointImportPlannerTest {
         assertTrue(plan.errors().stream().anyMatch(e -> "CHAPTER_PATH_IS_POINT".equals(e.getReasonCode())));
         assertTrue(plan.errors().stream().anyMatch(e -> "POINT_PATH_IS_CHAPTER".equals(e.getReasonCode())));
         assertTrue(plan.errors().stream().anyMatch(e -> "DUPLICATE_PATH_IN_FILE".equals(e.getReasonCode())));
+
+        // When level-2 chapter collides with an existing point, level-1 MUST NOT be tentatively added
+        KnowledgePoint l1 = kp(20L, 10L, null, "CHAPTER", "现有章", "ACTIVE", 1);
+        KnowledgePoint l2Point = kp(21L, 10L, 20L, "POINT", "已有点", "ACTIVE", 1);
+        var l2Conflict = KnowledgePointImportPlanner.plan(c, List.of(l1, l2Point), List.of(
+                new ParsedRow(2, "现有章", "已有点", "新子点", null, null, false, null, null, null)
+        ));
+        assertFalse(l2Conflict.canCommit());
+        assertEquals(0, l2Conflict.newChapterCount());
+        assertEquals(0, l2Conflict.newPointCount());
+        assertEquals(1, l2Conflict.errorCount());
+
+        // When a brand-new level-1 chapter's level-2 collides with a point in the same row's name check, nothing leaks
+        var dupNewL1 = KnowledgePointImportPlanner.plan(c, List.of(rootPoint, ch1), List.of(
+                new ParsedRow(2, "新章甲", "新小节", "点一", null, null, false, null, null, null),
+                new ParsedRow(3, "新章甲", "新小节", "点一", null, null, false, null, null, null)
+        ));
+        assertFalse(dupNewL1.canCommit());
+        assertEquals(2, dupNewL1.newChapterCount());
+        assertEquals(1, dupNewL1.errorCount());
     }
 
     @Test

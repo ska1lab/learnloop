@@ -88,8 +88,8 @@ export const useMobileKnowledgeStore = defineStore('mobileKnowledge', () => {
         collectChapterIds(res.nodes, autoExpand, 2)
         expandedIds.value = autoExpand
       }
-      else if (switchingCourse || expandedIds.value.size === 0) {
-        // 默认展开一级章节
+      else if (switchingCourse || expandedIds.value.size === 0 || (appliedKeyword.value === '' && searchKeyword === '')) {
+        // 默认展开一级章节（清空搜索时恢复默认层级）
         const defaults = new Set<string>()
         collectChapterIds(res.nodes, defaults, 1)
         expandedIds.value = defaults

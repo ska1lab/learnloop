@@ -291,57 +291,42 @@ public final class KnowledgePointImportPlanner {
 
             String parentKey = ROOT_KEY;
             String parentPath = "";
-            boolean chapterConflict = false;
 
+            // Pre-validate chapter/point collisions before mutating previewTree or newChapters
+            String ch1Key = null;
+            String ch1Path = null;
+            boolean createCh1 = false;
             if (row.level1Chapter() != null) {
                 String ch1Norm = KnowledgePointTreeRules.normalizeNameKey(row.level1Chapter());
-                String ch1Key = childKey(ROOT_KEY, ch1Norm);
-                String ch1Path = row.level1Chapter();
-                String existingType = plannedNodeTypeByKey.get(ch1Key);
-                if (KnowledgeNodeType.POINT.name().equals(existingType)) {
+                ch1Key = childKey(ROOT_KEY, ch1Norm);
+                ch1Path = row.level1Chapter();
+                String existingCh1Type = plannedNodeTypeByKey.get(ch1Key);
+                if (KnowledgeNodeType.POINT.name().equals(existingCh1Type)) {
                     errors.add(new RowIssue(row.rowNumber(), "level1Chapter", "CHAPTER_PATH_IS_POINT",
                             "一级章节“" + ch1Path + "”与已有或待创建的根层知识点同名"));
-                    chapterConflict = true;
-                } else if (existingType == null) {
-                    plannedNodeTypeByKey.put(ch1Key, KnowledgeNodeType.CHAPTER.name());
-                    newChapters.add(new PlannedChapter(ch1Key, ROOT_KEY, row.level1Chapter(), 1, null));
-                    MutableNode mNode = new MutableNode(
-                            ch1Key, KnowledgeNodeType.CHAPTER.name(), row.level1Chapter(), ch1Path, 1,
-                            "CREATE", null, KnowledgePointStatus.ACTIVE.name(), null, null, false);
-                    previewNodesByKey.put(ch1Key, mNode);
-                    rootPreviewNodes.put(ch1Key, mNode);
+                    continue;
                 }
+                createCh1 = existingCh1Type == null;
                 parentKey = ch1Key;
                 parentPath = ch1Path;
             }
 
-            if (!chapterConflict && row.level2Chapter() != null) {
+            String ch2Key = null;
+            String ch2Path = null;
+            boolean createCh2 = false;
+            if (row.level2Chapter() != null) {
                 String ch2Norm = KnowledgePointTreeRules.normalizeNameKey(row.level2Chapter());
-                String ch2Key = childKey(parentKey, ch2Norm);
-                String ch2Path = parentPath + KnowledgePointTreeRules.PATH_SEPARATOR + row.level2Chapter();
-                String existingType = plannedNodeTypeByKey.get(ch2Key);
-                if (KnowledgeNodeType.POINT.name().equals(existingType)) {
+                ch2Key = childKey(parentKey, ch2Norm);
+                ch2Path = parentPath + KnowledgePointTreeRules.PATH_SEPARATOR + row.level2Chapter();
+                String existingCh2Type = plannedNodeTypeByKey.get(ch2Key);
+                if (KnowledgeNodeType.POINT.name().equals(existingCh2Type)) {
                     errors.add(new RowIssue(row.rowNumber(), "level2Chapter", "CHAPTER_PATH_IS_POINT",
                             "二级章节“" + ch2Path + "”与已有或待创建的知识点同名"));
-                    chapterConflict = true;
-                } else if (existingType == null) {
-                    plannedNodeTypeByKey.put(ch2Key, KnowledgeNodeType.CHAPTER.name());
-                    newChapters.add(new PlannedChapter(ch2Key, parentKey, row.level2Chapter(), 2, null));
-                    MutableNode mNode = new MutableNode(
-                            ch2Key, KnowledgeNodeType.CHAPTER.name(), row.level2Chapter(), ch2Path, 2,
-                            "CREATE", null, KnowledgePointStatus.ACTIVE.name(), null, null, false);
-                    previewNodesByKey.put(ch2Key, mNode);
-                    MutableNode parentPreview = previewNodesByKey.get(parentKey);
-                    if (parentPreview != null) {
-                        parentPreview.children.put(ch2Key, mNode);
-                    }
+                    continue;
                 }
+                createCh2 = existingCh2Type == null;
                 parentKey = ch2Key;
                 parentPath = ch2Path;
-            }
-
-            if (chapterConflict) {
-                continue;
             }
 
             String pointNorm = KnowledgePointTreeRules.normalizeNameKey(row.pointName());
@@ -384,6 +369,29 @@ public final class KnowledgePointImportPlanner {
                 errors.add(new RowIssue(row.rowNumber(), "pointName", "DUPLICATE_PATH_IN_FILE",
                         "第 " + row.rowNumber() + " 行与第 " + prevNewRow + " 行知识点路径重复：" + fullPath));
                 continue;
+            }
+
+            // Row passed all validations: commit planned chapters and point to plan + previewTree
+            if (createCh1 && ch1Key != null) {
+                plannedNodeTypeByKey.put(ch1Key, KnowledgeNodeType.CHAPTER.name());
+                newChapters.add(new PlannedChapter(ch1Key, ROOT_KEY, row.level1Chapter(), 1, null));
+                MutableNode mNode = new MutableNode(
+                        ch1Key, KnowledgeNodeType.CHAPTER.name(), row.level1Chapter(), ch1Path, 1,
+                        "CREATE", null, KnowledgePointStatus.ACTIVE.name(), null, null, false);
+                previewNodesByKey.put(ch1Key, mNode);
+                rootPreviewNodes.put(ch1Key, mNode);
+            }
+            if (createCh2 && ch2Key != null && ch1Key != null) {
+                plannedNodeTypeByKey.put(ch2Key, KnowledgeNodeType.CHAPTER.name());
+                newChapters.add(new PlannedChapter(ch2Key, ch1Key, row.level2Chapter(), 2, null));
+                MutableNode mNode = new MutableNode(
+                        ch2Key, KnowledgeNodeType.CHAPTER.name(), row.level2Chapter(), ch2Path, 2,
+                        "CREATE", null, KnowledgePointStatus.ACTIVE.name(), null, null, false);
+                previewNodesByKey.put(ch2Key, mNode);
+                MutableNode parentPreview = previewNodesByKey.get(ch1Key);
+                if (parentPreview != null) {
+                    parentPreview.children.put(ch2Key, mNode);
+                }
             }
 
             plannedNodeTypeByKey.put(pointKey, KnowledgeNodeType.POINT.name());
@@ -445,7 +453,35 @@ public final class KnowledgePointImportPlanner {
         return ROOT_KEY;
     }
 
-    private static String childKey(String parentKey, String normalizedName) {
+    public static String pathKey(String parentKey, String normalizedName) {
         return parentKey + "/" + normalizedName.length() + ":" + normalizedName;
+    }
+
+    public static Map<String, Long> buildExistingPathKeyToIdMap(List<KnowledgePoint> activeNodes) {
+        Map<Long, KnowledgePoint> byId = new LinkedHashMap<>();
+        if (activeNodes != null) {
+            for (KnowledgePoint node : activeNodes) {
+                if (node != null && node.getId() != null && !Boolean.TRUE.equals(node.getDeleted())) {
+                    byId.put(node.getId(), node);
+                }
+            }
+        }
+        List<KnowledgePoint> ordered = new ArrayList<>(byId.values());
+        ordered.sort(Comparator.comparingInt(n -> KnowledgePointTreeRules.computeDepth(n.getId(), byId)));
+
+        Map<Long, String> keyById = new HashMap<>();
+        Map<String, Long> idByPathKey = new HashMap<>();
+        for (KnowledgePoint node : ordered) {
+            String parentKey = node.getParentId() == null ? ROOT_KEY : keyById.getOrDefault(node.getParentId(), ROOT_KEY);
+            String norm = KnowledgePointTreeRules.normalizeNameKey(node.getName());
+            String pathKey = pathKey(parentKey, norm);
+            keyById.put(node.getId(), pathKey);
+            idByPathKey.put(pathKey, node.getId());
+        }
+        return idByPathKey;
+    }
+
+    private static String childKey(String parentKey, String normalizedName) {
+        return pathKey(parentKey, normalizedName);
     }
 }

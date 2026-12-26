@@ -105,6 +105,9 @@ public class MobileKnowledgePointServiceImpl implements IMobileKnowledgePointSer
                     || !KnowledgePointStatus.ACTIVE.name().equals(target.getStatus())) {
                 throw new ServiceException(CourseErrorCodeConstants.KNOWLEDGE_POINT_STRUCTURE_CONFLICT, "知识点不存在或已停用");
             }
+            if (!KnowledgeNodeType.POINT.name().equals(target.getNodeType())) {
+                throw new ServiceException(CourseErrorCodeConstants.KNOWLEDGE_POINT_STRUCTURE_CONFLICT, "请选择具体知识点查看详情");
+            }
             activeNodes = filterActiveStatus(knowledgePointMapper.selectActiveByCourseId(courseId));
             edges = prerequisiteMapper.selectByCourseId(courseId);
         } catch (ServiceException ex) {

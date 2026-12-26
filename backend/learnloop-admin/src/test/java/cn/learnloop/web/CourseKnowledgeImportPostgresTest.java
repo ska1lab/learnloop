@@ -256,6 +256,20 @@ class CourseKnowledgeImportPostgresTest {
         assertFalse(auditDetail.contains("SELECT 查询"));
         assertFalse(auditDetail.contains("事务基础"));
 
+        // 6b) Re-importing the exact same file is an all-skip no-op and writes NO extra empty batch audit row
+        JsonNode noopPreview = postMultipartJson("/api/web/courses/" + c1 + "/knowledge-points/import-preview",
+                ownerToken, "good.xlsx", goodBytes, Map.of());
+        assertEquals(0, noopPreview.get("code").asInt());
+        assertEquals(0, noopPreview.get("data").get("newChapterCount").asInt());
+        assertEquals(0, noopPreview.get("data").get("newPointCount").asInt());
+        JsonNode noopConfirm = postMultipartJson("/api/web/courses/" + c1 + "/knowledge-points/import",
+                ownerToken, "good.xlsx", goodBytes,
+                Map.of("previewVersion", noopPreview.get("data").get("previewVersion").asText()));
+        assertEquals(0, noopConfirm.get("code").asInt());
+        assertEquals(0, noopConfirm.get("data").get("createdChapterCount").asInt());
+        assertEquals(0, noopConfirm.get("data").get("createdPointCount").asInt());
+        assertEquals(1, countAuditEvents("COURSE_KNOWLEDGE_IMPORTED"));
+
         // 7) G08: 500 rows accepted, 501 rows rejected (200801), ~2.5 MiB padded valid xlsx accepted, >5 MiB and >6 MiB rejected (200801)
         long cBoundary = createCourse(ownerToken, "边界验证课", "1班");
         byte[] rows500 = buildWorkbook(generateRows(500));
@@ -269,10 +283,11 @@ class CourseKnowledgeImportPostgresTest {
                 ownerToken, "501.xlsx", rows501, Map.of());
         assertEquals(200801, p501.get("code").asInt());
 
-        byte[] validLarge = padWorkbookStoredEntry(validSimple, 4_800_000);
-        assertTrue(validLarge.length > 4 * 1024 * 1024 && validLarge.length < 5 * 1024 * 1024);
+        // Exact 5 MiB (5 * 1024 * 1024 bytes) valid workbook passes HTTP upload
+        byte[] validExact5MiB = padWorkbookStoredEntryExact(validSimple, 5 * 1024 * 1024);
+        assertEquals(5 * 1024 * 1024, validExact5MiB.length);
         JsonNode pLarge = postMultipartJson("/api/web/courses/" + cBoundary + "/knowledge-points/import-preview",
-                ownerToken, "large.xlsx", validLarge, Map.of());
+                ownerToken, "exact5mib.xlsx", validExact5MiB, Map.of());
         assertEquals(0, pLarge.get("code").asInt());
         assertTrue(pLarge.get("data").get("canCommit").asBoolean());
 
@@ -348,7 +363,16 @@ class CourseKnowledgeImportPostgresTest {
         }
     }
 
-    private static byte[] padWorkbookStoredEntry(byte[] originalXlsx, int targetMinBytes) throws Exception {
+    private static byte[] padWorkbookStoredEntryExact(byte[] originalXlsx, int exactTotalBytes) throws Exception {
+        byte[] base = padWorkbookStoredEntry(originalXlsx, 0);
+        int needed = exactTotalBytes - base.length;
+        if (needed < 0) {
+            throw new IllegalArgumentException("Workbook already larger than target: " + base.length);
+        }
+        return padWorkbookStoredEntry(originalXlsx, needed);
+    }
+
+    private static byte[] padWorkbookStoredEntry(byte[] originalXlsx, int padBytes) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ZipFile zip = ZipFile.builder().setByteArray(originalXlsx).get();
              ZipOutputStream zos = new ZipOutputStream(out)) {
@@ -363,7 +387,7 @@ class CourseKnowledgeImportPostgresTest {
                     zos.closeEntry();
                 }
             }
-            byte[] pad = new byte[targetMinBytes];
+            byte[] pad = new byte[Math.max(0, padBytes)];
             java.util.Arrays.fill(pad, (byte) ' ');
             // Stored uncompressed entry safely increases raw ZIP size without triggering zip-bomb limits
             ZipEntry padEntry = new ZipEntry("docProps/padding.txt");

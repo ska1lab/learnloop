@@ -190,7 +190,7 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | G01 | V013–V015 通过。[FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 验证空库 15 次、`V001 → V015` 14 次、`V006 → V015` 9 次、`V012 → V015` 3 次、重跑 0 次；精确授权 `admin`=14、`teacher`=30、`student`=7，无通配符，无提前建 `course_task`/`course_analytics_snapshot`；JAR 内核验完整包含 `V001–V015`。 | 后续迁移 |
 | G02 | 知识点全部 Web/导入/H5 接口通过。覆盖缺权限、非成员、独立管理员、教师误访 Mobile、筹备课学生直访及跨课 `courseId`/`pointId` 访问均返 `403`、保会话并记 `COURSE_ACCESS_DENIED`；切课丢弃迟到响应。 | 任务与快照隔离待 M2.3/M2.4 |
 | G04 | 并发反向前置通过（#75）。双线程并发提交 `A → B` 与 `B → A`，课程行锁串行下恰一方成功、另一方返 `200302`，数据库无环无残留。 | 无 |
-| G08 | 知识点 5 MiB/500 行边界与 M1 2 MiB 回归全部通过。[CourseKnowledgeImportPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseKnowledgeImportPostgresTest.java) 真实 HTTP 验证 500 行通过、501 行 `200801`、4.8 MiB 有效工作簿通过且 Tomcat 临时目录零残留 `upload_*.tmp`、>5 MiB 与 >6 MiB `200801`；M1 `/api/web/system/users/import` 与 `/api/web/profile/avatar` 上传 >2 MiB 仍拒 `400`。 | 无 |
+| G08 | 知识点 5 MiB/500 行边界与 M1 2 MiB 回归全部通过。[CourseKnowledgeImportPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseKnowledgeImportPostgresTest.java) 真实 HTTP 验证 500 行通过、501 行 `200801`、精确 5 MiB（5,242,880 字节）有效工作簿通过且 Tomcat 临时目录零残留 `upload_*.tmp`、>5 MiB 与 >6 MiB `200801`；M1 `/api/web/system/users/import` 与 `/api/web/profile/avatar` 上传 >2 MiB 仍拒 `400`。 | 无 |
 | H03 | 通过（#76 真实浏览器双端联调）。见下方演示记录；未接入的任务、资料与问答无假入口或虚构数量。 | **知识点详情中的关联任务与个人进度留待 T08（#78）接入** |
 
 #### H03 真实浏览器双端演示（2026-12-26）
@@ -204,7 +204,7 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 
 | 范围 | 2026-12-26 命令与结果 |
 | --- | --- |
-| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PostgreSQL 17 + Redis）：`learnloop-common` 4、`learnloop-framework` 11、`learnloop-system` 152、`learnloop-admin` 138（137 项在全量跑通过；修复测试前置步骤与 ZIP64/受限目录断言后重跑 `CourseKnowledgeImportPostgresTest` 1/1 通过并成功打包），合计 305 项 0 失败 0 跳过；JAR 内确认含 `V001–V015`。 |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PostgreSQL 17 + Redis）：`learnloop-common` 4、`learnloop-framework` 11、`learnloop-system` 152、`learnloop-admin` 138，合计 305 项 0 失败 0 跳过；JAR 内确认含 `V001–V015`。 |
 | Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`（格式化 2 个新增文件后通过）、`pnpm type-check`、`pnpm test:unit`（25 文件，231 项）、`pnpm build-only` 均通过。 |
 | Mobile H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（11 文件，71 项）均通过。 |
 

@@ -185,9 +185,11 @@ class MobileKnowledgePointPostgresTest {
         assertEquals(1, prereqDetail.get("data").get("dependents").size());
         assertEquals(String.valueOf(sameName2), prereqDetail.get("data").get("dependents").get(0).get("id").asText());
 
-        // Same-course ARCHIVED point returns 200302; cross-course point returns 403 + audit
+        // Same-course ARCHIVED point or CHAPTER ID returns 200302; cross-course point returns 403 + audit
         JsonNode archivedDetail = getJson("/api/mobile/courses/" + c1 + "/knowledge-points/" + archivedPt, s1Token);
         assertEquals(200302, archivedDetail.get("code").asInt());
+        JsonNode chapterDetail = getJson("/api/mobile/courses/" + c1 + "/knowledge-points/" + ch1, s1Token);
+        assertEquals(200302, chapterDetail.get("code").asInt());
         assertEquals(403, getRaw("/api/mobile/courses/" + c1 + "/knowledge-points/" + c2Point, s1Token).statusCode());
         assertEquals(403, getRaw("/api/mobile/courses/" + c2 + "/knowledge-points", s1Token).statusCode());
 

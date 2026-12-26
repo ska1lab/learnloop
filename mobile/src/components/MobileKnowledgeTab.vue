@@ -44,11 +44,17 @@ const hasAnyChapters = computed(() =>
   knowledgeStore.treeCourseId === props.courseId && (knowledgeStore.tree?.chapterCount ?? 0) > 0,
 )
 
+let loadToken = 0
+
 async function load(keyword?: string) {
   if (!props.courseId)
     return
-  const result = await knowledgeStore.loadTree(props.courseId, keyword)
-  if (!result && knowledgeStore.treeErrorType === 'forbidden') {
+  const token = ++loadToken
+  const cid = props.courseId
+  const result = await knowledgeStore.loadTree(cid, keyword)
+  if (token !== loadToken || props.courseId !== cid)
+    return
+  if (!result && knowledgeStore.treeCourseId === cid && knowledgeStore.treeErrorType === 'forbidden') {
     emit('forbidden', knowledgeStore.treeError || '无权访问该课程知识点目录')
   }
 }
@@ -84,8 +90,8 @@ watch(
 )
 
 onMounted(() => {
-  if (props.courseId && (knowledgeStore.treeCourseId !== props.courseId || !knowledgeStore.tree)) {
-    void load('')
+  if (props.courseId) {
+    void load()
   }
 })
 </script>
@@ -217,8 +223,8 @@ onMounted(() => {
             </view>
           </view>
 
-          <!-- 搜索态展示完整路径以区分同名知识点 -->
-          <view v-if="isSearching && row.node.nodeType === 'POINT'" class="mt-1 text-11px text-[#5a6663]">
+          <!-- 搜索态展示完整路径以区分同名章节或知识点 -->
+          <view v-if="isSearching && row.node.matched" class="mt-1 text-11px text-[#5a6663]">
             路径：{{ row.node.fullPath }}
           </view>
           <view
