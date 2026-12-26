@@ -69,15 +69,16 @@
 | `GET W/knowledge-points/import-template` | `course:knowledge:import` | 下载标准 6 列 XLSX 模板（已实现，见 [WebKnowledgePointImportController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebKnowledgePointImportController.java)）。 |
 | `POST W/knowledge-points/import-preview` | `course:knowledge:import` | 上传单个 `file`（≤5 MiB、≤500 行），返回树预览、新增/跳过/冲突数、行错误、绑定操作者/课程/文件哈希/目录快照的 `previewVersion`，不写库（已实现）。 |
 | `POST W/knowledge-points/import` | `course:knowledge:import` | 提交同一 `file` 及表单字段 `previewVersion`，锁内复核；目录/文件/操作者变化返 `200803`，冲突整批零写入，成功记一条 `COURSE_KNOWLEDGE_IMPORTED` 批次审计（已实现）。 |
-| `GET W/tasks` | `course:task:list` | 按状态、类型、要求、截止区间、知识点分页。 |
-| `POST W/tasks` | `course:task:create` | 新建草稿，可暂不完整。 |
-| `GET W/tasks/{taskId}` | `course:task:query` | 本课任务详情、版本、变更记录。 |
-| `PATCH W/tasks/{taskId}` | `course:task:update` | 编辑草稿或调整已发布任务允许变更的字段。 |
-| `POST W/tasks/{taskId}/publish` | `course:task:publish` | 确认预览版本，复核关联并发布，生成分配。 |
-| `POST W/tasks/{taskId}/withdraw` | `course:task:withdraw` | 提交撤回原因和版本。 |
-| `POST W/tasks/{taskId}/copy` | `course:task:create` | 从有权读取的本课任务复制新草稿，不复制分配和进度。 |
-| `DELETE W/tasks/{taskId}` | `course:task:delete` | 仅仍有授课资格的创建者或负责人可删除草稿。 |
-| `GET W/tasks/{taskId}/progress` | `course:task:progress` | 按学生分页查看本任务分配、完成情况及必要追溯，含已撤回任务的历史。 |
+| `GET W/tasks` | `course:task:list` | 按状态、类型、要求、截止区间、知识点、关键词分页（已实现，见 [WebCourseTaskController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseTaskController.java)）。 |
+| `POST W/tasks` | `course:task:create` | 新建草稿，可暂不完整，支持可选 `Idempotency-Key`；拒绝关联章节及跨课知识点（已实现）。 |
+| `GET W/tasks/{taskId}` | `course:task:query` | 本课任务详情、版本、创建/修改/发布者及事件记录（已实现）。 |
+| `PATCH W/tasks/{taskId}` | `course:task:update` | 带 `version` 编辑草稿（省略保持、显式 `null` 清空可选字段；保留已有停用点、禁新增停用点）；非草稿态在 T07 返回 `200402`/`200403`（已实现，受限编辑留待 T09）。 |
+| `GET W/tasks/{taskId}/publish-preview` | `course:task:query` | 返回课程/教学班/学期、当前符合条件在课启用学生人数、`canPublish`、阻塞原因（含停用知识点）与学生可见内容预览（已实现）。 |
+| `POST W/tasks/{taskId}/publish` | `course:task:publish` | 锁内复核课程 `ONGOING`、版本、必填项、严格晚于当前的 `dueAt`、至少 1 个本课有效知识点且零停用点；同事务写事件、分配与 `COURSE_TASK_PUBLISHED` 审计（已实现）。 |
+| `DELETE W/tasks/{taskId}` | `course:task:delete` | 查询参数 `?version={version}`；仅仍有授课资格的创建者或负责人可删除草稿并释放知识点引用（已实现）。 |
+| `POST W/tasks/{taskId}/withdraw` | `course:task:withdraw` | 提交撤回原因和版本（待 T09）。 |
+| `POST W/tasks/{taskId}/copy` | `course:task:create` | 从有权读取的本课任务复制新草稿，不复制分配和进度（待 T09）。 |
+| `GET W/tasks/{taskId}/progress` | `course:task:progress` | 按学生分页查看本任务分配、完成情况及必要追溯，含已撤回任务的历史（待 T09）。 |
 
 ## Mobile H5
 

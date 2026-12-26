@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseTaskMapper">
+
+    <insert id="insertTask" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO course_task (
+            course_id, title, task_type, instructions, learning_objective,
+            estimated_minutes, priority, requirement, due_at, status, source,
+            created_by, updated_by, published_by, published_at, withdrawn_at,
+            version, create_idempotency_key, create_request_hash,
+            creator, create_time, updater, update_time, deleted
+        ) VALUES (
+            #{courseId}, #{title}, #{taskType}, #{instructions}, #{learningObjective},
+            #{estimatedMinutes}, #{priority}, #{requirement}, #{dueAt}, #{status}, #{source},
+            #{createdBy}, #{updatedBy}, #{publishedBy}, #{publishedAt}, #{withdrawnAt},
+            #{version}, #{createIdempotencyKey}, #{createRequestHash},
+            #{creator}, #{createTime}, #{updater}, #{updateTime}, FALSE
+        )
+    </insert>
+
+    <sql id="taskPageWhere">
+        WHERE t.course_id = #{filter.courseId}
+          AND t.deleted = FALSE
+        <if test="filter.status != null">
+            AND t.status = #{filter.status}
+        </if>
+        <if test="filter.taskType != null">
+            AND t.task_type = #{filter.taskType}
+        </if>
+        <if test="filter.requirement != null">
+            AND t.requirement = #{filter.requirement}
+        </if>
+        <if test="filter.keywordPattern != null">
+            AND lower(COALESCE(t.title, '')) LIKE lower(#{filter.keywordPattern}) ESCAPE '\'
+        </if>
+        <if test="filter.dueFromUtc != null">
+            AND t.due_at IS NOT NULL AND t.due_at &gt;= #{filter.dueFromUtc}
+        </if>
+        <if test="filter.dueToUtc != null">
+            AND t.due_at IS NOT NULL AND t.due_at &lt;= #{filter.dueToUtc}
+        </if>
+        <if test="filter.pointId != null">
+            AND EXISTS (
+                SELECT 1 FROM course_task_knowledge_point tkp
+                WHERE tkp.course_id = t.course_id
+                  AND tkp.task_id = t.id
+                  AND tkp.point_id = #{filter.pointId}
+            )
+        </if>
+    </sql>
+
+    <select id="countTaskPage" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_task t
+        <include refid="taskPageWhere"/>
+    </select>
+
+    <select id="selectTaskPage" resultType="cn.learnloop.system.course.domain.task.CourseTaskQueryRow" flushCache="true">
+        SELECT t.id,
+               t.course_id,
+               t.title,
+               t.task_type,
+               t.instructions,
+               t.learning_objective,
+               t.estimated_minutes,
+               t.priority,
+               t.requirement,
+               t.due_at,
+               t.status,
+               t.source,
+               t.created_by,
+               cu.username AS created_by_username,
+               cu.real_name AS created_by_real_name,
+               t.updated_by,
+               uu.username AS updated_by_username,
+               uu.real_name AS updated_by_real_name,
+               t.published_by,
+               pu.username AS published_by_username,
+               pu.real_name AS published_by_real_name,
+               t.published_at,
+               t.withdrawn_at,
+               t.version,
+               t.create_time,
+               t.update_time,
+               (SELECT COUNT(*) FROM course_task_assignment a
+                WHERE a.course_id = t.course_id AND a.task_id = t.id) AS assigned_count
+        FROM course_task t
+        LEFT JOIN sys_user cu ON cu.id = t.created_by
+        LEFT JOIN sys_user uu ON uu.id = t.updated_by
+        LEFT JOIN sys_user pu ON pu.id = t.published_by
+        <include refid="taskPageWhere"/>
+        ORDER BY
+            CASE t.status WHEN 'DRAFT' THEN 0 WHEN 'PUBLISHED' THEN 1 ELSE 2 END,
+            t.due_at ASC NULLS LAST,
+            t.update_time DESC,
+            t.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectTaskDetailRow" resultType="cn.learnloop.system.course.domain.task.CourseTaskQueryRow" flushCache="true">
+        SELECT t.id,
+               t.course_id,
+               t.title,
+               t.task_type,
+               t.instructions,
+               t.learning_objective,
+               t.estimated_minutes,
+               t.priority,
+               t.requirement,
+               t.due_at,
+               t.status,
+               t.source,
+               t.created_by,
+               cu.username AS created_by_username,
+               cu.real_name AS created_by_real_name,
+               t.updated_by,
+               uu.username AS updated_by_username,
+               uu.real_name AS updated_by_real_name,
+               t.published_by,
+               pu.username AS published_by_username,
+               pu.real_name AS published_by_real_name,
+               t.published_at,
+               t.withdrawn_at,
+               t.version,
+               t.create_time,
+               t.update_time,
+               (SELECT COUNT(*) FROM course_task_assignment a
+                WHERE a.course_id = t.course_id AND a.task_id = t.id) AS assigned_count
+        FROM course_task t
+        LEFT JOIN sys_user cu ON cu.id = t.created_by
+        LEFT JOIN sys_user uu ON uu.id = t.updated_by
+        LEFT JOIN sys_user pu ON pu.id = t.published_by
+        WHERE t.course_id = #{courseId}
+          AND t.id = #{taskId}
+          AND t.deleted = FALSE
+    </select>
+
+    <update id="updateDraftTask">
+        UPDATE course_task
+        SET title = #{title},
+            task_type = #{taskType},
+            instructions = #{instructions},
+            learning_objective = #{learningObjective},
+            estimated_minutes = #{estimatedMinutes},
+            priority = #{priority},
+            requirement = #{requirement},
+            due_at = #{dueAt},
+            updated_by = #{updatedBy},
+            updater = #{updater},
+            update_time = #{updatedAt},
+            version = version + 1
+        WHERE course_id = #{courseId}
+          AND id = #{taskId}
+          AND status = 'DRAFT'
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="markPublished">
+        UPDATE course_task
+        SET status = 'PUBLISHED',
+            published_by = #{publishedBy},
+            published_at = #{publishedAt},
+            updated_by = #{publishedBy},
+            updater = #{updater},
+            update_time = #{publishedAt},
+            version = version + 1
+        WHERE course_id = #{courseId}
+          AND id = #{taskId}
+          AND status = 'DRAFT'
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="softDeleteDraft">
+        UPDATE course_task
+        SET deleted = TRUE,
+            updated_by = #{updatedBy},
+            updater = #{updater},
+            update_time = #{updatedAt},
+            version = version + 1
+        WHERE course_id = #{courseId}
+          AND id = #{taskId}
+          AND status = 'DRAFT'
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+</mapper>

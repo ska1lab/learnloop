@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseTaskAssignmentMapper">
+
+    <select id="lockCoursesByIdsAscending" resultType="java.lang.Long" flushCache="true">
+        SELECT id
+        FROM course
+        WHERE deleted = FALSE
+          AND id IN
+        <foreach collection="courseIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY id ASC
+        FOR UPDATE
+    </select>
+
+</mapper>

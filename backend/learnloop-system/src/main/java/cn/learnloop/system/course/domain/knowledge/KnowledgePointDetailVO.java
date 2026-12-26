@@ -1,5 +1,6 @@
 package cn.learnloop.system.course.domain.knowledge;
 
+import cn.learnloop.system.course.domain.task.CourseTaskLinkedSummaryVO;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -58,8 +59,8 @@ public class KnowledgePointDetailVO {
 
     private List<KnowledgePointRefVO> dependents = new ArrayList<>();
 
-    /** 关联教学任务（M2.3 T07 接入前返回空列表） */
-    private List<Object> linkedTasks = new ArrayList<>();
+    /** 关联教学任务摘要（仅供教师端只读展示，不含学生隐私数据） */
+    private List<CourseTaskLinkedSummaryVO> linkedTasks = new ArrayList<>();
 
     private Capabilities capabilities = new Capabilities(false);
 

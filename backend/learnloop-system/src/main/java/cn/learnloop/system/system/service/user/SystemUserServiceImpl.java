@@ -48,6 +48,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -87,6 +88,8 @@ public class SystemUserServiceImpl implements ISystemUserService {
     private final UserSessionRevocationService userSessionRevocationService;
     private final PlatformTransactionManager transactionManager;
     private final UserCreationSupport creation;
+    private final Clock clock;
+    private final List<StudentAccountEnabledHook> studentAccountEnabledHooks;
 
     @Override
     public PageResult<UserSummaryVO> pageUsers(LoginUser actor,
@@ -339,7 +342,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
                     return;
                 }
 
-                LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+                LocalDateTime nowUtc = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
                 // 即使仅修改扩展资料也同步刷新 sys_user.update_time/updater，确保详情页“最近更新”准确
                 try {
                     sysUserMapper.updateUserByAdmin(
@@ -549,7 +552,7 @@ public class SystemUserServiceImpl implements ISystemUserService {
                     return;
                 }
 
-                LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+                LocalDateTime nowUtc = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
                 if (nextStatus == UserStatus.DISABLED) {
                     if (UserType.ADMIN.getCode().equals(locked.getUserType())
                             && sysUserMapper.countEnabledIndependentAdmins() <= 1L) {
@@ -582,6 +585,12 @@ public class SystemUserServiceImpl implements ISystemUserService {
                     int updated = sysUserMapper.enableUserByAdmin(targetUserId, operator, nowUtc);
                     if (updated != 1) {
                         throw new ServiceException(SystemErrorCodeConstants.USER_NOT_FOUND);
+                    }
+                    if (UserType.STUDENT.getCode().equals(locked.getUserType())
+                            && studentAccountEnabledHooks != null) {
+                        for (StudentAccountEnabledHook hook : studentAccountEnabledHooks) {
+                            hook.onStudentEnabledInTx(targetUserId, nowUtc);
+                        }
                     }
                     Map<String, Object> detail = statusAuditDetail(
                             actor, locked.getStatus(), UserStatus.ENABLED.getCode(), requestPath);

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseTaskKnowledgePointMapper">
+
+    <insert id="batchInsert">
+        INSERT INTO course_task_knowledge_point (course_id, task_id, point_id)
+        VALUES
+        <foreach collection="pointIds" item="pointId" separator=",">
+            (#{courseId}, #{taskId}, #{pointId})
+        </foreach>
+        ON CONFLICT (course_id, task_id, point_id) DO NOTHING
+    </insert>
+
+    <select id="selectByTaskIds" resultType="cn.learnloop.system.course.domain.entity.CourseTaskKnowledgePoint" flushCache="true">
+        SELECT course_id, task_id, point_id
+        FROM course_task_knowledge_point
+        WHERE course_id = #{courseId}
+          AND task_id IN
+        <foreach collection="taskIds" item="taskId" open="(" separator="," close=")">
+            #{taskId}
+        </foreach>
+        ORDER BY task_id ASC, point_id ASC
+    </select>
+
+</mapper>

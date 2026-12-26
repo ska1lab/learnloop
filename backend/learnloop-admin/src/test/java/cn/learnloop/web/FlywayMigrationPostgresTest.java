@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真实 PostgreSQL 迁移与约束集成测试（含 M1 基线、M2.1 V007–V012 与 M2.2 V013–V015 升级/约束验证）。
+ * 真实 PostgreSQL 迁移与约束集成测试（含 M1 基线、M2.1 V007–V012、M2.2 V013–V015 与 M2.3 V016–V017 升级/约束验证）。
  * <p>每次创建临时隔离数据库并在测试结束时清理，不污染共享开发库。</p>
  */
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
@@ -46,7 +46,9 @@ class FlywayMigrationPostgresTest {
             "course:invitation:reset", "course:invitation:close",
             "course:knowledge:list", "course:knowledge:query", "course:knowledge:create",
             "course:knowledge:update", "course:knowledge:move", "course:knowledge:prerequisite",
-            "course:knowledge:status", "course:knowledge:delete", "course:knowledge:import"
+            "course:knowledge:status", "course:knowledge:delete", "course:knowledge:import",
+            "course:task:list", "course:task:create", "course:task:query",
+            "course:task:update", "course:task:publish", "course:task:delete"
     );
 
     private static final Set<String> EXPECTED_M2_STUDENT_PERMISSIONS = Set.of(
@@ -73,7 +75,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(15, first.migrationsExecuted);
+            assertEquals(17, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -87,11 +89,12 @@ class FlywayMigrationPostgresTest {
                         "sys_role", "sys_permission", "sys_user_role", "sys_role_permission",
                         "sys_session", "sys_session_token", "sys_audit_log", "sys_audit_outbox",
                         "course", "course_member", "course_member_event", "course_invitation",
-                        "knowledge_point", "knowledge_point_prerequisite"
+                        "knowledge_point", "knowledge_point_prerequisite",
+                        "course_task", "course_task_knowledge_point", "course_task_assignment",
+                        "course_task_progress", "course_task_event", "course_task_progress_event"
                 )));
-                assertTrue(!tables.contains("course_task"), "course_task must wait for M2.3");
-                assertTrue(!tables.contains("course_task_knowledge_point"), "course_task_knowledge_point must wait for M2.3");
                 assertTrue(!tables.contains("course_analytics_snapshot"), "course_analytics_snapshot must wait for M2.4");
+                assertTrue(!tables.contains("course_analytics_snapshot_detail"), "course_analytics_snapshot_detail must wait for M2.4");
 
                 assertEquals(3, queryInt(stmt, "SELECT COUNT(*) FROM sys_role"));
                 assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE '%*%'"));
@@ -355,6 +358,34 @@ class FlywayMigrationPostgresTest {
                         """.formatted(newCourseId, pointAId, rootPoint2Id));
                 assertThrows(SQLException.class, () -> stmt.executeUpdate(
                         "DELETE FROM knowledge_point WHERE id = " + rootPoint2Id));
+
+                // V016 course_task composite FK & CHECK constraints
+                // 1) Minute-start alignment CHECK rejects non-zero seconds
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course_task (course_id, title, due_at, created_by, updated_by)
+                        VALUES (%d, '秒级截止', '2026-12-28 15:59:30', %d, %d)
+                        """.formatted(newCourseId, teacherId, teacherId)));
+                // 2) Published task requires non-blank title/instructions/task_type/published_by/published_at
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course_task (course_id, title, status, created_by, updated_by)
+                        VALUES (%d, '缺字段发布', 'PUBLISHED', %d, %d)
+                        """.formatted(newCourseId, teacherId, teacherId)));
+                // 3) Valid draft task + composite FK rejects cross-course knowledge point
+                stmt.executeUpdate("""
+                        INSERT INTO course_task (course_id, title, created_by, updated_by)
+                        VALUES (%d, '合法草稿', %d, %d)
+                        """.formatted(newCourseId, teacherId, teacherId));
+                long draftTaskId = queryLong(stmt, "SELECT id FROM course_task WHERE course_id = " + newCourseId + " AND title = '合法草稿'");
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO course_task_knowledge_point (course_id, task_id, point_id)
+                        VALUES (%d, %d, %d)
+                        """.formatted(newCourseId, draftTaskId, otherCoursePointId)));
+                stmt.executeUpdate("""
+                        INSERT INTO course_task_knowledge_point (course_id, task_id, point_id)
+                        VALUES (%d, %d, %d)
+                        """.formatted(newCourseId, draftTaskId, rootPoint2Id));
+                assertThrows(SQLException.class, () -> stmt.executeUpdate(
+                        "DELETE FROM knowledge_point WHERE id = " + rootPoint2Id));
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -402,7 +433,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(9, upgrade.migrationsExecuted);
+            assertEquals(11, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -467,7 +498,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(14, upgrade.migrationsExecuted);
+            assertEquals(16, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -527,7 +558,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(3, upgrade.migrationsExecuted);
+            assertEquals(5, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -541,9 +572,113 @@ class FlywayMigrationPostgresTest {
                 assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course WHERE id = " + courseId));
                 assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_member WHERE course_id = " + courseId));
                 Set<String> tables = queryStrings(stmt, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
-                assertTrue(tables.containsAll(Set.of("knowledge_point", "knowledge_point_prerequisite")));
-                assertTrue(!tables.contains("course_task"));
+                assertTrue(tables.containsAll(Set.of(
+                        "knowledge_point", "knowledge_point_prerequisite",
+                        "course_task", "course_task_knowledge_point", "course_task_assignment",
+                        "course_task_progress", "course_task_event", "course_task_progress_event"
+                )));
                 assertTrue(!tables.contains("course_analytics_snapshot"));
+
+                Set<String> teacherPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");
+                assertEquals(EXPECTED_M2_TEACHER_PERMISSIONS, teacherPerms);
+                Set<String> adminPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'admin'");
+                assertEquals(EXPECTED_M1_ADMIN_PERMISSIONS, adminPerms);
+                Set<String> studentPerms = queryStrings(stmt,
+                        "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
+                assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);
+            }
+        } finally {
+            dropDatabase(adminUrl, user, password, tempDb);
+        }
+    }
+
+    @Test
+    void upgradeFromV015PreservesM22DataAndAddsTaskTablesAndPermissions() throws Exception {
+        String dbUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
+        String user = envOrDefault("DB_USERNAME", "learnloop");
+        String password = System.getenv("DB_PASSWORD");
+
+        String adminUrl = replaceDatabase(dbUrl, "postgres");
+        String tempDb = "learnloop_m23_upg_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String tempUrl = replaceDatabase(dbUrl, tempDb);
+
+        createDatabase(adminUrl, user, password, tempDb);
+        try {
+            Flyway.configure()
+                    .dataSource(tempUrl, user, password)
+                    .locations("classpath:db/migration")
+                    .target("015")
+                    .load()
+                    .migrate();
+
+            long courseId;
+            long studentId;
+            long pointId;
+            try (Connection conn = DriverManager.getConnection(tempUrl, user, password)) {
+                conn.setAutoCommit(false);
+                try (Statement stmt = conn.createStatement()) {
+                    stmt.executeUpdate("""
+                            INSERT INTO sys_user (username, password_hash, real_name, user_type, status)
+                            VALUES ('T23001', '$2a$10$dummyhashvalue000000000000000000000000000000000000000', '存量教师', 'teacher', 'ENABLED')
+                            """);
+                    long tid = queryLong(stmt, "SELECT id FROM sys_user WHERE username = 'T23001'");
+                    stmt.executeUpdate("""
+                            INSERT INTO sys_user (username, password_hash, real_name, user_type, status)
+                            VALUES ('2023009001', '$2a$10$dummyhashvalue000000000000000000000000000000000000000', '存量学生', 'student', 'ENABLED')
+                            """);
+                    studentId = queryLong(stmt, "SELECT id FROM sys_user WHERE username = '2023009001'");
+                    stmt.executeUpdate("""
+                            INSERT INTO course (course_no, name, class_name, academic_year, term, owner_user_id, status)
+                            VALUES ('LL-2026-V01501', 'V015存量课程', '1班', 2026, 'FIRST', %d, 'ONGOING')
+                            """.formatted(tid));
+                    courseId = queryLong(stmt, "SELECT id FROM course WHERE course_no = 'LL-2026-V01501'");
+                    stmt.executeUpdate("""
+                            INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                            VALUES (%d, %d, 'TEACHER', 'ACTIVE', 'COURSE_CREATE'),
+                                   (%d, %d, 'STUDENT', 'ACTIVE', 'STUDENT_SINGLE_ADD')
+                            """.formatted(courseId, tid, courseId, studentId));
+                    stmt.executeUpdate("""
+                            INSERT INTO knowledge_point (course_id, parent_id, node_type, name, sort_order)
+                            VALUES (%d, NULL, 'POINT', '存量知识点', 0)
+                            """.formatted(courseId));
+                    pointId = queryLong(stmt, "SELECT id FROM knowledge_point WHERE course_id = " + courseId);
+                    conn.commit();
+                } finally {
+                    conn.setAutoCommit(true);
+                }
+            }
+
+            MigrateResult upgrade = Flyway.configure()
+                    .dataSource(tempUrl, user, password)
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+            assertEquals(2, upgrade.migrationsExecuted);
+
+            MigrateResult rerun = Flyway.configure()
+                    .dataSource(tempUrl, user, password)
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+            assertEquals(0, rerun.migrationsExecuted);
+
+            try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
+                 Statement stmt = conn.createStatement()) {
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course WHERE id = " + courseId));
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_member WHERE course_id = " + courseId + " AND user_id = " + studentId + " AND member_status = 'ACTIVE'"));
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM knowledge_point WHERE id = " + pointId));
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task"));
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task_assignment"));
+
+                Set<String> tables = queryStrings(stmt, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
+                assertTrue(tables.containsAll(Set.of(
+                        "course_task", "course_task_knowledge_point", "course_task_assignment",
+                        "course_task_progress", "course_task_event", "course_task_progress_event"
+                )));
+                assertTrue(!tables.contains("course_analytics_snapshot"));
+                assertTrue(!tables.contains("course_analytics_snapshot_detail"));
 
                 Set<String> teacherPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");

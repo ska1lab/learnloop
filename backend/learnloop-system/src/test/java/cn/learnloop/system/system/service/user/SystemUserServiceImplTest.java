@@ -96,7 +96,9 @@ class SystemUserServiceImplTest {
                 userSessionRevocationService,
                 transactionManager,
                 new UserCreationSupport(sysUserMapper, sysStudentProfileMapper, sysTeacherProfileMapper,
-                        sysUserRoleMapper, passwordEncoder, temporaryPasswordGenerator)
+                        sysUserRoleMapper, passwordEncoder, temporaryPasswordGenerator),
+                java.time.Clock.systemUTC(),
+                List.of()
         );
     }
 

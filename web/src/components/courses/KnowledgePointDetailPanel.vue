@@ -498,10 +498,46 @@ function handleActionError(err: unknown, fallback: string) {
         </div>
 
         <Separator />
-        <div class="flex flex-col gap-1.5">
-          <h3 class="text-sm font-semibold text-foreground">关联教学任务</h3>
-          <p class="text-xs text-muted-foreground" data-testid="kp-linked-tasks-placeholder">
-            教学任务关联与草稿发布复核将在 M2.3（T07）接入，当前不展示虚构任务数据。
+        <div class="flex flex-col gap-2">
+          <h3 class="text-sm font-semibold text-foreground">
+            关联教学任务（{{ detail.linkedTasks.length }}）
+          </h3>
+          <div
+            v-if="detail.linkedTasks.length > 0"
+            class="flex flex-col gap-1.5"
+            data-testid="kp-linked-tasks-list"
+          >
+            <RouterLink
+              v-for="task in detail.linkedTasks"
+              :key="task.id"
+              :to="{
+                name: 'course-task-edit',
+                params: { courseId, taskId: task.id },
+              }"
+              class="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs transition-colors hover:border-primary/50 hover:bg-muted/40"
+            >
+              <span class="truncate font-medium text-foreground">{{ task.title }}</span>
+              <span class="flex shrink-0 items-center gap-1.5">
+                <Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+                  {{ task.requirement === 'OPTIONAL' ? '选做' : '必做' }}
+                </Badge>
+                <Badge
+                  :variant="task.status === 'PUBLISHED' ? 'default' : 'secondary'"
+                  class="h-4 px-1.5 text-[10px]"
+                >
+                  {{
+                    task.status === 'PUBLISHED'
+                      ? '已发布'
+                      : task.status === 'WITHDRAWN'
+                        ? '已撤回'
+                        : '草稿'
+                  }}
+                </Badge>
+              </span>
+            </RouterLink>
+          </div>
+          <p v-else class="text-xs text-muted-foreground" data-testid="kp-linked-tasks-empty">
+            暂无关联教学任务。
           </p>
         </div>
       </template>

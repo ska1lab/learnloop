@@ -62,8 +62,20 @@ const routes: RouteRecordRaw[] = [
           {
             path: APP_PAGES[ROUTE_NAMES.courseTasks].path,
             name: ROUTE_NAMES.courseTasks,
-            component: () => import('@/views/courses/CourseModulePlaceholderView.vue'),
+            component: () => import('@/views/courses/CourseTasksView.vue'),
             meta: toRouteMeta(ROUTE_NAMES.courseTasks),
+          },
+          {
+            path: APP_PAGES[ROUTE_NAMES.courseTaskNew].path,
+            name: ROUTE_NAMES.courseTaskNew,
+            component: () => import('@/views/courses/CourseTaskEditorView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseTaskNew),
+          },
+          {
+            path: APP_PAGES[ROUTE_NAMES.courseTaskEdit].path,
+            name: ROUTE_NAMES.courseTaskEdit,
+            component: () => import('@/views/courses/CourseTaskEditorView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseTaskEdit),
           },
           {
             path: APP_PAGES[ROUTE_NAMES.courseAnalytics].path,
@@ -82,7 +94,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: APP_PAGES[ROUTE_NAMES.tasks].path,
         name: ROUTE_NAMES.tasks,
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/GlobalTasksView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.tasks),
       },
       {
