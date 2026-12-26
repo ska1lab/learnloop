@@ -699,7 +699,7 @@ class FlywayMigrationPostgresTest {
     }
 
     @Test
-    void upgradeFromV017AddsOnlyStudentTaskExecutionPermissions() throws Exception {
+    void upgradeFromV017AddsStudentTaskAndWithdrawProgressPermissions() throws Exception {
         String dbUrl = envOrDefault("DB_URL", "jdbc:postgresql://127.0.0.1:5434/learnloop");
         String user = envOrDefault("DB_USERNAME", "learnloop");
         String password = System.getenv("DB_PASSWORD");

@@ -205,7 +205,6 @@ export interface CourseTaskProgress {
 export const COURSE_TASK_PUBLISH_NOT_READY_CODE = 200401
 export const COURSE_TASK_WITHDRAWN_CODE = 200402
 export const COURSE_TASK_UPDATE_NOT_ALLOWED_CODE = 200403
-export const COURSE_TASK_PROGRESS_CONFLICT_CODE = 200501
 
 export const COURSE_TASK_TYPE_OPTIONS: Array<{ value: CourseTaskType; label: string }> = [
   { value: 'PREVIEW', label: '预习' },

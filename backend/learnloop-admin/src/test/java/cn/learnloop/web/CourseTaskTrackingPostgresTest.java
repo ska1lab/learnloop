@@ -336,18 +336,33 @@ class CourseTaskTrackingPostgresTest {
         expectCode(postRaw(teacherToken, WEB_ORIGIN,
                 "/api/web/courses/" + courseId + "/tasks/" + taskId + "/withdraw",
                 "{\"version\":2,\"reason\":\"原因\",\"unknown\":1}"), 400);
+        // 去空白后超过 500 字符拒绝 400，不写事件/审计
+        expectCode(postRaw(teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskId + "/withdraw",
+                "{\"version\":2,\"reason\":\"" + "撤".repeat(501) + "\"}"), 400);
 
         FIXED_NOW = Instant.parse("2026-12-28T03:10:00Z");
+        // 原始长度超过 500 但去空白后恰为 500：Bean Validation 不按原始长度误拒，服务规范化后接受
+        String reason500 = "撤".repeat(500);
         JsonNode withdrawn = ok(postJson(teacherToken, WEB_ORIGIN,
                 "/api/web/courses/" + courseId + "/tasks/" + taskId + "/withdraw",
-                "{\"version\":2,\"reason\":\"  内容有误需撤回  \"}"));
+                "{\"version\":2,\"reason\":\"   " + reason500 + "   \"}"));
         assertEquals("WITHDRAWN", withdrawn.path("status").asText());
         assertEquals(3, withdrawn.path("version").asInt());
         assertEquals("2026-12-28T03:10:00Z", withdrawn.path("withdrawnAt").asText());
         assertEquals("WITHDRAWN", withdrawn.path("events").get(0).path("eventType").asText());
-        assertEquals("内容有误需撤回", withdrawn.path("events").get(0).path("reason").asText());
-        assertEquals(1, withdrawn.path("events").get(0).path("afterData").path("completedCount").asInt());
-        assertEquals(1, withdrawn.path("events").get(0).path("afterData").path("assignedCount").asInt());
+        assertEquals(reason500, withdrawn.path("events").get(0).path("reason").asText());
+        JsonNode withdrawBefore = withdrawn.path("events").get(0).path("beforeData");
+        JsonNode withdrawAfter = withdrawn.path("events").get(0).path("afterData");
+        assertEquals("PUBLISHED", withdrawBefore.path("status").asText());
+        assertTrue(withdrawBefore.has("withdrawnAt"));
+        assertTrue(withdrawBefore.path("withdrawnAt").isNull());
+        assertEquals(1, withdrawBefore.path("completedCount").asInt());
+        assertEquals(1, withdrawBefore.path("assignedCount").asInt());
+        assertEquals("WITHDRAWN", withdrawAfter.path("status").asText());
+        assertEquals("2026-12-28T03:10:00Z", withdrawAfter.path("withdrawnAt").asText());
+        assertEquals(1, withdrawAfter.path("completedCount").asInt());
+        assertEquals(1, withdrawAfter.path("assignedCount").asInt());
         assertFalse(withdrawn.path("allowedActions").path("edit").asBoolean());
         assertFalse(withdrawn.path("allowedActions").path("publish").asBoolean());
         assertFalse(withdrawn.path("allowedActions").path("withdraw").asBoolean());
@@ -362,7 +377,7 @@ class CourseTaskTrackingPostgresTest {
             assertTrue(auditDetail.contains("\"completedCount\""));
             assertTrue(auditDetail.contains("\"taskId\""));
             assertFalse(auditDetail.contains("待撤回任务"));
-            assertFalse(auditDetail.contains("内容有误需撤回"));
+            assertFalse(auditDetail.contains(reason500.substring(0, 20)));
         }
 
         // 撤回后学生立即不可见、不可查看/完成/撤销/写进度
@@ -525,6 +540,39 @@ class CourseTaskTrackingPostgresTest {
                     "SELECT COUNT(*) FROM course_task_knowledge_point WHERE task_id=" + copiedId));
         }
         assertNotNull(teacherId);
+    }
+
+    @Test
+    void concurrentCopyWithSameIdempotencyKeyReplaysSingleDraft() throws Exception {
+        insertUser("T79261", "并发复制教师", "teacher", "ENABLED");
+        String teacherToken = loginWeb("T79261");
+        long courseId = createOpenCourse(teacherToken, "并发幂等复制课程", "复制幂等1班");
+        long kpId = createPoint(teacherToken, courseId, "幂等复制点");
+        long taskId = createAndPublish(teacherToken, courseId, kpId, "幂等复制任务", "说明",
+                "REQUIRED", "NORMAL", 10, "2026-12-29T15:59:00Z");
+
+        // 同课程同幂等键并发复制：课程行锁串行化，后到请求应重放已提交草稿而非 DuplicateKey 200902
+        List<JsonNode> results = raceWithCourseLock(courseId,
+                () -> postRawWithHeader(teacherToken, WEB_ORIGIN,
+                        "/api/web/courses/" + courseId + "/tasks/" + taskId + "/copy",
+                        null, "copy-concurrent-key-1"),
+                () -> postRawWithHeader(teacherToken, WEB_ORIGIN,
+                        "/api/web/courses/" + courseId + "/tasks/" + taskId + "/copy",
+                        null, "copy-concurrent-key-1"));
+        assertEquals(0, results.get(0).path("code").asInt(), results.get(0).toString());
+        assertEquals(0, results.get(1).path("code").asInt(), results.get(1).toString());
+        String copyId = results.get(0).path("data").path("id").asText();
+        assertEquals(copyId, results.get(1).path("data").path("id").asText());
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals(1, queryInt(stmt,
+                    "SELECT COUNT(*) FROM course_task WHERE course_id=" + courseId
+                            + " AND status='DRAFT' AND created_by=(SELECT id FROM sys_user WHERE username='T79261')"));
+            assertEquals(0, queryInt(stmt,
+                    "SELECT COUNT(*) FROM course_task_assignment WHERE task_id=" + copyId));
+            assertEquals(0, queryInt(stmt,
+                    "SELECT COUNT(*) FROM course_task_event WHERE task_id=" + copyId));
+        }
     }
 
     @Test

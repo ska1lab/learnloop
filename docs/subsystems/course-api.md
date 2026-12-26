@@ -1,6 +1,6 @@
 # M2 课程 API 与权限清单
 
-> **M2.1（#71–#74）、M2.2（#75–#76）与 M2.3 T07–T09（#77–#79）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口、Web 知识点目录树/前置关系/引用保护 8 项、Web 知识点 Excel 导入 3 项、Web 教学任务 11 项（含撤回、复制与任务进度），以及 Mobile H5 知识点只读浏览 2 项与学生任务待办/列表/详情/查看/完成/进度事件 6 项接口。M2.4 为契约草案。
+> **M2.1（#71–#74）、M2.2（#75–#76）与 M2.3 T07–T09（#77–#79）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口、Web 知识点目录树/前置关系/引用保护 8 项、Web 知识点 Excel 导入 3 项、Web 教学任务 10 项（含撤回、复制与任务进度），以及 Mobile H5 知识点只读浏览 2 项与学生任务待办/列表/详情/查看/完成/进度事件 6 项接口。M2.4 为契约草案。
 
 ## 通用契约
 
@@ -76,7 +76,7 @@
 | `GET W/tasks/{taskId}/publish-preview` | `course:task:query` | 返回课程/教学班/学期、当前符合条件在课启用学生人数、`canPublish`、阻塞原因（含停用知识点）与学生可见内容预览（已实现）。 |
 | `POST W/tasks/{taskId}/publish` | `course:task:publish` | 锁内复核课程 `ONGOING`、版本、必填项、严格晚于当前的 `dueAt`、至少 1 个本课有效知识点且零停用点；同事务写事件、分配与 `COURSE_TASK_PUBLISHED` 审计（已实现）。 |
 | `DELETE W/tasks/{taskId}` | `course:task:delete` | 查询参数 `?version={version}`；仅仍有授课资格的创建者或负责人可删除草稿并释放知识点引用（已实现）。 |
-| `POST W/tasks/{taskId}/withdraw` | `course:task:withdraw` | 严格请求体 `{ version, reason }`（原因去空白必填、最多 500 字符；未知字段 `400`）。仅 `ONGOING` 已发布任务可撤回；锁内复核课程/成员/版本/状态，统计 `completedCount`/`assignedCount`，更新状态为 `WITHDRAWN` 并写 `withdrawn_at`、`WITHDRAWN` 事件（原因仅存事件）与 `COURSE_TASK_WITHDRAWN` 审计；已撤回返回 `200402`，草稿返回 `200403`，归档返回 `200002`，返回最新详情（已实现）。 |
+| `POST W/tasks/{taskId}/withdraw` | `course:task:withdraw` | 严格请求体 `{ version, reason }`（原因去空白必填、最多 500 字符；未知字段 `400`）。仅 `ONGOING` 已发布任务可撤回；锁内复核课程/成员/版本/状态，统计 `completedCount`/`assignedCount`，更新状态为 `WITHDRAWN` 并写 `withdrawn_at`、`WITHDRAWN` 事件（`before_data` 含原状态/空撤回时间/人数，`after_data` 含新状态/撤回时间/人数，原因仅存事件）与 `COURSE_TASK_WITHDRAWN` 审计；已撤回返回 `200402`，草稿返回 `200403`，归档返回 `200002`，返回最新详情（已实现）。 |
 | `POST W/tasks/{taskId}/copy` | `course:task:create` | 从有权读取的本课未删除 `DRAFT`/`PUBLISHED`/`WITHDRAWN` 任务复制新 `DRAFT`（复制内容与当前知识点关联，`version=1`，不复制分配、进度、进度事件、任务事件与发布元数据）；可选 `Idempotency-Key`，同键同参重放原草稿、同键异参或源草稿已删除返回 `200902`；`ARCHIVED` 返回 `200002`；返回新草稿详情（已实现）。 |
 | `GET W/tasks/{taskId}/progress` | `course:task:progress` | 只读分页查询本课 `PUBLISHED`/`WITHDRAWN` 任务进度（`ONGOING`/`ARCHIVED` 课程；草稿 `200403`）。查询参数 `pageNo/pageSize`、可选 `completion=COMPLETED\|INCOMPLETE`、`scope=REQUIRED\|OPTIONAL\|HISTORICAL`（非法值 `400`）。返回任务汇总（`taskId/courseId/courseName/className/courseStatus/title/taskType/priority/requirement/status/dueAt/withdrawnAt/taskVersion/readOnly/assignedCount/completedCount/incompleteCount/viewedCount/total/pageNo/pageSize`）与只读学生行（最小身份、成员状态、分配来源/时间/要求/原截止快照、`assignmentScope`、完成/查看事实与 `progressVersion`，仅进行中已发布任务派生 `progressState`/`overdue`）；无修改/代标入口，不写查看日志或安全审计（已实现）。 |
 

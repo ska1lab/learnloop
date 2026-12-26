@@ -196,17 +196,6 @@ public final class CourseTaskRules {
         return newDueUtc.isAfter(oldDueUtc) ? DeadlineChange.EXTENDED : DeadlineChange.UNCHANGED;
     }
 
-    /**
-     * 是否处于教师工作台“近期截止”窗口：尚未逾期（含当前分钟）且不晚于 nowUtc + 7 天。
-     */
-    public static boolean isWithinUpcomingWindow(LocalDateTime dueAtUtc, LocalDateTime nowUtc) {
-        if (dueAtUtc == null || nowUtc == null) {
-            return false;
-        }
-        return !isPastDue(dueAtUtc, nowUtc)
-                && !dueAtUtc.isAfter(nowUtc.plusDays(UPCOMING_WINDOW_DAYS));
-    }
-
     public static String computeCopyRequestHash(Long sourceTaskId) {
         String canonical = "copy:\u001f" + (sourceTaskId == null ? "" : sourceTaskId);
         return sha256Hex(canonical);

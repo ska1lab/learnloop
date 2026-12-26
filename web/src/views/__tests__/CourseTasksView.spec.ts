@@ -94,6 +94,20 @@ const samplePublished: CourseTaskListItem = {
   },
 }
 
+const archivedPublished: CourseTaskListItem = {
+  ...samplePublished,
+  id: '102',
+  title: '归档课程已发布任务',
+  allowedActions: {
+    edit: false,
+    publish: false,
+    delete: false,
+    withdraw: false,
+    copy: false,
+    progress: true,
+  },
+}
+
 function makeProgress(overrides: Partial<CourseTaskProgress> = {}): CourseTaskProgress {
   return {
     taskId: '100',
@@ -270,7 +284,10 @@ describe('CourseTasksView', () => {
       matchedCount: 0,
       nodes: [],
     })
-    vi.mocked(fetchCourseTasksApi).mockResolvedValue({ list: [samplePublished], total: 1 })
+    vi.mocked(fetchCourseTasksApi).mockResolvedValue({
+      list: [samplePublished, archivedPublished],
+      total: 2,
+    })
     const copiedDetail: CourseTaskDetail = {
       ...samplePublished,
       id: '101',
@@ -345,6 +362,14 @@ describe('CourseTasksView', () => {
     expect(container.querySelector('[data-testid="progress-task-btn-100"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="history-task-btn-100"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="delete-task-btn-100"]')).toBeNull()
+    // 已发布但当前不可编辑（例如归档课程/只读范围）展示“查看”而非可点击“纠错”
+    const archivedEditBtn = container.querySelector(
+      '[data-testid="edit-task-btn-102"]',
+    ) as HTMLButtonElement
+    expect(archivedEditBtn).not.toBeNull()
+    expect(archivedEditBtn.textContent).toContain('查看')
+    expect(archivedEditBtn.textContent).not.toContain('纠错')
+    expect(archivedEditBtn.disabled).toBe(false)
 
     ;(container.querySelector('[data-testid="copy-task-btn-100"]') as HTMLButtonElement).click()
     await flushAsync()

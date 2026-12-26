@@ -245,7 +245,8 @@ watch(
       <!-- 第一步：填写原因 -->
       <div v-if="step === 1" class="flex flex-col gap-1.5">
         <label for="withdraw-reason" class="text-xs font-medium text-foreground">
-          撤回原因（必填，最多 {{ MAX_REASON_LENGTH }} 字符，仅教师与审计记录可见，不写入任务正文）
+          撤回原因（必填，去空白后最多
+          {{ MAX_REASON_LENGTH }} 字符，仅教师可在任务事件中查看，不写入任务正文或安全审计）
         </label>
         <textarea
           id="withdraw-reason"

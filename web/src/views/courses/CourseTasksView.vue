@@ -711,9 +711,9 @@ onBeforeUnmount(() => {
                   >
                     <Pencil class="size-3" />
                     <span>{{
-                      item.status === 'DRAFT'
+                      item.status === 'DRAFT' && item.allowedActions.edit
                         ? '编辑'
-                        : item.status === 'PUBLISHED'
+                        : item.status === 'PUBLISHED' && item.allowedActions.edit
                           ? '纠错'
                           : '查看'
                     }}</span>

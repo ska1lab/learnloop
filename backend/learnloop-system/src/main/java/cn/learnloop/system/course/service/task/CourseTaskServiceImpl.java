@@ -339,26 +339,16 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                     "当前任务状态不允许编辑");
         }
 
-        String title = bo.isTitlePresent() ? optionalMax(bo.getTitle(), CourseTaskRules.MAX_TITLE_LENGTH, "任务标题") : current.getTitle();
+        String title = resolveUpdateText(bo.isTitlePresent(), bo.getTitle(), current.getTitle(),
+                CourseTaskRules.MAX_TITLE_LENGTH, "任务标题", null);
         String taskType = bo.isTaskTypePresent() ? normalizeOptionalTaskType(bo.getTaskType()) : current.getTaskType();
-        String instructions = bo.isInstructionsPresent()
-                ? optionalMax(bo.getInstructions(), CourseTaskRules.MAX_INSTRUCTIONS_LENGTH, "任务说明")
-                : current.getInstructions();
-        String learningObjective = bo.isLearningObjectivePresent()
-                ? optionalMax(bo.getLearningObjective(), CourseTaskRules.MAX_OBJECTIVE_LENGTH, "学习目标")
-                : current.getLearningObjective();
-        Integer estimatedMinutes = bo.isEstimatedMinutesPresent()
-                ? validateOptionalMinutes(bo.getEstimatedMinutes())
-                : current.getEstimatedMinutes();
-        String priority;
-        if (bo.isPriorityPresent()) {
-            if (bo.getPriority() == null || CourseTaskRules.trimToNull(bo.getPriority()) == null) {
-                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "优先级不能为空");
-            }
-            priority = normalizePriorityOrBadRequest(bo.getPriority());
-        } else {
-            priority = current.getPriority();
-        }
+        String instructions = resolveUpdateText(bo.isInstructionsPresent(), bo.getInstructions(),
+                current.getInstructions(), CourseTaskRules.MAX_INSTRUCTIONS_LENGTH, "任务说明", null);
+        String learningObjective = resolveUpdateText(bo.isLearningObjectivePresent(), bo.getLearningObjective(),
+                current.getLearningObjective(), CourseTaskRules.MAX_OBJECTIVE_LENGTH, "学习目标", null);
+        Integer estimatedMinutes = resolveUpdateEstimatedMinutes(
+                bo.isEstimatedMinutesPresent(), bo.getEstimatedMinutes(), current.getEstimatedMinutes());
+        String priority = resolveUpdatePriority(bo.isPriorityPresent(), bo.getPriority(), current.getPriority());
         String requirement;
         if (bo.isRequirementPresent()) {
             if (bo.getRequirement() == null || CourseTaskRules.trimToNull(bo.getRequirement()) == null) {
@@ -434,33 +424,16 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                     "仅进行中课程可修改已发布任务");
         }
 
-        String title = current.getTitle();
-        if (bo.isTitlePresent()) {
-            title = optionalMax(bo.getTitle(), CourseTaskRules.MAX_TITLE_LENGTH, "任务标题");
-            if (title == null) {
-                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "已发布任务标题不能为空");
-            }
-        }
-        String instructions = current.getInstructions();
-        if (bo.isInstructionsPresent()) {
-            instructions = optionalMax(bo.getInstructions(), CourseTaskRules.MAX_INSTRUCTIONS_LENGTH, "任务说明");
-            if (instructions == null) {
-                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "已发布任务说明不能为空");
-            }
-        }
-        String learningObjective = bo.isLearningObjectivePresent()
-                ? optionalMax(bo.getLearningObjective(), CourseTaskRules.MAX_OBJECTIVE_LENGTH, "学习目标")
-                : current.getLearningObjective();
-        Integer estimatedMinutes = bo.isEstimatedMinutesPresent()
-                ? validateOptionalMinutes(bo.getEstimatedMinutes())
-                : current.getEstimatedMinutes();
-        String priority = current.getPriority();
-        if (bo.isPriorityPresent()) {
-            if (bo.getPriority() == null || CourseTaskRules.trimToNull(bo.getPriority()) == null) {
-                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "优先级不能为空");
-            }
-            priority = normalizePriorityOrBadRequest(bo.getPriority());
-        }
+        String title = resolveUpdateText(bo.isTitlePresent(), bo.getTitle(), current.getTitle(),
+                CourseTaskRules.MAX_TITLE_LENGTH, "任务标题", "已发布任务标题不能为空");
+        String instructions = resolveUpdateText(bo.isInstructionsPresent(), bo.getInstructions(),
+                current.getInstructions(), CourseTaskRules.MAX_INSTRUCTIONS_LENGTH, "任务说明",
+                "已发布任务说明不能为空");
+        String learningObjective = resolveUpdateText(bo.isLearningObjectivePresent(), bo.getLearningObjective(),
+                current.getLearningObjective(), CourseTaskRules.MAX_OBJECTIVE_LENGTH, "学习目标", null);
+        Integer estimatedMinutes = resolveUpdateEstimatedMinutes(
+                bo.isEstimatedMinutesPresent(), bo.getEstimatedMinutes(), current.getEstimatedMinutes());
+        String priority = resolveUpdatePriority(bo.isPriorityPresent(), bo.getPriority(), current.getPriority());
         LocalDateTime dueAt = current.getDueAt();
         if (bo.isDueAtPresent()) {
             LocalDateTime requestedDueAt = parseDueAtOrBadRequest(bo.getDueAt());
@@ -679,6 +652,9 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
 
         Map<String, Object> beforeData = new LinkedHashMap<>();
         beforeData.put("status", CourseTaskStatus.PUBLISHED.name());
+        beforeData.put("withdrawnAt", null);
+        beforeData.put("completedCount", completedCount);
+        beforeData.put("assignedCount", assignedCount);
         Map<String, Object> afterData = new LinkedHashMap<>();
         afterData.put("status", CourseTaskStatus.WITHDRAWN.name());
         afterData.put("withdrawnAt", UtcTimeUtils.formatUtc(nowUtc));
@@ -898,37 +874,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                 List<CourseTaskProgressItemVO> items = new ArrayList<>();
                 if (rows != null) {
                     for (CourseTaskProgressRow row : rows) {
-                        CourseTaskProgressItemVO item = new CourseTaskProgressItemVO();
-                        TaskAssignmentScope scope = CourseTaskRules.deriveAssignmentScope(
-                                task.getRequirement(), Boolean.TRUE.equals(row.getRequiredForStudent()));
-                        boolean completed = Boolean.TRUE.equals(row.getCompleted());
-                        item.setStudentId(String.valueOf(row.getStudentId()));
-                        item.setUsername(row.getUsername());
-                        item.setRealName(row.getRealName());
-                        item.setMemberStatus(row.getMemberStatus());
-                        item.setAssignmentSource(row.getAssignmentSource());
-                        item.setAssignedAt(UtcTimeUtils.formatUtc(row.getAssignedAt()));
-                        item.setRequiredForStudent(Boolean.TRUE.equals(row.getRequiredForStudent()));
-                        item.setDueAtAssignment(UtcTimeUtils.formatUtc(row.getDueAtAssignment()));
-                        item.setAssignmentScope(scope.name());
-                        item.setCompleted(completed);
-                        item.setCompletedAt(UtcTimeUtils.formatUtc(row.getCompletedAt()));
-                        item.setFirstViewedAt(UtcTimeUtils.formatUtc(row.getFirstViewedAt()));
-                        item.setLastViewedAt(UtcTimeUtils.formatUtc(row.getLastViewedAt()));
-                        item.setProgressVersion(row.getProgressVersion() == null ? 1 : row.getProgressVersion());
-                        if (deriveCurrentState) {
-                            item.setProgressState(StudentTaskRules.deriveProgressState(
-                                    scope,
-                                    task.getDueAt(),
-                                    completed,
-                                    row.getCompletedAt(),
-                                    row.getFirstViewedAt() != null,
-                                    nowUtc
-                            ).name());
-                            item.setOverdue(StudentTaskRules.isOverdue(
-                                    scope, task.getDueAt(), completed, nowUtc));
-                        }
-                        items.add(item);
+                        items.add(toProgressItem(row, task, nowUtc, deriveCurrentState));
                     }
                 }
                 vo.setItems(items);
@@ -941,6 +887,43 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                     courseId, taskId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
+    }
+
+    private static CourseTaskProgressItemVO toProgressItem(CourseTaskProgressRow row,
+                                                           CourseTask task,
+                                                           LocalDateTime nowUtc,
+                                                           boolean deriveCurrentState) {
+        CourseTaskProgressItemVO item = new CourseTaskProgressItemVO();
+        TaskAssignmentScope scope = CourseTaskRules.deriveAssignmentScope(
+                task.getRequirement(), Boolean.TRUE.equals(row.getRequiredForStudent()));
+        boolean completed = Boolean.TRUE.equals(row.getCompleted());
+        item.setStudentId(String.valueOf(row.getStudentId()));
+        item.setUsername(row.getUsername());
+        item.setRealName(row.getRealName());
+        item.setMemberStatus(row.getMemberStatus());
+        item.setAssignmentSource(row.getAssignmentSource());
+        item.setAssignedAt(UtcTimeUtils.formatUtc(row.getAssignedAt()));
+        item.setRequiredForStudent(Boolean.TRUE.equals(row.getRequiredForStudent()));
+        item.setDueAtAssignment(UtcTimeUtils.formatUtc(row.getDueAtAssignment()));
+        item.setAssignmentScope(scope.name());
+        item.setCompleted(completed);
+        item.setCompletedAt(UtcTimeUtils.formatUtc(row.getCompletedAt()));
+        item.setFirstViewedAt(UtcTimeUtils.formatUtc(row.getFirstViewedAt()));
+        item.setLastViewedAt(UtcTimeUtils.formatUtc(row.getLastViewedAt()));
+        item.setProgressVersion(row.getProgressVersion() == null ? 1 : row.getProgressVersion());
+        if (deriveCurrentState) {
+            item.setProgressState(StudentTaskRules.deriveProgressState(
+                    scope,
+                    task.getDueAt(),
+                    completed,
+                    row.getCompletedAt(),
+                    row.getFirstViewedAt() != null,
+                    nowUtc
+            ).name());
+            item.setOverdue(StudentTaskRules.isOverdue(
+                    scope, task.getDueAt(), completed, nowUtc));
+        }
+        return item;
     }
 
     private static String normalizeProgressCompletion(String raw) {
@@ -1537,6 +1520,36 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, label + "不能超过 " + maxLen + " 个字符");
         }
         return trimmed;
+    }
+
+    private static String resolveUpdateText(boolean present,
+                                            String requested,
+                                            String current,
+                                            int maxLength,
+                                            String label,
+                                            String requiredMessage) {
+        if (!present) {
+            return current;
+        }
+        String resolved = optionalMax(requested, maxLength, label);
+        if (resolved == null && requiredMessage != null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, requiredMessage);
+        }
+        return resolved;
+    }
+
+    private static Integer resolveUpdateEstimatedMinutes(boolean present, Integer requested, Integer current) {
+        return present ? validateOptionalMinutes(requested) : current;
+    }
+
+    private static String resolveUpdatePriority(boolean present, String requested, String current) {
+        if (!present) {
+            return current;
+        }
+        if (requested == null || CourseTaskRules.trimToNull(requested) == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "优先级不能为空");
+        }
+        return normalizePriorityOrBadRequest(requested);
     }
 
     private static String normalizeOptionalTaskType(String raw) {

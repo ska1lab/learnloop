@@ -114,7 +114,7 @@ class CourseTaskRulesTest {
     }
 
     @Test
-    void classifiesPublishedDeadlineChangesAndUpcomingWindow() {
+    void classifiesPublishedDeadlineChanges() {
         LocalDateTime oldDue = LocalDateTime.of(2026, 12, 28, 15, 59);
         assertEquals(CourseTaskRules.DeadlineChange.UNCHANGED,
                 CourseTaskRules.classifyDeadlineChange(null, null));
@@ -128,16 +128,6 @@ class CourseTaskRulesTest {
                 CourseTaskRules.classifyDeadlineChange(oldDue, null));
         assertEquals(CourseTaskRules.DeadlineChange.INVALID,
                 CourseTaskRules.classifyDeadlineChange(null, oldDue));
-
-        LocalDateTime now = LocalDateTime.of(2026, 12, 28, 15, 59, 30);
-        // 当前分钟尚未逾期：同分钟截止任务仍在窗口内
-        assertTrue(CourseTaskRules.isWithinUpcomingWindow(LocalDateTime.of(2026, 12, 28, 15, 59), now));
-        // 已逾期一毫秒（进入下一分钟）即不在窗口内
-        assertFalse(CourseTaskRules.isWithinUpcomingWindow(LocalDateTime.of(2026, 12, 28, 15, 58), now));
-        // 正好第 7 天包含在内，超出即排除
-        assertTrue(CourseTaskRules.isWithinUpcomingWindow(now.plusDays(7), now));
-        assertFalse(CourseTaskRules.isWithinUpcomingWindow(now.plusDays(7).plusNanos(1), now));
-        assertFalse(CourseTaskRules.isWithinUpcomingWindow(null, now));
     }
 
     @Test
