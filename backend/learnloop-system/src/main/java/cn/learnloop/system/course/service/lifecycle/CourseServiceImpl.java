@@ -32,16 +32,19 @@ import cn.learnloop.system.course.domain.vo.TeachingOverviewVO;
 import cn.learnloop.system.course.mapper.CourseMapper;
 import cn.learnloop.system.course.mapper.CourseMemberEventMapper;
 import cn.learnloop.system.course.mapper.CourseMemberMapper;
+import cn.learnloop.system.course.mapper.CourseTaskMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.service.access.CourseAccessDeniedInTxException;
 import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
+import cn.learnloop.system.course.service.task.CourseTaskRules;
 import cn.learnloop.system.system.domain.enums.AuditEventType;
 import cn.learnloop.system.system.service.UtcTimeUtils;
 import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -55,6 +58,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -78,6 +82,7 @@ public class CourseServiceImpl implements ICourseService {
     private final CourseMapper courseMapper;
     private final CourseMemberMapper courseMemberMapper;
     private final CourseMemberEventMapper courseMemberEventMapper;
+    private final CourseTaskMapper courseTaskMapper;
     private final CourseAccessService courseAccessService;
     private final AuditLogService auditLogService;
     private final PlatformTransactionManager transactionManager;
@@ -117,16 +122,64 @@ public class CourseServiceImpl implements ICourseService {
             }
         }
 
+        long pendingDraftTaskCount = 0L;
+        long upcomingDueTaskCount = 0L;
+        List<TeachingOverviewVO.UpcomingArrangement> arrangements = new ArrayList<>();
+        try {
+            LocalDateTime nowUtc = nowUtcMicros();
+            LocalDateTime dueAfterExclusive = nowUtc.minusMinutes(1);
+            LocalDateTime windowEnd = nowUtc.plusDays(CourseTaskRules.UPCOMING_WINDOW_DAYS);
+            pendingDraftTaskCount = courseTaskMapper.countPendingDraftTasks(actorId);
+            upcomingDueTaskCount = courseTaskMapper.countUpcomingDueTasks(actorId, dueAfterExclusive, windowEnd);
+            List<TeachingOverviewVO.UpcomingArrangement> dueArrangements =
+                    courseTaskMapper.selectUpcomingDueArrangements(
+                            actorId, dueAfterExclusive, windowEnd, CourseTaskRules.MAX_OVERVIEW_ARRANGEMENTS);
+            if (dueArrangements != null) {
+                arrangements.addAll(dueArrangements);
+            }
+            LocalDate todayBeijing = LocalDate.now(clock.withZone(CourseRules.BEIJING_ZONE));
+            List<TeachingOverviewVO.UpcomingArrangement> courseArrangements =
+                    courseMapper.selectUpcomingCourseArrangements(
+                            actorId,
+                            todayBeijing,
+                            todayBeijing.plusDays(CourseTaskRules.UPCOMING_WINDOW_DAYS),
+                            CourseTaskRules.MAX_OVERVIEW_ARRANGEMENTS
+                    );
+            if (courseArrangements != null) {
+                arrangements.addAll(courseArrangements);
+            }
+        } catch (DataAccessException ex) {
+            log.error("[course][teaching overview aggregate failed actorId={} err={}]", actorId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "教学工作台数据加载失败，请稍后重试");
+        }
+        arrangements.sort(Comparator.comparing(this::arrangementSortKey));
+        if (arrangements.size() > CourseTaskRules.MAX_OVERVIEW_ARRANGEMENTS) {
+            arrangements = new ArrayList<>(arrangements.subList(0, CourseTaskRules.MAX_OVERVIEW_ARRANGEMENTS));
+        }
+
         TeachingOverviewVO vo = new TeachingOverviewVO();
         vo.setOngoingCourseCount(ongoing);
         vo.setPreparingCourseCount(preparing);
         vo.setArchivedCourseCount(archived);
-        vo.setPendingDraftTaskCount(null);
-        vo.setUpcomingDueTaskCount(null);
+        vo.setPendingDraftTaskCount(Math.toIntExact(pendingDraftTaskCount));
+        vo.setUpcomingDueTaskCount(Math.toIntExact(upcomingDueTaskCount));
         vo.setRecentCourses(recentCards);
-        vo.setUpcomingArrangements(List.of());
-        vo.setCapabilities(new TeachingOverviewVO.Capabilities(false, false));
+        vo.setUpcomingArrangements(arrangements);
+        vo.setCapabilities(new TeachingOverviewVO.Capabilities(true, false));
         return vo;
+    }
+
+    private LocalDateTime arrangementSortKey(TeachingOverviewVO.UpcomingArrangement arrangement) {
+        if ("TASK_DUE".equals(arrangement.getType()) && arrangement.getDueAt() != null) {
+            return LocalDateTime.ofInstant(
+                    java.time.Instant.parse(arrangement.getDueAt()),
+                    CourseRules.BEIJING_ZONE
+            );
+        }
+        if (arrangement.getDate() != null) {
+            return LocalDate.parse(arrangement.getDate()).atStartOfDay();
+        }
+        return LocalDateTime.MAX;
     }
 
     @Override

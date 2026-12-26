@@ -17,4 +17,10 @@ public class CourseTaskEventVO {
 
     /** UTC ISO-8601 */
     private String occurredAt;
+
+    /** 变更前值（仅包含实际变化字段的规范化值） */
+    private java.util.Map<String, Object> beforeData;
+
+    /** 变更后值（仅包含实际变化字段的规范化值） */
+    private java.util.Map<String, Object> afterData;
 }

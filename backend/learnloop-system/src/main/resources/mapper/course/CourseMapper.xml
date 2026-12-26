@@ -202,6 +202,36 @@
         GROUP BY c.status
     </select>
 
+    <select id="selectUpcomingCourseArrangements"
+            resultType="cn.learnloop.system.course.domain.vo.TeachingOverviewVO$UpcomingArrangement"
+            flushCache="true">
+        SELECT CASE WHEN c.status = 'PREPARING' THEN 'COURSE_START' ELSE 'COURSE_END' END AS type,
+               CAST(c.id AS VARCHAR) AS course_id,
+               c.name AS course_name,
+               c.class_name,
+               c.status AS course_status,
+               CAST(
+                   CASE WHEN c.status = 'PREPARING' THEN c.start_date ELSE c.end_date END
+                   AS VARCHAR
+               ) AS date
+        FROM course_member cm
+        INNER JOIN course c ON c.id = cm.course_id
+        WHERE cm.user_id = #{teacherId}
+          AND cm.member_role = 'TEACHER'
+          AND cm.member_status = 'ACTIVE'
+          AND c.deleted = FALSE
+          AND (
+              (c.status = 'PREPARING' AND c.start_date IS NOT NULL
+               AND c.start_date &gt;= #{fromDate} AND c.start_date &lt;= #{toDate})
+              OR
+              (c.status = 'ONGOING' AND c.end_date IS NOT NULL
+               AND c.end_date &gt;= #{fromDate} AND c.end_date &lt;= #{toDate})
+          )
+        ORDER BY CASE WHEN c.status = 'PREPARING' THEN c.start_date ELSE c.end_date END ASC,
+                 c.id ASC
+        LIMIT #{limit}
+    </select>
+
     <select id="selectRecentTeacherCourses" resultType="cn.learnloop.system.course.domain.vo.CourseQueryRow">
         SELECT
         <include refid="courseQueryColumns"/>

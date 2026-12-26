@@ -14,6 +14,7 @@ import {
 } from '@/api/courses'
 import MobileKnowledgeTab from '@/components/MobileKnowledgeTab.vue'
 import MobileTaskTab from '@/components/MobileTaskTab.vue'
+import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { useMobileTasksStore } from '@/store/mobileTasks'
@@ -189,6 +190,27 @@ function confirmLeaveCourse() {
   })
 }
 
+function refreshActiveView() {
+  if (!courseId.value)
+    return
+  if (activeTab.value === 'tasks') {
+    void refreshTasksTabWithScrollRestore()
+  }
+  else if (activeTab.value === 'knowledge') {
+    void fetchDetail()
+    void knowledgeStore.loadTree(courseId.value)
+  }
+  else {
+    refreshOverviewTasks()
+  }
+}
+
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    refreshActiveView()
+  }
+}
+
 onLoad((options) => {
   let raw = ''
   if (typeof options?.courseId === 'string') {
@@ -202,6 +224,9 @@ onLoad((options) => {
   courseId.value = raw.trim()
   activeTab.value = 'overview'
   skipNextShow = true
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
   void fetchDetail().then(() => {
     if (courseId.value && !courseStore.detailErrorType) {
       void tasksStore.loadRecentTasks(courseId.value)
@@ -214,18 +239,7 @@ onShow(() => {
     skipNextShow = false
     return
   }
-  if (!courseId.value)
-    return
-  if (activeTab.value === 'tasks') {
-    void refreshTasksTabWithScrollRestore()
-  }
-  else if (activeTab.value === 'knowledge') {
-    void fetchDetail()
-    void knowledgeStore.loadTree(courseId.value)
-  }
-  else {
-    refreshOverviewTasks()
-  }
+  refreshActiveView()
 })
 
 onPageScroll((event) => {
@@ -235,6 +249,9 @@ onPageScroll((event) => {
 })
 
 onUnload(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
   tasksStore.clearList(courseId.value)
@@ -421,6 +438,7 @@ onUnload(() => {
                   >
                     {{ formatTaskPriority(task.priority) }}
                   </view>
+                  <MobileTaskUpdateBadge :task="task" />
                 </view>
                 <view class="mt-1 text-11px text-[#5a6663]">
                   {{ task.dueAt ? `截止 ${formatBeijingDateTime(task.dueAt)}（北京时间）` : '无截止时间' }}

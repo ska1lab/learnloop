@@ -51,6 +51,7 @@ public enum AuditEventType {
     // M2.2 知识点导入批次审计（#76）
     COURSE_KNOWLEDGE_IMPORTED,
 
-    // M2.3 教学任务发布审计（#77）
-    COURSE_TASK_PUBLISHED
+    // M2.3 教学任务发布与撤回审计（#77/#79）
+    COURSE_TASK_PUBLISHED,
+    COURSE_TASK_WITHDRAWN
 }

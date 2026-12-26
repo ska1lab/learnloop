@@ -69,6 +69,9 @@ public final class MobileTaskSummaryAssembler {
         target.setFirstViewedAt(UtcTimeUtils.formatUtc(row.getFirstViewedAt()));
         target.setLastViewedAt(UtcTimeUtils.formatUtc(row.getLastViewedAt()));
         target.setProgressVersion(row.getProgressVersion() == null ? 1 : row.getProgressVersion());
+        target.setTaskVersion(row.getTaskVersion() == null ? 1 : row.getTaskVersion());
+        target.setUpdatedAfterPublish(Boolean.TRUE.equals(row.getUpdatedAfterPublish()));
+        target.setLatestUpdateAt(UtcTimeUtils.formatUtc(row.getLatestUpdateAt()));
         target.setProgressState(resolveState(row, nowUtc).name());
         target.setViewed(viewed);
         target.setOverdue(isOverdue(row, nowUtc));

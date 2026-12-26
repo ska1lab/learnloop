@@ -1,6 +1,6 @@
 # M2 教学任务与学习进度
 
-> **M2.3 T07（#77）与 T08（#78）已实现**：T07 交付教师端草稿协作、发布预览与确认、五入口补分配及 A05/C04 删除保护；T08 交付学生端 H5 待办首页、课程任务列表/详情、查看上报、自主完成/撤销与进度历史，以及知识点关联任务与个人进度（见 [MobileCourseTaskServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/MobileCourseTaskServiceImpl.java)、[StudentTaskRules](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/StudentTaskRules.java)）。发布后受限编辑/延期/撤回/复制与教师进度查询（T09 #79）待实现。统计分母、汇总时点与可见范围见[学情统计与数据隐私](course-analytics.md)。
+> **M2.3 T07（#77）、T08（#78）与 T09（#79）已实现**：T07 交付教师端草稿协作、发布预览与确认、五入口补分配及 A05/C04 删除保护；T08 交付学生端 H5 待办首页、课程任务列表/详情、查看上报、自主完成/撤销与进度历史，以及知识点关联任务与个人进度（见 [MobileCourseTaskServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/MobileCourseTaskServiceImpl.java)、[StudentTaskRules](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/StudentTaskRules.java)）；T09 交付已发布任务受限编辑/延期、撤回、复制为新草稿、只读教师任务进度与真实教师工作台（见 [CourseTaskServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/CourseTaskServiceImpl.java)、[CourseTaskRules](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/CourseTaskRules.java)）。统计分母、汇总时点与可见范围见[学情统计与数据隐私](course-analytics.md)，完整统计与归档快照仍待 M2.4 T10。
 
 ## 任务内容
 
@@ -36,6 +36,17 @@
 - 允许纠正标题文字、补充或纠正说明、补充学习目标、调整预计时长和优先级、延长截止时间。禁止缩短截止时间或更改任务类型、必做或选做要求、关联知识点及所属课程。实质性改变学习要求时，须撤回并将修改后的新任务另行发布。
 - 记录修改人、时间及变更前后的内容。学生端提示“任务已更新”，已有完成记录保留。
 - 撤回前展示当前完成人数，要求教师填写撤回原因并二次确认。撤回后从当前统计中排除，保留历史记录供课程教师追溯。
+
+#### 发布后受限编辑、延期、撤回与复制（T09 实现口径）
+
+- 仅 `ONGOING` 课程的 `PUBLISHED` 任务可受限编辑或延期；`DRAFT` 沿用完整草稿编辑，`WITHDRAWN` 编辑返回 `200403`。已归档课程写操作返回 `200002` 且零写入。
+- 白名单仅允许 `title`、`instructions`、`learningObjective`、`estimatedMinutes`、`priority`、`dueAt`。`title`/`instructions`/`priority` 修改时不能为空；`learningObjective`/`estimatedMinutes` 可显式 `null` 清空。请求出现 `taskType`、`requirement`、`pointIds` 即使值与当前相同也返回 `200403`；未知字段按严格白名单返回 `400`。
+- 截止时间只能保持或严格延后：原截止为空时禁止新增（返回 `200403`），已有截止时禁止缩短或清空（返回 `200403`）。延期不修改 `course_task_assignment` 的资格/原截止快照，不扩大原分配与必做范围，不修改 `course_task_progress` 或历史完成/撤销记录；服务端按当前 `due_at` 动态重算展示状态（如原逾期完成后重算为按时完成）。
+- 带 `version` 乐观锁；版本不符返回 `200901`。仅当至少一个字段实际变化才递增 `version` 并写一条 `course_task_event`（延期归类为 `DUE_EXTENDED`，其他为 `UPDATED`），`before_data`/`after_data` 仅保存实际变化字段的规范化前后值，`actor_user_id`/`occurred_at` 记录操作者与 UTC 时间；无差异不递增版本、不写事件，直接返回当前详情。保留 `created_by`、`published_by`、`published_at`。普通编辑/延期不写安全审计。
+- 撤回仅允许 `PUBLISHED` 任务；草稿返回 `200403`，已撤回返回 `200402` 且不重复写事件/审计。请求严格为 `{ version, reason }`（原因去空白后必填、最多 500 字符），未知字段 `400`。锁内统计当前 `completedCount` 与 `assignedCount`，更新 `status=WITHDRAWN`、`withdrawn_at`、递增版本，写 `WITHDRAWN` 事件（`before_data` 含 `PUBLISHED`、`withdrawnAt=null` 与统计人数，`after_data` 含 `WITHDRAWN`、`withdrawnAt` 与更新后人数，`reason` 单独保存在事件中），并同事务写 `COURSE_TASK_WITHDRAWN` 安全审计（仅课程/任务标识、版本、计数与动作，不含原因正文或学生个人列表）。
+- 撤回后学生端任务列表、待办、近期任务、知识点关联与详情均不可见，查看/完成/撤销/历史返回 `200402` 且零写入；教师可继续查看详情、变更记录与只读进度。已撤回任务不能编辑、删除或直接重发，只能复制为新草稿后重新发布。
+- 复制允许本课未删除的 `DRAFT`/`PUBLISHED`/`WITHDRAWN` 任务，课程须为 `PREPARING`/`ONGOING`（归档返回 `200002`）。复制内容字段与当前知识点关联为新 `DRAFT`（`version=1`、当前教师为创建者，清空发布/撤回元数据）；不复制分配、进度、进度事件、任务事件及发布后更新标记。支持可选 `Idempotency-Key`：同键同参重放原草稿，同键异参或已删除草稿返回 `200902`。已有停用知识点随继承关联保留，发布前需移除，否则发布被 `200401` 阻止。
+- 任务列表 `allowedActions` 随状态与权限计算：`edit = 可写课程 && (草稿 || (已发布 && 进行中))`、`publish = 可写课程 && 草稿`、`delete = 可写课程 && 草稿 && (负责人 || 创建者)`、`withdraw = 可写课程 && 进行中 && 已发布`、`copy = 可写课程`、`progress = 已发布 || 已撤回`。
 
 ## 发布范围与中途入课
 
@@ -80,3 +91,9 @@
 - 完成/撤销请求携带目标 `completed` 与预期 `progressVersion`：目标与当前状态相同直接幂等返回，不递增版本也不追加事件（即使请求版本较旧）；目标相反但版本不符返回 `200501`，旧版本不能覆盖此后的相反操作。有效完成写入服务器 UTC 当前时间（撤销后再次完成取新时间），有效撤销清空当前完成时间并记录 `last_revoked_at`。
 - 写操作与归档、撤回、成员移除/退课、补分配共用课程行锁串行化：完成先提交则归档保留该进度；归档先提交则完成/查看返回 `200002` 且无残留写入。归档后课程列表/详情/进度历史仍只读可查（`readOnly=true`、`canComplete=false`），已撤回任务返回 `200402`，失去资格返回 `403` 并记 `COURSE_ACCESS_DENIED`。
 - `progressState` 与 `overdue` 始终按服务器时钟、当前有效 `course_task.due_at` 与 `completed_at` 派生；无进度行且未查看的必做任务为 `NOT_STARTED`，首次查看后为 `PENDING`。选做与历史补学恒不逾期（`COMPLETED`/`INCOMPLETE`），历史补学可正常标记与撤销但不计入待办、逾期及必做/选做统计。列表与待办排序：待办必做逾期优先，其次有截止按 `due_at` 升序，无截止按优先级（紧急 > 重要 > 普通），再按 `taskId` 升序；选做单列同规则；课程任务列表未完成在前，再按逾期、截止升序（空靠后）、优先级、`taskId`。
+
+### 教师任务进度与工作台（T09 实现口径）
+
+- 教师只读任务进度 `GET /api/web/courses/{courseId}/tasks/{taskId}/progress` 限 `ONGOING`/`ARCHIVED` 课程的 `PUBLISHED` 或 `WITHDRAWN` 任务（草稿返回 `200403`）；已撤回或归档课程设置 `readOnly=true`、不派生当前逾期状态。按 `pageNo/pageSize` 分页，支持 `completion=COMPLETED|INCOMPLETE`、`scope=REQUIRED|OPTIONAL|HISTORICAL` 筛选，全部查询条件（含 `course_id`、`task_id`）在总数与分页前生效。返回任务汇总（状态、截止、撤回时间、版本、分配/完成/未完成/已查看人数）与学生行（最小身份信息、当前成员状态、分配来源/时间/要求/原截止快照、`assignmentScope`、完成与查看事实、`progressVersion`，仅进行中已发布任务派生 `progressState`/`overdue`）。不返回私人笔记、问答、完整查看日志或其他课程数据，不提供修改/代标接口，成功查看不写安全审计。
+- 教师工作台 `GET /api/web/teaching-overview` 仅聚合当前登录教师有效协作身份的可写/可读课程：`pendingDraftTaskCount` 为 `PREPARING`/`ONGOING` 课程的未删除草稿数；`upcomingDueTaskCount` 为 `ONGOING` 课程中 `PUBLISHED` 且截止时间落在当前 UTC 时间所属分钟起点之后（含当前分钟）、未来 7 天内（含边界）的任务数；`upcomingArrangements` 合并窗口内任务到期（`TASK_DUE`，附课程/任务 ID、标题、优先级、要求、截止时间）与进行中课程结课日/筹备中课程开课日安排（`COURSE_END`/`COURSE_START`，按北京时间自然日判断），统一按时间升序、最多 20 条。归档、撤回与草稿不进入近期截止；查询失败返回 `503`，不以全零冒充；`capabilities.tasksReady=true`、`analyticsReady=false`（M2.4 前）。
+- Mobile H5 任务摘要补充 `taskVersion`、`updatedAfterPublish`（存在发布后 `UPDATED`/`DUE_EXTENDED` 事件）与 `latestUpdateAt`，用于展示“任务已更新”与最新更新时间；不新增学生端确认或写入接口。

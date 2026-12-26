@@ -4,10 +4,13 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.handler.GlobalExceptionHandler;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPageQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPublishPreviewVO;
 import cn.learnloop.system.course.domain.task.CreateCourseTaskBO;
 import cn.learnloop.system.course.domain.task.PublishCourseTaskBO;
 import cn.learnloop.system.course.domain.task.UpdateCourseTaskBO;
+import cn.learnloop.system.course.domain.task.WithdrawCourseTaskBO;
 import cn.learnloop.system.course.service.task.ICourseTaskService;
 import cn.learnloop.web.controller.web.WebCourseTaskController;
 import jakarta.servlet.http.HttpServletRequest;
@@ -85,6 +88,21 @@ class WebCourseTaskControllerTest {
                 "publishTask", Long.class, Long.class, PublishCourseTaskBO.class,
                 HttpServletRequest.class, HttpServletResponse.class);
         assertEquals("@ss.hasPermission('course:task:publish')", publish.getAnnotation(PreAuthorize.class).value());
+
+        Method withdraw = WebCourseTaskController.class.getMethod(
+                "withdrawTask", Long.class, Long.class, WithdrawCourseTaskBO.class,
+                HttpServletRequest.class, HttpServletResponse.class);
+        assertEquals("@ss.hasPermission('course:task:withdraw')", withdraw.getAnnotation(PreAuthorize.class).value());
+
+        Method copy = WebCourseTaskController.class.getMethod(
+                "copyTask", Long.class, Long.class, String.class,
+                HttpServletRequest.class, HttpServletResponse.class);
+        assertEquals("@ss.hasPermission('course:task:create')", copy.getAnnotation(PreAuthorize.class).value());
+
+        Method progress = WebCourseTaskController.class.getMethod(
+                "getTaskProgress", Long.class, Long.class, CourseTaskProgressQueryBO.class,
+                HttpServletRequest.class, HttpServletResponse.class);
+        assertEquals("@ss.hasPermission('course:task:progress')", progress.getAnnotation(PreAuthorize.class).value());
     }
 
     @Test
@@ -139,5 +157,49 @@ class WebCourseTaskControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.code").value(0));
+
+        CourseTaskDetailVO withdrawn = new CourseTaskDetailVO();
+        withdrawn.setId("55");
+        withdrawn.setStatus("WITHDRAWN");
+        withdrawn.setVersion(3);
+        when(taskService.withdrawTask(any(), eq(10L), eq(55L), any(), any(), any())).thenReturn(withdrawn);
+        mockMvc.perform(post("/api/web/courses/10/tasks/55/withdraw")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":2,\"reason\":\"内容有误\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.data.status").value("WITHDRAWN"));
+        // 缺少撤回原因由 Bean Validation 拒绝（不进入 service）
+        mockMvc.perform(post("/api/web/courses/10/tasks/55/withdraw")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(400));
+
+        CourseTaskDetailVO copied = new CourseTaskDetailVO();
+        copied.setId("56");
+        copied.setCourseId("10");
+        copied.setStatus("DRAFT");
+        copied.setVersion(1);
+        when(taskService.copyTask(any(), eq(10L), eq(55L), eq("copy-key-1"), any(), any())).thenReturn(copied);
+        mockMvc.perform(post("/api/web/courses/10/tasks/55/copy")
+                        .header("Idempotency-Key", "copy-key-1"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.data.id").value("56"))
+                .andExpect(jsonPath("$.data.status").value("DRAFT"));
+        verify(taskService).copyTask(any(), eq(10L), eq(55L), eq("copy-key-1"), any(), any());
+
+        CourseTaskProgressVO progressVO = new CourseTaskProgressVO();
+        progressVO.setTaskId("55");
+        progressVO.setReadOnly(true);
+        when(taskService.getTaskProgress(any(), eq(10L), eq(55L), any(), any(), any())).thenReturn(progressVO);
+        mockMvc.perform(get("/api/web/courses/10/tasks/55/progress")
+                        .param("pageNo", "1")
+                        .param("pageSize", "10")
+                        .param("completion", "COMPLETED"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.data.readOnly").value(true));
     }
 }

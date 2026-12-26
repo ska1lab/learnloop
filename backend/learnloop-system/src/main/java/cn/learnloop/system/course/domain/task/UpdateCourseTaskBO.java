@@ -145,4 +145,11 @@ public class UpdateCourseTaskBO {
                 || dueAtPresent
                 || pointIdsPresent;
     }
+
+    /**
+     * 已发布任务冻结字段：活动类型、必做/选做要求与关联知识点，即使传入相同值也拒绝。
+     */
+    public boolean hasFrozenFieldForPublished() {
+        return taskTypePresent || requirementPresent || pointIdsPresent;
+    }
 }

@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
-import { AlertCircle, ArrowLeft, Loader2, RefreshCw, Save, Send, Trash2 } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  ArrowLeft,
+  History,
+  Loader2,
+  RefreshCw,
+  Save,
+  Send,
+  Trash2,
+} from 'lucide-vue-next'
 import { fetchKnowledgeTreeApi } from '@/api/courseKnowledge'
 import {
   createCourseTaskDraftApi,
@@ -9,6 +18,7 @@ import {
   fetchCourseTaskDetailApi,
   updateCourseTaskDraftApi,
 } from '@/api/courseTasks'
+import TaskHistoryDrawer from '@/components/courses/TaskHistoryDrawer.vue'
 import TaskKnowledgePointPicker from '@/components/courses/TaskKnowledgePointPicker.vue'
 import TaskPublishPreviewDialog from '@/components/courses/TaskPublishPreviewDialog.vue'
 import TaskStatusBadge from '@/components/courses/TaskStatusBadge.vue'
@@ -31,6 +41,7 @@ import {
   COURSE_TASK_PRIORITY_OPTIONS,
   COURSE_TASK_REQUIREMENT_OPTIONS,
   COURSE_TASK_TYPE_OPTIONS,
+  COURSE_TASK_UPDATE_NOT_ALLOWED_CODE,
   type CourseTaskDetail,
   type CourseTaskPriority,
   type CourseTaskRequirement,
@@ -68,6 +79,7 @@ const saving = ref(false)
 const deleting = ref(false)
 const confirmDelete = ref(false)
 const previewOpen = ref(false)
+const historyOpen = ref(false)
 const loadError = ref('')
 const saveError = ref('')
 const saveMessage = ref('')
@@ -101,11 +113,28 @@ function snapshotForm(): string {
 
 const isDirty = computed(() => snapshotForm() !== savedSnapshot.value)
 
+const isPublished = computed(() => detail.value?.status === 'PUBLISHED')
+const isWithdrawn = computed(() => detail.value?.status === 'WITHDRAWN')
+const originalDueInput = computed(() => utcIsoToBeijingInput(detail.value?.dueAt))
+
 const canEdit = computed(() => {
   if (course.value?.status === 'ARCHIVED') return false
   if (!isEditMode.value) return hasPermission('course:task:create')
+  if (isWithdrawn.value) return false
   return Boolean(detail.value?.allowedActions.edit) && hasPermission('course:task:update')
 })
+
+const editorTitle = computed(() => {
+  if (isPublished.value) return detail.value?.title || '查看与纠错教学任务'
+  if (isWithdrawn.value) return detail.value?.title || '查看已撤回任务'
+  if (isEditMode.value) return detail.value?.title || '编辑教学任务草稿'
+  return '新建教学任务草稿'
+})
+
+// 已发布任务仅允许在原有非空截止时间基础上延后；原截止为空时禁止新增
+const canEditDueAt = computed(
+  () => canEdit.value && (!isPublished.value || Boolean(detail.value?.dueAt)),
+)
 
 const canDelete = computed(
   () =>
@@ -164,6 +193,7 @@ async function loadData() {
   saveError.value = ''
   saveMessage.value = ''
   versionConflict.value = false
+  historyOpen.value = false
 
   try {
     const treePromise = fetchKnowledgeTreeApi(cid, { includeArchived: true })
@@ -216,11 +246,38 @@ async function saveDraft(): Promise<CourseTaskDetail | null> {
     return null
   }
 
+  const published = isPublished.value
+  const originalDueAt = detail.value?.dueAt ?? null
   let dueAtUtc: string | null = null
   if (form.dueAtBeijing.trim()) {
     dueAtUtc = beijingMinuteToUtcIso(form.dueAtBeijing)
     if (!dueAtUtc) {
       saveError.value = '截止时间格式不正确，请按北京时间选择到分钟。'
+      return null
+    }
+  }
+
+  if (published) {
+    if (!form.title.trim()) {
+      saveError.value = '已发布任务标题不能为空。'
+      return null
+    }
+    if (!form.instructions.trim()) {
+      saveError.value = '已发布任务说明不能为空。'
+      return null
+    }
+    if (originalDueAt) {
+      if (!dueAtUtc) {
+        saveError.value = '已发布任务不能清空截止时间，仅可延后；如需调整请复制为新草稿后重新发布。'
+        return null
+      }
+      if (Date.parse(dueAtUtc) < Date.parse(originalDueAt)) {
+        saveError.value = '已发布任务只能延后截止时间，不能缩短；如需调整请复制为新草稿后重新发布。'
+        return null
+      }
+    } else if (dueAtUtc) {
+      saveError.value =
+        '原任务未设置截止时间，发布后不能新增截止时间；如需设定请复制为新草稿后重新发布。'
       return null
     }
   }
@@ -257,27 +314,46 @@ async function saveDraft(): Promise<CourseTaskDetail | null> {
     }
 
     if (!detail.value) return null
-    const updated = await updateCourseTaskDraftApi(cid, detail.value.id, {
-      version: detail.value.version,
-      title: form.title.trim() || null,
-      taskType: form.taskType || null,
-      instructions: form.instructions.trim() || null,
-      learningObjective: form.learningObjective.trim() || null,
-      estimatedMinutes: minutesCheck.value,
-      priority: form.priority,
-      requirement: form.requirement,
-      dueAt: dueAtUtc,
-      pointIds: form.pointIds,
-    })
+    const payload = published
+      ? {
+          // 已发布任务仅提交白名单可修改字段，任务类型/要求/知识点已冻结不得出现在请求中
+          version: detail.value.version,
+          title: form.title.trim(),
+          instructions: form.instructions.trim(),
+          learningObjective: form.learningObjective.trim() || null,
+          estimatedMinutes: minutesCheck.value,
+          priority: form.priority,
+          dueAt: dueAtUtc,
+        }
+      : {
+          version: detail.value.version,
+          title: form.title.trim() || null,
+          taskType: form.taskType || null,
+          instructions: form.instructions.trim() || null,
+          learningObjective: form.learningObjective.trim() || null,
+          estimatedMinutes: minutesCheck.value,
+          priority: form.priority,
+          requirement: form.requirement,
+          dueAt: dueAtUtc,
+          pointIds: form.pointIds,
+        }
+    const updated = await updateCourseTaskDraftApi(cid, detail.value.id, payload)
     if (courseId.value !== cid) return null
     applyDetail(updated)
     versionConflict.value = false
-    saveMessage.value = `草稿已保存（当前版本 v${updated.version}）。`
+    if (published) {
+      const dueChanged = updated.dueAt !== originalDueAt
+      saveMessage.value = dueChanged
+        ? `已保存已发布任务修改并登记延期（当前版本 v${updated.version}）；不会扩大原分配范围，学生历史完成记录保持不变。`
+        : `已保存已发布任务修改（当前版本 v${updated.version}）；任务类型、完成要求与知识点保持不变。`
+    } else {
+      saveMessage.value = `草稿已保存（当前版本 v${updated.version}）。`
+    }
     return updated
   } catch (err) {
     if (courseId.value !== cid) return null
     if (isApiError(err) && err.kind === 'forbidden') {
-      saveError.value = err.message || '无权保存该课程任务（403）。'
+      courseContext.markForbidden(err.message || '无权访问该课程或任务（403）')
     } else if (isApiError(err) && err.businessCode === COURSE_VERSION_CONFLICT_CODE) {
       // Preserve local unsaved input on conflict so teacher never loses edits
       versionConflict.value = true
@@ -286,8 +362,14 @@ async function saveDraft(): Promise<CourseTaskDetail | null> {
     } else if (isApiError(err) && err.businessCode === COURSE_STATUS_NOT_ALLOWED_CODE) {
       saveError.value = err.message || '课程已归档，当前处于只读状态。'
       courseContext.loadCourse(cid)
+    } else if (isApiError(err) && err.businessCode === COURSE_TASK_UPDATE_NOT_ALLOWED_CODE) {
+      const message = err.message || '当前任务不满足修改条件，请刷新核对。'
+      await loadData()
+      saveError.value = message
+    } else if (isApiError(err) && err.kind === 'business') {
+      saveError.value = err.message || '当前任务不满足修改条件，请刷新核对。'
     } else {
-      saveError.value = err instanceof Error && err.message ? err.message : '保存草稿失败'
+      saveError.value = err instanceof Error && err.message ? err.message : '保存任务失败'
     }
     return null
   } finally {
@@ -402,6 +484,17 @@ onBeforeUnmount(() => {
         </Button>
         <div class="flex flex-wrap items-center gap-2">
           <Button
+            v-if="detail && (detail.status === 'PUBLISHED' || detail.status === 'WITHDRAWN')"
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="editor-task-history-btn"
+            @click="historyOpen = true"
+          >
+            <History />
+            <span>变更记录</span>
+          </Button>
+          <Button
             v-if="isEditMode && versionConflict"
             type="button"
             variant="outline"
@@ -434,7 +527,7 @@ onBeforeUnmount(() => {
           >
             <Loader2 v-if="saving" class="animate-spin" />
             <Save v-else />
-            <span>{{ saving ? '保存中...' : '保存草稿' }}</span>
+            <span>{{ saving ? '保存中...' : isPublished ? '保存已发布修改' : '保存草稿' }}</span>
           </Button>
           <Button
             v-if="canPublish"
@@ -452,7 +545,7 @@ onBeforeUnmount(() => {
 
       <div class="flex flex-wrap items-center gap-2">
         <CardTitle class="text-lg">
-          {{ isEditMode ? detail?.title || '编辑教学任务草稿' : '新建教学任务草稿' }}
+          {{ editorTitle }}
         </CardTitle>
         <TaskStatusBadge v-if="detail" :status="detail.status" />
         <span v-if="detail" class="text-xs text-muted-foreground">v{{ detail.version }}</span>
@@ -484,6 +577,33 @@ onBeforeUnmount(() => {
 
         <Alert v-if="saveMessage" data-testid="task-save-success">
           <AlertDescription>{{ saveMessage }}</AlertDescription>
+        </Alert>
+
+        <Alert v-if="isPublished" data-testid="published-edit-rules-alert">
+          <AlertTitle>已发布任务受限修改</AlertTitle>
+          <AlertDescription class="flex flex-col gap-1 text-xs">
+            <span>
+              仅允许纠错、补充说明、调整预计时长或优先级，以及延后截止时间；任务类型、必做/选做要求与关联知识点已冻结，如需调整请复制为新草稿后重新发布。
+            </span>
+            <span>
+              延期不会扩大原分配范围，也不会改写学生历史完成/撤销记录；保存后学生端刷新将看到“任务已更新”与最新截止时间。
+            </span>
+          </AlertDescription>
+        </Alert>
+
+        <Alert v-if="isWithdrawn" variant="destructive" data-testid="withdrawn-readonly-alert">
+          <AlertCircle />
+          <AlertTitle>该任务已撤回</AlertTitle>
+          <AlertDescription>
+            已撤回任务仅支持只读查看与进度追溯，不能编辑或直接重新发布；如需继续请返回任务列表复制为新草稿后重新发布。
+          </AlertDescription>
+        </Alert>
+
+        <Alert v-if="course?.status === 'ARCHIVED'" data-testid="archived-task-readonly-alert">
+          <AlertTitle>课程已归档</AlertTitle>
+          <AlertDescription>
+            当前任务仅支持只读查看，不能编辑、发布、撤回或复制。
+          </AlertDescription>
         </Alert>
 
         <div
@@ -525,11 +645,15 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="flex flex-col gap-1.5">
-              <Label for="task-type">活动类型（发布必填，均由学生自主完成）</Label>
+              <Label for="task-type">
+                活动类型（发布必填，均由学生自主完成）{{
+                  isPublished ? '· 已发布后冻结不可修改' : ''
+                }}
+              </Label>
               <select
                 id="task-type"
                 v-model="form.taskType"
-                :disabled="!canEdit"
+                :disabled="!canEdit || isPublished"
                 class="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground disabled:opacity-60"
                 data-testid="task-type-select"
               >
@@ -541,11 +665,13 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="flex flex-col gap-1.5">
-              <Label for="task-requirement">完成要求（默认必做）</Label>
+              <Label for="task-requirement">
+                完成要求（默认必做）{{ isPublished ? '· 已发布后冻结不可修改' : '' }}
+              </Label>
               <select
                 id="task-requirement"
                 v-model="form.requirement"
-                :disabled="!canEdit"
+                :disabled="!canEdit || isPublished"
                 class="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground disabled:opacity-60"
                 data-testid="task-requirement-select"
               >
@@ -593,21 +719,27 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="flex flex-col gap-1.5 md:col-span-2">
-              <Label for="task-due">截止时间（选填，北京时间精确到分钟，含所选分钟全部时间）</Label>
+              <Label for="task-due">
+                截止时间（选填，北京时间精确到分钟，含所选分钟全部时间）{{
+                  isPublished ? '· 已发布后仅可延后' : ''
+                }}
+              </Label>
               <div class="flex flex-wrap items-center gap-2">
                 <Input
                   id="task-due"
                   v-model="form.dueAtBeijing"
                   type="datetime-local"
-                  :disabled="!canEdit"
+                  :min="isPublished && originalDueInput ? originalDueInput : undefined"
+                  :disabled="!canEditDueAt"
                   class="max-w-xs"
                   data-testid="task-due-input"
                 />
                 <Button
-                  v-if="canEdit && form.dueAtBeijing"
+                  v-if="!isPublished && canEdit && form.dueAtBeijing"
                   type="button"
                   variant="ghost"
                   size="sm"
+                  data-testid="clear-task-due-btn"
                   @click="form.dueAtBeijing = ''"
                 >
                   清除截止时间
@@ -617,8 +749,16 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <p class="text-[11px] text-muted-foreground">
-                例：选择 2026-12-28 23:59，学生在北京时间 2026-12-28 23:59:59 内完成均算按时，次日
-                00:00:00 起判逾期。
+                <template v-if="isPublished && detail?.dueAt">
+                  已发布任务的截止时间只能保持不变或延后（不得缩短或清空），延期后按新截止时间重算展示状态且不改写历史完成记录。
+                </template>
+                <template v-else-if="isPublished">
+                  原任务未设置截止时间，发布后不能新增截止时间；如需设置请复制为新草稿后重新发布。
+                </template>
+                <template v-else>
+                  例：选择 2026-12-28 23:59，学生在北京时间 2026-12-28 23:59:59 内完成均算按时，次日
+                  00:00:00 起判逾期。
+                </template>
               </p>
             </div>
 
@@ -654,13 +794,20 @@ onBeforeUnmount(() => {
           <Separator />
 
           <div class="flex flex-col gap-2">
-            <Label>关联知识点（发布前至少 1 个本课有效知识点，不能关联章节）</Label>
+            <Label>
+              关联知识点（发布前至少 1 个本课有效知识点，不能关联章节）{{
+                isPublished ? '· 已发布后冻结不可修改' : ''
+              }}
+            </Label>
             <TaskKnowledgePointPicker
               v-model="form.pointIds"
               :all-nodes-flat="allNodesFlat"
               :existing-refs="detail?.knowledgePoints ?? []"
-              :disabled="!canEdit"
+              :disabled="!canEdit || isPublished"
             />
+            <p v-if="isPublished" class="text-[11px] text-muted-foreground">
+              已发布任务的关联知识点已冻结，不能新增或移除；如需调整知识点请复制为新草稿后重新发布。
+            </p>
           </div>
         </form>
 
@@ -685,6 +832,13 @@ onBeforeUnmount(() => {
               <template v-else>尚未发布</template>
             </div>
           </div>
+          <p
+            v-if="detail.withdrawnAt"
+            class="mt-2 text-xs text-destructive"
+            data-testid="editor-withdrawn-at"
+          >
+            撤回时间：{{ formatUtcToBeijingMinute(detail.withdrawnAt) }}
+          </p>
         </template>
       </template>
     </CardContent>
@@ -701,6 +855,13 @@ onBeforeUnmount(() => {
           saveError = msg
         }
       "
+    />
+
+    <TaskHistoryDrawer
+      v-if="detail"
+      v-model:open="historyOpen"
+      :course-id="courseId"
+      :task-id="detail.id"
     />
   </Card>
 </template>

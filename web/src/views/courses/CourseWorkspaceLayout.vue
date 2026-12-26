@@ -42,7 +42,9 @@ function isTabActive(tabName: AppRouteName): boolean {
   if (route.name === tabName) return true
   if (
     tabName === ROUTE_NAMES.courseTasks &&
-    (route.name === ROUTE_NAMES.courseTaskNew || route.name === ROUTE_NAMES.courseTaskEdit)
+    (route.name === ROUTE_NAMES.courseTaskNew ||
+      route.name === ROUTE_NAMES.courseTaskEdit ||
+      route.name === ROUTE_NAMES.courseTaskProgress)
   ) {
     return true
   }

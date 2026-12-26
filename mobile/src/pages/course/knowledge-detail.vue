@@ -8,6 +8,7 @@ import {
   formatTaskScope,
 } from '@/api/courseTasks'
 import { formatMobileKnowledgeDifficulty } from '@/api/courseKnowledge'
+import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 
@@ -92,10 +93,19 @@ function taskStateBadgeClass(state: string): string {
   return 'bg-[#eef2f0] text-[#5a6663]'
 }
 
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible' && courseId.value && pointId.value) {
+    void fetchDetail()
+  }
+}
+
 onLoad((options) => {
   courseId.value = safeDecode(options?.courseId)
   pointId.value = safeDecode(options?.pointId)
   skipNextShow = true
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
   void fetchDetail()
 })
 
@@ -110,6 +120,9 @@ onShow(() => {
 })
 
 onUnload(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
   knowledgeStore.clearDetail(courseId.value, pointId.value)
 })
 </script>
@@ -337,6 +350,7 @@ onUnload(() => {
                 >
                   {{ formatTaskPriority(task.priority) }}
                 </view>
+                <MobileTaskUpdateBadge :task="task" />
               </view>
               <view class="mt-0.5 text-11px text-[#5a6663]">
                 {{ task.dueAt ? `截止 ${formatBeijingDateTime(task.dueAt)}（北京时间）` : '无截止时间' }}

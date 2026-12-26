@@ -36,6 +36,9 @@ export interface MobileTaskSummary {
   firstViewedAt: string | null
   lastViewedAt: string | null
   progressVersion: number
+  taskVersion: number
+  updatedAfterPublish: boolean
+  latestUpdateAt: string | null
   progressState: MobileTaskProgressState
   viewed: boolean
   overdue: boolean

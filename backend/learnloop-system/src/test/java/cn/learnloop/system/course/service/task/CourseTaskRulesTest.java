@@ -112,4 +112,37 @@ class CourseTaskRulesTest {
         assertEquals(h1, h2);
         assertNotEquals(h1, h3);
     }
+
+    @Test
+    void classifiesPublishedDeadlineChanges() {
+        LocalDateTime oldDue = LocalDateTime.of(2026, 12, 28, 15, 59);
+        assertEquals(CourseTaskRules.DeadlineChange.UNCHANGED,
+                CourseTaskRules.classifyDeadlineChange(null, null));
+        assertEquals(CourseTaskRules.DeadlineChange.UNCHANGED,
+                CourseTaskRules.classifyDeadlineChange(oldDue, oldDue));
+        assertEquals(CourseTaskRules.DeadlineChange.EXTENDED,
+                CourseTaskRules.classifyDeadlineChange(oldDue, oldDue.plusMinutes(1)));
+        assertEquals(CourseTaskRules.DeadlineChange.INVALID,
+                CourseTaskRules.classifyDeadlineChange(oldDue, oldDue.minusMinutes(1)));
+        assertEquals(CourseTaskRules.DeadlineChange.INVALID,
+                CourseTaskRules.classifyDeadlineChange(oldDue, null));
+        assertEquals(CourseTaskRules.DeadlineChange.INVALID,
+                CourseTaskRules.classifyDeadlineChange(null, oldDue));
+    }
+
+    @Test
+    void normalizesWithdrawReasonAndCopyRequestHash() {
+        assertEquals("内容有误，需撤回", CourseTaskRules.normalizeWithdrawReason("  内容有误，需撤回  "));
+        assertThrows(IllegalArgumentException.class, () -> CourseTaskRules.normalizeWithdrawReason("   "));
+        assertThrows(IllegalArgumentException.class, () -> CourseTaskRules.normalizeWithdrawReason(null));
+        assertThrows(IllegalArgumentException.class, () -> CourseTaskRules.normalizeWithdrawReason("x".repeat(501)));
+        assertEquals(500, CourseTaskRules.normalizeWithdrawReason("x".repeat(500)).length());
+
+        String copy1 = CourseTaskRules.computeCopyRequestHash(10L);
+        String copy2 = CourseTaskRules.computeCopyRequestHash(10L);
+        String copy3 = CourseTaskRules.computeCopyRequestHash(11L);
+        assertEquals(copy1, copy2);
+        assertNotEquals(copy1, copy3);
+        assertEquals(64, copy1.length());
+    }
 }

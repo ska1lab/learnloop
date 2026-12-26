@@ -1,6 +1,6 @@
 # M2 交付与验收
 
-> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77) 与 [M2.3 T08 阶段证据](#m23-t08-阶段证据78)。同一阶段的 T09（#79）任务延期、撤回、复制与教师进度查询，以及 M2.4 学情统计与快照尚未验收。分期范围见[课程总览](course-loop.md#m2-交付范围)。
+> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度、T09（#79）任务延期/撤回/复制与教师任务进度与真实工作台已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77)、[M2.3 T08 阶段证据](#m23-t08-阶段证据78)、[M2.3 T09 阶段证据](#m23-t09-阶段证据79) 与 [M2.3 汇总证据](#m23-汇总证据)。M2.4 学情统计、归档快照与完整统计排除（T10 #80）尚未实现与验收。分期范围见[课程总览](course-loop.md#m2-交付范围)。
 
 ## 阶段门槛
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | M2.1 | 教师建课、维护团队和学生，学生凭码加入；移出后仅该课立即不可用 | A、B、G、H01–H02 |
 | M2.2 | 教师导入与调整目录和前置关系，学生在 H5 查阅 | C、G、H03 |
-| M2.3 | 教师确认发布，学生查看、标记、撤销，教师核对分配与进度 | D、E、G、H04 |
+| M2.3 | 教师确认发布，学生查看、标记、撤销，教师核对分配与进度、受限纠错/延期、撤回与复制新草稿 | D、E、G、H04 |
 | M2.4 P0 | 师生查看授权范围内学情，归档冻结、恢复实时统计 | F01–F08、G、H05 |
 | M2.4 P1 | 完成趋势增强、待关注依据和受控导出 | F09–F11、G、H06 |
 
@@ -208,7 +208,7 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`（格式化 2 个新增文件后通过）、`pnpm type-check`、`pnpm test:unit`（25 文件，231 项）、`pnpm build-only` 均通过。 |
 | Mobile H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（11 文件，71 项）均通过。 |
 
-> 任务草稿引用复核（T07 #77）与知识点详情个人进度、学生任务执行（T08 #78）见下方 M2.3 阶段证据；发布后受限编辑/延期/撤回/复制与教师任务进度（T09 #79）及 M2.4（F 组与归档快照）尚未实施与验收；移动端仅验收 H5，未运行原生 App 或小程序。
+> 任务草稿引用复核（T07 #77）、学生任务执行（T08 #78）及延期/撤回/复制/教师任务进度（T09 #79）见下方 M2.3 阶段证据；M2.4（F 组、完整统计排除与归档快照）尚未实施与验收。移动端仅验收 H5，未运行原生 App 或小程序。
 
 ### M2.3 T07 阶段证据（#77）
 
@@ -241,11 +241,11 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | E03 | 通过。同一测试验证账号禁用期间发布的必做任务在启用时补分配：启用时已截止的一项为 `HISTORICAL`，未截止项仍为 `REQUIRED`，无截止必做任务同样补分配为 `REQUIRED`（`dueAt` 为空、`NOT_STARTED`）并进入待办；待办、列表计数与筛选按真实启用时点分类，不按首次登录。 | 无 |
 | E04 | 通过。[StudentTaskRulesTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/task/StudentTaskRulesTest.java) 验证规则层北京时间截止分钟排他上界与状态重算；`todoListLifecycleBoundaryAndHistory` 验证 `15:59:59.999999Z`（北京时间 23:59:59.999999）完成判按时 `COMPLETED`，`16:00:00Z`（次日 00:00）起未完成判 `OVERDUE`、完成后判 `OVERDUE_COMPLETED`，历史事件保留。移动端 [beijingTime.spec.ts](../../mobile/src/utils/__tests__/beijingTime.spec.ts) 覆盖固定 UTC+8 展示不受设备时区影响。 | 无 |
 | E05 | 通过。`todoListLifecycleBoundaryAndHistory` 验证详情 `GET`、列表加载与知识点关联任务均不写查看或进度；显式两次 `POST views` 首次查看时间不变、最近查看更新且不改变完成/版本；完成、重复完成、撤销、重复撤销、再次完成恰产生 3 条有效事件（完成 v2、撤销 v3、完成 v4，按倒序返回），重复同目标请求不新增事件或版本，同目标旧版本幂等成功，相反目标旧版本返回 `200501`，再次完成采用新完成时间且状态判 `OVERDUE_COMPLETED`。 | 无 |
-| E06 | 归档与动态判逾期部分通过。[StudentTaskRulesTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/task/StudentTaskRulesTest.java) 覆盖完成是否逾期按当前截止与完成时间动态重算；`rejoinAccountEnableKnowledgeLinkedTasksAndArchivedReadOnly` 验证归档后详情只读可查、查看上报与完成/撤销均返回 `200002` 且零写入、进度事件保留、待办剔除归档课程；[mobileTasks.spec.ts](../../mobile/src/store/__tests__/mobileTasks.spec.ts) 验证归档详情不再上报查看。 | **逾期完成后教师延期的状态重算与完整 E06 留待 T09（#79）实现延期后复验** |
+| E06 | 归档与动态判逾期部分通过。[StudentTaskRulesTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/task/StudentTaskRulesTest.java) 覆盖完成是否逾期按当前截止与完成时间动态重算；`rejoinAccountEnableKnowledgeLinkedTasksAndArchivedReadOnly` 验证归档后详情只读可查、查看上报与完成/撤销均返回 `200002` 且零写入、进度事件保留、待办剔除归档课程；[mobileTasks.spec.ts](../../mobile/src/store/__tests__/mobileTasks.spec.ts) 验证归档详情不再上报查看。 | 逾期完成后教师延期的状态重算与撤回/撤销竞态已由 T09（#79）复验，见下方 T09 证据；归档快照留待 T10 |
 | G02 | 通过。`securityRejectsCrossUserTeacherAndRevokedEligibility` 真实 HTTP 验证：教师与独立管理员调用 Mobile 学生接口（含带 `studentId` 的代标尝试）均 `403`；跨课程 `taskId`、非成员课程、草稿、未分配任务、访问他人事件、移除任务权限、主动退课及被教师移除后的读取/查看/完成均 `403` 且无写入；越权写（跨课任务、草稿、未分配任务的查看/完成）逐次记录 `COURSE_ACCESS_DENIED`；移除查看/完成权限后同一会话写入立即 `403`，移除全部读取权限后新登录的待办/列表/详情/历史均因缺操作权限 `403`，恢复权限后原会话仍有效（`403` 不撤销会话）；待办、列表、知识点关联任务与事件仅含本人数据；不存在 Web 代标入口。 | 无 |
 | G05 | 通过。`concurrentCompletionArchiveDuplicateAndRevokeAreConsistent` 用真实 PostgreSQL 行锁与并发线程屏障验证：完成先提交再归档保留进度与事件，归档先提交则完成/查看返回 `200002` 且零写入；并发完成 × 归档任一提交顺序结果自洽且无死锁；并发重复完成仅 1 条事件、版本递增一次；并发完成/撤销由课程行锁串行，仅成功或 `200501`，无重复覆盖；并发完成 × 教师移除或学生主动退课均无死锁，移除/退课先行则完成 `403` 且零写入，完成先行则保留既有进度，事后写入均 `403` 且不新增事件。 | 无 |
 | G01 | 通过。[FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 验证空库 18 次、`V001 → V018` 17 次、`V006 → V018` 12 次、`V012 → V018` 6 次、`V015 → V018` 3 次、`V017 → V018` 1 次及重复启动 0 次；精确授权集合 `admin`=14、`teacher`=36、`student`=13（新增 6 项 `course:task:todo/view/complete/history/list/query`），无通配符、无提前创建 M2.4 快照表。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 与打包 JAR 核对 `V001–V018` 完整存在；V018 仅补充学生权限，无表结构变更。 | 无 |
-| H04 | 通过。真实浏览器双端联调见下方记录：Web 发布任务后，H5 首页、任务列表/详情、知识点关联任务、完成/撤销/重做、筛选与滚动返回、归档只读及零查看/进度写入全部符合预期。 | 无（T09 延期/撤回/复制与教师任务进度除外） |
+| H04 | 通过。真实浏览器双端联调见下方记录：Web 发布任务后，H5 首页、任务列表/详情、知识点关联任务、完成/撤销/重做、筛选与滚动返回、归档只读及零查看/进度写入全部符合预期。 | T09 的延期/撤回/复制、教师进度与 H5 更新提示/撤回清缓存/归档只读已由 T09（#79）浏览器复验，见下方 T09 证据；M2.4 H05–H06 |
 
 #### H04 真实浏览器双端演示（2026-12-26）
 
@@ -266,7 +266,77 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | Mobile H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（14 文件，89 项）均通过。仅验收 H5，未运行原生 App 或微信小程序。 |
 | Web / 浏览器 | 未修改 `web/`，未运行 Web 检查；H04 使用既有 Web 开发页面完成真实发布联调。 |
 
-> 未运行项：T09（#79）任务延期、撤回、复制与教师任务进度查询；E06 中「逾期完成后教师延期」联动待 T09 实现后复验（当前 PG 集成测试仅以直接落库验证已撤回 `200402` 语义）；M2.4 学情统计、归档快照与 H05–H06。移动端未运行原生 App 或小程序。
+> 未运行项：T09 的延期后动态状态重算、撤回/撤销竞态与双端更新/撤回/归档浏览器验证已由 T09（#79）补齐，见下方 T09 证据；M2.4 学情统计、归档快照与 H05–H06 尚未运行。移动端未运行原生 App 或小程序。
+
+### M2.3 T09 阶段证据（#79）
+
+2026-12-27 在 `issue-79-task-tracking-sync`（基于 `main @ e5842f2`）完成 #79 交付：新增 V019 教师权限种子（`course:task:withdraw`、`course:task:progress`）、已发布任务受限修改/延期、撤回、复制为新草稿、只读教师任务进度与真实教师工作台，以及 Web/Mobile H5 更新提示与失效缓存清理。不包含 M2.4 学情统计、归档快照与完整统计排除（T10 #80）。
+
+| 编号 | 阶段结论与证据 | 后续复验 |
+| --- | --- | --- |
+| A04 | 归档写保护与并发一致性通过。[CourseTaskTrackingPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseTaskTrackingPostgresTest.java) 的 `progressPagingFiltersCrossCourseIsolationArchiveAndTeachingOverview` 验证归档后已发布任务 `PATCH`/撤回/复制均返回 `200002` 且零写入（任务保持 `PUBLISHED` v2），教师进度仍可只读追溯（`readOnly=true`、`courseStatus=ARCHIVED`、`completedCount=1`）；[CourseLifecyclePostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseLifecyclePostgresTest.java) 补充归档后拒撤回回归。`concurrentWithdrawExtensionCopyArchiveAndProgressRemainConsistent` 以课程行锁控制撤回 × 归档、延期 × 归档、复制 × 归档：归档先提交则写方 `200002` 且无事件/草稿/分配残留，写方先提交则归档成功并保留其变更。 | 归档快照仍待 M2.4 T10（#80）；恢复后旧邀请码不复活沿用 M2.1 证据 |
+| D01–D03 | #77 已通过，本轮回归通过。`CourseTaskDraftPostgresTest`、`CourseTaskPublishPostgresTest`、`CourseTaskRulesTest` 与 `WebCourseTaskControllerTest` 随完整后端通过；新增延期/撤回/复制未放宽草稿校验、停用点发布阻断 `200401`、版本冲突 `200901` 或创建/修改/发布者保留。 | 无 |
+| D04 | 通过。`postPublishRestrictedUpdateExtensionRecalculatesStateAndRejectsFrozenFields` 验证已发布任务可纠错标题/说明/目标/时长/优先级并延后截止；冻结字段 `taskType`/`requirement`/`pointIds` 即使传原值也返回 `200403`，未知字段 `400`，缩短或清空截止 `200403`，旧版本 `200901`；无实际差异不递增版本、不追加事件。实际变更递增版本并写一条 `UPDATED`/`DUE_EXTENDED` 事件，`before_data`/`after_data` 仅含变化字段的规范化前后值并记录操作者与 UTC 时间；分配快照（`required_for_student=true`、`due_at_assignment` 保持原值）与进度事实不变，已发布任务状态按当前截止动态重算。`CourseTaskRulesTest` 验证 `classifyDeadlineChange`（含无截止禁止新增截止，`INVALID`）与撤回原因规范化。`CourseTaskEditorView.spec.ts`、`CourseTasksView.spec.ts` 与下方 H04 浏览器验证 Web 只读冻结字段、历史抽屉展示前后值与操作者。 | 无 |
+| D05 | 通过（任务与工作台当前口径；完整统计口径留待 T10）。`withdrawHidesFromStudentAllowsTeacherProgressAndCopyCreatesCleanIndependentDraft` 验证撤回原因去空白后 501 字符 `400`、原始前后带空白共 506 字符但去空白后 500 字符可接受并按去空白值保存；撤回前进度汇总给出完成人数、缺原因 `400`/旧版本 `200901`/草稿 `200403`/未知字段 `400`；撤回成功写 `WITHDRAWN` 版本与 `withdrawn_at`、`WITHDRAWN` 事件（`before_data` 含 `PUBLISHED`/空撤回时间/完成与分配人数，`after_data` 含 `WITHDRAWN`/撤回时间/人数，`reason` 单独保存）及同事务安全审计 `COURSE_TASK_WITHDRAWN`（仅任务/版本/计数，不含标题或原因正文）；撤回后学生列表不可见、详情/查看/完成/撤销/事件均 `200402` 且计数不变，教师进度只读可追溯，编辑 `200403`、直接重发/再次撤回 `200402`。复制生成全新 `DRAFT` v1，保留内容与知识点但不继承分配/进度/进度事件/任务事件/发布元数据，学生不可见；`Idempotency-Key` 同键同源重放原草稿、同键异源 `200902`；`concurrentCopyWithSameIdempotencyKeyReplaysSingleDraft` 用课程行锁并发验证同键同参复制两次均成功且返回同一草稿，仅 1 条草稿、0 分配与 0 事件；可从已撤回、草稿及已发布源复制。`copyPublishedTaskInheritsArchivedPointBlocksPublishUntilRemoved` 验证从已发布源复制继承停用知识点关联，发布被 `200401` 阻止且零写入，草稿移除停用点后可发布并生成学生分配。Web `TaskWithdrawDialog.vue`（原因输入去空白后最多 500 字符，提示仅教师可在任务事件中查看）/`TaskHistoryDrawer.vue`/相关 Vitest 与下方 H04 浏览器验证完成人数展示、须填原因二次确认、撤回后动作收敛及复制入口。 | M2.4 完整统计分母/分子中撤回排除由 T10（#80）验收 |
+| E01 | #78 基础与 #79 延期回归通过。`MobileCourseTaskPostgresTest` 的历史补学用例随完整后端通过；本轮延期测试确认修改截止时间不改写 `course_task_assignment` 的分配快照与原截止，不扩大任何学生必做范围或历史补学范围。 | 无 |
+| E02–E03 | #78 已通过，本轮回归通过（`MobileCourseTaskPostgresTest`、`CourseTaskAssignmentPostgresTest`），延期不改写既有分配与重入/启用补分配语义。 | 无 |
+| E04–E05 | #78 已通过，本轮回归通过（`StudentTaskRulesTest`、`MobileCourseTaskPostgresTest`）；延期后进度版本、完成时间与有效进度事件数保持原值，不伪造新完成事件。 | 无 |
+| E06 | 通过（任务、个人进度与双端展示侧；归档快照留待 T10）。`postPublishRestrictedUpdateExtensionRecalculatesStateAndRejectsFrozenFields` 构造学生 `2026-12-28T16:00:00Z`（北京时间次日 00:00，超过原 `15:59` 截止）完成后教师延至 `2026-12-29T15:59:00Z`：完成时间、进度版本 2 与恰 1 条进度事件不变，学生详情/列表动态重算为 `COMPLETED` 且 `overdue=false`，`taskVersion=3`、`updatedAfterPublish=true`、`latestUpdateAt` 更新。归档后查看/完成/撤销/撤回/编辑/复制均被拒且零写入已在 T08 与本轮测试覆盖；`concurrentWithdrawExtensionCopyArchiveAndProgressRemainConsistent` 验证撤回 × 完成/撤销由课程行锁串行（撤回先提交则后续完成/撤销 `200402` 零写入；完成/撤销先提交则保留结果）；H04 浏览器验证 H5 刷新显示「任务已更新」与新截止并保留已完成记录。 | 归档快照 T10（#80） |
+| F04 | 仅底层事实与任务/进度侧预备，**未验收完整统计**。已验证撤回任务退出学生可见/工作台近期截止口径，教师只读进度保留历史与筛选（`completion`/`scope`）；完整当前分子分母、选做单列、历史补学与撤回排除、快照口径留待 T10（#80），本阶段不将其标为通过。 | T10（#80） |
+| F05 | 教师进度与工作台最小字段预备通过（非完整学情明细验收）。`/progress` 返回受权课程任务的最小学生身份、分配快照与进度事实，不含任务说明正文、私人笔记、问答或完整查看日志，无修改/代标字段；仅教师读权限且独立管理员/其他教师/跨课任务均 `403`；工作台仅聚合当前教师可读课程。完整学情统计与个人明细权限待 T10（#80）。 | T10（#80） |
+| G01 | 通过。新增 `V019__seed_course_task_withdraw_progress_permissions.sql` 仅为 `teacher` 授予 `course:task:withdraw`、`course:task:progress`，不改 V001–V018。[FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 验证空库 19 次、`V001` 基线增量 18 次、`V006 → V019` 13 次、`V012 → V019` 7 次、`V015 → V019` 4 次、`V017 → V019` 2 次及重跑 0 次；精确权限集合 `admin`=14、`teacher`=38、`student`=13，无通配符、不提前建 M2.4 快照表；[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 与打包 JAR 核对 `V001–V019` 完整存在。 | 后续迁移 T10 |
+| G02 | 通过。`WebCourseTaskControllerTest` 验证撤回/复制/进度接口显式 `@PreAuthorize` 与 `no-store`；`progressPagingFiltersCrossCourseIsolationArchiveAndTeachingOverview` 以真实 HTTP 验证独立管理员、非成员/其他教师、跨课 `courseId` 及跨课 `taskId` 的进度查询、撤回、复制、修改全部 `403` 且保会话，并记录至少 8 条 `COURSE_ACCESS_DENIED` 审计；任务列表/进度/工作台无跨课内容。`withdraw...` 返回学生均不可见/`200402`，无教师代标入口。 | 无 |
+| G05 | 通过。`concurrentWithdrawExtensionCopyArchiveAndProgressRemainConsistent` 用真实 PostgreSQL 课程行锁与并发线程验证 5 组竞态：撤回 × 归档、延期 × 归档、复制 × 归档、撤回 × 完成、撤回 × 撤销；任一提交顺序下最终状态、版本、事件与审计自洽，无部分写入、无死锁。结合 T08 的完成 × 归档/重复完成/移除/退课并发覆盖，M2.3 任务写与归档/进度互斥一致。 | M2.4 快照并发待 T10 |
+| G07 | 审计写入部分验证。撤回在业务同事务内产生 1 条 `COURSE_TASK_WITHDRAWN` 安全审计（含 `taskId`/`taskVersion`/`completedCount`/`assignedCount`，不含任务标题、撤回原因正文或学生列表），发布敏感审计失败回滚沿用 T07 证据；T09 未单独注入撤回审计失败触发器。 | 如需补充 T10 前可加撤回归滚故障注入 |
+| G09 | 通过（UTC 存储/窗口语义与北京时间展示）。`CourseTaskRulesTest` 与 `progressPaging...` 验证工作台 7 天窗口按服务器 UTC 分钟判定（含当前分钟当分钟截止、精确 7 天边界，已逾期/超窗/已撤回/归档/草稿排除）及 `TASK_DUE`/`COURSE_START`/`COURSE_END` 时间升序。`TimeZoneSemanticsPostgresTest.courseTaskDueExtensionWithdrawAndEventsUseUtcAcrossTimeZones` 以 3 个 JVM 时区（`UTC`/`Asia/Shanghai`/`America/New_York`）× 3 个 PostgreSQL 会话时区（`UTC`/`Asia/Shanghai`/`America/Los_Angeles`）写入并读取 T09 已发布任务延期 `due_at`、撤回 `withdrawn_at`、任务 `update_time` 及 `DUE_EXTENDED`/`WITHDRAWN` 事件 `occurred_at`，断言各组合与 UTC 字面量及 `UtcTimeUtils.formatUtc` 输出一致；H5 展示沿用既有北京时间工具与浏览器联调验证。 | 无 |
+| H04 | 通过。真实浏览器双端联调见下方 T09 记录：Web 工作台真实草稿/近期截止/安排、已发布任务受限编辑与延期历史、撤回二次确认、只读教师进度、复制新草稿；H5 更新提示、延期后动态状态与完成记录保留、撤回后详情/列表清除任务、归档只读零写入。 | M2.4 H05–H06 尚未运行 |
+
+#### H04 真实浏览器双端演示（2026-12-27，T09）
+
+使用独立空库 `learnloop_t09_demo`（验证后已销毁）与打包 JAR `backend/learnloop-admin/target/learnloop-admin-1.0.0-SNAPSHOT.jar`（`dev` profile + 演示数据初始化，`8080`），Web `5173` 与 Mobile H5 `9000` 经真实代理联调，Playwright 无头 Chromium 使用虚构账号 T10001（演示教师甲）与学生 `2023001001`；测试脚本、截图与临时凭据点均在联调后清理，不提交仓库。移动端仅运行 H5。
+
+1. **真实工作台**：通过真实 API 建立知识点「索引原理」、已发布任务 A（T09 索引练习，延期后 v2，截止较当前晚 1 天）与草稿任务 B（T09 待发布草稿）。Web 刷新工作台显示真实 `pendingDraftTaskCount=1`、`upcomingDueTaskCount=1`，近期安排列表含任务 A 的 `任务截止` 条目（不再出现「待接入」占位）。
+2. **Web 任务列表与编辑**：教师任务列表展示草稿与已发布任务及相应动作（编辑/延期、撤回、复制、进度、变更记录；草稿预览发布）。进入已发布任务编辑页，类型与必做/选做字段只读禁用并展示受限规则提示；修改标题、预计时长、优先级并延后截止时间后保存成功（提示「已保存已发布任务修改并登记延期（当前版本 v3）」）。打开变更记录抽屉显示 `DUE_EXTENDED`、操作者 T10001 与标题/截止时间前后值。
+3. **H5 初始与完成**：学生打开任务 A 详情，显示原截止时间且无更新提示，展示「标记为已完成」；通过 H5 完成任务后按钮变为「撤销完成」、状态为已完成。
+4. **H5 更新同步**：教师延期后学生刷新 H5 详情，出现「任务已更新」提示/徽标，展示延期后截止时间与 v3，同时保留已完成状态与「撤销完成」入口。
+5. **教师只读进度**：Web 打开任务 A 进度页，汇总为分配 3、完成 1、未完成 2、已查看 1，表格展示 3 条学生行且已完成学生标记已完成；全程无任何 `/api/web/courses/` 写请求，页面无「标记完成/保存进度/撤销完成」等代标或修改控件，并展示只读说明。
+6. **撤回二次确认与审计**：教师打开撤回弹窗展示「当前已有 1 名学生完成」，未完成二次确认前不发送撤回请求；不填原因无法进入下一步，填写原因进入二次确认步骤（展示完成人数与原因）再确认。撤回成功后任务行变为已撤回；API 与数据库核对任务 `WITHDRAWN` v4、`WITHDRAWN` 事件含原因、事件 `afterData` 含 `completedCount=1`/`assignedCount=3`，`allowedActions.edit/publish/withdraw=false`；安全审计 `COURSE_TASK_WITHDRAWN` 含任务/版本/人数且不含任务标题或原因片段。
+7. **撤回后 H5 清理**：学生重新加载任务 A 详情显示「该任务已撤回」且无完成按钮；回到任务列表后标题不再出现。
+8. **复制新草稿**：教师对已撤回任务 A 执行复制，提示已复制为新草稿；任务列表新增草稿，API 核对复制草稿为 `DRAFT` v1、内容与知识点相同，分配/事件/历史均为 0。刷新工作台显示草稿数 2、近期截止 0 及空态「未来 7 天内暂无教学安排」。
+9. **归档只读与零写入**：夹具发布任务 C 供归档验证；归档前 H5 打开任务 C 可用「标记为已完成」。教师经 Web 课程设置二次确认归档成功（课程 `ARCHIVED`）；H5 重新加载任务 C 显示归档只读提示且无完成按钮，之后刷新归档课程任务未产生任何 `/views` POST 或 `/completion` PUT 请求。
+
+浏览器控制台仅有初始会话恢复时预期的 `401` 刷新探测，无其他 UI 或 JS 错误。
+
+#### 完整检查（#79）
+
+| 范围 | 2026-12-27 命令与结果 |
+| --- | --- |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PostgreSQL 17 + Redis 7，`DB_PASSWORD` 由本机容器环境注入且未打印）：`learnloop-common` 4、`learnloop-framework` 11、`learnloop-system` 165、`learnloop-admin` 159，合计 339 项，0 失败 0 错误 0 跳过；打包 JAR 内含 `V001–V019`。 |
+| Web | `pnpm lint`（0 错误，9 条原有测试组件告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（31 文件，247 项）、`pnpm build-only` 均通过。 |
+| Mobile H5 | 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（14 文件，93 项）均通过。仅验收 H5，未运行原生 App 或微信小程序。 |
+
+> 未运行项与边界：M2.4 学情统计、完整统计排除口径、归档快照与 H05–H06 均未实施/未运行（T10 #80，不提前标为通过）；F04/F05 仅有 T09 底层事实与最小字段预备；未做撤回审计失败触发器注入；移动端未运行原生 App 或小程序。
+
+### M2.3 汇总证据
+
+2026-12-27 在 `issue-79-task-tracking-sync`（基于 `main @ e5842f2`）汇总 M2.3 T07–T09 交付范围。M2.3 汇总覆盖 A04 任务侧、B09/D01–D05、E01–E06、G01/G02/G05/G07/G09 与 H04；M2.4（F04–F05 完整统计、归档快照、H05–H06）留待 T10（#80），不提前标为通过。
+
+| 编号 | M2.3 结论 | 主要证据 | 留待 M2.4/T10 |
+| --- | --- | --- | --- |
+| D01–D03 | 通过 | T07（#77）阶段证据；T09 完整后端回归通过 | 无 |
+| D04 | 通过 | T09 `postPublishRestrictedUpdateExtension...`、`CourseTaskRulesTest`、Web 编辑器/任务列表 Vitest、H04 浏览器 | 无 |
+| D05 | 通过（任务与工作台当前口径） | T09 `withdrawHidesFromStudent...`、`copyPublishedTaskInheritsArchivedPoint...`、`concurrentCopyWithSameIdempotencyKeyReplaysSingleDraft`、撤回/复制/进度 Web Vitest、H04 浏览器 | 完整统计排除口径 T10 |
+| E01 | 通过 | T07/T08 分配与历史补学证据；T09 延期不扩大分配回归 | 无 |
+| E02–E05 | 通过 | T08（#78）阶段证据；T09 全量后端与 H5 回归 | 无 |
+| E06 | 通过（个人进度与双端展示侧） | T08 归档只读与动态判逾期；T09 逾期完成后延期重算、撤回 × 完成/撤销并发、H04 更新提示与归档只读 | 归档快照 T10 |
+| F04 | **未通过（留待 T10 #80）** | 仅 T09 撤回任务排除/历史保留与工作台当前口径预备 | 完整当前分子分母、选做、历史补学与撤回统计排除、快照 |
+| F05 | **未通过（留待 T10 #80）** | T09 教师进度最小字段/角色隔离与跨课 `403` 预备 | 完整学情统计与个人明细权限 |
+| G01 | 通过（V001–V019） | T09 `FlywayMigrationPostgresTest`、`MigrationResourcesTest` 与 JAR 核对 | T10 新迁移 |
+| G02 | 通过 | T07/T08/T09 `COURSE_ACCESS_DENIED` 与跨课/角色隔离测试、Web 切课清理 Vitest | 快照隔离 T10 |
+| G05 | 通过（任务写与归档/进度互斥） | T08 完成/归档并发；T09 撤回/延期/复制 × 归档、撤回 × 完成/撤销并发 | 快照并发 T10 |
+| G07 | 发布审计回滚通过；撤回审计同事务与字段最小化已验证 | T07 发布审计故障注入；T09 撤回审计记录核对 | 撤回审计故障注入未单列 |
+| G09 | 通过（UTC 写入、窗口边界、多时区矩阵与北京时间展示） | T07/T08 时区与截止边界回归；T09 工作台窗口边界单测/集成测试与 `TimeZoneSemanticsPostgresTest.courseTaskDueExtensionWithdrawAndEventsUseUtcAcrossTimeZones` 3×3 JVM/PostgreSQL 时区矩阵 | 无 |
+| H04 | 通过 | T08 H04（发布/执行/完成撤销/归档只读）与 T09 H04（受限编辑延期/撤回复制/进度只读/更新提示/撤回清理/归档只读）真实浏览器双端记录 | M2.4 H05–H06 |
 
 ### 历史记录
 

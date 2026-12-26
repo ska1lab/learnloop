@@ -5,10 +5,13 @@ import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
 import cn.learnloop.system.course.domain.task.CourseTaskListItemVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPageQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressQueryBO;
+import cn.learnloop.system.course.domain.task.CourseTaskProgressVO;
 import cn.learnloop.system.course.domain.task.CourseTaskPublishPreviewVO;
 import cn.learnloop.system.course.domain.task.CreateCourseTaskBO;
 import cn.learnloop.system.course.domain.task.PublishCourseTaskBO;
 import cn.learnloop.system.course.domain.task.UpdateCourseTaskBO;
+import cn.learnloop.system.course.domain.task.WithdrawCourseTaskBO;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 
 /**
@@ -61,4 +64,25 @@ public interface ICourseTaskService {
                                    PublishCourseTaskBO bo,
                                    HttpRequestMeta meta,
                                    String requestPath);
+
+    CourseTaskDetailVO withdrawTask(LoginUser actor,
+                                    Long courseId,
+                                    Long taskId,
+                                    WithdrawCourseTaskBO bo,
+                                    HttpRequestMeta meta,
+                                    String requestPath);
+
+    CourseTaskDetailVO copyTask(LoginUser actor,
+                                Long courseId,
+                                Long taskId,
+                                String idempotencyKey,
+                                HttpRequestMeta meta,
+                                String requestPath);
+
+    CourseTaskProgressVO getTaskProgress(LoginUser actor,
+                                         Long courseId,
+                                         Long taskId,
+                                         CourseTaskProgressQueryBO query,
+                                         HttpRequestMeta meta,
+                                         String requestPath);
 }

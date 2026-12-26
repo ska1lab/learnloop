@@ -172,6 +172,91 @@
           AND deleted = FALSE
     </update>
 
+    <update id="updatePublishedTask">
+        UPDATE course_task
+        SET title = #{title},
+            instructions = #{instructions},
+            learning_objective = #{learningObjective},
+            estimated_minutes = #{estimatedMinutes},
+            priority = #{priority},
+            due_at = #{dueAt},
+            updated_by = #{updatedBy},
+            updater = #{updater},
+            update_time = #{updatedAt},
+            version = version + 1
+        WHERE course_id = #{courseId}
+          AND id = #{taskId}
+          AND status = 'PUBLISHED'
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <update id="withdrawTask">
+        UPDATE course_task
+        SET status = 'WITHDRAWN',
+            withdrawn_at = #{withdrawnAt},
+            updated_by = #{updatedBy},
+            updater = #{updater},
+            update_time = #{withdrawnAt},
+            version = version + 1
+        WHERE course_id = #{courseId}
+          AND id = #{taskId}
+          AND status = 'PUBLISHED'
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+    </update>
+
+    <sql id="overviewTeacherCourseScope">
+        FROM course_task t
+        INNER JOIN course c ON c.id = t.course_id AND c.deleted = FALSE
+        INNER JOIN course_member cm ON cm.course_id = t.course_id
+            AND cm.user_id = #{teacherId}
+            AND cm.member_role = 'TEACHER'
+            AND cm.member_status = 'ACTIVE'
+        WHERE t.deleted = FALSE
+    </sql>
+
+    <select id="countPendingDraftTasks" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        <include refid="overviewTeacherCourseScope"/>
+          AND c.status IN ('PREPARING', 'ONGOING')
+          AND t.status = 'DRAFT'
+    </select>
+
+    <select id="countUpcomingDueTasks" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        <include refid="overviewTeacherCourseScope"/>
+          AND c.status = 'ONGOING'
+          AND t.status = 'PUBLISHED'
+          AND t.due_at IS NOT NULL
+          AND t.due_at &gt; #{dueAfterExclusive}
+          AND t.due_at &lt;= #{windowEnd}
+    </select>
+
+    <select id="selectUpcomingDueArrangements"
+            resultType="cn.learnloop.system.course.domain.vo.TeachingOverviewVO$UpcomingArrangement"
+            flushCache="true">
+        SELECT 'TASK_DUE' AS type,
+               CAST(c.id AS VARCHAR) AS course_id,
+               c.name AS course_name,
+               c.class_name,
+               c.status AS course_status,
+               CAST(t.id AS VARCHAR) AS task_id,
+               t.title,
+               t.task_type,
+               t.priority,
+               t.requirement,
+               to_char(t.due_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS due_at
+        <include refid="overviewTeacherCourseScope"/>
+          AND c.status = 'ONGOING'
+          AND t.status = 'PUBLISHED'
+          AND t.due_at IS NOT NULL
+          AND t.due_at &gt; #{dueAfterExclusive}
+          AND t.due_at &lt;= #{windowEnd}
+        ORDER BY t.due_at ASC, t.id ASC
+        LIMIT #{limit}
+    </select>
+
     <update id="softDeleteDraft">
         UPDATE course_task
         SET deleted = TRUE,

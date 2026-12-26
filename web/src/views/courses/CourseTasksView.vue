@@ -4,7 +4,10 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   AlertCircle,
   AlertTriangle,
+  BarChart3,
   ClipboardList,
+  Copy,
+  History,
   Loader2,
   Pencil,
   Plus,
@@ -12,11 +15,14 @@ import {
   Search,
   Send,
   Trash2,
+  Undo2,
 } from 'lucide-vue-next'
 import { fetchKnowledgeTreeApi } from '@/api/courseKnowledge'
-import { deleteCourseTaskDraftApi, fetchCourseTasksApi } from '@/api/courseTasks'
+import { copyCourseTaskApi, deleteCourseTaskDraftApi, fetchCourseTasksApi } from '@/api/courseTasks'
+import TaskHistoryDrawer from '@/components/courses/TaskHistoryDrawer.vue'
 import TaskPublishPreviewDialog from '@/components/courses/TaskPublishPreviewDialog.vue'
 import TaskStatusBadge from '@/components/courses/TaskStatusBadge.vue'
+import TaskWithdrawDialog from '@/components/courses/TaskWithdrawDialog.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,14 +31,20 @@ import { Input } from '@/components/ui/input'
 import { usePermission } from '@/composables/usePermission'
 import { ROUTE_NAMES } from '@/config/pages'
 import { useCourseContextStore } from '@/stores/courseContext'
-import { COURSE_STATUS_NOT_ALLOWED_CODE, COURSE_VERSION_CONFLICT_CODE } from '@/types/course'
+import {
+  COURSE_STATUS_NOT_ALLOWED_CODE,
+  COURSE_VERSION_CONFLICT_CODE,
+  generateIdempotencyKey,
+} from '@/types/course'
 import { flattenKnowledgeTree, type KnowledgeTreeNode } from '@/types/courseKnowledge'
 import {
   COURSE_TASK_REQUIREMENT_OPTIONS,
   COURSE_TASK_TYPE_OPTIONS,
+  COURSE_TASK_WITHDRAWN_CODE,
   formatTaskPriority,
   formatTaskRequirement,
   formatTaskType,
+  type CourseTaskDetail,
   type CourseTaskListItem,
   type CourseTaskRequirement,
   type CourseTaskStatus,
@@ -68,10 +80,16 @@ const knowledgeLoadError = ref('')
 const loading = ref(false)
 const error = ref('')
 const actionError = ref('')
+const actionMessage = ref('')
 const confirmDeleteTask = ref<CourseTaskListItem | null>(null)
 const deletingId = ref('')
+const copyingId = ref('')
 const previewTaskId = ref('')
 const previewOpen = ref(false)
+const historyOpen = ref(false)
+const historyTaskId = ref('')
+const withdrawOpen = ref(false)
+const withdrawTarget = ref<CourseTaskListItem | null>(null)
 
 let loadSeq = 0
 let abortController: AbortController | null = null
@@ -95,7 +113,13 @@ function resetState() {
   knowledgeLoadError.value = ''
   error.value = ''
   actionError.value = ''
+  actionMessage.value = ''
   confirmDeleteTask.value = null
+  copyingId.value = ''
+  historyOpen.value = false
+  historyTaskId.value = ''
+  withdrawOpen.value = false
+  withdrawTarget.value = null
 }
 
 async function loadKnowledgeOptions(cid: string) {
@@ -209,6 +233,79 @@ function goEdit(taskId: string) {
   })
 }
 
+function goProgress(taskId: string) {
+  router.push({
+    name: ROUTE_NAMES.courseTaskProgress,
+    params: { courseId: courseId.value, taskId },
+  })
+}
+
+function openHistory(taskId: string) {
+  historyTaskId.value = taskId
+  historyOpen.value = true
+}
+
+function openWithdraw(task: CourseTaskListItem) {
+  withdrawTarget.value = task
+  withdrawOpen.value = true
+}
+
+function handleWithdrawn(detail: CourseTaskDetail) {
+  withdrawOpen.value = false
+  withdrawTarget.value = null
+  actionError.value = ''
+  actionMessage.value = `任务「${detail.title || '未命名任务'}」已撤回（v${detail.version}），学生端将立即不可见；教师仍可查看进度与变更记录，如需重新发布请复制为新草稿。`
+  void loadTasks()
+}
+
+function handleWithdrawConflict(message: string) {
+  withdrawOpen.value = false
+  withdrawTarget.value = null
+  actionError.value = message
+  const cid = courseId.value
+  if (cid) {
+    courseContext.loadCourse(cid)
+  }
+  void loadTasks()
+}
+
+async function executeCopy(item: CourseTaskListItem) {
+  if (copyingId.value) return
+  const cid = courseId.value
+  if (!cid) return
+  copyingId.value = item.id
+  actionError.value = ''
+  actionMessage.value = ''
+  try {
+    const copied = await copyCourseTaskApi(cid, item.id, generateIdempotencyKey())
+    if (courseId.value !== cid) return
+    actionMessage.value = `已复制为新草稿「${copied.title || '未命名草稿'}」（v${copied.version}）；未继承原任务的分配、进度与变更记录，请进入新草稿核对后重新发布。`
+    await loadTasks()
+  } catch (err) {
+    if (courseId.value !== cid) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      courseContext.markForbidden(err.message)
+      return
+    }
+    if (isApiError(err) && err.businessCode === COURSE_VERSION_CONFLICT_CODE) {
+      actionError.value = err.message || '任务版本已变更，已刷新列表，请核对后重试。'
+      await loadTasks()
+    } else if (isApiError(err) && err.businessCode === COURSE_TASK_WITHDRAWN_CODE) {
+      actionError.value = err.message || '任务状态已变更，已刷新列表，请核对后重试。'
+      await loadTasks()
+    } else if (isApiError(err) && err.businessCode === COURSE_STATUS_NOT_ALLOWED_CODE) {
+      actionError.value = err.message || '课程状态已变更，当前不可复制任务。'
+      courseContext.loadCourse(cid)
+      await loadTasks()
+    } else {
+      actionError.value =
+        err instanceof Error && err.message ? err.message : '复制任务失败，请稍后重试'
+    }
+  } finally {
+    copyingId.value = ''
+  }
+}
+
 async function executeDelete() {
   const target = confirmDeleteTask.value
   if (!target || deletingId.value) return
@@ -277,7 +374,7 @@ onBeforeUnmount(() => {
             <span>教学任务</span>
           </CardTitle>
           <CardDescription>
-            五类学习活动均采用学生自主标记完成；草稿支持教师团队协作编辑，确认发布前须复核全部关联知识点。
+            五类学习活动均采用学生自主标记完成；草稿支持教师团队协作编辑。已发布任务仅可纠错、补充、调整时长/优先级或延期，不可改类型、必做要求或知识点；可撤回或复制为新草稿（不继承分配与进度）。
           </CardDescription>
         </div>
         <div class="flex items-center gap-2">
@@ -415,6 +512,10 @@ onBeforeUnmount(() => {
         <AlertCircle />
         <AlertTitle>操作未完成</AlertTitle>
         <AlertDescription>{{ actionError }}</AlertDescription>
+      </Alert>
+
+      <Alert v-if="actionMessage" data-testid="tasks-action-success">
+        <AlertDescription>{{ actionMessage }}</AlertDescription>
       </Alert>
 
       <Alert v-if="error" variant="destructive" data-testid="tasks-load-error">
@@ -582,7 +683,7 @@ onBeforeUnmount(() => {
                 </div>
               </td>
               <td class="px-3.5 py-3 text-right whitespace-nowrap">
-                <div class="inline-flex items-center gap-1">
+                <div class="inline-flex flex-wrap items-center justify-end gap-1">
                   <Button
                     v-if="
                       item.status === 'DRAFT' &&
@@ -604,13 +705,78 @@ onBeforeUnmount(() => {
                     variant="outline"
                     size="sm"
                     class="h-7 px-2 text-xs"
+                    :disabled="item.status === 'DRAFT' && !item.allowedActions.edit"
                     :data-testid="`edit-task-btn-${item.id}`"
                     @click="goEdit(item.id)"
                   >
                     <Pencil class="size-3" />
                     <span>{{
-                      item.status === 'DRAFT' && item.allowedActions.edit ? '编辑' : '查看'
+                      item.status === 'DRAFT' && item.allowedActions.edit
+                        ? '编辑'
+                        : item.status === 'PUBLISHED' && item.allowedActions.edit
+                          ? '纠错'
+                          : '查看'
                     }}</span>
+                  </Button>
+                  <Button
+                    v-if="
+                      item.status === 'PUBLISHED' &&
+                      item.allowedActions.withdraw &&
+                      hasPermission('course:task:withdraw')
+                    "
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    :data-testid="`withdraw-task-btn-${item.id}`"
+                    @click="openWithdraw(item)"
+                  >
+                    <Undo2 class="size-3" />
+                    <span>撤回</span>
+                  </Button>
+                  <Button
+                    v-if="item.allowedActions.copy && hasPermission('course:task:create')"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="h-7 px-2 text-xs"
+                    :disabled="Boolean(copyingId)"
+                    :data-testid="`copy-task-btn-${item.id}`"
+                    @click="executeCopy(item)"
+                  >
+                    <Loader2 v-if="copyingId === item.id" class="size-3 animate-spin" />
+                    <Copy v-else class="size-3" />
+                    <span>{{
+                      copyingId === item.id
+                        ? '复制中'
+                        : item.status === 'WITHDRAWN'
+                          ? '复制为新草稿'
+                          : '复制'
+                    }}</span>
+                  </Button>
+                  <Button
+                    v-if="item.allowedActions.progress && hasPermission('course:task:progress')"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="h-7 px-2 text-xs"
+                    :data-testid="`progress-task-btn-${item.id}`"
+                    @click="goProgress(item.id)"
+                  >
+                    <BarChart3 class="size-3" />
+                    <span>进度</span>
+                  </Button>
+                  <Button
+                    v-if="item.status === 'PUBLISHED' || item.status === 'WITHDRAWN'"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 px-2 text-xs"
+                    :data-testid="`history-task-btn-${item.id}`"
+                    @click="openHistory(item.id)"
+                  >
+                    <History class="size-3" />
+                    <span>记录</span>
                   </Button>
                   <Button
                     v-if="item.allowedActions.delete && hasPermission('course:task:delete')"
@@ -678,6 +844,21 @@ onBeforeUnmount(() => {
       :task-id="previewTaskId"
       @published="loadTasks"
       @conflict="loadTasks"
+    />
+
+    <TaskWithdrawDialog
+      v-model:open="withdrawOpen"
+      :course-id="courseId"
+      :task="withdrawTarget"
+      @withdrawn="handleWithdrawn"
+      @conflict="handleWithdrawConflict"
+    />
+
+    <TaskHistoryDrawer
+      v-if="historyTaskId"
+      v-model:open="historyOpen"
+      :course-id="courseId"
+      :task-id="historyTaskId"
     />
   </Card>
 </template>

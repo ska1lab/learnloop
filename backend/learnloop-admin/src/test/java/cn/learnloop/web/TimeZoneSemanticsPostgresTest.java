@@ -1,6 +1,9 @@
 package cn.learnloop.web;
 
 import cn.learnloop.framework.security.LoginUser;
+import cn.learnloop.system.course.domain.entity.CourseTaskEvent;
+import cn.learnloop.system.course.mapper.CourseTaskEventMapper;
+import cn.learnloop.system.course.mapper.CourseTaskMapper;
 import cn.learnloop.system.infra.service.IAvatarService;
 import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.mapper.SysUserMapper;
@@ -33,6 +36,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TimeZone;
@@ -45,7 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 /**
  * G09 时区语义回归测试：
  * 1) 验证 M1 既有无时区 TIMESTAMP 字面量在不同 JVM / PG 会话时区下读回零漂移；
- * 2) 验证新增写入路径（DefaultDBFieldHandler、AvatarServiceImpl/SysUserMapper.updateAvatar）统一为 UTC 语义。
+ * 2) 验证新增写入路径（DefaultDBFieldHandler、AvatarServiceImpl/SysUserMapper.updateAvatar）统一为 UTC 语义；
+ * 3) 验证 M2.3 T09 已发布任务延期/撤回与任务事件时间的新增写入及读回不随时区漂移。
  */
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -78,6 +83,12 @@ class TimeZoneSemanticsPostgresTest {
 
     @Autowired
     private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    private CourseTaskMapper courseTaskMapper;
+
+    @Autowired
+    private CourseTaskEventMapper courseTaskEventMapper;
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) throws Exception {
@@ -225,6 +236,201 @@ class TimeZoneSemanticsPostgresTest {
             }
         } finally {
             TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
+    void courseTaskDueExtensionWithdrawAndEventsUseUtcAcrossTimeZones() throws Exception {
+        LocalDateTime publishedAt = LocalDateTime.of(2026, 12, 27, 10, 0);
+        LocalDateTime oldDue = LocalDateTime.of(2026, 12, 28, 15, 59);
+        LocalDateTime newDue = LocalDateTime.of(2026, 12, 29, 15, 59);
+        LocalDateTime updatedAt = LocalDateTime.of(2026, 12, 28, 16, 5, 0, 123_456_000);
+        LocalDateTime withdrawnAt = LocalDateTime.of(2026, 12, 28, 16, 10, 0, 654_321_000);
+        List<String> jvmZones = List.of("UTC", "Asia/Shanghai", "America/New_York");
+        List<String> pgZones = List.of("UTC", "Asia/Shanghai", "America/Los_Angeles");
+        List<long[]> fixtures = new ArrayList<>();
+
+        long actorId;
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
+            actorId = insertLegacyUser(conn, "tz_task_actor_" + TEST_ID, LEGACY_USER_TIME);
+        }
+        TimeZone original = TimeZone.getDefault();
+        try {
+            int fixtureIndex = 0;
+            for (String jvmZone : jvmZones) {
+                for (String pgZone : pgZones) {
+                    long courseId;
+                    long taskId;
+                    try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
+                        conn.setAutoCommit(false);
+                        try {
+                            courseId = insertTaskCourseFixture(conn, fixtureIndex, actorId, publishedAt);
+                            try (PreparedStatement ps = conn.prepareStatement("""
+                                    INSERT INTO course_member (course_id, user_id, member_role, member_status, joined_at, join_source)
+                                    VALUES (?, ?, 'TEACHER', 'ACTIVE', ?, 'COURSE_CREATE')
+                                    """)) {
+                                ps.setLong(1, courseId);
+                                ps.setLong(2, actorId);
+                                ps.setObject(3, publishedAt);
+                                ps.executeUpdate();
+                            }
+                            taskId = insertPublishedTaskFixture(
+                                    conn, courseId, actorId, publishedAt, oldDue, fixtureIndex);
+                            conn.commit();
+                        } catch (Exception ex) {
+                            conn.rollback();
+                            throw ex;
+                        }
+                    }
+                    TimeZone.setDefault(TimeZone.getTimeZone(jvmZone));
+                    String ctx = "jvm=" + jvmZone + ", pg=" + pgZone;
+                    transactionTemplate.executeWithoutResult(status -> {
+                        jdbcTemplate.execute("SET LOCAL TIME ZONE '" + pgZone + "'");
+                        assertEquals(1, courseTaskMapper.updatePublishedTask(
+                                courseId, taskId, 1, "延期任务", "延期说明", null, 30, "URGENT",
+                                newDue, actorId, String.valueOf(actorId), updatedAt), "extend write " + ctx);
+                        courseTaskEventMapper.insertEvent(taskEvent(
+                                courseId, taskId, actorId, "DUE_EXTENDED", 2, updatedAt));
+                        assertEquals(1, courseTaskMapper.withdrawTask(
+                                courseId, taskId, 2, actorId, String.valueOf(actorId), withdrawnAt),
+                                "withdraw write " + ctx);
+                        courseTaskEventMapper.insertEvent(taskEvent(
+                                courseId, taskId, actorId, "WITHDRAWN", 3, withdrawnAt));
+                    });
+                    fixtures.add(new long[]{courseId, taskId});
+                    fixtureIndex++;
+                }
+            }
+
+            for (String jvmZone : jvmZones) {
+                TimeZone.setDefault(TimeZone.getTimeZone(jvmZone));
+                for (String pgZone : pgZones) {
+                    String ctx = "read jvm=" + jvmZone + ", pg=" + pgZone;
+                    try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                         Statement stmt = conn.createStatement()) {
+                        stmt.execute("SET TIME ZONE '" + pgZone + "'");
+                        for (long[] fixture : fixtures) {
+                            long courseId = fixture[0];
+                            long taskId = fixture[1];
+                            LocalDateTime dueAt = readTimestamp(conn,
+                                    "SELECT due_at FROM course_task WHERE id = ?", taskId);
+                            LocalDateTime storedWithdrawnAt = readTimestamp(conn,
+                                    "SELECT withdrawn_at FROM course_task WHERE id = ?", taskId);
+                            LocalDateTime storedUpdateTime = readTimestamp(conn,
+                                    "SELECT update_time FROM course_task WHERE id = ?", taskId);
+                            assertEquals(newDue, dueAt, "course_task.due_at drifted for " + ctx);
+                            assertEquals("2026-12-29T15:59:00Z", UtcTimeUtils.formatUtc(dueAt),
+                                    "due ISO drifted for " + ctx);
+                            assertEquals(withdrawnAt, storedWithdrawnAt,
+                                    "course_task.withdrawn_at drifted for " + ctx);
+                            assertEquals("2026-12-28T16:10:00Z", UtcTimeUtils.formatUtc(storedWithdrawnAt),
+                                    "withdrawn ISO drifted for " + ctx);
+                            assertEquals(withdrawnAt, storedUpdateTime,
+                                    "course_task.update_time drifted for " + ctx);
+                            assertEquals(updatedAt, readTaskEventTimestamp(conn, courseId, taskId, 2),
+                                    "DUE_EXTENDED occurred_at drifted for " + ctx);
+                            assertEquals(withdrawnAt, readTaskEventTimestamp(conn, courseId, taskId, 3),
+                                    "WITHDRAWN occurred_at drifted for " + ctx);
+                        }
+                    }
+                }
+            }
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    private static CourseTaskEvent taskEvent(long courseId,
+                                             long taskId,
+                                             long actorId,
+                                             String eventType,
+                                             int taskVersion,
+                                             LocalDateTime occurredAt) {
+        CourseTaskEvent event = new CourseTaskEvent();
+        event.setCourseId(courseId);
+        event.setTaskId(taskId);
+        event.setActorUserId(actorId);
+        event.setEventType(eventType);
+        event.setTaskVersion(taskVersion);
+        event.setBeforeData("{}");
+        event.setAfterData("{}");
+        event.setOccurredAt(occurredAt);
+        return event;
+    }
+
+    private static long insertTaskCourseFixture(Connection conn,
+                                                int index,
+                                                long ownerId,
+                                                LocalDateTime createTime) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO course (
+                    course_no, name, class_name, academic_year, term, owner_user_id,
+                    status, version, creator, updater, create_time, update_time
+                ) VALUES (?, ?, ?, 2026, 'FIRST', ?, 'ONGOING', 1, ?, ?, ?, ?)
+                RETURNING id
+                """)) {
+            ps.setString(1, "tz_task_c_" + index + "_" + TEST_ID);
+            ps.setString(2, "时区任务课程" + index);
+            ps.setString(3, "时区" + index + "班");
+            ps.setLong(4, ownerId);
+            ps.setString(5, String.valueOf(ownerId));
+            ps.setString(6, String.valueOf(ownerId));
+            ps.setObject(7, createTime);
+            ps.setObject(8, createTime);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    private static long insertPublishedTaskFixture(Connection conn,
+                                                   long courseId,
+                                                   long actorId,
+                                                   LocalDateTime publishedAt,
+                                                   LocalDateTime dueAt,
+                                                   int index) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO course_task (
+                    course_id, title, task_type, instructions, due_at, status,
+                    created_by, updated_by, published_by, published_at, version,
+                    creator, updater, create_time, update_time
+                ) VALUES (?, ?, 'STUDY', '原说明', ?, 'PUBLISHED', ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                RETURNING id
+                """)) {
+            ps.setLong(1, courseId);
+            ps.setString(2, "时区任务" + index);
+            ps.setObject(3, dueAt);
+            ps.setLong(4, actorId);
+            ps.setLong(5, actorId);
+            ps.setLong(6, actorId);
+            ps.setObject(7, publishedAt);
+            ps.setString(8, String.valueOf(actorId));
+            ps.setString(9, String.valueOf(actorId));
+            ps.setObject(10, publishedAt);
+            ps.setObject(11, publishedAt);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    private static LocalDateTime readTaskEventTimestamp(Connection conn,
+                                                        long courseId,
+                                                        long taskId,
+                                                        int taskVersion) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                SELECT occurred_at FROM course_task_event
+                WHERE course_id = ? AND task_id = ? AND task_version = ?
+                """)) {
+            ps.setLong(1, courseId);
+            ps.setLong(2, taskId);
+            ps.setInt(3, taskVersion);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getObject(1, LocalDateTime.class);
+            }
         }
     }
 

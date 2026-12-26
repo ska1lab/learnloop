@@ -99,6 +99,12 @@ public interface CourseMapper extends BaseMapper<Course> {
                            @Param("updater") String updater,
                            @Param("updatedAt") LocalDateTime updatedAt);
 
+    List<cn.learnloop.system.course.domain.vo.TeachingOverviewVO.UpcomingArrangement> selectUpcomingCourseArrangements(
+            @Param("teacherId") Long teacherId,
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("limit") int limit);
+
     int softDeleteCourse(@Param("id") Long id,
                          @Param("expectedVersion") Integer expectedVersion,
                          @Param("lifecycleHistory") String lifecycleHistory,
