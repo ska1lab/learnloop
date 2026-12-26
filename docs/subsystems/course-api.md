@@ -1,6 +1,6 @@
 # M2 课程 API 与权限清单
 
-> **M2.1（#71–#74）与 M2.2 T05（#75）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口，以及 Web 知识点目录树、前置关系与引用保护 8 项接口。知识点 Excel 导入、H5 知识点浏览（T06）及 M2.3–M2.4 为契约草案。
+> **M2.1（#71–#74）与 M2.2（#75–#76）已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口，以及 Web 知识点目录树/前置关系/引用保护 8 项、Web 知识点 Excel 导入 3 项与 Mobile H5 知识点只读浏览 2 项接口。M2.3–M2.4 为契约草案。
 
 ## 通用契约
 
@@ -66,9 +66,9 @@
 | `PUT W/knowledge-points/{pointId}/prerequisites` | `course:knowledge:prerequisite` | 提交 `version` 与完整 `pointIds` 集合（空集合清空）；课程行锁内全路径无环校验，已有停用关联可保留、禁止新增停用节点（已实现）。 |
 | `PUT W/knowledge-points/{pointId}/status` | `course:knowledge:status` | 提交 `version` 与目标状态（`ACTIVE`/`ARCHIVED`），仅 `POINT` 支持停用或恢复（已实现）。 |
 | `DELETE W/knowledge-points/{pointId}` | `course:knowledge:delete` | 查询参数 `?version={version}`，逻辑删除无引用知识点或空章节（已实现）。 |
-| `GET W/knowledge-points/import-template` | `course:knowledge:import` | 下载标准模板。 |
-| `POST W/knowledge-points/import-preview` | `course:knowledge:import` | 上传 `file`，返回树预览、新增与跳过数、行错误、预览版本，不写库。 |
-| `POST W/knowledge-points/import` | `course:knowledge:import` | 确认同一文件及预览版本，重新校验。目录或文件变化时重新预览，禁止部分写入。 |
+| `GET W/knowledge-points/import-template` | `course:knowledge:import` | 下载标准 6 列 XLSX 模板（已实现，见 [WebKnowledgePointImportController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebKnowledgePointImportController.java)）。 |
+| `POST W/knowledge-points/import-preview` | `course:knowledge:import` | 上传单个 `file`（≤5 MiB、≤500 行），返回树预览、新增/跳过/冲突数、行错误、绑定操作者/课程/文件哈希/目录快照的 `previewVersion`，不写库（已实现）。 |
+| `POST W/knowledge-points/import` | `course:knowledge:import` | 提交同一 `file` 及表单字段 `previewVersion`，锁内复核；目录/文件/操作者变化返 `200803`，冲突整批零写入，成功记一条 `COURSE_KNOWLEDGE_IMPORTED` 批次审计（已实现）。 |
 | `GET W/tasks` | `course:task:list` | 按状态、类型、要求、截止区间、知识点分页。 |
 | `POST W/tasks` | `course:task:create` | 新建草稿，可暂不完整。 |
 | `GET W/tasks/{taskId}` | `course:task:query` | 本课任务详情、版本、变更记录。 |
@@ -90,8 +90,8 @@
 | `POST /api/mobile/course-invitations/join` | `course:invitation:join` | 请求体再次提交 `code`，锁内复核后返回 `courseId`、`courseName`、`className`。 |
 | `GET M` | `course:course:query` | 课程信息、教师团队与本人可见内容，不返回学生名单。 |
 | `POST M/leave` | `course:member:leave` | 本人主动退课。 |
-| `GET M/knowledge-points` | `course:knowledge:list` | 本课目录和名称搜索。 |
-| `GET M/knowledge-points/{pointId}` | `course:knowledge:query` | 说明、目标、前置知识点、可见任务及本人进度。 |
+| `GET M/knowledge-points` | `course:knowledge:list` | 本课 `ACTIVE` 目录与名称搜索（`keyword`），筹备课 `403`、归档课 `readOnly=true`（已实现，见 [MobileKnowledgePointController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileKnowledgePointController.java)）。 |
+| `GET M/knowledge-points/{pointId}` | `course:knowledge:query` | 说明、目标、属性、同课 `ACTIVE` 前置/后继知识点；跨课 `403`，未接入的关联任务与个人进度留待 T08（已实现）。 |
 | `GET /api/mobile/tasks/todo` | `course:task:todo` | 仅本人有权访问的进行中课程，逐条带课程标识；[待办顺序](course-interaction.md#底部导航与学习首页)。 |
 | `GET M/tasks` | `course:task:list` | 仅已发布任务，区分个人必做、选做、历史补学。 |
 | `GET M/tasks/{taskId}` | `course:task:query` | 学生版任务详情和本人进度，不因列表加载或预取产生查看记录。 |

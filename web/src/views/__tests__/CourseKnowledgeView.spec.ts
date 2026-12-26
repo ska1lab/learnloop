@@ -35,6 +35,9 @@ vi.mock('@/api/courseKnowledge', () => ({
   updateKnowledgePointPrerequisitesApi: vi.fn(),
   updateKnowledgePointStatusApi: vi.fn(),
   deleteKnowledgePointApi: vi.fn(),
+  downloadKnowledgeImportTemplateApi: vi.fn(),
+  previewKnowledgeImportApi: vi.fn(),
+  confirmKnowledgeImportApi: vi.fn(),
 }))
 
 const mockedFetchTree = vi.mocked(fetchKnowledgeTreeApi)
@@ -56,6 +59,7 @@ const ALL_KP_PERMS = [
   'course:knowledge:prerequisite',
   'course:knowledge:status',
   'course:knowledge:delete',
+  'course:knowledge:import',
 ]
 
 function makeCourse(overrides?: Partial<CourseDetail>): CourseDetail {

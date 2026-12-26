@@ -1,6 +1,6 @@
 # M2 Web 与 Mobile H5 交互设计
 
-> **M2.1 课程与成员界面及 M2.2 T05 Web 知识点管理已实现**，知识点 Excel 导入与 H5 浏览（T06）、任务（M2.3）和学情（M2.4）页面按 [M2 四阶段范围](course-loop.md#m2-交付范围) 后续接入。
+> **M2.1 课程与成员界面及 M2.2（#75–#76）Web/H5 知识点管理、Excel 导入与学习导航已实现**，任务（M2.3）和学情（M2.4）页面按 [M2 四阶段范围](course-loop.md#m2-交付范围) 后续接入。
 
 ## Web 教师与管理员端
 
@@ -42,7 +42,9 @@
 
 ### 知识点管理
 
-已实现 [CourseKnowledgeView.vue](../../web/src/views/courses/CourseKnowledgeView.vue)：左侧为可搜索、展开和折叠的目录树，支持原生拖拽及上移/下移/移动弹窗操作，并可切换是否显示停用节点（显示停用计数）。右侧展示所选节点详情、完整路径、前置/后继知识点与关联任务占位提示。窄屏（`< lg`）下目录与详情单栏切换，详情顶部提供返回目录按钮。新增或编辑打开右侧 Sheet，前置知识点支持按名称与完整路径搜索多选。Excel 导入预览留待 T06（#76）按[知识点导入规则](course-knowledge.md#excel-批量导入)接入。
+已实现 [CourseKnowledgeView.vue](../../web/src/views/courses/CourseKnowledgeView.vue) 与 [KnowledgePointImportDialog.vue](../../web/src/components/courses/KnowledgePointImportDialog.vue)：左侧为可搜索、展开和折叠的目录树，支持原生拖拽及上移/下移/移动弹窗操作，并可切换是否显示停用节点（显示停用计数）。工具栏提供受 `course:knowledge:import` 与可写状态控制的“导入 Excel”弹窗，依次支持下载 6 列标准模板、上传 `.xlsx`（5 MiB / 500 行）、树预览（`EXISTING`/`CREATE`/`SKIP` 徽章及冲突/跳过明细）与确认整批导入，更换文件或遇 `200803` 自动废弃旧预览并强制重做预览。右侧展示所选节点详情、完整路径、前置/后继知识点与关联任务占位提示。窄屏（`< lg`）下目录与详情单栏切换，详情顶部提供返回目录按钮。新增或编辑打开右侧 Sheet，前置知识点支持按名称与完整路径搜索多选。
+
+Mobile H5 课程详情页「知识点」页签已接入 [MobileKnowledgeTab.vue](../../mobile/src/components/MobileKnowledgeTab.vue) 与独立详情页 [knowledge-detail.vue](../../mobile/src/pages/course/knowledge-detail.vue)：支持展开/折叠目录、按名称搜索（搜索态自动展开祖先并在节点下展示完整路径以区分同名知识点）、查阅属性及同课 `ACTIVE` 前置/后继关系并自由跳转（不锁定学习顺序），归档课程只读，未接入的任务、资料与问答不提供假入口或虚构数量。
 
 ### 教学任务与学情
 

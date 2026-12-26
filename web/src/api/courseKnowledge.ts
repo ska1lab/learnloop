@@ -2,13 +2,15 @@ import type { CommonResult } from '@/types/api'
 import type {
   CreateKnowledgePointPayload,
   KnowledgePointDetail,
+  KnowledgePointImportPreview,
+  KnowledgePointImportResult,
   KnowledgeTree,
   MoveKnowledgePointPayload,
   UpdateKnowledgePointPayload,
   UpdateKnowledgePointStatusPayload,
   UpdatePrerequisitesPayload,
 } from '@/types/courseKnowledge'
-import { request, requestRaw } from '@/utils/request'
+import { downloadXlsx, request, requestRaw } from '@/utils/request'
 
 function basePath(courseId: string): string {
   return `/api/web/courses/${encodeURIComponent(courseId)}/knowledge-points`
@@ -117,5 +119,41 @@ export function deleteKnowledgePointApi(
     url: `${basePath(courseId)}/${encodeURIComponent(pointId)}`,
     method: 'DELETE',
     params: { version },
+  })
+}
+
+export function downloadKnowledgeImportTemplateApi(courseId: string): Promise<Blob> {
+  return downloadXlsx(`${basePath(courseId)}/import-template`)
+}
+
+export function previewKnowledgeImportApi(
+  courseId: string,
+  file: File,
+): Promise<KnowledgePointImportPreview> {
+  const form = new FormData()
+  form.append('file', file)
+  return request<KnowledgePointImportPreview>({
+    url: `${basePath(courseId)}/import-preview`,
+    method: 'POST',
+    data: form,
+    headers: { 'Content-Type': undefined },
+    timeout: 60000,
+  })
+}
+
+export function confirmKnowledgeImportApi(
+  courseId: string,
+  file: File,
+  previewVersion: string,
+): Promise<KnowledgePointImportResult> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('previewVersion', previewVersion)
+  return request<KnowledgePointImportResult>({
+    url: `${basePath(courseId)}/import`,
+    method: 'POST',
+    data: form,
+    headers: { 'Content-Type': undefined },
+    timeout: 60000,
   })
 }

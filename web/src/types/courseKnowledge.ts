@@ -118,6 +118,66 @@ export interface UpdateKnowledgePointStatusPayload {
 export const KNOWLEDGE_POINT_DUPLICATE_NAME_CODE = 200301
 export const KNOWLEDGE_POINT_STRUCTURE_CONFLICT_CODE = 200302
 export const KNOWLEDGE_POINT_REFERENCED_CODE = 200303
+export const COURSE_IMPORT_LIMIT_EXCEEDED_CODE = 200801
+export const COURSE_IMPORT_TEMPLATE_INVALID_CODE = 200802
+export const COURSE_IMPORT_PREVIEW_CHANGED_CODE = 200803
+
+export const KNOWLEDGE_IMPORT_MAX_BYTES = 5 * 1024 * 1024
+export const KNOWLEDGE_IMPORT_MAX_ROWS = 500
+
+export type KnowledgeImportPreviewAction = 'EXISTING' | 'CREATE' | 'SKIP'
+
+export interface KnowledgeImportRowIssue {
+  rowNumber: number
+  field: string
+  reasonCode: string
+  message: string
+}
+
+export interface KnowledgeImportSkippedRow {
+  rowNumber: number
+  fullPath: string
+  reasonCode: string
+  message: string
+}
+
+export interface KnowledgeImportPreviewNode {
+  nodeType: KnowledgeNodeType
+  name: string
+  fullPath: string
+  depth: number
+  action: KnowledgeImportPreviewAction
+  existingId: string | null
+  existingStatus: KnowledgePointStatus | null
+  difficulty: KnowledgeDifficulty | null
+  estimatedMinutes: number | null
+  isKeyPoint: boolean
+  children: KnowledgeImportPreviewNode[]
+}
+
+export interface KnowledgePointImportPreview {
+  courseId: string
+  totalRows: number
+  newChapterCount: number
+  newPointCount: number
+  skipCount: number
+  errorCount: number
+  canCommit: boolean
+  previewVersion: string
+  catalogVersion: string
+  errors: KnowledgeImportRowIssue[]
+  skippedRows: KnowledgeImportSkippedRow[]
+  previewTree: KnowledgeImportPreviewNode[]
+}
+
+export interface KnowledgePointImportResult {
+  operationId: string
+  totalRows: number
+  createdChapterCount: number
+  createdPointCount: number
+  skippedCount: number
+  failedCount: number
+}
 
 export const KNOWLEDGE_DIFFICULTY_OPTIONS: Array<{
   value: KnowledgeDifficulty

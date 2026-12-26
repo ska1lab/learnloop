@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Upload,
   X,
 } from 'lucide-vue-next'
 import {
@@ -20,6 +21,7 @@ import {
 } from '@/api/courseKnowledge'
 import KnowledgePointDetailPanel from '@/components/courses/KnowledgePointDetailPanel.vue'
 import KnowledgePointFormSheet from '@/components/courses/KnowledgePointFormSheet.vue'
+import KnowledgePointImportDialog from '@/components/courses/KnowledgePointImportDialog.vue'
 import KnowledgePointMoveDialog from '@/components/courses/KnowledgePointMoveDialog.vue'
 import KnowledgeTreeItem, { type DropPosition } from '@/components/courses/KnowledgeTreeItem.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -91,6 +93,9 @@ const formEditingNode = ref<KnowledgePointDetail | null>(null)
 const moveDialogOpen = ref(false)
 const moveDialogNode = ref<KnowledgeTreeNode | null>(null)
 
+// Import dialog state
+const importDialogOpen = ref(false)
+
 let treeSeq = 0
 let fullSeq = 0
 let detailSeq = 0
@@ -108,6 +113,7 @@ const writable = computed(() => {
 const canList = computed(() => hasPermission('course:knowledge:list'))
 const canQuery = computed(() => hasPermission('course:knowledge:query'))
 const canCreate = computed(() => writable.value && hasPermission('course:knowledge:create'))
+const canImport = computed(() => writable.value && hasPermission('course:knowledge:import'))
 const canMove = computed(() => writable.value && hasPermission('course:knowledge:move'))
 const hasUnsavedChanges = computed(() => formDirty.value || prereqDirty.value)
 
@@ -543,6 +549,12 @@ async function handleNodeDeleted(deletedId: string) {
   await loadTree(false)
 }
 
+async function handleImported() {
+  if (courseId.value) {
+    await loadTree(true)
+  }
+}
+
 async function handleCourseStatusChanged() {
   if (courseId.value) {
     await courseContext.loadCourse(courseId.value)
@@ -605,6 +617,7 @@ watch(
       formOpen.value = false
     }
     moveDialogOpen.value = false
+    importDialogOpen.value = false
     if (nextId && canList.value) {
       loadTree(false)
     }
@@ -696,8 +709,20 @@ onBeforeUnmount(() => {
                 {{ tree.chapterCount }} 章 · {{ tree.pointCount }} 点
               </Badge>
             </div>
-            <div v-if="canCreate" class="flex items-center gap-1.5">
+            <div v-if="canCreate || canImport" class="flex flex-wrap items-center gap-1.5">
               <Button
+                v-if="canImport"
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="kp-import-btn"
+                @click="importDialogOpen = true"
+              >
+                <Upload />
+                <span>导入 Excel</span>
+              </Button>
+              <Button
+                v-if="canCreate"
                 type="button"
                 variant="outline"
                 size="sm"
@@ -708,6 +733,7 @@ onBeforeUnmount(() => {
                 <span>新建章节</span>
               </Button>
               <Button
+                v-if="canCreate"
                 type="button"
                 size="sm"
                 data-testid="kp-create-point-btn"
@@ -1016,6 +1042,18 @@ onBeforeUnmount(() => {
       :all-nodes-flat="effectiveFullNodesFlat"
       :root-nodes="effectiveFullRootNodes"
       @moved="handleNodeSaved"
+      @forbidden="(msg) => courseContext.markForbidden(msg)"
+      @status-changed="handleCourseStatusChanged"
+    />
+
+    <!-- Excel Import Dialog -->
+    <KnowledgePointImportDialog
+      v-model:open="importDialogOpen"
+      :course-id="course.id"
+      :course-name="course.name"
+      :class-name="course.className"
+      :writable="writable"
+      @imported="handleImported"
       @forbidden="(msg) => courseContext.markForbidden(msg)"
       @status-changed="handleCourseStatusChanged"
     />
