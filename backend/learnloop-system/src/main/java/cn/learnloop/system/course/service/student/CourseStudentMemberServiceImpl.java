@@ -14,6 +14,7 @@ import cn.learnloop.system.course.domain.enums.CourseMemberJoinSource;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseMemberStatus;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
+import cn.learnloop.system.course.domain.enums.TaskAssignmentSource;
 import cn.learnloop.system.course.domain.student.CourseMemberAddBO;
 import cn.learnloop.system.course.domain.student.CourseMemberEventItemVO;
 import cn.learnloop.system.course.domain.student.CourseMemberEventPageQueryBO;
@@ -32,6 +33,7 @@ import cn.learnloop.system.course.service.access.CourseAccessDeniedInTxException
 import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
 import cn.learnloop.system.course.service.lifecycle.CourseRules;
+import cn.learnloop.system.course.service.task.ICourseTaskAssignmentService;
 import cn.learnloop.system.system.domain.entity.SysSession;
 import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.domain.enums.AuditEventType;
@@ -85,6 +87,7 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
     private final SysPermissionMapper sysPermissionMapper;
     private final CourseAccessService courseAccessService;
     private final CourseStudentLookupRateLimiter lookupRateLimiter;
+    private final ICourseTaskAssignmentService taskAssignmentService;
     private final AuditLogService auditLogService;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
@@ -304,6 +307,11 @@ public class CourseStudentMemberServiceImpl implements ICourseStudentMemberServi
         LocalDateTime nowUtc = nowUtcMicros();
         studentMemberMapper.upsertStudentMemberActive(
                 courseId, targetUserId, nowUtc, CourseMemberJoinSource.STUDENT_SINGLE_ADD.name());
+
+        TaskAssignmentSource assignmentSource = beforeStatus == null
+                ? TaskAssignmentSource.STUDENT_ADD
+                : TaskAssignmentSource.STUDENT_REJOIN;
+        taskAssignmentService.backfillMissingForStudentInTx(course, targetUserId, nowUtc, assignmentSource);
 
         String operationId = UUID.randomUUID().toString();
         insertMemberEvent(courseId, targetUserId, actorId, operationId, eventType,

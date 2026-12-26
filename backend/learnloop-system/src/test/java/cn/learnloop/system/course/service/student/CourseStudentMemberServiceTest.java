@@ -22,6 +22,7 @@ import cn.learnloop.system.course.mapper.CourseMemberMapper;
 import cn.learnloop.system.course.mapper.CourseStudentMemberMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.service.access.CourseAccessService;
+import cn.learnloop.system.course.service.task.ICourseTaskAssignmentService;
 import cn.learnloop.system.system.domain.entity.SysSession;
 import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.domain.enums.AuditEventType;
@@ -77,6 +78,7 @@ class CourseStudentMemberServiceTest {
     @Mock private SysPermissionMapper sysPermissionMapper;
     @Mock private CourseAccessService courseAccessService;
     @Mock private CourseStudentLookupRateLimiter lookupRateLimiter;
+    @Mock private ICourseTaskAssignmentService taskAssignmentService;
     @Mock private AuditLogService auditLogService;
     @Mock private PlatformTransactionManager transactionManager;
 
@@ -94,7 +96,7 @@ class CourseStudentMemberServiceTest {
         service = new CourseStudentMemberServiceImpl(
                 courseMapper, courseMemberMapper, courseMemberEventMapper, studentMemberMapper,
                 sysUserMapper, sysSessionMapper, sysPermissionMapper, courseAccessService,
-                lookupRateLimiter, auditLogService, transactionManager, fixedClock
+                lookupRateLimiter, taskAssignmentService, auditLogService, transactionManager, fixedClock
         );
         teacherActor = new LoginUser();
         teacherActor.setUserId(10L);

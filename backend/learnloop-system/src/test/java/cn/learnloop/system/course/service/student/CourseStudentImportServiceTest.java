@@ -15,6 +15,7 @@ import cn.learnloop.system.course.mapper.CourseMemberEventMapper;
 import cn.learnloop.system.course.mapper.CourseStudentMemberMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.service.access.CourseAccessService;
+import cn.learnloop.system.course.service.task.ICourseTaskAssignmentService;
 import cn.learnloop.system.system.domain.entity.SysSession;
 import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.domain.enums.AuditEventType;
@@ -65,6 +66,7 @@ class CourseStudentImportServiceTest {
     @Mock private SysSessionMapper sysSessionMapper;
     @Mock private SysPermissionMapper sysPermissionMapper;
     @Mock private CourseAccessService courseAccessService;
+    @Mock private ICourseTaskAssignmentService taskAssignmentService;
     @Mock private AuditLogService auditLogService;
     @Mock private PlatformTransactionManager transactionManager;
 
@@ -80,7 +82,7 @@ class CourseStudentImportServiceTest {
         service = new CourseStudentImportServiceImpl(
                 courseMapper, courseMemberEventMapper, studentMemberMapper,
                 sysUserMapper, sysSessionMapper, sysPermissionMapper,
-                courseAccessService, auditLogService, transactionManager,
+                courseAccessService, taskAssignmentService, auditLogService, transactionManager,
                 Clock.fixed(NOW, ZoneOffset.UTC)
         );
         setField(service, "maxFileBytes", 5L * 1024 * 1024);

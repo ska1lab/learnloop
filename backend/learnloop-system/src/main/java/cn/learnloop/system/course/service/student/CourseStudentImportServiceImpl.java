@@ -13,6 +13,7 @@ import cn.learnloop.system.course.domain.enums.CourseMemberJoinSource;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseMemberStatus;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
+import cn.learnloop.system.course.domain.enums.TaskAssignmentSource;
 import cn.learnloop.system.course.domain.student.CourseStudentImportResultVO;
 import cn.learnloop.system.course.domain.student.CourseStudentImportResultVO.RowResult;
 import cn.learnloop.system.course.domain.student.StudentLookupCandidateRow;
@@ -22,6 +23,7 @@ import cn.learnloop.system.course.mapper.CourseStudentMemberMapper;
 import cn.learnloop.system.course.service.access.CourseAccessDeniedInTxException;
 import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
+import cn.learnloop.system.course.service.task.ICourseTaskAssignmentService;
 import cn.learnloop.system.system.domain.entity.SysSession;
 import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.domain.enums.AuditEventType;
@@ -73,6 +75,7 @@ public class CourseStudentImportServiceImpl implements ICourseStudentImportServi
     private final SysSessionMapper sysSessionMapper;
     private final SysPermissionMapper sysPermissionMapper;
     private final CourseAccessService courseAccessService;
+    private final ICourseTaskAssignmentService taskAssignmentService;
     private final AuditLogService auditLogService;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
@@ -210,6 +213,8 @@ public class CourseStudentImportServiceImpl implements ICourseStudentImportServi
         int successCount = 0;
         int skippedCount = 0;
         int failedCount = 0;
+        List<Long> newlyAddedStudentIds = new ArrayList<>();
+        List<Long> rejoinedStudentIds = new ArrayList<>();
 
         for (StudentImportWorkbook.ParsedRow row : parsedRows) {
             if (row.formatError() != null) {
@@ -296,7 +301,21 @@ public class CourseStudentImportServiceImpl implements ICourseStudentImportServi
             updatedState.setMemberStatus(CourseMemberStatus.ACTIVE.name());
             lockedMembers.put(lockedUser.getId(), updatedState);
 
+            if (beforeStatus == null) {
+                newlyAddedStudentIds.add(lockedUser.getId());
+            } else {
+                rejoinedStudentIds.add(lockedUser.getId());
+            }
             successCount++;
+        }
+
+        if (!newlyAddedStudentIds.isEmpty()) {
+            taskAssignmentService.backfillMissingForStudentsInTx(
+                    course, newlyAddedStudentIds, nowUtc, TaskAssignmentSource.STUDENT_IMPORT);
+        }
+        if (!rejoinedStudentIds.isEmpty()) {
+            taskAssignmentService.backfillMissingForStudentsInTx(
+                    course, rejoinedStudentIds, nowUtc, TaskAssignmentSource.STUDENT_REJOIN);
         }
 
         int total = parsedRows.size();

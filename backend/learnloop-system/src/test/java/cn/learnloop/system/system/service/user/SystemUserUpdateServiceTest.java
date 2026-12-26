@@ -113,7 +113,9 @@ class SystemUserUpdateServiceTest {
                 userSessionRevocationService,
                 txManager,
                 new UserCreationSupport(sysUserMapper, sysStudentProfileMapper, sysTeacherProfileMapper,
-                        sysUserRoleMapper, passwordEncoder, temporaryPasswordGenerator)
+                        sysUserRoleMapper, passwordEncoder, temporaryPasswordGenerator),
+                java.time.Clock.systemUTC(),
+                java.util.List.of()
         );
     }
 

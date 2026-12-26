@@ -14,6 +14,7 @@ import cn.learnloop.system.course.domain.enums.CourseMemberEventType;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseMemberStatus;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
+import cn.learnloop.system.course.domain.enums.TaskAssignmentSource;
 import cn.learnloop.system.course.domain.invitation.CourseInvitationIssuedVO;
 import cn.learnloop.system.course.domain.invitation.CourseInvitationVO;
 import cn.learnloop.system.course.domain.invitation.InvitationLookupRow;
@@ -30,6 +31,7 @@ import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.service.access.CourseAccessDeniedInTxException;
 import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
+import cn.learnloop.system.course.service.task.ICourseTaskAssignmentService;
 import cn.learnloop.system.system.domain.entity.SysSession;
 import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.domain.enums.AuditEventType;
@@ -86,6 +88,7 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
     private final CourseInvitationCodeCodec codeCodec;
     private final CourseInvitationRateLimiter rateLimiter;
     private final CourseInvitationProperties properties;
+    private final ICourseTaskAssignmentService taskAssignmentService;
     private final AuditLogService auditLogService;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
@@ -507,6 +510,11 @@ public class CourseInvitationServiceImpl implements ICourseInvitationService {
             }
             beforeStatus = CourseMemberStatus.LEFT.name();
         }
+
+        TaskAssignmentSource assignmentSource = beforeStatus == null
+                ? TaskAssignmentSource.INVITATION_JOIN
+                : TaskAssignmentSource.STUDENT_REJOIN;
+        taskAssignmentService.backfillMissingForStudentInTx(course, studentId, nowUtc, assignmentSource);
 
         String operationId = UUID.randomUUID().toString();
         CourseMemberEvent event = new CourseMemberEvent();

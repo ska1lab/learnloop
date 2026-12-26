@@ -1,6 +1,6 @@
 # M2 课程数据模型与迁移
 
-> **M2.1（4 张表）与 M2.2（2 张知识点表）已实现**。V007–V015 的迁移与权限见下文。M2.3–M2.4 表仍为设计基线。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
+> **M2.1（4 张表）、M2.2（2 张知识点表）与 M2.3（6 张任务表）已实现**。V007–V017 的迁移与权限见下文。M2.4 表仍为设计基线。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
 
 ## 关系与存储约定
 
@@ -94,7 +94,8 @@ erDiagram
 - V009、V010 补齐团队、交接和学生成员权限。[V011](../../sql/migrations/V011__create_course_invitation_table.sql) 创建 `course_invitation`，约束开启和关闭字段组合，部分唯一索引仅索引开启态校验值。[V012](../../sql/migrations/V012__seed_course_invitation_permissions.sql) 为教师增加 4 项管理权限，为学生增加 2 项入课权限。独立管理员无教学权限。
 - `#75`（M2.2 T05）已落地 [V013__create_knowledge_point_tables.sql](../../sql/migrations/V013__create_knowledge_point_tables.sql)（`knowledge_point` 与 `knowledge_point_prerequisite` 2 张表，含 `(course_id, id)` 唯一键与同课复合外键、根层与非根层未删除同级名称部分唯一索引 `uk_knowledge_point_root_name_active` / `uk_knowledge_point_child_name_active`、章节专属字段与 `status='ACTIVE'` CHECK、可选创建幂等键索引及反向前置索引，未提前建 M2.3/M2.4 表）与 [V014__seed_knowledge_point_permissions.sql](../../sql/migrations/V014__seed_knowledge_point_permissions.sql)（仅向 `teacher` 授予 8 项显式 `course:knowledge:*` 权限，不授予 `admin` 任何教学权限）。
 - `#76`（M2.2 T06）已落地 [V015__seed_knowledge_import_and_mobile_permissions.sql](../../sql/migrations/V015__seed_knowledge_import_and_mobile_permissions.sql)（新增 `course:knowledge:import` 仅授予 `teacher`，并将既有 `course:knowledge:list`、`course:knowledge:query` 授予 `student`；不新增表、不修改表结构、不授予 `admin` 任何教学权限）。
+- `#77`（M2.3 T07）已落地 [V016__create_course_task_tables.sql](../../sql/migrations/V016__create_course_task_tables.sql)（建立 M2.3 六张表：`course_task`、`course_task_knowledge_point`、`course_task_assignment`、`course_task_progress`、`course_task_event`、`course_task_progress_event`，含 `(course_id, id)` 复合外键、UTC 分钟对齐 `CHECK`、发布必填 `CHECK` 与幂等键索引，未提前建 M2.4 快照表）与 [V017__seed_course_task_permissions.sql](../../sql/migrations/V017__seed_course_task_permissions.sql)（仅向 `teacher` 授予 6 项显式 `course:task:*` 权限，不授予 `admin` 任何教学权限）。
 
 1. 空库执行扩展初始化及全部迁移，重复启动应无新增迁移。使用 V006 及 V012 存量库验证升级，保留 M1 与 M2.1 数据。检查 JAR 内迁移资源。
 2. M2.4 对升级时仍已归档且缺少当前批次快照的课程，按可得数据幂等生成 `UPGRADE_BASELINE`。展示及导出标明“升级时补建”与采集时间，无法还原的历史事实不能推算成原始归档结果。正常归档使用 `ARCHIVE`。
-3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（当前为 15 次迁移、`V001 → V015` 14 次迁移、`V006 → V015` 9 次迁移、`V012 → V015` 3 次迁移；`admin`=14、`teacher`=30、`student`=7）。演示数据单独初始化，见[验收方案](course-acceptance.md)。
+3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（当前为 17 次迁移、`V001 → V017` 16 次迁移、`V006 → V017` 11 次迁移、`V012 → V017` 5 次迁移、`V015 → V017` 2 次迁移；`admin`=14、`teacher`=36、`student`=7）。演示数据单独初始化，见[验收方案](course-acceptance.md)。
