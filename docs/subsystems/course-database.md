@@ -1,6 +1,6 @@
 # M2 课程数据模型与迁移
 
-> **M2.1（4 张表）、M2.2（2 张知识点表）、M2.3（6 张任务表）与 M2.4 T11 P0（2 张学情快照表）已实现**。V007–V021 的迁移与权限见下文（V019 补充教师撤回/进度查询权限，V020 仅补充学情统计/本人概览权限种子，V021 创建快照两表与不可变触发器且不改变权限）。M2.4 P1 仍待实现趋势、待关注与导出（`course:analytics:export` 权限与 V022 未落地）。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
+> **M2.1（4 张表）、M2.2（2 张知识点表）、M2.3（6 张任务表）与 M2.4（2 张学情快照表，含 T11 P1 趋势、待关注与受控导出）均已实现**。V007–V022 的迁移与权限见下文（V019 补充教师撤回/进度查询权限，V020 仅补充学情统计/本人概览权限种子，V021 创建快照两表与不可变触发器且不改变权限，V022 仅新增并授予教师 `course:analytics:export` 权限）。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
 
 ## 关系与存储约定
 
@@ -69,9 +69,9 @@ erDiagram
 
 [分配时点](../adr/0005-task-assignment-scope.md)决定必做分母。发布、入课、重入和账号重新启用时，按[分配规则](course-tasks.md#发布范围与中途入课)补齐缺失行，冲突时保留原行。M2.3 升级须核对此前已有的课程和成员，保证首次发布可以覆盖有效在课学生。查询待办必须从分配及任务出发左联进度，否则未打开过任务的学生会漏计。统计前先确定唯一的学生与任务组合，再关联知识点。
 
-## M2.4 学情快照（T11 P0 #81 已实现）
+## M2.4 学情快照与导出权限（T11 #81 已实现）
 
-[V021](../../sql/migrations/V021__create_course_analytics_snapshot_tables.sql) 创建两张快照表及不可变触发器；不修改权限，`admin`=14、`teacher`=39、`student`=14 保持不变。T10（#80）的实时统计仍直接从 `course_member`、`course_task_assignment`、`course_task_progress`、`course_task_knowledge_point` 与目录表只读聚合；归档时在同一事务写入快照。
+[V021](../../sql/migrations/V021__create_course_analytics_snapshot_tables.sql) 创建两张快照表及不可变触发器，不修改权限；[V022](../../sql/migrations/V022__seed_course_analytics_export_permission.sql) 仅新增 `course:analytics:export`（`ON CONFLICT DO NOTHING`）并只通过 `role_code='teacher'` 授予教师，不授管理员、学生或通配符。最终 `admin`=14、`teacher`=40、`student`=14。T10（#80）的实时统计仍直接从 `course_member`、`course_task_assignment`、`course_task_progress`、`course_task_knowledge_point` 与目录表只读聚合；归档时在同一事务写入快照；趋势、待关注与导出复用统一数据集，导出接口同时要求 `course:analytics:export` 与 `course:analytics:query`。
 
 | 表 | 主要列 | 关键约束与访问路径 |
 | --- | --- | --- |
@@ -100,8 +100,9 @@ erDiagram
 - `#78`（M2.3 T08）已落地 [V018__seed_student_task_permissions.sql](../../sql/migrations/V018__seed_student_task_permissions.sql)（仅新增学生端任务执行权限种子：向 `student` 授予 `course:task:list`、`course:task:query`、`course:task:todo`、`course:task:view`、`course:task:complete`、`course:task:history` 共 6 项，`ON CONFLICT DO NOTHING` 幂等；不新增或修改表结构，不授予 `admin`，不改变 `teacher` 现有集合，不含 T09 的撤回/进度查询权限）。查看写入复用 `course_task_progress` 的查看时间列与 `INSERT ... ON CONFLICT DO UPDATE`，完成/撤销复用 `course_task_progress.version` 与 `course_task_progress_event` 的 `(course_id, task_id, student_id, progress_version)` 唯一键，无需额外迁移。
 - `#79`（M2.3 T09）已落地 [V019__seed_course_task_withdraw_progress_permissions.sql](../../sql/migrations/V019__seed_course_task_withdraw_progress_permissions.sql)（仅向 `teacher` 幂等授予 `course:task:withdraw`、`course:task:progress` 2 项权限，不授予 `admin`/`student`；复制复用 `course:task:create`、受限编辑复用 `course:task:update`；不新增或修改表结构、列或索引）。受限编辑/延期复用 `course_task.version`、`updated_*` 与 `course_task_event`（`UPDATED`/`DUE_EXTENDED` 的 `before_data`/`after_data` 仅存实际变化字段）；撤回复用 `status`/`withdrawn_at` 并写 `WITHDRAWN` 事件（`reason` 仅存任务事件）；复制仅插入新 `course_task` 草稿与 `course_task_knowledge_point` 关联，不复制分配、进度或任何事件；教师进度查询复用 `course_task_assignment`/`course_task_progress` 已有复合外键与索引，按课程与任务过滤后分页。
 - `#80`（M2.4 T10）已落地 [V020__seed_course_analytics_permissions.sql](../../sql/migrations/V020__seed_course_analytics_permissions.sql)（仅向 `teacher` 幂等授予 `course:analytics:query`、向 `student` 幂等授予 `course:analytics:me`；不授予 `admin`，不添加通配符或 `course:analytics:export`，不新增/修改表结构、列或索引，不创建快照表）。实时统计只读复用 M2.1–M2.3 现有表，`REPEATABLE READ` 只读事务保证单一 `asOf` 下总量与明细一致。
-- `#81`（M2.4 T11 P0）已落地 [V021__create_course_analytics_snapshot_tables.sql](../../sql/migrations/V021__create_course_analytics_snapshot_tables.sql)（创建 `course_analytics_snapshot`、`course_analytics_snapshot_detail`、同课序号/复合归属唯一键、基线部分唯一索引与拒绝更新的触发器；不修改权限，不含 `course:analytics:export`）。正常归档钩子、升级补建启动器与快照读取已接入，P1 导出仍待实现。
+- `#81`（M2.4 T11 P0）已落地 [V021__create_course_analytics_snapshot_tables.sql](../../sql/migrations/V021__create_course_analytics_snapshot_tables.sql)（创建 `course_analytics_snapshot`、`course_analytics_snapshot_detail`、同课序号/复合归属唯一键、基线部分唯一索引与拒绝更新的触发器；不修改权限，不含 `course:analytics:export`）。正常归档钩子、升级补建启动器与快照读取已接入。
+- `#81`（M2.4 T11 P1）已落地 [V022__seed_course_analytics_export_permission.sql](../../sql/migrations/V022__seed_course_analytics_export_permission.sql)（仅新增 `course:analytics:export` 并授予 `teacher`，`ON CONFLICT DO NOTHING` 幂等；不新增表/列/索引，不授 `admin`/`student`；导出同时校验 `course:analytics:export` 与 `course:analytics:query`）。趋势/待关注只读复用现有表与快照 JSONB，导出不落库文件；`COURSE_ANALYTICS_EXPORTED` 安全审计使用现有审计表与白名单。
 
 1. 空库执行扩展初始化及全部迁移，重复启动应无新增迁移。使用 V006 及 V012 存量库验证升级，保留 M1 与 M2.1 数据。检查 JAR 内迁移资源。
 2. M2.4 对升级时仍已归档且缺少当前批次快照的课程，按可得数据幂等生成 `UPGRADE_BASELINE`。展示及导出标明“升级时补建”与采集时间，无法还原的历史事实不能推算成原始归档结果。正常归档使用 `ARCHIVE`。
-3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（当前为 21 次迁移、`V001 → V021` 20 次迁移、`V006 → V021` 15 次迁移、`V012 → V021` 9 次迁移、`V015 → V021` 6 次迁移、`V017 → V021` 4 次迁移；`admin`=14、`teacher`=39、`student`=14；快照两表存在且带不可变触发器）。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 核对类路径打包资源完整包含 `V001–V021`。演示数据单独初始化，见[验收方案](course-acceptance.md)。
+3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（当前为 22 次迁移、`V001 → V022` 21 次迁移、`V006 → V022` 16 次迁移、`V012 → V022` 10 次迁移、`V015 → V022` 7 次迁移、`V017 → V022` 5 次迁移；`admin`=14、`teacher`=40、`student`=14 且教师含 `course:analytics:export`、管理员无 `course:` 权限、无通配符；快照两表存在且带不可变触发器）。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 核对类路径打包资源完整包含 `V001–V022`。演示数据单独初始化，见[验收方案](course-acceptance.md)。

@@ -1,6 +1,6 @@
 # M2 课程访问、安全与事务
 
-> **M2.1、M2.2（#75–#76）、M2.3 T07–T09（#77–#79）、M2.4 T10（#80）实时学情与 T11 P0（#81）归档快照/升级补建已实现**，覆盖双重权限、锁内复核、独立拒绝审计、上传限制、邀请码保护、知识点导入绑定预览、学生查看/完成/撤销、教师发布后受限编辑/延期/撤回/复制、只读任务进度、工作台事务、只读学情统计与本人概览及归档快照事务一致性。接口见[课程 API](course-api.md)，约束见[数据模型](course-database.md)。趋势、待关注及导出（#81 P1）尚未实现。
+> **M2.1、M2.2（#75–#76）、M2.3 T07–T09（#77–#79）、M2.4 T10（#80）实时学情与 T11（#81）归档快照/升级补建、趋势、待关注及受控导出均已实现**，覆盖双重权限、锁内复核、独立拒绝审计、上传限制、邀请码保护、知识点导入绑定预览、学生查看/完成/撤销、教师发布后受限编辑/延期/撤回/复制、只读任务进度、工作台事务、只读学情统计与本人概览、归档快照事务一致性及导出先审计后交付。接口见[课程 API](course-api.md)，约束见[数据模型](course-database.md)。
 
 ## 课程访问与资源归属
 
@@ -36,6 +36,8 @@
 | 发布后受限编辑/延期、撤回、复制（T09） | 写事务按同一锁序 `sys_user → course → course_member → sys_session → course_task → course_task_assignment → course_task_progress` 加锁并 `flushCache=true` 重读；任务按 `(course_id, id)` 归属校验，跨课 ID 返回 `403` 并记 `COURSE_ACCESS_DENIED`。受限编辑/延期仅允许字段白名单（标题、说明、学习目标、预计时长、优先级、仅延长/保持的截止时间），冻结字段即使同值也拒 `200403`；撤回要求版本与原因，同事务写任务事件和 `COURSE_TASK_WITHDRAWN` 审计，已撤回不再重复写入；复制仅生成新草稿，不复制分配/进度/事件，可选幂等键防重。归档课程全部任务写入返回 `200002` 零写入，与撤回/延期/复制/学生进度并发由课程行锁串行，先提交者保留、后到者按已提交状态拒绝。 |
 | 只读任务进度、教师工作台（T09） | `GET .../progress` 需 `course:task:progress` 与当前课程教师成员资格，仅允许 `ONGOING`/`ARCHIVED` 课程中 `PUBLISHED`/`WITHDRAWN` 任务（草稿 `200403`）；查询条件、总数、分页均先应用课程、任务与成员范围，绝不跨课聚合；只返回必要身份与学习进度事实，不提供修改/代标接口，成功查询不写安全审计。`GET /api/web/teaching-overview` 复用当前登录教师身份按有效教师成员范围聚合在授课程、真实草稿数、7 天窗口内任务截止与课程起止安排，不读取未授权课程，失败返回 `503`。 |
 | 只读学情统计与个人概览（T10） | Web 5 项学情接口要求 `course:analytics:query`（仅 `teacher` 角色，负责人与协作教师仍须通过 `CourseAccessService` 的课程教师成员校验）；Mobile `GET .../analytics/me` 要求 `course:analytics:me`（仅 `student`）且学生身份仅取登录会话，不接受 `studentId` 等白名单外参数。查询在只读 `REPEATABLE READ` 事务中执行，同一请求取一次 `asOf`；所有 SQL 先按 `course_id`、当前有效学生（启用账号 + ACTIVE 学生成员）与当前有效任务（PUBLISHED 未删除，已撤回排除）过滤再聚合，分页总数、明细与个人范围一致。`ONGOING` 才能计算 `LIVE`；`PREPARING` 返回 `200002`；`ARCHIVED` 授权后返回 `200601`，绝不计算实时值冒充冻结快照；查询/数据库异常返回 `503`，不返回空列表或 `null` 比率。读取成功不写 `last_viewed_at`、进度、进度事件或安全审计；越权拒绝返回 `403`、保留会话并记录 `COURSE_ACCESS_DENIED`（筹备课学生直访亦记拒绝）。独立管理员无 `course:analytics:*` 权限且调用即 `403`；兼任管理员不扩大课程范围；不读取私人笔记、错题、问答或完整查看日志。 |
+| 只读趋势与待关注（T11 P1） | 教师 `GET .../analytics/trend` 与 `GET .../analytics/attention` 要求 `course:analytics:query`；学生 `GET .../analytics/me/trend` 要求 `course:analytics:me` 且只从登录会话确定本人，不接受 `studentId`/`snapshotId`。授权、来源解析（实时/归档/升级补建/显式本课历史批次）与视图规则一致：先复核当前成员与账号资格，再校验批次归属；跨课批次 `403` 并记 `COURSE_ACCESS_DENIED`、不暴露存在性。只读查询，不写提醒、教学事件、查看时间、进度或安全审计（越权拒绝除外）；待关注仅为固定规则线索，不输出风险评分或能力预测且无 Mobile 接口。 |
+| 受控学情导出（T11 P1） | `POST .../analytics/export` 同时要求 `course:analytics:export`（V022 仅授教师）与 `course:analytics:query`，服务层仍验当前课程教师成员资格与范围。严格请求体仅允许 `snapshotId`（正整数字符串或 `null`）与 `confirmed=true`，缺确认、未知字段、非法类型 `400` 且不落文件；跨课批次 `403` 并审计，本课不存在批次 `200601`，筹备 `200002`。在只读 `REPEATABLE READ` 事务取统一数据集，内存生成四表工作簿，再用独立 `REQUIRES_NEW` 事务写 `COURSE_ANALYTICS_EXPORTED` 严格审计并成功提交，之后控制器才设置 XLSX 响应头（含 `Cache-Control: no-store` 与 `nosniff`）并写字节；生成/审计任一步失败返回 JSON 错误且无 XLSX 头/字节、无残留审计，审计事务不与读事务嵌套。审计仅记白名单标识/来源/批次/范围/各表行数，不含任何表格内容；导出不产生教学事件、不改快照/进度/查看时间。 |
 | 归档与教学写入（T11 P0） | 所有相关写入与归档以课程行锁为并发边界。归档在 `CourseServiceImpl.transitionStatus` 同一事务调用 `CourseArchiveHook` 写入 `ARCHIVE` 快照（与课程状态、关闭邀请码、归档审计一起提交）；先提交的完成/撤销/发布/撤回进入快照，归档先提交时迟到写入按 `200002` 拒绝且不产生快照内容。快照头、明细或审计任一步失败一律抛出回滚整个归档，不留半份快照、不以实时值兜底；空课程仍写快照头。快照两表由触发器拒绝 UPDATE/DELETE。升级补建每课独立事务，锁课程行后重查状态与无快照再写 `UPGRADE_BASELINE`，不推断原操作者/归档时间，失败只记脱敏日志并回滚该课，多实例由课程锁与唯一索引兜底。 |
 
 状态转换按原状态与版本判定。已经成功的操作因网络重试不能重复生成分配、成员事件、快照或审计。创建、复制等不能仅靠目标状态去重的请求应绑定用户、课程、操作与请求标识，重试先核对既有结果；涉及一次性明文时不得重发。提交结果不明时客户端先刷新核实，不盲目重复导入或重置。M2 不引入分布式锁框架。
@@ -63,7 +65,7 @@
 
 - 限制单个 `file`，核对扩展名、实际格式、模板、工作表、压缩包条目及实际解压大小。参照 [M1 工作簿校验](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/user/UserImportWorkbook.java)，不执行公式、宏和外部链接。非法文件、越权、系统故障不能伪装成部分成功。所有路径及时清理临时文件。
 - 知识点预览关联操作者、目标课、文件内容 SHA-256 及目录版本，正式写入时在课程行锁内复核。`previewVersion` 复用已受生产启动校验保护的 `LEARNLOOP_COURSE_INVITATION_SECRET`（`learnloop.course.invitation.verifier-secret`），以独立域分离前缀 `learnloop:kp-import-preview:v1|` 生成 HMAC-SHA256 并常量时间比对；轮换该密钥会使未提交的在途预览失效并要求重做预览。学生批量入课不创建新账号，错误明细只含本次提交所必需的信息。
-- [学情导出](course-analytics.md#excel-学情导出)（T11 P1 待实现；P0 不授予 `course:analytics:export`、无导出接口）前复核成员、范围、快照归属，先成功记录审计再交付文件。失败明细与导出均按文本安全写入用户输入，保留学号前导零。含个人信息的文件禁止公共缓存。
+- [学情导出](course-analytics.md#excel-学情导出)（T11 P1 已实现）前复核成员、范围、快照归属与二次确认，由后端纯类在内存生成四表工作簿；所有用户文本按字符串及 `@` 格式写入并中和 `=`/`+`/`-`/`@`/制表/回车/换行开头值，不生成公式、外链或宏，学号前导零原样保留；先成功提交独立审计事务再设置 XLSX 头并交付文件，生成或审计失败不返回文件。含个人信息的响应始终 `Cache-Control: no-store`，不得公共缓存。
 
 ## 业务历史与安全审计
 
@@ -79,9 +81,9 @@
 | 发布、修改、延期、撤回任务 | 任务版本事件与必要变更内容 | 仅发布、撤回记安全日志（`COURSE_TASK_PUBLISHED`/`COURSE_TASK_WITHDRAWN`）；修改/延期不逐次记安全日志 |
 | 撤回原因与安全审计 | `course_task_event.reason` 仅供课程教师追溯，不进入 `sys_audit_log` | `COURSE_TASK_WITHDRAWN` 仅记录课程/任务标识、`taskVersion`、`assignedCount`、`completedCount`、`action`、`operationId`，不含撤回原因正文、任务正文或学生明细 |
 | 教师任务进度、复制草稿 | 只读核对或新草稿事件 | 成功不写安全审计；越权拒绝记 `COURSE_ACCESS_DENIED` |
-| 学情统计、归档快照读取、学生本人学习概览（T10/T11 P0） | 不生成教学事件，不写查看时间或进度；历史快照读取每次先复核当前教师成员资格与账号/角色，再校验批次归属，跨课批次 `403` 且不暴露存在性 | 成功不写安全审计（包括快照与升级基线读取）；越权拒绝记 `COURSE_ACCESS_DENIED` |
+| 学情统计、趋势、待关注、归档快照读取、学生本人学习概览（T10/T11） | 不生成教学事件，不写查看时间或进度；历史快照读取每次先复核当前教师成员资格与账号/角色，再校验批次归属，跨课批次 `403` 且不暴露存在性 | 成功不写安全审计（包括快照与升级基线读取）；越权拒绝记 `COURSE_ACCESS_DENIED` |
 | 查看、完成、撤销完成 | 查看时间或个人进度事件 | 不逐次记安全日志（成功不写审计，越权拒绝仍记 `COURSE_ACCESS_DENIED`） |
-| 学情导出、越权拒绝 | 不生成教学事件 | 导出人、时间、课程与范围；越权记 `COURSE_ACCESS_DENIED` |
+| 学情导出、越权拒绝 | 不生成教学事件，不改快照/进度/查看时间 | 仅成功导出写一条独立严格审计 `COURSE_ANALYTICS_EXPORTED`（导出人、时间、课程、来源、快照/批次、固定范围与各表行数；白名单字段 `source/snapshotId/sequenceNo/metricVersion/scope/overviewRowCount/studentRowCount/taskRowCount/knowledgeRowCount/courseId/courseNo/action`，不含表格内容）；生成/审计失败无成功审计残留；越权记 `COURSE_ACCESS_DENIED` |
 
 沿用 [AuditLogService](../../backend/learnloop-system/src/main/java/cn/learnloop/system/system/service/auth/AuditLogService.java) 与 [M1 写入和查看边界](auth-security.md#写入与失败)。扩展事件枚举、详情读写白名单及对应测试，不扩大兼任管理员可查的账号审计范围。详情仅允许必要标识、动作、结果、范围和计数；不含教学正文、个人学习内容、邀请码、校验值、撤回原因正文或表格数据。任务发布与撤回分别使用 `COURSE_TASK_PUBLISHED`（既有）与 `COURSE_TASK_WITHDRAWN`；撤回审计白名单字段为 `courseId`、`courseNo`、`taskId`、`taskVersion`、`assignedCount`、`completedCount`、`action`、`operationId`，不记录学生个人行或任务说明。
 
