@@ -3,8 +3,10 @@ import {
   buildMobileDeadlineItems,
   fetchMobileCourseAnalyticsApi,
   formatMobileAnalyticsPercent,
+  formatMobileAnalyticsPercentValue,
   formatMobileAnalyticsRatioCount,
   mobileAnalyticsPercentWidth,
+  mobileAnalyticsPercentWidthValue,
 } from '@/api/courseAnalytics'
 import { http } from '@/http/http'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -41,6 +43,10 @@ describe('mobile course analytics api', () => {
     expect(mobileAnalyticsPercentWidth({ numerator: 1, denominator: 2, percent: 50 })).toBe(50)
     expect(mobileAnalyticsPercentWidth({ numerator: 0, denominator: 0, percent: null })).toBe(0)
     expect(mobileAnalyticsPercentWidth({ numerator: 1, denominator: 1, percent: 120 })).toBe(100)
+    expect(formatMobileAnalyticsPercentValue(50)).toBe('50.0%')
+    expect(formatMobileAnalyticsPercentValue(null)).toBe('暂无数据')
+    expect(mobileAnalyticsPercentWidthValue(null)).toBe(0)
+    expect(mobileAnalyticsPercentWidthValue(120)).toBe(100)
   })
 
   it('builds personal deadline items without exposing class-level ranking', () => {
@@ -51,7 +57,6 @@ describe('mobile course analytics api', () => {
       overdueCompleted: { numerator: 0, denominator: 2, percent: 0 },
       overdueIncomplete: ratio,
       dueCompleted: ratio,
-      overdueStudentCount: 1,
     })
     expect(items.map(item => item.key)).toEqual(['onTime', 'overdueCompleted', 'overdueIncomplete', 'dueCompleted'])
     expect(items.map(item => item.label)).toEqual(['按时完成', '逾期完成', '逾期未完成', '已截止完成率'])

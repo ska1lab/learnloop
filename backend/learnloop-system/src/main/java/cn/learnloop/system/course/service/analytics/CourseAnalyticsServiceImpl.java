@@ -190,8 +190,6 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
                                 taskPairs, activeStudentCount);
                         item.setOptionalParticipation(optional.participation());
                     }
-                    item.setHistoricalExcludedCount(
-                            AnalyticsCalculator.countScope(taskPairs, TaskAssignmentScope.HISTORICAL));
                     items.add(item);
                 }
             }

@@ -21,7 +21,6 @@ export interface MobileAnalyticsDeadline {
   overdueCompleted: MobileAnalyticsRatio
   overdueIncomplete: MobileAnalyticsRatio
   dueCompleted: MobileAnalyticsRatio
-  overdueStudentCount: number
 }
 
 export interface MobileAnalyticsUpcomingTask {
@@ -39,7 +38,7 @@ export interface MobileAnalyticsKnowledgePoint {
   pointStatus: string
   completedCount: number
   totalCount: number
-  completion: MobileAnalyticsRatio
+  percent: number | null
 }
 
 export interface MobileCourseAnalytics {
@@ -72,13 +71,19 @@ export function fetchMobileCourseAnalyticsApi(courseId: string): Promise<MobileC
   })
 }
 
-export function formatMobileAnalyticsPercent(ratio: MobileAnalyticsRatio | null | undefined): string {
-  if (!ratio || ratio.percent === null || ratio.percent === undefined)
+export function formatMobileAnalyticsPercentValue(percent: number | null | undefined): string {
+  if (percent === null || percent === undefined)
     return '暂无数据'
-  const value = Number(ratio.percent)
+  const value = Number(percent)
   if (!Number.isFinite(value))
     return '暂无数据'
   return `${value.toFixed(1)}%`
+}
+
+export function formatMobileAnalyticsPercent(ratio: MobileAnalyticsRatio | null | undefined): string {
+  if (!ratio)
+    return '暂无数据'
+  return formatMobileAnalyticsPercentValue(ratio.percent)
 }
 
 export function formatMobileAnalyticsRatioCount(ratio: MobileAnalyticsRatio | null | undefined): string {
@@ -87,13 +92,19 @@ export function formatMobileAnalyticsRatioCount(ratio: MobileAnalyticsRatio | nu
   return `${ratio.numerator} / ${ratio.denominator}`
 }
 
-export function mobileAnalyticsPercentWidth(ratio: MobileAnalyticsRatio | null | undefined): number {
-  if (!ratio || ratio.percent === null || ratio.percent === undefined)
+export function mobileAnalyticsPercentWidthValue(percent: number | null | undefined): number {
+  if (percent === null || percent === undefined)
     return 0
-  const value = Number(ratio.percent)
+  const value = Number(percent)
   if (!Number.isFinite(value))
     return 0
   return Math.min(100, Math.max(0, value))
+}
+
+export function mobileAnalyticsPercentWidth(ratio: MobileAnalyticsRatio | null | undefined): number {
+  if (!ratio)
+    return 0
+  return mobileAnalyticsPercentWidthValue(ratio.percent)
 }
 
 export function buildMobileDeadlineItems(deadlines: MobileAnalyticsDeadline): MobileAnalyticsDeadlineItem[] {

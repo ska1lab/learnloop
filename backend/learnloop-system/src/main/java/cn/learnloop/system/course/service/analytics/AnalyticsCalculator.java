@@ -8,6 +8,7 @@ import cn.learnloop.system.course.domain.analytics.AnalyticsTaskRow;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsKnowledgeListVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsStudentDetailVO;
 import cn.learnloop.system.course.domain.analytics.MobileCourseAnalyticsVO;
+import cn.learnloop.system.course.domain.analytics.MobileDeadlineVO;
 import cn.learnloop.system.course.domain.entity.CourseTaskKnowledgePoint;
 import cn.learnloop.system.course.domain.entity.KnowledgePoint;
 import cn.learnloop.system.course.domain.enums.CourseTaskRequirement;
@@ -52,6 +53,18 @@ public final class AnalyticsCalculator {
     public record OptionalSummary(AnalyticsRatioVO participation,
                                   long assignedCount,
                                   long completedCount) {
+    }
+
+    public static MobileDeadlineVO toMobileDeadline(AnalyticsDeadlineVO source) {
+        MobileDeadlineVO vo = new MobileDeadlineVO();
+        if (source != null) {
+            vo.setDenominator(source.getDenominator());
+            vo.setOnTime(source.getOnTime());
+            vo.setOverdueCompleted(source.getOverdueCompleted());
+            vo.setOverdueIncomplete(source.getOverdueIncomplete());
+            vo.setDueCompleted(source.getDueCompleted());
+        }
+        return vo;
     }
 
     public static boolean isCompleted(AnalyticsPairRow row) {
@@ -329,7 +342,7 @@ public final class AnalyticsCalculator {
             progress.setPointStatus(item.getStatus());
             progress.setCompletedCount(ratio.getNumerator());
             progress.setTotalCount(ratio.getDenominator());
-            progress.setCompletion(ratio);
+            progress.setPercent(ratio.getPercent());
             result.add(progress);
         }
         return result;

@@ -51,8 +51,5 @@ public class CourseAnalyticsTaskPageVO {
 
         /** 选做任务返回（分母为当前有效学生数）；必做任务为 null */
         private AnalyticsRatioVO optionalParticipation;
-
-        /** 该任务分配中属于当前学生历史补学、被排除出当前统计的人次 */
-        private long historicalExcludedCount;
     }
 }

@@ -109,7 +109,7 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
                 vo.setRequiredCompletion(required.completionRatio());
                 vo.setRequiredCompletedCount(required.completed());
                 vo.setRequiredIncompleteCount(required.total() - required.completed());
-                vo.setDeadlines(required.deadlines());
+                vo.setDeadlines(AnalyticsCalculator.toMobileDeadline(required.deadlines()));
                 vo.setOptionalAssignedCount(optional.assignedCount());
                 vo.setOptionalCompletedCount(optional.completedCount());
                 vo.setHistoricalAssignedCount(

@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { COURSE_STATUS_NOT_ALLOWED_CODE } from '@/types/course'
+import { formatTaskPriority, formatTaskType } from '@/types/courseTask'
 import {
   COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE,
   formatAnalyticsAccountStatus,
@@ -111,22 +112,6 @@ function handleOpenChange(open: boolean) {
   if (!open) {
     emit('close')
   }
-}
-
-function formatTaskTypeLabel(taskType: string | null): string {
-  const map: Record<string, string> = {
-    PREVIEW: '预习',
-    STUDY: '学习',
-    REVIEW: '复习',
-    PRACTICE: '练习',
-    OTHER: '其他',
-  }
-  return taskType ? (map[taskType] ?? taskType) : '—'
-}
-
-function formatPriorityLabel(priority: string | null): string {
-  const map: Record<string, string> = { NORMAL: '普通', IMPORTANT: '重要', URGENT: '紧急' }
-  return priority ? (map[priority] ?? priority) : '—'
 }
 
 const pendingTasks = computed(() => detail.value?.pendingRequiredTasks ?? [])
@@ -332,8 +317,8 @@ onBeforeUnmount(() => {
                     >
                       <td class="px-3 py-2">{{ task.title || '未命名任务' }}</td>
                       <td class="px-3 py-2 text-muted-foreground">
-                        {{ formatTaskTypeLabel(task.taskType) }} ·
-                        {{ formatPriorityLabel(task.priority) }}
+                        {{ formatTaskType(task.taskType) }} ·
+                        {{ formatTaskPriority(task.priority) }}
                       </td>
                       <td class="px-3 py-2 text-muted-foreground">
                         {{ formatUtcToBeijingMinute(task.dueAt) }}

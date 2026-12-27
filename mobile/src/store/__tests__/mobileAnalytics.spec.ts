@@ -35,7 +35,6 @@ function makeAnalytics(courseId: string, overrides: Partial<MobileCourseAnalytic
       overdueCompleted: { numerator: 0, denominator: 4, percent: 0 },
       overdueIncomplete: { numerator: 1, denominator: 4, percent: 25 },
       dueCompleted: { numerator: 3, denominator: 4, percent: 75 },
-      overdueStudentCount: 1,
     },
     optionalAssignedCount: 1,
     optionalCompletedCount: 1,

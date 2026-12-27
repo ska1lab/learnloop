@@ -6,8 +6,12 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import type { CourseTaskRequirement } from '@/types/courseTask'
-import type { CourseAnalyticsTaskPage } from '@/types/courseAnalytics'
+import {
+  formatTaskRequirement,
+  formatTaskType,
+  type CourseTaskRequirement,
+} from '@/types/courseTask'
+import { formatAnalyticsRatioPercent, type CourseAnalyticsTaskPage } from '@/types/courseAnalytics'
 import { formatUtcToBeijingMinute } from '@/utils/date'
 
 const props = defineProps<{
@@ -44,21 +48,6 @@ function onSearch() {
 function goPage(next: number) {
   if (!props.data || next < 1 || next > totalPages.value || props.loading) return
   emit('page', next)
-}
-
-function formatTaskTypeLabel(taskType: string | null): string {
-  const map: Record<string, string> = {
-    PREVIEW: '预习',
-    STUDY: '学习',
-    REVIEW: '复习',
-    PRACTICE: '练习',
-    OTHER: '其他',
-  }
-  return taskType ? (map[taskType] ?? taskType) : '未选择'
-}
-
-function formatRequirementLabel(requirement: string): string {
-  return requirement === 'OPTIONAL' ? '选做' : '必做'
 }
 </script>
 
@@ -137,23 +126,16 @@ function formatRequirementLabel(requirement: string): string {
                     class="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground"
                   >
                     <Badge variant="outline" class="h-4 px-1.5 text-[10px]">
-                      {{ formatTaskTypeLabel(item.taskType) }}
+                      {{ formatTaskType(item.taskType) }}
                     </Badge>
                     <span v-if="item.publishedAt">
                       发布于 {{ formatUtcToBeijingMinute(item.publishedAt) }}
                     </span>
                   </div>
-                  <div
-                    v-if="item.historicalExcludedCount > 0"
-                    class="mt-1 text-[11px] text-muted-foreground"
-                    :data-testid="`analytics-task-historical-${item.taskId}`"
-                  >
-                    已排除历史补学 {{ item.historicalExcludedCount }} 人次
-                  </div>
                 </td>
                 <td class="px-3 py-2.5 align-top">
                   <Badge :variant="item.requirement === 'REQUIRED' ? 'default' : 'secondary'">
-                    {{ formatRequirementLabel(item.requirement) }}
+                    {{ formatTaskRequirement(item.requirement) }}
                   </Badge>
                 </td>
                 <td class="px-3 py-2.5 align-top whitespace-nowrap text-muted-foreground">
@@ -183,9 +165,7 @@ function formatRequirementLabel(requirement: string): string {
                       <span data-testid="analytics-task-deadline-on-time">
                         按时完成 {{ item.deadlines.onTime.numerator }} /
                         {{ item.deadlines.onTime.denominator }}（{{
-                          item.deadlines.onTime.percent === null
-                            ? '暂无数据'
-                            : `${Number(item.deadlines.onTime.percent).toFixed(1)}%`
+                          formatAnalyticsRatioPercent(item.deadlines.onTime)
                         }}）
                       </span>
                       <span data-testid="analytics-task-deadline-overdue-completed">

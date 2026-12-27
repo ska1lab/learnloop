@@ -100,7 +100,6 @@ function makeTaskPage(overrides: Partial<CourseAnalyticsTaskPage> = {}): CourseA
         requiredCompletion: ratio(3, 5, 60),
         deadlines: deadline(),
         optionalParticipation: null,
-        historicalExcludedCount: 1,
       },
       {
         taskId: '101',
@@ -112,7 +111,6 @@ function makeTaskPage(overrides: Partial<CourseAnalyticsTaskPage> = {}): CourseA
         requiredCompletion: null,
         deadlines: null,
         optionalParticipation: ratio(1, 3, 33.3),
-        historicalExcludedCount: 0,
       },
     ],
     ...overrides,
@@ -349,7 +347,6 @@ describe('CourseAnalyticsView', () => {
               overdueStudentCount: 0,
             }),
             optionalParticipation: null,
-            historicalExcludedCount: 0,
           },
         ],
         total: 1,
@@ -376,7 +373,6 @@ describe('CourseAnalyticsView', () => {
 
     const taskRow = container.querySelector('[data-testid="analytics-task-row-100"]')
     expect(taskRow?.textContent).toContain('暂无数据')
-    expect(taskRow?.textContent).not.toContain('已排除历史补学')
   })
 
   it('switches to tasks with filters and distinguishes required deadlines from optional participation', async () => {
@@ -403,9 +399,6 @@ describe('CourseAnalyticsView', () => {
     expect(requiredRow?.textContent).toContain('逾期完成 0 / 4')
     expect(requiredRow?.textContent).toContain('逾期未完成 1 / 4')
     expect(requiredRow?.textContent).toContain('逾期未完成学生（去重）1 人')
-    expect(
-      container.querySelector('[data-testid="analytics-task-historical-100"]')?.textContent,
-    ).toContain('已排除历史补学 1 人次')
 
     const optionalRow = container.querySelector('[data-testid="analytics-task-row-101"]')
     expect(optionalRow?.textContent).toContain('选做参与率')

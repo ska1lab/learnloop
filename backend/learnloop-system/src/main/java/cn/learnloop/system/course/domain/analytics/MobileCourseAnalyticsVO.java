@@ -2,6 +2,7 @@ package cn.learnloop.system.course.domain.analytics;
 
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -23,7 +24,7 @@ public class MobileCourseAnalyticsVO {
 
     private long requiredIncompleteCount;
 
-    private AnalyticsDeadlineVO deadlines;
+    private MobileDeadlineVO deadlines;
 
     private long optionalAssignedCount;
 
@@ -68,6 +69,7 @@ public class MobileCourseAnalyticsVO {
 
         private long totalCount;
 
-        private AnalyticsRatioVO completion;
+        /** 本人关联必做任务完成百分比（0–100 一位小数）；无必做对时为 null */
+        private BigDecimal percent;
     }
 }

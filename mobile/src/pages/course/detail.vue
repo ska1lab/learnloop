@@ -111,32 +111,11 @@ function goBackToCourseList() {
   })
 }
 
-function handleKnowledgeForbidden(message: string) {
-  knowledgeStore.clearTree(courseId.value)
-  analyticsStore.clearCache(courseId.value)
-  tasksStore.clearCourseCache(courseId.value)
-  courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
-  courseStore.currentCourse = null
-  courseStore.detailErrorType = 'forbidden'
-  courseStore.detailError = message
-}
-
-function handleTaskForbidden(message: string) {
-  tasksStore.clearCourseCache(courseId.value)
-  analyticsStore.clearCache(courseId.value)
+function handleForbidden(message: string) {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
-  courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
-  courseStore.currentCourse = null
-  courseStore.detailErrorType = 'forbidden'
-  courseStore.detailError = message
-}
-
-function handleProgressForbidden(message: string) {
   analyticsStore.clearCache(courseId.value)
   tasksStore.clearCourseCache(courseId.value)
-  knowledgeStore.clearTree(courseId.value)
-  knowledgeStore.clearDetail(courseId.value)
   courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
   courseStore.currentCourse = null
   courseStore.detailErrorType = 'forbidden'
@@ -188,6 +167,14 @@ function confirmLeaveCourse() {
   })
 }
 
+async function refreshProgressAnalytics(cid: string) {
+  const result = await analyticsStore.loadAnalytics(cid)
+  if (!isVisible() || cid !== courseId.value)
+    return
+  if (!result && analyticsStore.errorType === 'forbidden')
+    handleForbidden(analyticsStore.error || '无权访问该课程或您已不再是该课程成员')
+}
+
 async function refreshActiveView() {
   const cid = courseId.value
   restoreTop = activeTab.value === 'tasks' ? tasksStore.getListScrollTop(cid) : 0
@@ -195,12 +182,13 @@ async function refreshActiveView() {
   if (!isVisible() || cid !== courseId.value)
     return
   if (courseStore.detailErrorType === 'forbidden') {
-    tasksStore.clearCourseCache(cid)
-    analyticsStore.clearCache(cid)
+    handleForbidden(courseStore.detailError || '无权访问该课程或您已不再是该课程成员')
     return
   }
   if (result && activeTab.value === 'overview')
     void tasksStore.loadRecentTasks(cid)
+  if (result && activeTab.value === 'progress')
+    void refreshProgressAnalytics(cid)
 }
 
 function saveScrollTop(top: number) {
@@ -464,20 +452,20 @@ function clearCourseView() {
         v-else-if="activeTab === 'tasks'"
         :course-id="course.id"
         :read-only="course.readOnly"
-        @forbidden="handleTaskForbidden"
+        @forbidden="handleForbidden"
       />
 
       <MobileKnowledgeTab
         v-else-if="activeTab === 'knowledge'"
         :course-id="course.id"
         :read-only="course.readOnly"
-        @forbidden="handleKnowledgeForbidden"
+        @forbidden="handleForbidden"
       />
 
       <MobileProgressTab
         v-else
         :course-id="course.id"
-        @forbidden="handleProgressForbidden"
+        @forbidden="handleForbidden"
       />
     </template>
   </view>

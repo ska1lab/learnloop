@@ -3,8 +3,10 @@ import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import {
   buildMobileDeadlineItems,
   formatMobileAnalyticsPercent,
+  formatMobileAnalyticsPercentValue,
   formatMobileAnalyticsRatioCount,
   mobileAnalyticsPercentWidth,
+  mobileAnalyticsPercentWidthValue,
 } from '@/api/courseAnalytics'
 import { formatTaskPriority, formatTaskType } from '@/api/courseTasks'
 import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
@@ -46,6 +48,10 @@ const deadlineItems = computed(() => {
 
 function hasPercent(ratio: { percent: number | null } | null | undefined): boolean {
   return Boolean(ratio && ratio.percent !== null && ratio.percent !== undefined)
+}
+
+function hasPercentValue(percent: number | null | undefined): boolean {
+  return percent !== null && percent !== undefined
 }
 
 async function load() {
@@ -392,19 +398,19 @@ onBeforeUnmount(() => {
               <view class="shrink-0 text-right">
                 <view
                   class="text-13px font-600 tabular-nums"
-                  :class="hasPercent(point.completion) ? 'text-[#1f5e5b]' : 'text-[#5a6663]'"
+                  :class="hasPercentValue(point.percent) ? 'text-[#1f5e5b]' : 'text-[#5a6663]'"
                 >
-                  {{ formatMobileAnalyticsPercent(point.completion) }}
+                  {{ formatMobileAnalyticsPercentValue(point.percent) }}
                 </view>
                 <view class="text-10px text-[#5a6663] tabular-nums">
                   {{ point.completedCount }} / {{ point.totalCount }} 项
                 </view>
               </view>
             </view>
-            <view v-if="hasPercent(point.completion)" class="mt-1.5 h-4px w-full overflow-hidden rounded-full bg-[#eef2f0]">
+            <view v-if="hasPercentValue(point.percent)" class="mt-1.5 h-4px w-full overflow-hidden rounded-full bg-[#eef2f0]">
               <view
                 class="h-full rounded-full bg-[#2f8a7d]"
-                :style="{ width: `${mobileAnalyticsPercentWidth(point.completion)}%` }"
+                :style="{ width: `${mobileAnalyticsPercentWidthValue(point.percent)}%` }"
               />
             </view>
           </view>

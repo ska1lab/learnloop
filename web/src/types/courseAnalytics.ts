@@ -1,4 +1,4 @@
-import type { CourseTaskRequirement } from '@/types/courseTask'
+import type { CourseTaskPriority, CourseTaskRequirement, CourseTaskType } from '@/types/courseTask'
 
 export const COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE = 200601
 export const COURSE_ANALYTICS_METRIC_VERSION = 'M2.4-v1'
@@ -65,14 +65,13 @@ export interface CourseAnalyticsTaskQuery {
 export interface CourseAnalyticsTaskItem {
   taskId: string
   title: string | null
-  taskType: string | null
+  taskType: CourseTaskType | null
   requirement: CourseTaskRequirement
   dueAt: string | null
   publishedAt: string | null
   requiredCompletion: AnalyticsRatio | null
   deadlines: AnalyticsDeadline | null
   optionalParticipation: AnalyticsRatio | null
-  historicalExcludedCount: number
 }
 
 export interface CourseAnalyticsTaskPage {
@@ -125,8 +124,8 @@ export interface CourseAnalyticsStudentPage {
 export interface AnalyticsPendingRequiredTask {
   taskId: string
   title: string | null
-  taskType: string | null
-  priority: string | null
+  taskType: CourseTaskType | null
+  priority: CourseTaskPriority | null
   dueAt: string | null
   overdue: boolean
 }
@@ -134,7 +133,7 @@ export interface AnalyticsPendingRequiredTask {
 export interface AnalyticsRecordedTask {
   taskId: string
   title: string | null
-  taskType: string | null
+  taskType: CourseTaskType | null
   requirement: CourseTaskRequirement | null
   assignmentScope: string | null
   dueAt: string | null

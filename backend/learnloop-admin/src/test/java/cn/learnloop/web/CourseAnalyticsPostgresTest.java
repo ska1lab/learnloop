@@ -444,8 +444,10 @@ class CourseAnalyticsPostgresTest {
         for (JsonNode item : mobile.path("knowledgePoints")) {
             assertEquals(1, item.path("completedCount").asInt());
             assertEquals(1, item.path("totalCount").asInt());
-            assertDecimal("100.0", item.path("completion").path("percent"));
+            assertDecimal("100.0", item.path("percent"));
+            assertFalse(item.has("completion"));
         }
+        assertFalse(mobile.path("deadlines").has("overdueStudentCount"));
         assertFalse(mobile.toString().contains("s_f03_2"));
         assertFalse(mobile.path("knowledgePoints").toString().contains("掌握度"));
     }
@@ -513,7 +515,7 @@ class CourseAnalyticsPostgresTest {
         }
         JsonNode t3Item = findByTaskId(taskPage.path("items"), t3);
         assertRatio(t3Item.path("requiredCompletion"), 0, 1, "0.0");
-        assertEquals(1, t3Item.path("historicalExcludedCount").asInt());
+        assertFalse(t3Item.has("historicalExcludedCount"));
         JsonNode t2Item = findByTaskId(taskPage.path("items"), t2);
         assertTrue(t2Item.path("requiredCompletion").isNull());
         assertTrue(t2Item.path("deadlines").isNull());
@@ -683,6 +685,7 @@ class CourseAnalyticsPostgresTest {
         assertFalse(mobile.has("students"));
         assertFalse(mobile.has("rank"));
         assertFalse(mobile.has("mastery"));
+        assertFalse(mobile.path("deadlines").has("overdueStudentCount"));
         assertFalse(mobile.toString().contains("隐私学生二"));
         assertFalse(mobile.toString().contains("s_f05_2"));
 
