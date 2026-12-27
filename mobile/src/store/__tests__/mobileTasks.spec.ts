@@ -28,6 +28,17 @@ const mockedReportView = vi.mocked(taskApi.reportMobileTaskViewApi)
 const mockedCompletion = vi.mocked(taskApi.updateMobileTaskCompletionApi)
 const mockedEvents = vi.mocked(taskApi.fetchMobileTaskProgressEventsApi)
 
+function delayView() {
+  let release!: () => void
+  mockedReportView.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { firstViewedAt: '2026-12-28T10:00:00Z', lastViewedAt: '2026-12-28T10:00:00Z', progressVersion: 1 }
+  })
+  return () => release()
+}
+
 function makeSummary(overrides: Partial<MobileTaskSummary> = {}): MobileTaskSummary {
   return {
     id: '9',
@@ -184,6 +195,69 @@ describe('useMobileTasksStore', () => {
     expect(store.taskList).toBeNull()
     expect(store.listErrorType).toBe('forbidden')
     expect(store.getCourseViewState('101').filters.scope).toBe('REQUIRED')
+  })
+
+  it.each(['view', 'completion', 'conflict'])('ignores a late %s failure after opening a different task', async (action) => {
+    const store = useMobileTasksStore()
+    mockedTodo.mockResolvedValueOnce(makeTodo())
+    await store.loadTodo()
+    mockedDetail.mockResolvedValueOnce(makeDetail())
+    await store.loadTaskDetail('101', '9')
+    let rejectRequest!: (error: Error) => void
+    const delayed = new Promise<never>((_, reject) => {
+      rejectRequest = reject
+    })
+    if (action === 'view') {
+      mockedReportView.mockReturnValueOnce(delayed)
+    }
+    else if (action === 'completion') {
+      mockedCompletion.mockReturnValueOnce(delayed)
+    }
+    else {
+      mockedCompletion.mockRejectedValueOnce(createHttpError({ type: 'business', statusCode: 200, code: 200501, message: '进度冲突' }))
+      mockedDetail.mockReturnValueOnce(delayed)
+    }
+    const pending = action === 'view' ? store.reportTaskView('101', '9') : store.updateTaskCompletion('101', '9', true)
+    if (action === 'conflict')
+      await vi.waitFor(() => expect(mockedDetail).toHaveBeenCalledTimes(2))
+    const next = makeDetail({ id: '10' })
+    mockedDetail.mockResolvedValueOnce(next)
+    await store.loadTaskDetail('101', '10')
+    rejectRequest(action === 'completion'
+      ? createHttpError({ type: 'http', statusCode: 403, code: 403, message: '无权操作' })
+      : createHttpError({ type: 'business', statusCode: 200, code: 200402, message: '已撤回' }))
+    await pending
+    expect(store.currentDetail).toEqual(next)
+    expect(store.detailErrorType).toBeNull()
+    expect(store.completionError).toBe('')
+    expect(store.todo?.requiredTasks).toHaveLength(0)
+  })
+
+  it('keeps the newer completion version when a view response arrives late', async () => {
+    const store = useMobileTasksStore()
+    mockedDetail.mockResolvedValueOnce(makeDetail())
+    await store.loadTaskDetail('101', '9')
+    const release = delayView()
+    const pending = store.reportTaskView('101', '9')
+    mockedCompletion.mockResolvedValueOnce(makeDetail({ completed: true, progressVersion: 2, progressState: 'COMPLETED' }))
+    await store.updateTaskCompletion('101', '9', true)
+    release()
+    await pending
+    expect(store.currentDetail).toMatchObject({ viewed: true, completed: true, progressVersion: 2 })
+  })
+
+  it('shares an in-flight view when the same task refreshes', async () => {
+    const store = useMobileTasksStore()
+    mockedDetail.mockResolvedValue(makeDetail())
+    const release = delayView()
+    await store.loadTaskDetail('101', '9')
+    const first = store.reportTaskView('101', '9')
+    await store.loadTaskDetail('101', '9')
+    const second = store.reportTaskView('101', '9')
+    release()
+    await Promise.all([first, second])
+    expect(mockedReportView).toHaveBeenCalledTimes(1)
+    expect(store.currentDetail?.viewed).toBe(true)
   })
 
   it('loads detail with GET only and reports view explicitly once after detail loads', async () => {

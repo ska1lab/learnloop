@@ -319,28 +319,55 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 
 ### M2.3 汇总证据
 
-2026-12-27 在 `issue-79-task-tracking-sync`（基于 `main @ e5842f2`）汇总 M2.3 T07–T09 交付范围。M2.3 汇总覆盖 A04 任务侧、B09/D01–D05、E01–E06、G01/G02/G05/G07/G09 与 H04；M2.4（F04–F05 完整统计、归档快照、H05–H06）留待 T10（#80），不提前标为通过。
+2026-12-27 在 `issue-79-task-tracking-sync` 汇总 T07–T09，合并至 `main @ e6737f2` 后复验。以下结论限于 M2.3。F04–F05 完整统计与明细权限、归档快照和 H05–H06 仍待 M2.4。
 
 | 编号 | M2.3 结论 | 主要证据 | 留待 M2.4/T10 |
 | --- | --- | --- | --- |
-| D01–D03 | 通过 | T07（#77）阶段证据；T09 完整后端回归通过 | 无 |
+| A04 / A05 / C04 | 通过（任务侧） | `CourseTaskTrackingPostgresTest`、`MobileCourseTaskPostgresTest` 验证归档只读，`CourseTaskDraftPostgresTest` 验证草稿阻止删课、删点及删除草稿后释放引用 | 归档快照 |
+| B09 | 通过（启用时补分配） | `CourseTaskAssignmentPostgresTest.backfillsOnPublishSingleAddInvitationRejoinAndAccountEnableUsingRealEnableTime`、`MobileCourseTaskPostgresTest.rejoinAccountEnableKnowledgeLinkedTasksAndArchivedReadOnly` | 无 |
+| D01–D03 | 通过 | T07 草稿与发布测试、合并后双教师同版本并发及缺字段拒发实测 | 无 |
 | D04 | 通过 | T09 `postPublishRestrictedUpdateExtension...`、`CourseTaskRulesTest`、Web 编辑器/任务列表 Vitest、H04 浏览器 | 无 |
 | D05 | 通过（任务与工作台当前口径） | T09 `withdrawHidesFromStudent...`、`copyPublishedTaskInheritsArchivedPoint...`、`concurrentCopyWithSameIdempotencyKeyReplaysSingleDraft`、撤回/复制/进度 Web Vitest、H04 浏览器 | 完整统计排除口径 T10 |
-| E01 | 通过 | T07/T08 分配与历史补学证据；T09 延期不扩大分配回归 | 无 |
-| E02–E05 | 通过 | T08（#78）阶段证据；T09 全量后端与 H5 回归 | 无 |
+| E01 | 通过（个人任务口径） | T07/T08 分配与历史补学测试、合并后迟入课再延期实测 | 完整必做分子分母排除见 F04 |
+| E02–E05 | 通过（分配、时间及进度） | T08 重入与启用、查看与事件幂等测试，T09 在北京时间次日 00:00 完成判为逾期 | E04 跨日趋势另验 |
 | E06 | 通过（个人进度与双端展示侧） | T08 归档只读与动态判逾期；T09 逾期完成后延期重算、撤回 × 完成/撤销并发、H04 更新提示与归档只读 | 归档快照 T10 |
-| F04 | **未通过（留待 T10 #80）** | 仅 T09 撤回任务排除/历史保留与工作台当前口径预备 | 完整当前分子分母、选做、历史补学与撤回统计排除、快照 |
-| F05 | **未通过（留待 T10 #80）** | T09 教师进度最小字段/角色隔离与跨课 `403` 预备 | 完整学情统计与个人明细权限 |
+| F04 | **未验收（留待 T10 #80）** | 仅 T09 撤回任务排除/历史保留与工作台当前口径预备 | 完整当前分子分母、选做、历史补学与撤回统计排除、快照 |
+| F05 | **未验收（留待 T10 #80）** | T09 教师进度最小字段/角色隔离与跨课 `403` 预备 | 完整学情统计与个人明细权限 |
 | G01 | 通过（V001–V019） | T09 `FlywayMigrationPostgresTest`、`MigrationResourcesTest` 与 JAR 核对 | T10 新迁移 |
-| G02 | 通过 | T07/T08/T09 `COURSE_ACCESS_DENIED` 与跨课/角色隔离测试、Web 切课清理 Vitest | 快照隔离 T10 |
-| G05 | 通过（任务写与归档/进度互斥） | T08 完成/归档并发；T09 撤回/延期/复制 × 归档、撤回 × 完成/撤销并发 | 快照并发 T10 |
+| G02 | 通过（M2.3） | T07/T08/T09 `COURSE_ACCESS_DENIED` 与跨课/角色隔离测试、Web 切课清理 Vitest、下方 H5 改参及跨课 403 实测 | 快照隔离 T10 |
+| G05 | 通过（分配与任务写入） | T07 发布与单加、批量导入、启用并发；T08 完成/归档并发；T09 撤回/延期/复制 × 归档、撤回 × 完成/撤销并发 | 快照并发 T10 |
 | G07 | 发布审计回滚通过；撤回审计同事务与字段最小化已验证 | T07 发布审计故障注入；T09 撤回审计记录核对 | 撤回审计故障注入未单列 |
 | G09 | 通过（UTC 写入、窗口边界、多时区矩阵与北京时间展示） | T07/T08 时区与截止边界回归；T09 工作台窗口边界单测/集成测试与 `TimeZoneSemanticsPostgresTest.courseTaskDueExtensionWithdrawAndEventsUseUtcAcrossTimeZones` 3×3 JVM/PostgreSQL 时区矩阵 | 无 |
 | H04 | 通过 | T08 H04（发布/执行/完成撤销/归档只读）与 T09 H04（受限编辑延期/撤回复制/进度只读/更新提示/撤回清理/归档只读）真实浏览器双端记录 | M2.4 H05–H06 |
 
+#### 合并后集成复验（2026-12-27）
+
+基线 `main @ e6737f2`，后端、Web 使用合并版本，H5 包含本轮两处修复。三端串行检查最终均退出 0。
+
+| 范围 | 实测结果 |
+| --- | --- |
+| 后端与 G01 | JDK 21、PostgreSQL 17.12、Redis 7。`.\backend\mvnw.cmd -f backend/pom.xml test package` 共 339 项，失败、错误、跳过均为 0，其中 36 个 `*PostgresTest` 类实际运行 97 项。Flyway 空库执行 19 次，从 V001、V006、V012、V015、V017 升至 V019 分别执行 18、13、7、4、2 次。JAR 内 19 份 SQL 与仓库逐字节一致。用 JDK 直接双启，首启 19 次、重启 0 次，两次 `GET /api/health` 均为 HTTP 200、`code=0`、`UP`。 |
+| Web / H5 | Web 依次运行 `pnpm lint`（0 错误、9 条告警）、`format:check`、`type-check`、`test:unit`（31 文件 247 项）、`build-only`。H5 修复后依次运行 `pnpm build:h5`、`type-check`、`lint`、`test:run`（15 文件 97 项）。 |
+| D01 / D03 / E01 补验 | 隔离库真实 HTTP。仅有标题的草稿预览不可发布，提交返回 `200401`。双教师同时编辑 v1，一方成功，另一方 `200901`，v2 保留成功方标题。必做任务过期后单加入课，再延期、完成、撤销，迟入者始终为 `HISTORICAL`，待办不含该项，逾期数 0、个人必做数 4 不变。PG 确认 `required_for_student=false` 且保留原截止。 |
+| H04 / D04–D05 / E05–E06 | Playwright 无头 Chromium 156，Web 与 H5 通过本地代理连接同一 JAR。全局选课、起草、预览班级与 3 名学生、确认发布和工作台跟踪通过。H5 必做按逾期、截止、无截止优先级排序，选做独立。任务与知识点双向跳转，完成、确认撤销、重做在 PG 恰有 v2/v3/v4 三条事件。Web 进度显示分配 3、完成 1、查看 1。延期后 H5 显示新截止与更新提示，保留完成记录。撤回前二次确认 1 人完成，撤回后 H5 详情与列表清理，教师仍可追溯。复制草稿分配、进度、事件均为 0，重新发布后分配 4、完成 0、查看 0。Web 归档后双端只读，刷新 H5 详情与列表无查看或完成写请求。 |
+| H04 / G02 首轮 Vitest | [H5 页面回归测试](../../mobile/src/router/__tests__/courseDetail.spec.ts) 当时新增 4 项，模拟页面生命周期和路由更新，检查隐藏时的滚动事件与重新加载调用。 |
+| H04 / G02 首轮 Playwright | 390×550 视口筛选「有截止」，从任务详情返回，修复前滚动位置从 160px 变为 44px，修复后保持 160px。原先同页仅改课程或任务参数会沿用旧数据。修复后课程页切到同名 2 班无原课任务，切换任务重新取数，跨课知识点和任务均显示 403，原会话可再访问有权任务。连续改参后返回列表的补验见下。 |
+
+本轮未运行原生 App、小程序、撤回审计故障注入及 M2.4。临时服务、隔离库、临时 Redis 容器与演示凭据已清理。
+
+#### H5 代码复审与补验（2026-12-27）
+
+基于同一 `main @ e6737f2` 工作区，复验范围为 E05、G02、H04 涉及的 H5 行为。后端与 Web 全量结果沿用上节。教师撤回通过真实 Web API 执行，本次未重跑教师浏览器全流程。
+
+| 验证方式 | 实测结果 |
+| --- | --- |
+| H5 自动化 | 最终依次运行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`，均退出 0。15 文件 106 项全部通过。其中[页面测试](../../mobile/src/router/__tests__/courseDetail.spec.ts) 8 项覆盖滚动、改参、隐藏与卸载、跨版本撤销确认等。[任务 Store 测试](../../mobile/src/store/__tests__/mobileTasks.spec.ts) 20 项，新增迟到查看、完成、冲突重载错误，以及进度版本保护和并发查看去重。 |
+| Playwright · 改参与返回 | 同课仅改 `pointId` 原先无请求，修复后重新取数并移除旧关联任务，前置点入栈和返回各加载一次。跨课知识点与任务显示 403，保留会话。空白课程参数显示错误。390×550 连续改参后筛选「有截止」进入详情再返回，补修前 375px 降至 44px，补修后保持 375px，带 `due=WITH_DUE` 的列表请求仅一次。切到同名 2 班无原任务。 |
+| Playwright · 查看与进度 | 从任务进入知识点，在可见文档主动派发 `visibilitychange`，隐藏任务的查看上报从 1 次降至 0 次，返回任务后上报 1 次。另暂挂 A 的 `/views` 请求，切到 B 后由教师撤回 A，再放行至真实后端。A 返回 `200402`，B 保持可见并可完成、确认撤销、重做。 |
+
 ### 历史记录
 
-以下各行的待验项指当时分支的范围。当前状态以本页 M2.1 汇总为准。
+以下各行的待验项指当时分支的范围。当前状态见本页各阶段汇总及其复验记录。
 
 | 场景编号 | 环境与提交 | 对应测试或操作 | 实际结果 | 证据链接 | 未运行项及原因 |
 | --- | --- | --- | --- | --- | --- |

@@ -1,0 +1,177 @@
+import type { MobileTaskDetail, MobileTaskList } from '@/api/courseTasks'
+import type { MobileCourseDetail } from '@/api/courses'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createSSRApp, effectScope, nextTick, reactive, ssrContextKey } from 'vue'
+import * as taskApi from '@/api/courseTasks'
+import * as courseApi from '@/api/courses'
+import { createHttpError } from '@/http/tools/enum'
+import CourseDetail from '@/pages/course/detail.vue'
+import KnowledgeDetail from '@/pages/course/knowledge-detail.vue'
+import TaskDetail from '@/pages/course/task-detail.vue'
+import { useMobileCourseStore } from '@/store/mobileCourse'
+import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
+import { useMobileTasksStore } from '@/store/mobileTasks'
+
+const hooks = vi.hoisted(() => ({
+  onLoad: vi.fn(),
+  onShow: vi.fn(),
+  onHide: vi.fn(),
+  onPageScroll: vi.fn(),
+  onUnload: vi.fn(),
+}))
+vi.mock('@dcloudio/uni-app', () => hooks)
+const route = vi.hoisted(() => ({ path: '/course', query: {} as Record<string, unknown> }))
+const onBeforeRouteLeave = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRoute: () => reactive(route), onBeforeRouteLeave }))
+
+let scope: ReturnType<typeof effectScope>
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  scope = effectScope()
+  setActivePinia(createPinia())
+  vi.stubGlobal('definePage', vi.fn())
+})
+
+afterEach(() => {
+  scope.stop()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function setupPage(component: typeof CourseDetail, query: Record<string, unknown>) {
+  route.query = query
+  const app = createSSRApp(component).provide(ssrContextKey, {})
+  const page = scope.run(() => app.runWithContext(() => component.setup({}, { attrs: {}, slots: {}, emit: vi.fn(), expose: vi.fn() })))
+  hooks.onLoad.mock.calls[0][0](query)
+  hooks.onShow.mock.calls[0][0]()
+  return page
+}
+
+async function changeQuery(query: Record<string, unknown>) {
+  reactive(route).query = query
+  await nextTick()
+}
+
+it.each(['pageScroll', 'routeLeave'])('restores the filtered list after loading using %s', async (source) => {
+  const tasks = useMobileTasksStore()
+  vi.spyOn(courseApi, 'fetchMobileCourseDetailApi').mockResolvedValue({ id: '101' } as MobileCourseDetail)
+  vi.spyOn(tasks, 'loadRecentTasks').mockResolvedValue([])
+  vi.spyOn(taskApi, 'fetchMobileCourseTasksApi').mockResolvedValue({ courseId: '101', items: [] } as MobileTaskList)
+  const pageScrollTo = vi.fn()
+  vi.stubGlobal('uni', { ...uni, pageScrollTo })
+  const page = setupPage(CourseDetail, { courseId: '101' }) as { switchTab: (tab: 'tasks') => void }
+  const scroll = hooks.onPageScroll.mock.calls[0][0]
+  page.switchTab('tasks')
+  await tasks.setListFilters('101', { due: 'WITH_DUE' })
+  if (source === 'pageScroll') {
+    scroll({ scrollTop: 160 })
+  }
+  else {
+    vi.stubGlobal('window', { scrollY: 160 })
+    onBeforeRouteLeave.mock.calls[0][0]()
+  }
+  hooks.onHide.mock.calls[0][0]()
+  scroll({ scrollTop: 0 })
+  hooks.onShow.mock.calls[0][0]()
+  await vi.waitFor(() => expect(useMobileCourseStore().currentCourse?.id).toBe('101'))
+  expect(pageScrollTo).not.toHaveBeenCalled()
+  await tasks.loadTaskList('101')
+  await nextTick()
+  expect(taskApi.fetchMobileCourseTasksApi).toHaveBeenLastCalledWith('101', { scope: 'REQUIRED', due: 'WITH_DUE' })
+  expect(pageScrollTo).toHaveBeenCalledWith({ scrollTop: 160, duration: 0 })
+  scroll({ scrollTop: 0 })
+  expect(tasks.getListScrollTop('101')).toBe(0)
+})
+
+it('does not repopulate recent tasks after unloading without onHide', async () => {
+  const recent = vi.spyOn(useMobileTasksStore(), 'loadRecentTasks').mockResolvedValue([])
+  const load = vi.spyOn(useMobileCourseStore(), 'loadCourseDetail')
+  vi.spyOn(courseApi, 'fetchMobileCourseDetailApi').mockResolvedValue({ id: '101' } as MobileCourseDetail)
+  setupPage(CourseDetail, { courseId: '101' })
+  hooks.onUnload.mock.calls[0][0]()
+  await load.mock.results[0].value
+  expect(recent).not.toHaveBeenCalled()
+  expect(useMobileCourseStore().currentCourse).toBeNull()
+})
+
+it('clears the previous course and reports invalid query parameters', async () => {
+  const tasks = useMobileTasksStore()
+  const load = vi.spyOn(courseApi, 'fetchMobileCourseDetailApi').mockResolvedValue(null)
+  tasks.activeListCourseId = '101'
+  setupPage(CourseDetail, { courseId: '101' })
+  await changeQuery({ courseId: '202' })
+  expect(tasks.activeListCourseId).toBe('')
+  expect(load).toHaveBeenLastCalledWith('202')
+  await changeQuery({ courseId: ['101', '202'] })
+  expect(useMobileCourseStore().detailError).toBe('无效的课程标识')
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
+it('rechecks task access and never reports a view for a rejected detail', async () => {
+  const tasks = useMobileTasksStore()
+  const load = vi.spyOn(taskApi, 'fetchMobileTaskDetailApi')
+    .mockResolvedValueOnce({ courseId: '101', id: '7', readOnly: true } as MobileTaskDetail)
+    .mockResolvedValueOnce({ courseId: '101', id: '8', readOnly: true } as MobileTaskDetail)
+    .mockRejectedValueOnce(createHttpError({ type: 'http', statusCode: 403, code: 403, message: '无权限' }))
+  const view = vi.spyOn(taskApi, 'reportMobileTaskViewApi')
+  setupPage(TaskDetail, { courseId: '101', taskId: '7' })
+  await changeQuery({ courseId: '101', taskId: '8' })
+  await changeQuery({ courseId: '202', taskId: '8' })
+  await vi.waitFor(() => expect(tasks.detailErrorType).toBe('forbidden'))
+  expect(tasks.currentDetail).toBeNull()
+  expect(load.mock.calls).toEqual([['101', '7'], ['101', '8'], ['202', '8']])
+  expect(view).not.toHaveBeenCalled()
+})
+
+it('does not report a late detail or refresh a hidden task on browser foreground', async () => {
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const open = vi.spyOn(useMobileTasksStore(), 'openTaskDetail')
+  vi.stubGlobal('document', doc)
+  const load = vi.spyOn(taskApi, 'fetchMobileTaskDetailApi').mockResolvedValue({ id: '7', courseId: '101' } as MobileTaskDetail)
+  const view = vi.spyOn(taskApi, 'reportMobileTaskViewApi').mockResolvedValue({ firstViewedAt: '', lastViewedAt: '', progressVersion: 1 })
+  setupPage(TaskDetail, { courseId: '101', taskId: '7' })
+  hooks.onHide.mock.calls[0][0]()
+  doc.visibilityState = 'hidden'
+  doc.dispatchEvent(new Event('visibilitychange'))
+  doc.visibilityState = 'visible'
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await open.mock.results[0].value
+  expect(load).toHaveBeenCalledTimes(1)
+  expect(view).not.toHaveBeenCalled()
+  hooks.onShow.mock.calls[0][0]()
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await vi.waitFor(() => expect(view).toHaveBeenCalledTimes(1))
+  expect(load).toHaveBeenCalledTimes(2)
+  hooks.onUnload.mock.calls[0][0]()
+})
+
+it('rejects a stale confirmation after another completion replaced the original', () => {
+  const tasks = useMobileTasksStore()
+  vi.spyOn(tasks, 'openTaskDetail').mockResolvedValue(null)
+  const update = vi.spyOn(tasks, 'updateTaskCompletion').mockResolvedValue({ ok: true })
+  const modal = vi.fn()
+  vi.stubGlobal('uni', { ...uni, showModal: modal })
+  const page = setupPage(TaskDetail, { courseId: '101', taskId: '7' }) as { confirmRevoke: () => void }
+  tasks.currentDetail = { courseId: '101', id: '7', completed: true, canComplete: true, progressVersion: 2 } as MobileTaskDetail
+  page.confirmRevoke()
+  tasks.currentDetail.progressVersion = 4
+  modal.mock.calls[0][0].success({ confirm: true })
+  expect(update).not.toHaveBeenCalled()
+  page.confirmRevoke()
+  modal.mock.calls[1][0].success({ confirm: true })
+  expect(update).toHaveBeenCalledWith('101', '7', false)
+})
+
+it('reloads for point-only and course changes but preserves the hidden knowledge page', async () => {
+  const load = vi.spyOn(useMobileKnowledgeStore(), 'loadDetail').mockResolvedValue(null)
+  setupPage(KnowledgeDetail, { courseId: '101', pointId: '7' })
+  await changeQuery({ courseId: '101', pointId: '8' })
+  await changeQuery({ courseId: '202', pointId: '8' })
+  hooks.onHide.mock.calls[0][0]()
+  await changeQuery({ courseId: '202', pointId: '9' })
+  await changeQuery({ courseId: '202', pointId: '8' })
+  hooks.onShow.mock.calls[0][0]()
+  expect(load.mock.calls).toEqual([['101', '7'], ['101', '8'], ['202', '8'], ['202', '8']])
+})

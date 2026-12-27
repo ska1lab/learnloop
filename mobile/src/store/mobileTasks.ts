@@ -178,7 +178,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
   const submittingCompletion = ref(false)
   const completionError = ref('')
   let detailSeq = 0
-  let viewReportInFlightKey = ''
+  const viewReports = new Map<string, { seq: number, request: Promise<MobileTaskViewResult> }>()
 
   // ---------- 进度事件 ----------
   const eventsTaskKey = ref('')
@@ -579,14 +579,14 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     loadingDetail.value = true
     try {
       const detail = await fetchMobileTaskDetailApi(normalizedCourse, normalizedTask)
-      if (seq !== detailSeq || detailCourseId.value !== normalizedCourse || detailTaskId.value !== normalizedTask)
+      if (!isCurrentDetail(seq, normalizedCourse, normalizedTask))
         return null
       currentDetail.value = detail
       patchSummaryInCaches(normalizedCourse, normalizedTask, summaryFromDetail(detail))
       return detail
     }
     catch (err) {
-      if (seq !== detailSeq || detailCourseId.value !== normalizedCourse || detailTaskId.value !== normalizedTask)
+      if (!isCurrentDetail(seq, normalizedCourse, normalizedTask))
         return null
       currentDetail.value = null
       if (isForbiddenError(err)) {
@@ -610,22 +610,38 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
       return null
     }
     finally {
-      if (seq === detailSeq && detailCourseId.value === normalizedCourse && detailTaskId.value === normalizedTask) {
+      if (isCurrentDetail(seq, normalizedCourse, normalizedTask)) {
         loadingDetail.value = false
       }
     }
   }
 
+  function isCurrentDetail(seq: number, courseId: string, taskId: string) {
+    return seq === detailSeq && detailCourseId.value === courseId && detailTaskId.value === taskId
+  }
+
+  // 旧任务的拒绝/撤回仍需从列表移除，但不能清空新详情或覆盖重新进入后的状态。
+  function discardStaleError(seq: number, courseId: string, taskId: string, err: unknown) {
+    if (isCurrentDetail(seq, courseId, taskId))
+      return false
+    if ((detailCourseId.value !== courseId || detailTaskId.value !== taskId) && (isForbiddenError(err) || errorCode(err) === 200402))
+      removeTaskInCaches(courseId, taskId)
+    return true
+  }
+
   async function reloadDetailSilently(courseId: string, taskId: string) {
+    const seq = detailSeq
     try {
       const detail = await fetchMobileTaskDetailApi(courseId, taskId)
-      if (detailCourseId.value === courseId && detailTaskId.value === taskId) {
+      if (isCurrentDetail(seq, courseId, taskId)) {
         currentDetail.value = detail
         patchSummaryInCaches(courseId, taskId, summaryFromDetail(detail))
       }
       return detail
     }
     catch (err) {
+      if (discardStaleError(seq, courseId, taskId, err))
+        return null
       if (isForbiddenError(err)) {
         removeTaskInCaches(courseId, taskId)
         resetDetailState('forbidden', errorMessage(err, '无权访问该任务，登录会话保持有效'))
@@ -644,19 +660,17 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     if (!normalizedCourse || !normalizedTask) {
       return { ok: false, error: '无效的任务参数' }
     }
+    const seq = detailSeq
     const key = `${normalizedCourse}\u0000${normalizedTask}`
-    if (viewReportInFlightKey === key) {
-      // 同一任务的查看上报复用首次请求，避免重复提交
+    const pending = viewReports.get(key)
+    if (pending?.seq === seq)
       return { ok: true, busy: true }
-    }
-    viewReportInFlightKey = key
+    // 同一任务刷新期间复用在途请求，仅最新详情消费结果。
+    const request = pending?.request ?? reportMobileTaskViewApi(normalizedCourse, normalizedTask)
+    viewReports.set(key, { seq, request })
     try {
-      const view = await reportMobileTaskViewApi(normalizedCourse, normalizedTask)
-      if (
-        currentDetail.value
-        && detailCourseId.value === normalizedCourse
-        && detailTaskId.value === normalizedTask
-      ) {
+      const view = await request
+      if (currentDetail.value && isCurrentDetail(seq, normalizedCourse, normalizedTask)) {
         const nextState = currentDetail.value.progressState === 'NOT_STARTED' && !currentDetail.value.completed
           ? 'PENDING'
           : currentDetail.value.progressState
@@ -664,7 +678,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
           ...currentDetail.value,
           firstViewedAt: view.firstViewedAt,
           lastViewedAt: view.lastViewedAt,
-          progressVersion: view.progressVersion,
+          progressVersion: Math.max(currentDetail.value.progressVersion, view.progressVersion),
           viewed: true,
           progressState: nextState,
         }
@@ -673,12 +687,10 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
       return { ok: true, view }
     }
     catch (err) {
+      if (discardStaleError(seq, normalizedCourse, normalizedTask, err))
+        return { ok: false }
       if (errorCode(err) === 200002) {
-        if (
-          currentDetail.value
-          && detailCourseId.value === normalizedCourse
-          && detailTaskId.value === normalizedTask
-        ) {
+        if (currentDetail.value) {
           currentDetail.value = {
             ...currentDetail.value,
             readOnly: true,
@@ -704,21 +716,22 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
       return { ok: false, error: errorMessage(err, '记录查看失败，请稍后重试') }
     }
     finally {
-      if (viewReportInFlightKey === key) {
-        viewReportInFlightKey = ''
-      }
+      if (viewReports.get(key)?.seq === seq)
+        viewReports.delete(key)
     }
   }
 
-  async function openTaskDetail(courseId: string, taskId: string): Promise<MobileTaskDetail | null> {
-    const detail = await loadTaskDetail(courseId, taskId)
-    if (!detail)
+  async function openTaskDetail(courseId: string, taskId: string, isVisible?: () => boolean): Promise<MobileTaskDetail | null> {
+    const pending = loadTaskDetail(courseId, taskId)
+    const seq = detailSeq
+    const detail = await pending
+    if (!detail || seq !== detailSeq || (isVisible && !isVisible()))
       return null
     // 归档课程只读，不再上报查看（后端同样会以 200002 拒绝零写入）
     if (detail.readOnly)
       return detail
     await reportTaskView(courseId, taskId)
-    return currentDetail.value
+    return seq === detailSeq ? currentDetail.value : null
   }
 
   function applyCompletionToCaches(courseId: string, taskId: string, progress: MobileTaskProgress) {
@@ -727,7 +740,9 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
           .find(item => item.id === taskId && item.courseId === courseId)
       : undefined
     const previousDetail = currentDetail.value
-    if (previousDetail && previousDetail.id === taskId) {
+    if (previousDetail && previousDetail.courseId === courseId && previousDetail.id === taskId) {
+      if (previousDetail.progressVersion > progress.progressVersion || previousDetail.readOnly)
+        return
       currentDetail.value = {
         ...previousDetail,
         completed: progress.completed,
@@ -754,7 +769,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
       })
     }
 
-    const completedDetail = currentDetail.value && currentDetail.value.id === taskId ? currentDetail.value : null
+    const completedDetail = currentDetail.value?.courseId === courseId && currentDetail.value.id === taskId ? currentDetail.value : null
     if (recentCourseId.value === courseId) {
       if (progress.completed) {
         recentTasks.value = recentTasks.value.filter(item => item.id !== taskId)
@@ -779,7 +794,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
       return
     }
     // 撤销/取消完成后恢复待办展示
-    const detail = currentDetail.value && currentDetail.value.id === taskId ? currentDetail.value : null
+    const detail = completedDetail
     if (!detail || detail.assignmentScope === 'HISTORICAL')
       return
     if (existingTodo) {
@@ -826,6 +841,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     if (!detail.canComplete || detail.readOnly) {
       return { ok: false, archived: detail.readOnly, error: detail.readOnly ? '课程已归档，当前为只读状态' : '当前任务不可修改进度' }
     }
+    const seq = detailSeq
     submittingCompletion.value = true
     completionError.value = ''
     try {
@@ -837,10 +853,13 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
       return { ok: true, progress }
     }
     catch (err) {
+      if (discardStaleError(seq, normalizedCourse, normalizedTask, err))
+        return { ok: false }
       if (errorCode(err) === 200501) {
         const message = errorMessage(err, '当前学习进度已更新，请核对后再操作')
         await reloadDetailSilently(normalizedCourse, normalizedTask)
-        completionError.value = message
+        if (isCurrentDetail(seq, normalizedCourse, normalizedTask))
+          completionError.value = message
         return { ok: false, conflict: true, error: message }
       }
       if (errorCode(err) === 200002) {
@@ -986,7 +1005,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     detailTaskId.value = ''
     resetDetailState(null, '')
     submittingCompletion.value = false
-    viewReportInFlightKey = ''
+    viewReports.clear()
   }
 
   return {

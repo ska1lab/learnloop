@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { MobileTaskSummary } from '@/api/courseTasks'
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
 import {
   formatTaskPriority,
@@ -9,6 +8,7 @@ import {
 } from '@/api/courseTasks'
 import { formatMobileKnowledgeDifficulty } from '@/api/courseKnowledge'
 import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
+import { useCoursePage } from '@/composables/useCoursePage'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 
@@ -21,7 +21,6 @@ definePage({
 const knowledgeStore = useMobileKnowledgeStore()
 const courseId = ref('')
 const pointId = ref('')
-let skipNextShow = false
 
 const detail = computed(() => {
   const cur = knowledgeStore.currentDetail
@@ -30,20 +29,7 @@ const detail = computed(() => {
   return cur
 })
 
-function safeDecode(raw?: unknown): string {
-  if (typeof raw !== 'string')
-    return ''
-  try {
-    return decodeURIComponent(raw).trim()
-  }
-  catch {
-    return ''
-  }
-}
-
 async function fetchDetail() {
-  if (!courseId.value || !pointId.value)
-    return
   await knowledgeStore.loadDetail(courseId.value, pointId.value)
 }
 
@@ -93,36 +79,10 @@ function taskStateBadgeClass(state: string): string {
   return 'bg-[#eef2f0] text-[#5a6663]'
 }
 
-function handleVisibilityChange() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'visible' && courseId.value && pointId.value) {
-    void fetchDetail()
-  }
-}
-
-onLoad((options) => {
-  courseId.value = safeDecode(options?.courseId)
-  pointId.value = safeDecode(options?.pointId)
-  skipNextShow = true
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-  }
-  void fetchDetail()
-})
-
-onShow(() => {
-  if (skipNextShow) {
-    skipNextShow = false
-    return
-  }
-  if (courseId.value && pointId.value) {
-    void fetchDetail()
-  }
-})
-
-onUnload(() => {
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }
+useCoursePage('pointId', (course, point) => {
+  courseId.value = course
+  pointId.value = point
+}, fetchDetail, () => {
   knowledgeStore.clearDetail(courseId.value, pointId.value)
 })
 </script>

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { MobileTaskKnowledgeRef } from '@/api/courseTasks'
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
 import {
   formatTaskEventType,
@@ -11,6 +10,7 @@ import {
   isOverdueTaskState,
   taskProgressBadgeClass,
 } from '@/api/courseTasks'
+import { useCoursePage } from '@/composables/useCoursePage'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 import { formatBeijingDateTime, formatBeijingDateTimeSeconds } from '@/utils/beijingTime'
 
@@ -24,15 +24,15 @@ const tasksStore = useMobileTasksStore()
 const courseId = ref('')
 const taskId = ref('')
 const eventsOpen = ref(false)
-let skipNextShow = false
 let loadToken = 0
 
-function handleVisibilityChange() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'visible' && courseId.value && taskId.value) {
-    // H5 页面重新可见时拉取最新任务版本、截止时间与派生状态，避免继续展示旧缓存
-    void refreshDetail()
-  }
-}
+const isVisible = useCoursePage('taskId', (course, task) => {
+  courseId.value = course
+  taskId.value = task
+  eventsOpen.value = false
+}, refreshDetail, () => {
+  tasksStore.clearTaskDetail(courseId.value, taskId.value)
+})
 
 const detail = computed(() => {
   const cur = tasksStore.currentDetail
@@ -43,21 +43,10 @@ const detail = computed(() => {
 
 const busy = computed(() => tasksStore.submittingCompletion)
 
-function safeDecode(raw?: unknown): string {
-  if (typeof raw !== 'string')
-    return ''
-  try {
-    return decodeURIComponent(raw).trim()
-  }
-  catch {
-    return ''
-  }
-}
-
 async function refreshDetail() {
   const token = ++loadToken
-  await tasksStore.openTaskDetail(courseId.value, taskId.value)
-  if (token !== loadToken)
+  await tasksStore.openTaskDetail(courseId.value, taskId.value, isVisible)
+  if (!isVisible() || token !== loadToken)
     return
   if (eventsOpen.value && tasksStore.currentDetail) {
     void tasksStore.loadProgressEvents(courseId.value, taskId.value)
@@ -92,7 +81,10 @@ function openKnowledgePoint(point: MobileTaskKnowledgeRef) {
 async function handleComplete() {
   if (busy.value || !detail.value || detail.value.completed || !detail.value.canComplete || detail.value.readOnly)
     return
+  const token = loadToken
   const result = await tasksStore.updateTaskCompletion(courseId.value, taskId.value, true)
+  if (!isVisible() || token !== loadToken)
+    return
   if (result.ok) {
     uni.showToast({ icon: 'success', title: '已标记为完成' })
     if (eventsOpen.value) {
@@ -111,15 +103,21 @@ async function handleComplete() {
 function confirmRevoke() {
   if (busy.value || !detail.value || !detail.value.completed || !detail.value.canComplete || detail.value.readOnly)
     return
+  const { id, courseId: course, progressVersion } = detail.value
   uni.showModal({
     title: '确认撤销完成',
     content: '撤销后该任务将回到未完成状态，并记录一次撤销。如需再次完成，将使用新的完成时间。',
     confirmText: '确认撤销',
     confirmColor: '#b43e32',
     success(res) {
-      if (res.confirm) {
-        void handleRevoke()
+      if (!res.confirm || !isVisible() || detail.value?.id !== id || detail.value.courseId !== course)
+        return
+      if (detail.value.progressVersion !== progressVersion) {
+        uni.showToast({ icon: 'none', title: '进度已更新，请重新确认' })
+        return
       }
+      if (detail.value.completed && detail.value.canComplete && !detail.value.readOnly)
+        void handleRevoke()
     },
   })
 }
@@ -127,7 +125,10 @@ function confirmRevoke() {
 async function handleRevoke() {
   if (busy.value)
     return
+  const token = loadToken
   const result = await tasksStore.updateTaskCompletion(courseId.value, taskId.value, false)
+  if (!isVisible() || token !== loadToken)
+    return
   if (result.ok) {
     uni.showToast({ icon: 'success', title: '已撤销完成' })
     if (eventsOpen.value) {
@@ -155,34 +156,6 @@ function loadEvents() {
     return
   void tasksStore.loadProgressEvents(courseId.value, taskId.value)
 }
-
-onLoad((options) => {
-  courseId.value = safeDecode(options?.courseId)
-  taskId.value = safeDecode(options?.taskId)
-  skipNextShow = true
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-  }
-  void refreshDetail()
-})
-
-onShow(() => {
-  if (skipNextShow) {
-    skipNextShow = false
-    return
-  }
-  if (courseId.value && taskId.value) {
-    // 从知识点详情返回时刷新详情并重新上报查看
-    void refreshDetail()
-  }
-})
-
-onUnload(() => {
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }
-  tasksStore.clearTaskDetail(courseId.value, taskId.value)
-})
 </script>
 
 <template>

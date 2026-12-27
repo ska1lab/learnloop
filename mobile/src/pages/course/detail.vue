@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { MobileTaskSummary } from '@/api/courseTasks'
-import { onLoad, onPageScroll, onShow, onUnload } from '@dcloudio/uni-app'
-import { computed, nextTick, ref } from 'vue'
+import { onPageScroll } from '@dcloudio/uni-app'
+import { computed, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import {
   formatTaskPriority,
   formatTaskProgressState,
@@ -15,6 +16,7 @@ import {
 import MobileKnowledgeTab from '@/components/MobileKnowledgeTab.vue'
 import MobileTaskTab from '@/components/MobileTaskTab.vue'
 import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
+import { useCoursePage } from '@/composables/useCoursePage'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { useMobileTasksStore } from '@/store/mobileTasks'
@@ -33,7 +35,14 @@ const knowledgeStore = useMobileKnowledgeStore()
 const tasksStore = useMobileTasksStore()
 const courseId = ref('')
 const activeTab = ref<DetailTab>('overview')
-let skipNextShow = false
+let restoreTop = 0
+
+const isVisible = useCoursePage(null, (course) => {
+  if (courseId.value)
+    clearCourseView()
+  courseId.value = course
+  activeTab.value = 'overview'
+}, refreshActiveView, clearCourseView)
 
 const tabs: Array<{ key: DetailTab, label: string }> = [
   { key: 'overview', label: '概览' },
@@ -57,15 +66,14 @@ const recentTasks = computed<MobileTaskSummary[]>(() => {
 const loadingRecent = computed(() => tasksStore.loadingRecent && tasksStore.recentCourseId === courseId.value)
 const recentError = computed(() => tasksStore.recentCourseId === courseId.value && tasksStore.recentError ? tasksStore.recentError : '')
 
-async function fetchDetail() {
-  if (!courseId.value)
-    return
-  await courseStore.loadCourseDetail(courseId.value)
+function fetchDetail() {
+  return courseStore.loadCourseDetail(courseId.value)
 }
 
 function switchTab(key: DetailTab) {
   if (activeTab.value === key)
     return
+  restoreTop = 0
   activeTab.value = key
   if (key === 'overview' && courseId.value) {
     void tasksStore.loadRecentTasks(courseId.value)
@@ -80,42 +88,16 @@ function openTask(task: MobileTaskSummary) {
   })
 }
 
-async function refreshTasksTabWithScrollRestore() {
-  if (!courseId.value)
+// 课程详情刷新会重新挂载 MobileTaskTab，由子组件发起唯一一次列表加载。
+watch(() => tasksStore.loadingList, (loading) => {
+  if (loading || !isVisible() || activeTab.value !== 'tasks' || !restoreTop)
     return
-  const cid = courseId.value
-  const restoreTop = tasksStore.getListScrollTop(cid)
-  await fetchDetail()
-  if (courseId.value !== cid)
-    return
-  if (courseStore.detailErrorType === 'forbidden') {
-    tasksStore.clearCourseCache(cid)
-    return
+  const top = restoreTop
+  restoreTop = 0
+  if (course.value && tasksStore.taskList?.courseId === courseId.value && !tasksStore.listErrorType) {
+    uni.pageScrollTo({ scrollTop: top, duration: 0 })
   }
-  await tasksStore.loadTaskList(cid)
-  if (courseId.value !== cid || activeTab.value !== 'tasks')
-    return
-  if (tasksStore.listErrorType === 'forbidden') {
-    handleTaskForbidden(tasksStore.listError || '无权访问该课程任务')
-    return
-  }
-  if (restoreTop > 0) {
-    await nextTick()
-    if (typeof uni.pageScrollTo === 'function') {
-      uni.pageScrollTo({ scrollTop: restoreTop, duration: 0 })
-    }
-  }
-}
-
-function refreshOverviewTasks() {
-  if (!courseId.value)
-    return
-  void fetchDetail().then(() => {
-    if (courseId.value && !courseStore.detailErrorType) {
-      void tasksStore.loadRecentTasks(courseId.value)
-    }
-  })
-}
+}, { flush: 'post' })
 
 function goBackToCourseList() {
   knowledgeStore.clearTree(courseId.value)
@@ -190,74 +172,42 @@ function confirmLeaveCourse() {
   })
 }
 
-function refreshActiveView() {
-  if (!courseId.value)
+async function refreshActiveView() {
+  const cid = courseId.value
+  restoreTop = activeTab.value === 'tasks' ? tasksStore.getListScrollTop(cid) : 0
+  const result = await fetchDetail()
+  if (!isVisible() || cid !== courseId.value)
     return
-  if (activeTab.value === 'tasks') {
-    void refreshTasksTabWithScrollRestore()
+  if (courseStore.detailErrorType === 'forbidden') {
+    tasksStore.clearCourseCache(cid)
+    return
   }
-  else if (activeTab.value === 'knowledge') {
-    void fetchDetail()
-    void knowledgeStore.loadTree(courseId.value)
-  }
-  else {
-    refreshOverviewTasks()
+  if (result && activeTab.value === 'overview')
+    void tasksStore.loadRecentTasks(cid)
+}
+
+function saveScrollTop(top: number) {
+  if (isVisible() && !restoreTop && activeTab.value === 'tasks' && courseId.value) {
+    tasksStore.setListScrollTop(courseId.value, top)
   }
 }
 
-function handleVisibilityChange() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-    refreshActiveView()
-  }
-}
+onPageScroll(event => saveScrollTop(event.scrollTop))
 
-onLoad((options) => {
-  let raw = ''
-  if (typeof options?.courseId === 'string') {
-    try {
-      raw = decodeURIComponent(options.courseId)
-    }
-    catch {
-      raw = ''
-    }
-  }
-  courseId.value = raw.trim()
-  activeTab.value = 'overview'
-  skipNextShow = true
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-  }
-  void fetchDetail().then(() => {
-    if (courseId.value && !courseStore.detailErrorType) {
-      void tasksStore.loadRecentTasks(courseId.value)
-    }
-  })
+// #ifdef H5
+// 连续改参后 uni-app 可能漏发滚动事件，在路由重置窗口前保存实际位置。
+onBeforeRouteLeave(() => {
+  saveScrollTop(window.scrollY)
 })
+// #endif
 
-onShow(() => {
-  if (skipNextShow) {
-    skipNextShow = false
-    return
-  }
-  refreshActiveView()
-})
-
-onPageScroll((event) => {
-  if (activeTab.value === 'tasks' && courseId.value) {
-    tasksStore.setListScrollTop(courseId.value, event.scrollTop)
-  }
-})
-
-onUnload(() => {
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }
+function clearCourseView() {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
   tasksStore.clearList(courseId.value)
   tasksStore.clearRecentTasks(courseId.value)
   courseStore.clearCourseDetail(courseId.value)
-})
+}
 </script>
 
 <template>
