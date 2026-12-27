@@ -7,6 +7,7 @@ import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.course.domain.analytics.AnalyticsDataset;
 import cn.learnloop.system.course.domain.analytics.AnalyticsPairRow;
 import cn.learnloop.system.course.domain.analytics.AnalyticsStudentRow;
+import cn.learnloop.system.course.domain.analytics.AnalyticsTrendVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsSnapshot;
 import cn.learnloop.system.course.domain.analytics.MobileCourseAnalyticsVO;
 import cn.learnloop.system.course.domain.entity.Course;
@@ -15,6 +16,7 @@ import cn.learnloop.system.course.domain.enums.CourseStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
 import cn.learnloop.system.course.mapper.CourseAnalyticsSnapshotMapper;
 import cn.learnloop.system.course.mapper.CourseMapper;
+import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
@@ -44,6 +46,7 @@ import java.util.List;
 public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsService {
 
     private static final String ACTION = "VIEW_MY_LEARNING_ANALYTICS";
+    private static final String ACTION_TREND = "VIEW_MY_LEARNING_TREND";
     private static final int UPCOMING_LIMIT = 5;
 
     private final CourseAnalyticsSnapshotMapper snapshotMapper;
@@ -58,20 +61,7 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
                                                   Long courseId,
                                                   HttpRequestMeta meta,
                                                   String requestPath) {
-        var ctx = courseAccessService.requireAccess(
-                actor,
-                courseId,
-                new CourseAccessRequirement(CourseMemberRole.STUDENT, false, null, ACTION),
-                meta,
-                requestPath
-        );
-        // 筹备中课程对学生保持不可见：沿用课程详情的拒绝语义，不泄露存在性。
-        if (CourseStatus.PREPARING.name().equals(ctx.course().getStatus())) {
-            courseAccessService.recordAccessDenied(
-                    actor, courseId, ctx.course().getCourseNo(), ACTION,
-                    CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath, null);
-            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-        }
+        requireStudentAccess(actor, courseId, ACTION, meta, requestPath);
 
         Long studentId = actor.getUserId();
         LocalDateTime now = nowUtcMicros();
@@ -84,23 +74,7 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
                 if (course == null || CourseStatus.PREPARING.name().equals(course.getStatus())) {
                     throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
                 }
-                AnalyticsDataset dataset;
-                if (CourseStatus.ARCHIVED.name().equals(course.getStatus())) {
-                    CourseAnalyticsSnapshot latest = snapshotMapper.selectLatestByCourseId(courseId);
-                    if (latest == null) {
-                        throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
-                    }
-                    dataset = datasetLoader.loadSnapshot(latest);
-                    boolean participantAtCapture = dataset.getCurrentStudents().stream()
-                            .anyMatch(row -> studentId.equals(row.getUserId()));
-                    if (!participantAtCapture) {
-                        throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
-                    }
-                } else if (CourseStatus.ONGOING.name().equals(course.getStatus())) {
-                    dataset = datasetLoader.loadLive(course, now);
-                } else {
-                    throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-                }
+                AnalyticsDataset dataset = loadMyDataset(course, studentId, now);
 
                 List<AnalyticsPairRow> pairs = dataset.getCurrentPairs().stream()
                         .filter(pair -> studentId.equals(pair.getStudentId()))
@@ -144,6 +118,95 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
             log.error("[mobile-analytics][db error courseId={} err={}]", courseId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
+    }
+
+    @Override
+    public AnalyticsTrendVO getMyTrend(LoginUser actor,
+                                       Long courseId,
+                                       String range,
+                                       String from,
+                                       String to,
+                                       HttpRequestMeta meta,
+                                       String requestPath) {
+        requireStudentAccess(actor, courseId, ACTION_TREND, meta, requestPath);
+        Long studentId = actor.getUserId();
+        LocalDateTime now = nowUtcMicros();
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setReadOnly(true);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        try {
+            return tx.execute(status -> {
+                Course course = courseMapper.selectActiveById(courseId);
+                if (course == null || CourseStatus.PREPARING.name().equals(course.getStatus())) {
+                    throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+                }
+                AnalyticsDataset dataset = loadMyDataset(course, studentId, now);
+                List<AnalyticsPairRow> ownPairs = dataset.getCurrentPairs().stream()
+                        .filter(pair -> studentId.equals(pair.getStudentId()))
+                        .toList();
+                AnalyticsTrendRules.ResolvedRange resolved =
+                        AnalyticsTrendRules.resolveRange(range, from, to, dataset.getAsOf());
+                List<AnalyticsTrendVO.DayItem> days = AnalyticsTrendRules.buildDays(ownPairs, resolved);
+                AnalyticsTrendVO vo = new AnalyticsTrendVO();
+                vo.setMeta(dataset.meta());
+                vo.setCourseId(String.valueOf(courseId));
+                vo.setMode(resolved.mode());
+                vo.setPresetDays(resolved.presetDays());
+                vo.setFrom(resolved.from().toString());
+                vo.setTo(resolved.to().toString());
+                vo.setItems(new java.util.ArrayList<>(days));
+                vo.setTotalCompletedCount(AnalyticsTrendRules.totalCompleted(days));
+                return vo;
+            });
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[mobile-analytics][db error courseId={} err={}]", courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    private CourseAccessContext requireStudentAccess(LoginUser actor,
+                                                     Long courseId,
+                                                     String action,
+                                                     HttpRequestMeta meta,
+                                                     String requestPath) {
+        CourseAccessContext ctx = courseAccessService.requireAccess(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.STUDENT, false, null, action),
+                meta,
+                requestPath
+        );
+        // 筹备中课程对学生保持不可见：沿用课程详情的拒绝语义，不泄露存在性。
+        if (CourseStatus.PREPARING.name().equals(ctx.course().getStatus())) {
+            courseAccessService.recordAccessDenied(
+                    actor, courseId, ctx.course().getCourseNo(), action,
+                    CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath, null);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        }
+        return ctx;
+    }
+
+    private AnalyticsDataset loadMyDataset(Course course, Long studentId, LocalDateTime now) {
+        Long courseId = course.getId();
+        if (CourseStatus.ARCHIVED.name().equals(course.getStatus())) {
+            CourseAnalyticsSnapshot latest = snapshotMapper.selectLatestByCourseId(courseId);
+            if (latest == null) {
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
+            }
+            AnalyticsDataset dataset = datasetLoader.loadSnapshot(latest);
+            boolean participantAtCapture = dataset.getCurrentStudents().stream()
+                    .anyMatch(row -> studentId.equals(row.getUserId()));
+            if (!participantAtCapture) {
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
+            }
+            return dataset;
+        }
+        if (CourseStatus.ONGOING.name().equals(course.getStatus())) {
+            return datasetLoader.loadLive(course, now);
+        }
+        throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
     }
 
     private static final class AnalyticsDatasetSource {

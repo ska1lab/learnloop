@@ -3,6 +3,8 @@ package cn.learnloop.system.course.service.analytics;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.course.domain.analytics.AnalyticsStudentPageQueryBO;
 import cn.learnloop.system.course.domain.analytics.AnalyticsTaskPageQueryBO;
+import cn.learnloop.system.course.domain.analytics.AnalyticsTrendVO;
+import cn.learnloop.system.course.domain.analytics.CourseAnalyticsAttentionVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsKnowledgeListVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsOverviewVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsSnapshotListVO;
@@ -91,4 +93,19 @@ public interface ICourseAnalyticsService {
                                                  Long courseId,
                                                  HttpRequestMeta meta,
                                                  String requestPath);
+
+    AnalyticsTrendVO getTrend(LoginUser actor,
+                              Long courseId,
+                              Long snapshotId,
+                              String range,
+                              String from,
+                              String to,
+                              HttpRequestMeta meta,
+                              String requestPath);
+
+    CourseAnalyticsAttentionVO getAttention(LoginUser actor,
+                                            Long courseId,
+                                            Long snapshotId,
+                                            HttpRequestMeta meta,
+                                            String requestPath);
 }

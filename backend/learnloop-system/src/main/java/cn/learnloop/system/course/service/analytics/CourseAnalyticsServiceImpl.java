@@ -13,6 +13,8 @@ import cn.learnloop.system.course.domain.analytics.AnalyticsStudentPageQueryBO;
 import cn.learnloop.system.course.domain.analytics.AnalyticsStudentRow;
 import cn.learnloop.system.course.domain.analytics.AnalyticsTaskPageQueryBO;
 import cn.learnloop.system.course.domain.analytics.AnalyticsTaskRow;
+import cn.learnloop.system.course.domain.analytics.AnalyticsTrendVO;
+import cn.learnloop.system.course.domain.analytics.CourseAnalyticsAttentionVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsKnowledgeListVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsOverviewVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsSnapshot;
@@ -68,12 +70,14 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
     private static final String ACTION_STUDENT_DETAIL = "VIEW_COURSE_ANALYTICS_STUDENT_DETAIL";
     private static final String ACTION_KNOWLEDGE = "VIEW_COURSE_ANALYTICS_KNOWLEDGE";
     private static final String ACTION_SNAPSHOTS = "VIEW_COURSE_ANALYTICS_SNAPSHOTS";
-    private static final String RESOURCE_SNAPSHOT = "COURSE_ANALYTICS_SNAPSHOT";
+    private static final String ACTION_TREND = "VIEW_COURSE_ANALYTICS_TREND";
+    private static final String ACTION_ATTENTION = "VIEW_COURSE_ANALYTICS_ATTENTION";
+    private static final String RESOURCE_SNAPSHOT = AnalyticsDatasetResolver.RESOURCE_SNAPSHOT;
     private static final String RESOURCE_STUDENT = "STUDENT_ANALYTICS";
 
     private final CourseAnalyticsSnapshotMapper snapshotMapper;
     private final CourseMapper courseMapper;
-    private final AnalyticsDatasetLoader datasetLoader;
+    private final AnalyticsDatasetResolver datasetResolver;
     private final CourseAccessService courseAccessService;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
@@ -294,7 +298,8 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
                 (course, dataset) -> {
                     AnalyticsStudentRow target = findStudent(dataset, userId);
                     if (target == null || !CourseMemberRole.STUDENT.name().equals(target.getMemberRole())) {
-                        throw accessDenied(actor, course, ACTION_STUDENT_DETAIL, meta, requestPath);
+                        throw datasetResolver.accessDenied(actor, course, ACTION_STUDENT_DETAIL,
+                                RESOURCE_SNAPSHOT, meta, requestPath);
                     }
                     boolean current = Boolean.TRUE.equals(target.getCurrentEligible());
                     CourseAnalyticsStudentDetailVO vo = new CourseAnalyticsStudentDetailVO();
@@ -384,7 +389,7 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         try {
             return tx.execute(status -> {
-                Course course = requireReadableCourse(courseMapper.selectActiveById(courseId));
+                Course course = datasetResolver.requireReadableCourse(courseMapper.selectActiveById(courseId));
                 List<CourseAnalyticsSnapshot> snapshots = snapshotMapper.selectByCourseId(courseId);
                 CourseAnalyticsSnapshotListVO vo = new CourseAnalyticsSnapshotListVO();
                 vo.setCourseId(String.valueOf(courseId));
@@ -416,6 +421,53 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
         }
     }
 
+    @Override
+    public AnalyticsTrendVO getTrend(LoginUser actor,
+                                     Long courseId,
+                                     Long snapshotId,
+                                     String range,
+                                     String from,
+                                     String to,
+                                     HttpRequestMeta meta,
+                                     String requestPath) {
+        return read(actor, courseId, snapshotId, ACTION_TREND, RESOURCE_SNAPSHOT, meta, requestPath,
+                (course, dataset) -> {
+                    AnalyticsTrendRules.ResolvedRange resolved =
+                            AnalyticsTrendRules.resolveRange(range, from, to, dataset.getAsOf());
+                    List<AnalyticsTrendVO.DayItem> days = AnalyticsTrendRules.buildDays(
+                            dataset.getCurrentPairs(), resolved);
+                    AnalyticsTrendVO vo = new AnalyticsTrendVO();
+                    vo.setMeta(dataset.meta());
+                    vo.setCourseId(String.valueOf(courseId));
+                    vo.setMode(resolved.mode());
+                    vo.setPresetDays(resolved.presetDays());
+                    vo.setFrom(resolved.from().toString());
+                    vo.setTo(resolved.to().toString());
+                    vo.setItems(new ArrayList<>(days));
+                    vo.setTotalCompletedCount(AnalyticsTrendRules.totalCompleted(days));
+                    return vo;
+                });
+    }
+
+    @Override
+    public CourseAnalyticsAttentionVO getAttention(LoginUser actor,
+                                                   Long courseId,
+                                                   Long snapshotId,
+                                                   HttpRequestMeta meta,
+                                                   String requestPath) {
+        return read(actor, courseId, snapshotId, ACTION_ATTENTION, RESOURCE_SNAPSHOT, meta, requestPath,
+                (course, dataset) -> {
+                    CourseAnalyticsAttentionVO vo = new CourseAnalyticsAttentionVO();
+                    vo.setMeta(dataset.meta());
+                    vo.setCourseId(String.valueOf(courseId));
+                    vo.setRuleVersion(CourseAnalyticsAttentionVO.RULE_VERSION);
+                    vo.setActiveStudentCount(dataset.getSummary().getActiveStudentCount());
+                    vo.setItems(new ArrayList<>(AnalyticsAttentionRules.evaluate(
+                            dataset.getCurrentStudents(), dataset.getCurrentPairs(), dataset.getAsOf())));
+                    return vo;
+                });
+    }
+
     private <T> T read(LoginUser actor,
                        Long courseId,
                        Long snapshotId,
@@ -437,8 +489,8 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         try {
             return tx.execute(status -> {
-                Course course = requireReadableCourse(courseMapper.selectActiveById(courseId));
-                AnalyticsDataset dataset = resolveDataset(
+                Course course = datasetResolver.requireReadableCourse(courseMapper.selectActiveById(courseId));
+                AnalyticsDataset dataset = datasetResolver.resolveDataset(
                         course, snapshotId, now, actor, action, resourceType, meta, requestPath);
                 return work.load(course, dataset);
             });
@@ -452,70 +504,6 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
                     courseId, action, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
-    }
-
-    private AnalyticsDataset resolveDataset(Course course,
-                                            Long snapshotId,
-                                            LocalDateTime now,
-                                            LoginUser actor,
-                                            String action,
-                                            String resourceType,
-                                            HttpRequestMeta meta,
-                                            String requestPath) {
-        if (snapshotId != null) {
-            CourseAnalyticsSnapshot snapshot = snapshotMapper.selectById(snapshotId);
-            if (snapshot == null) {
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
-            }
-            if (!course.getId().equals(snapshot.getCourseId())) {
-                throw accessDenied(actor, course, action, meta, requestPath);
-            }
-            return datasetLoader.loadSnapshot(snapshot);
-        }
-        if (CourseStatus.ARCHIVED.name().equals(course.getStatus())) {
-            CourseAnalyticsSnapshot latest = snapshotMapper.selectLatestByCourseId(course.getId());
-            if (latest == null) {
-                throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
-            }
-            return datasetLoader.loadSnapshot(latest);
-        }
-        if (CourseStatus.ONGOING.name().equals(course.getStatus())) {
-            return datasetLoader.loadLive(course, now);
-        }
-        throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-    }
-
-    private CourseAccessDeniedInTxException accessDenied(LoginUser actor,
-                                                         Course course,
-                                                         String action,
-                                                         HttpRequestMeta meta,
-                                                         String requestPath) {
-        return new CourseAccessDeniedInTxException(
-                actor != null ? actor.getUserId() : null,
-                actor != null ? actor.getSessionId() : null,
-                actor != null ? actor.getClientType() : null,
-                meta != null ? meta.clientIp() : null,
-                course.getId(),
-                course.getCourseNo(),
-                action,
-                CourseAccessService.REASON_RESOURCE_MISMATCH,
-                requestPath,
-                RESOURCE_SNAPSHOT
-        );
-    }
-
-    private Course requireReadableCourse(Course course) {
-        if (course == null) {
-            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-        }
-        if (CourseStatus.PREPARING.name().equals(course.getStatus())) {
-            throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED);
-        }
-        if (!CourseStatus.ONGOING.name().equals(course.getStatus())
-                && !CourseStatus.ARCHIVED.name().equals(course.getStatus())) {
-            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-        }
-        return course;
     }
 
     private static AnalyticsStudentRow findStudent(AnalyticsDataset dataset, Long userId) {

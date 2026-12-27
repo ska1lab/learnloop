@@ -1,7 +1,15 @@
 package cn.learnloop.web;
 
+import cn.learnloop.system.course.domain.analytics.AnalyticsDataset;
+import cn.learnloop.system.course.service.analytics.AnalyticsExportWorkbook;
+import cn.learnloop.system.course.service.analytics.AnalyticsExportWorkbookGenerator;
 import cn.learnloop.system.course.service.analytics.CourseAnalyticsBaselineBackfillService;
+import org.apache.commons.compress.archivers.zip.ZipFile;
 import cn.learnloop.web.support.TestRedisClientFactory;
+import org.dhatim.fastexcel.reader.Cell;
+import org.dhatim.fastexcel.reader.CellType;
+import org.dhatim.fastexcel.reader.ReadableWorkbook;
+import org.dhatim.fastexcel.reader.Row;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,11 +28,14 @@ import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -38,7 +49,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -74,6 +87,7 @@ class CourseAnalyticsPostgresTest {
     private static final LocalDateTime PUBLISHED_AT = LocalDateTime.of(2026, 12, 1, 0, 0, 0);
 
     private static volatile Instant FIXED_NOW = Instant.parse("2026-12-28T16:00:00Z");
+    private static volatile boolean FAIL_WORKBOOK_GENERATION = false;
 
     private static String dbUrl;
     private static String dbUser;
@@ -85,6 +99,21 @@ class CourseAnalyticsPostgresTest {
         @Primary
         Clock testClock() {
             return new MutableUtcClock();
+        }
+
+        @Bean
+        @Primary
+        AnalyticsExportWorkbookGenerator testWorkbookGenerator() {
+            return new AnalyticsExportWorkbookGenerator() {
+                @Override
+                public AnalyticsExportWorkbook.GeneratedWorkbook generate(Long courseId, AnalyticsDataset dataset)
+                        throws IOException {
+                    if (FAIL_WORKBOOK_GENERATION) {
+                        throw new IOException("injected workbook generation failure");
+                    }
+                    return super.generate(courseId, dataset);
+                }
+            };
         }
     }
 
@@ -172,6 +201,7 @@ class CourseAnalyticsPostgresTest {
     @BeforeEach
     void cleanTables() throws Exception {
         FIXED_NOW = Instant.parse("2026-12-28T16:00:00Z");
+        FAIL_WORKBOOK_GENERATION = false;
         if (passHash == null) {
             passHash = passwordEncoder.encode(PASS);
         }
@@ -1178,6 +1208,649 @@ class CourseAnalyticsPostgresTest {
         assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = " + courseId));
     }
 
+    // ---------- M2.4 T11 P1: 趋势、待关注、受控导出 ----------
+
+    @Test
+    void f09TrendUsesBeijingNaturalDaysCurrentCompletionAndIsolatesOverview() throws Exception {
+        long ownerId = insertUser("t_f09", "趋势教师", "teacher", "ENABLED", "teacher");
+        long s1 = insertUser("s_f09_1", "趋势学生一", "student", "ENABLED", "student");
+        long s2 = insertUser("s_f09_2", "趋势学生二", "student", "ENABLED", "student");
+        long courseId = createCourse(ownerId, "F09趋势课程", "ONGOING");
+        addMember(courseId, s1, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        addMember(courseId, s2, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        long req = createTask(courseId, "趋势必做任务", "REQUIRED", FUTURE_DUE, "PUBLISHED", ownerId);
+        long opt = createTask(courseId, "趋势选做任务", "OPTIONAL", null, "PUBLISHED", ownerId);
+        assign(courseId, req, s1, true);
+        assign(courseId, req, s2, true);
+        assign(courseId, opt, s2, false);
+
+        String ownerToken = loginWeb("t_f09");
+        String s1Token = loginMobile("s_f09_1");
+        String s2Token = loginMobile("s_f09_2");
+
+        // 北京时间 2026-12-28 23:59:59 完成 -> 计入 12-28。
+        FIXED_NOW = Instant.parse("2026-12-28T15:59:59Z");
+        JsonNode completed = ok(putJson("/api/mobile/courses/" + courseId + "/tasks/" + req + "/completion",
+                s1Token, MOBILE_ORIGIN, "{\"completed\":true,\"progressVersion\":1}"));
+        assertTrue(completed.path("completed").asBoolean());
+        assertEquals(2, completed.path("progressVersion").asInt());
+
+        String custom = "/api/web/courses/" + courseId + "/analytics/trend?from=2026-12-27&to=2026-12-30";
+        JsonNode t1 = ok(get(ownerToken, WEB_ORIGIN, custom));
+        assertEquals("LIVE", t1.path("meta").path("source").asString());
+        assertTrue(t1.path("meta").path("snapshotId").isNull());
+        assertEquals("CUSTOM", t1.path("mode").asString());
+        assertTrue(t1.path("presetDays").isNull());
+        assertEquals("2026-12-27", t1.path("from").asString());
+        assertEquals("2026-12-30", t1.path("to").asString());
+        assertEquals(4, t1.path("items").size());
+        assertTrendDay(t1, "2026-12-27", 0);
+        assertTrendDay(t1, "2026-12-28", 1);
+        assertTrendDay(t1, "2026-12-29", 0);
+        assertTrendDay(t1, "2026-12-30", 0);
+        assertEquals(1, t1.path("totalCompletedCount").asLong());
+
+        // 北京时间 2026-12-29 00:00:00（UTC 12-28 16:00）完成选做任务 -> 计入 12-29。
+        complete(courseId, opt, s2, LocalDateTime.of(2026, 12, 28, 16, 0, 0));
+        JsonNode t2 = ok(get(ownerToken, WEB_ORIGIN, custom));
+        assertTrendDay(t2, "2026-12-27", 0);
+        assertTrendDay(t2, "2026-12-28", 1);
+        assertTrendDay(t2, "2026-12-29", 1);
+        assertTrendDay(t2, "2026-12-30", 0);
+        assertEquals(2, t2.path("totalCompletedCount").asLong());
+
+        JsonNode overviewBefore = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics"));
+        assertRatio(overviewBefore.path("requiredCompletion"), 1, 2, "50.0");
+        assertEquals(2, overviewBefore.path("activeStudentCount").asInt());
+
+        // 撤销清掉原完成，不再计原日期。
+        FIXED_NOW = Instant.parse("2026-12-29T02:00:00Z");
+        JsonNode revoked = ok(putJson("/api/mobile/courses/" + courseId + "/tasks/" + req + "/completion",
+                s1Token, MOBILE_ORIGIN, "{\"completed\":false,\"progressVersion\":2}"));
+        assertFalse(revoked.path("completed").asBoolean());
+        assertEquals(3, revoked.path("progressVersion").asInt());
+        JsonNode t3 = ok(get(ownerToken, WEB_ORIGIN, custom));
+        assertTrendDay(t3, "2026-12-28", 0);
+        assertTrendDay(t3, "2026-12-29", 1);
+        assertEquals(1, t3.path("totalCompletedCount").asLong());
+        JsonNode overviewRevoked = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics"));
+        assertRatio(overviewRevoked.path("requiredCompletion"), 0, 2, "0.0");
+
+        // 北京时间 2026-12-30 00:30（UTC 12-29 16:30）重做 -> 只计新日期 12-30。
+        FIXED_NOW = Instant.parse("2026-12-29T16:30:00Z");
+        JsonNode redone = ok(putJson("/api/mobile/courses/" + courseId + "/tasks/" + req + "/completion",
+                s1Token, MOBILE_ORIGIN, "{\"completed\":true,\"progressVersion\":3}"));
+        assertTrue(redone.path("completed").asBoolean());
+        assertEquals(4, redone.path("progressVersion").asInt());
+        JsonNode t4 = ok(get(ownerToken, WEB_ORIGIN, custom));
+        assertTrendDay(t4, "2026-12-27", 0);
+        assertTrendDay(t4, "2026-12-28", 0);
+        assertTrendDay(t4, "2026-12-29", 1);
+        assertTrendDay(t4, "2026-12-30", 1);
+        assertEquals(2, t4.path("totalCompletedCount").asLong());
+
+        // 7/14/30 预设与默认 14 天以 asOf 的北京日期为结束日；切范围不动概览。
+        JsonNode t7 = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics/trend?range=7"));
+        assertEquals("RANGE", t7.path("mode").asString());
+        assertEquals(7, t7.path("presetDays").asInt());
+        assertEquals("2026-12-24", t7.path("from").asString());
+        assertEquals("2026-12-30", t7.path("to").asString());
+        assertEquals(7, t7.path("items").size());
+        assertEquals(2, t7.path("totalCompletedCount").asLong());
+        JsonNode tDefault = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics/trend"));
+        assertEquals(14, tDefault.path("presetDays").asInt());
+        assertEquals("2026-12-17", tDefault.path("from").asString());
+        assertEquals("2026-12-30", tDefault.path("to").asString());
+        assertEquals(14, tDefault.path("items").size());
+        JsonNode t30 = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics/trend?range=30"));
+        assertEquals(30, t30.path("presetDays").asInt());
+        assertEquals("2026-12-01", t30.path("from").asString());
+        assertEquals(30, t30.path("items").size());
+        JsonNode overviewAfter = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics"));
+        assertEquals(overviewBefore.path("activeStudentCount").asInt(), overviewAfter.path("activeStudentCount").asInt());
+        assertEquals(overviewBefore.path("publishedTaskCount").asInt(), overviewAfter.path("publishedTaskCount").asInt());
+        assertEquals(overviewBefore.path("requiredCompletion").path("numerator").asLong(),
+                overviewAfter.path("requiredCompletion").path("numerator").asLong());
+        assertEquals(overviewBefore.path("requiredCompletion").path("denominator").asLong(),
+                overviewAfter.path("requiredCompletion").path("denominator").asLong());
+        assertDecimal("50.0", overviewAfter.path("requiredCompletion").path("percent"));
+
+        // 学生本人趋势只含本人当前有效完成，不含同学。
+        JsonNode s2Trend = ok(get(s2Token, MOBILE_ORIGIN, "/api/mobile/courses/" + courseId
+                + "/analytics/me/trend?from=2026-12-27&to=2026-12-30"));
+        assertEquals("LIVE", s2Trend.path("meta").path("source").asString());
+        assertTrendDay(s2Trend, "2026-12-28", 0);
+        assertTrendDay(s2Trend, "2026-12-29", 1);
+        assertTrendDay(s2Trend, "2026-12-30", 0);
+        assertEquals(1, s2Trend.path("totalCompletedCount").asLong());
+        JsonNode s1Trend = ok(get(s1Token, MOBILE_ORIGIN, "/api/mobile/courses/" + courseId
+                + "/analytics/me/trend?from=2026-12-27&to=2026-12-30"));
+        assertTrendDay(s1Trend, "2026-12-28", 0);
+        assertTrendDay(s1Trend, "2026-12-29", 0);
+        assertTrendDay(s1Trend, "2026-12-30", 1);
+        assertEquals(1, s1Trend.path("totalCompletedCount").asLong());
+
+        // 参数校验：非法 range、混用、缺失成对、非法日期、倒序、超过 366 天均 400。
+        List<String> invalidQueries = List.of(
+                "?range=15",
+                "?range=7&from=2026-12-27",
+                "?from=2026-12-27",
+                "?to=2026-12-30",
+                "?from=2026-13-01&to=2026-12-30",
+                "?from=2026-12-30&to=2026-12-27",
+                "?from=2026-01-01&to=2027-01-02",
+                "?range=abc");
+        for (String query : invalidQueries) {
+            expectCode(get(ownerToken, WEB_ORIGIN,
+                    "/api/web/courses/" + courseId + "/analytics/trend" + query), 400);
+            expectCode(get(s1Token, MOBILE_ORIGIN,
+                    "/api/mobile/courses/" + courseId + "/analytics/me/trend" + query), 400);
+        }
+
+        // 归档快照趋势以快照 asOf 的北京日期为锚，几个月后打开也不会空白。
+        expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0);
+        String snapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + courseId);
+        FIXED_NOW = Instant.parse("2027-03-01T00:00:00Z");
+        JsonNode archivedTeacherTrend = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/trend"));
+        assertEquals("ARCHIVE", archivedTeacherTrend.path("meta").path("source").asString());
+        assertEquals(snapshotId, archivedTeacherTrend.path("meta").path("snapshotId").asString());
+        assertEquals("2026-12-17", archivedTeacherTrend.path("from").asString());
+        assertEquals("2026-12-30", archivedTeacherTrend.path("to").asString());
+        assertTrendDay(archivedTeacherTrend, "2026-12-29", 1);
+        assertTrendDay(archivedTeacherTrend, "2026-12-30", 1);
+        assertEquals(2, archivedTeacherTrend.path("totalCompletedCount").asLong());
+        JsonNode archivedStudentTrend = ok(get(s2Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/analytics/me/trend"));
+        assertEquals("ARCHIVE", archivedStudentTrend.path("meta").path("source").asString());
+        assertEquals(snapshotId, archivedStudentTrend.path("meta").path("snapshotId").asString());
+        assertEquals("2026-12-17", archivedStudentTrend.path("from").asString());
+        assertEquals("2026-12-30", archivedStudentTrend.path("to").asString());
+        assertTrendDay(archivedStudentTrend, "2026-12-29", 1);
+        assertEquals(1, archivedStudentTrend.path("totalCompletedCount").asLong());
+
+        // 归档时不在统计学生中、归档后才加入的成员不伪造零值，返回 200601。
+        long s3 = insertUser("s_f09_3", "归档后学生", "student", "ENABLED", "student");
+        addMember(courseId, s3, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        String s3Token = loginMobile("s_f09_3");
+        expectCode(get(s3Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/analytics/me/trend"), 200601);
+        expectCode(get(s3Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/analytics/me"), 200601);
+    }
+
+    @Test
+    void f10AttentionEvaluatesFourRulesAtBoundariesFrozenSnapshotsAndWritesNothing() throws Exception {
+        long ownerId = insertUser("t_f10", "关注教师", "teacher", "ENABLED", "teacher");
+        long sOverdue = insertUser("s_f10_a_overdue", "逾期三项", "student", "ENABLED", "student");
+        long sBoundary = insertUser("s_f10_b_boundary", "边界七天", "student", "ENABLED", "student");
+        long sRecent = insertUser("s_f10_c_recent", "最近查看", "student", "ENABLED", "student");
+        long sSixty = insertUser("s_f10_d_sixty", "恰六十", "student", "ENABLED", "student");
+        long sLow = insertUser("s_f10_e_low", "低于六十", "student", "ENABLED", "student");
+        long sOptional = insertUser("s_f10_f_optional", "仅选做", "student", "ENABLED", "student");
+        long courseId = createCourse(ownerId, "F10关注课程", "ONGOING");
+        for (long sid : List.of(sOverdue, sBoundary, sRecent, sSixty, sLow, sOptional)) {
+            addMember(courseId, sid, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        }
+        long[] required = new long[5];
+        for (int i = 0; i < required.length; i++) {
+            required[i] = createTask(courseId, "必做任务" + (i + 1), "REQUIRED", DUE, "PUBLISHED", ownerId);
+        }
+        long futureTask = createTask(courseId, "未来必做任务", "REQUIRED", FUTURE_DUE, "PUBLISHED", ownerId);
+        long optionalDueTask = createTask(courseId, "逾期选做任务", "OPTIONAL", DUE, "PUBLISHED", ownerId);
+
+        // 默认所有学生入课/分配时间晚于 asOf-7d，避免意外触发长期未查看。
+        for (long sid : List.of(sOverdue, sBoundary, sRecent, sSixty, sLow, sOptional)) {
+            exec("UPDATE course_member SET joined_at = TIMESTAMP '2026-12-22 00:00:00' WHERE course_id = "
+                    + courseId + " AND user_id = " + sid);
+        }
+        for (long sid : List.of(sBoundary, sRecent)) {
+            exec("UPDATE course_member SET joined_at = TIMESTAMP '2026-12-21 16:00:00' WHERE course_id = "
+                    + courseId + " AND user_id = " + sid);
+        }
+        LocalDateTime completedBeforeDue = LocalDateTime.of(2026, 12, 27, 10, 0, 0);
+
+        // sOverdue：3 项逾期未完成必做 -> OVERDUE_REQUIRED + MULTIPLE_OVERDUE_REQUIRED。
+        for (int i = 0; i < 3; i++) {
+            assign(courseId, required[i], sOverdue, true);
+        }
+        // sBoundary：恰满 7 天未查看的待完成必做；额外逾期选做不计入。
+        assign(courseId, futureTask, sBoundary, true);
+        assign(courseId, optionalDueTask, sBoundary, false);
+        // sRecent：查看时间比 7 天边界晚 1 秒，不触发长期未查看。
+        assign(courseId, futureTask, sRecent, true);
+        progressViewed(courseId, futureTask, sRecent, LocalDateTime.of(2026, 12, 21, 16, 0, 1));
+        // sSixty：5 项到期必做完成 3 项，恰 60% 不触发完成率偏低；2 项逾期只触发单条。
+        for (long taskId : required) {
+            assign(courseId, taskId, sSixty, true);
+        }
+        for (int i = 0; i < 3; i++) {
+            complete(courseId, required[i], sSixty, completedBeforeDue);
+        }
+        // sLow：5 项到期必做完成 2 项 = 40% < 60%，且 3 项逾期。
+        for (long taskId : required) {
+            assign(courseId, taskId, sLow, true);
+        }
+        for (int i = 0; i < 2; i++) {
+            complete(courseId, required[i], sLow, completedBeforeDue);
+        }
+        // sOptional：仅逾期选做，不进入名单。
+        assign(courseId, optionalDueTask, sOptional, false);
+
+        exec("UPDATE course_task_assignment SET assigned_at = TIMESTAMP '2026-12-22 00:00:00' WHERE course_id = "
+                + courseId);
+        for (long sid : List.of(sBoundary, sRecent)) {
+            exec("UPDATE course_task_assignment SET assigned_at = TIMESTAMP '2026-12-21 16:00:00' WHERE course_id = "
+                    + courseId + " AND student_id = " + sid);
+        }
+
+        String ownerToken = loginWeb("t_f10");
+        long auditBefore = countAllAudit();
+        long progressEventsBefore = countTable("course_task_progress_event");
+        long snapshotsBefore = countTable("course_analytics_snapshot");
+        long progressRowsBefore = countTable("course_task_progress");
+        long taskEventsBefore = countTable("course_task_event");
+        JsonNode attention = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/attention"));
+        assertEquals("LIVE", attention.path("meta").path("source").asString());
+        assertTrue(attention.path("meta").path("snapshotId").isNull());
+        assertEquals(String.valueOf(courseId), attention.path("courseId").asString());
+        assertEquals("M2.4-attention-v1", attention.path("ruleVersion").asString());
+        assertEquals(6, attention.path("activeStudentCount").asLong());
+        JsonNode items = attention.path("items");
+        assertEquals(4, items.size());
+        assertEquals("s_f10_a_overdue", items.get(0).path("username").asString());
+        assertEquals("s_f10_b_boundary", items.get(1).path("username").asString());
+        assertEquals("s_f10_d_sixty", items.get(2).path("username").asString());
+        assertEquals("s_f10_e_low", items.get(3).path("username").asString());
+
+        JsonNode overdueItem = findByUserId(items, sOverdue);
+        assertEquals(List.of("OVERDUE_REQUIRED", "MULTIPLE_OVERDUE_REQUIRED"), ruleCodes(overdueItem));
+        JsonNode overdueRule = findRule(overdueItem, "OVERDUE_REQUIRED");
+        assertEquals(3, overdueRule.path("overdueRequiredCount").asLong());
+        assertEquals(3, overdueRule.path("relatedTasks").size());
+        for (JsonNode task : overdueRule.path("relatedTasks")) {
+            assertTrue(task.path("overdue").asBoolean(), task.toString());
+            assertTrue(task.path("title").asString().startsWith("必做任务"), task.toString());
+        }
+
+        JsonNode boundaryItem = findByUserId(items, sBoundary);
+        assertEquals(List.of("LONG_UNVIEWED_REQUIRED"), ruleCodes(boundaryItem));
+        JsonNode boundaryRule = findRule(boundaryItem, "LONG_UNVIEWED_REQUIRED");
+        assertEquals("2026-12-21T16:00:00Z", boundaryRule.path("joinedAt").asString());
+        assertEquals("2026-12-21T16:00:00Z", boundaryRule.path("sevenDaysBeforeAsOf").asString());
+        assertEquals(1, boundaryRule.path("relatedTasks").size());
+        JsonNode boundaryTask = boundaryRule.path("relatedTasks").get(0);
+        assertEquals(String.valueOf(futureTask), boundaryTask.path("taskId").asString());
+        assertTrue(boundaryTask.path("lastViewedAt").isNull(), boundaryTask.toString());
+        assertFalse(boundaryTask.path("overdue").asBoolean());
+        assertNull(findByUserIdOrNull(items, sRecent));
+
+        JsonNode sixtyItem = findByUserId(items, sSixty);
+        assertEquals(List.of("OVERDUE_REQUIRED"), ruleCodes(sixtyItem));
+        assertEquals(2, findRule(sixtyItem, "OVERDUE_REQUIRED").path("overdueRequiredCount").asLong());
+        assertEquals(2, findRule(sixtyItem, "OVERDUE_REQUIRED").path("relatedTasks").size());
+
+        JsonNode lowItem = findByUserId(items, sLow);
+        assertEquals(List.of("OVERDUE_REQUIRED", "MULTIPLE_OVERDUE_REQUIRED", "LOW_DUE_COMPLETION"),
+                ruleCodes(lowItem));
+        JsonNode lowRule = findRule(lowItem, "LOW_DUE_COMPLETION");
+        assertEquals(5, lowRule.path("dueRequiredDenominator").asLong());
+        assertEquals(2, lowRule.path("dueCompletedCount").asLong());
+        assertDecimal("40.0", lowRule.path("dueCompletion").path("percent"));
+        assertEquals(3, lowRule.path("relatedTasks").size());
+        assertNull(findByUserIdOrNull(items, sOptional));
+
+        String rawAttention = attention.toString();
+        for (String forbidden : List.of("risk", "score", "ability", "attitude", "风险", "态度")) {
+            assertFalse(rawAttention.contains(forbidden), "不得出现评价性字段/措辞: " + forbidden);
+        }
+
+        // 计算只读：不生成审计、教学事件、进度、通知或快照。
+        assertEquals(auditBefore, countAllAudit());
+        assertEquals(progressEventsBefore, countTable("course_task_progress_event"));
+        assertEquals(snapshotsBefore, countTable("course_analytics_snapshot"));
+        assertEquals(progressRowsBefore, countTable("course_task_progress"));
+        assertEquals(taskEventsBefore, countTable("course_task_event"));
+
+        // 不提供 Mobile 待关注接口。
+        String studentToken = loginMobile("s_f10_b_boundary");
+        HttpResponse<String> mobileAttention = get(studentToken, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/analytics/attention");
+        if (mobileAttention.statusCode() == 200) {
+            assertEquals(true, objectMapper.readTree(mobileAttention.body()).path("code").asInt() != 0,
+                    mobileAttention.body());
+            assertFalse(mobileAttention.body().contains("LONG_UNVIEWED_REQUIRED"));
+        } else {
+            assertTrue(mobileAttention.statusCode() == 404 || mobileAttention.statusCode() == 405,
+                    mobileAttention.body());
+        }
+
+        // 跨课快照按资源不匹配 403 并记拒绝审计。
+        long otherTeacher = insertUser("t_f10_other", "他课教师", "teacher", "ENABLED", "teacher");
+        long otherCourse = createCourse(otherTeacher, "他课关注课程", "ONGOING");
+        String otherToken = loginWeb("t_f10_other");
+        expectCode(postJson("/api/web/courses/" + otherCourse + "/archive", otherToken, null,
+                "{\"version\":1}"), 0);
+        String otherSnapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + otherCourse);
+        int deniedBefore = countAccessDenied(ownerId, courseId);
+        HttpResponse<String> cross = get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/attention?snapshotId=" + otherSnapshotId);
+        assertEquals(403, cross.statusCode(), cross.body());
+        assertEquals(deniedBefore + 1, countAccessDenied(ownerId, courseId));
+
+        // 归档后按快照事实出名单，不随当前数据修改而变化。
+        expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0);
+        String snapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + courseId);
+        exec("UPDATE course_task SET title = '归档后改名任务' WHERE id = " + required[0]);
+        exec("UPDATE sys_user SET real_name = '归档后改名' WHERE id = " + sSixty);
+        complete(courseId, required[3], sSixty, completedBeforeDue);
+        complete(courseId, required[4], sSixty, completedBeforeDue);
+        JsonNode archived = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/attention"));
+        assertEquals("ARCHIVE", archived.path("meta").path("source").asString());
+        assertEquals(snapshotId, archived.path("meta").path("snapshotId").asString());
+        assertEquals(6, archived.path("activeStudentCount").asLong());
+        assertEquals(4, archived.path("items").size());
+        JsonNode archivedSixty = findByUserId(archived.path("items"), sSixty);
+        assertEquals("恰六十", archivedSixty.path("realName").asString());
+        assertEquals(List.of("OVERDUE_REQUIRED"), ruleCodes(archivedSixty));
+        assertEquals(2, findRule(archivedSixty, "OVERDUE_REQUIRED").path("overdueRequiredCount").asLong());
+        assertEquals(2, findRule(archivedSixty, "OVERDUE_REQUIRED").path("relatedTasks").size());
+        assertTrue(findRule(findByUserId(archived.path("items"), sOverdue), "OVERDUE_REQUIRED")
+                .path("relatedTasks").toString().contains("必做任务1"));
+        assertFalse(findRule(findByUserId(archived.path("items"), sOverdue), "OVERDUE_REQUIRED")
+                .path("relatedTasks").toString().contains("归档后改名任务"));
+    }
+
+    @Test
+    void f11ExportRequiresStrictBodyAndPermissionsExportsSafeWorkbookAndAuditsBeforeResponse() throws Exception {
+        ExportSeed seed = seedExportCourse("f11a", "0020231001");
+        long courseId = seed.courseId();
+        String ownerToken = seed.ownerToken();
+
+        createRoleWithPermissions("analytics_query_only_" + TEST_ID, "course:analytics:query");
+        createRoleWithPermissions("analytics_export_only_" + TEST_ID, "course:analytics:export");
+        long queryOnlyId = insertUser("t_f11a_query", "仅查询教师", "teacher", "ENABLED",
+                "analytics_query_only_" + TEST_ID);
+        long exportOnlyId = insertUser("t_f11a_export_only", "仅导出教师", "teacher", "ENABLED",
+                "analytics_export_only_" + TEST_ID);
+        addMember(courseId, queryOnlyId, "TEACHER", "ACTIVE", "TEACHER_ADD");
+        addMember(courseId, exportOnlyId, "TEACHER", "ACTIVE", "TEACHER_ADD");
+        long adminId = insertUser("admin_f11a", "独立管理员", "admin", "ENABLED", "admin");
+        long outsiderTeacher = insertUser("t_f11a_outsider", "非成员教师", "teacher", "ENABLED", "teacher");
+
+        String exportPath = "/api/web/courses/" + courseId + "/analytics/export";
+        String validBody = "{\"confirmed\":true}";
+
+        // 1. 严格请求体：缺确认、非布尔确认、未知字段、非法 snapshotId 全部 400，无文件/头/审计。
+        long auditBeforeBadBodies = countAllAudit();
+        long snapshotBeforeBadBodies = countTable("course_analytics_snapshot");
+        List<String> badBodies = List.of(
+                "",
+                "{}",
+                "{\"confirmed\":false}",
+                "{\"confirmed\":\"true\"}",
+                "{\"confirmed\":1}",
+                "{\"confirmed\":null}",
+                "{\"confirmed\":true,\"extra\":1}",
+                "{\"confirmed\":true,\"studentId\":\"1\"}",
+                "{\"confirmed\":true,\"snapshotId\":1}",
+                "{\"confirmed\":true,\"snapshotId\":true}",
+                "{\"confirmed\":true,\"snapshotId\":{}}",
+                "{\"confirmed\":true,\"snapshotId\":[]}",
+                "{\"confirmed\":true,\"snapshotId\":\"0\"}",
+                "{\"confirmed\":true,\"snapshotId\":\"-1\"}",
+                "{\"confirmed\":true,\"snapshotId\":\"001\"}",
+                "{\"confirmed\":true,\"snapshotId\":\"\"}",
+                "{\"confirmed\":true,\"snapshotId\":\"abc\"}",
+                "{\"confirmed\":true,\"snapshotId\":\"999999999999999999999999\"}");
+        for (String badBody : badBodies) {
+            HttpResponse<byte[]> bad = postExportBytes(exportPath, ownerToken, WEB_ORIGIN, badBody);
+            assertJsonErrorNoFile(bad, 200, 400);
+        }
+        assertEquals(auditBeforeBadBodies, countAllAudit());
+        assertEquals(snapshotBeforeBadBodies, countTable("course_analytics_snapshot"));
+        assertEquals(0, exportAuditCount());
+
+        // 2. 权限组合：缺 export、缺 query、管理员、学生、非成员教师、跨课批次均拒绝且不泄内容。
+        String queryOnlyToken = loginWeb("t_f11a_query");
+        String exportOnlyToken = loginWeb("t_f11a_export_only");
+        String adminToken = loginWeb("admin_f11a");
+        String studentToken = loginMobile("0020231001");
+        String outsiderToken = loginWeb("t_f11a_outsider");
+        assertNoFileResponse(postExportBytes(exportPath, queryOnlyToken, WEB_ORIGIN, validBody), 403);
+        assertNoFileResponse(postExportBytes(exportPath, exportOnlyToken, WEB_ORIGIN, validBody), 403);
+        assertNoFileResponse(postExportBytes(exportPath, adminToken, WEB_ORIGIN, validBody), 403);
+        assertNoFileResponse(postExportBytes(exportPath, studentToken, MOBILE_ORIGIN, validBody), 403);
+        int outsiderDeniedBefore = countAccessDenied(outsiderTeacher, courseId);
+        assertNoFileResponse(postExportBytes(exportPath, outsiderToken, WEB_ORIGIN, validBody), 403);
+        assertEquals(outsiderDeniedBefore + 1, countAccessDenied(outsiderTeacher, courseId));
+
+        long otherTeacher = insertUser("t_f11a_other", "他课教师", "teacher", "ENABLED", "teacher");
+        long otherCourse = createCourse(otherTeacher, "F11他课", "ONGOING");
+        String otherToken = loginWeb("t_f11a_other");
+        expectCode(postJson("/api/web/courses/" + otherCourse + "/archive", otherToken, null,
+                "{\"version\":1}"), 0);
+        String otherSnapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + otherCourse);
+        int ownerDeniedBefore = countAccessDenied(seed.ownerId(), courseId);
+        HttpResponse<byte[]> cross = postExportBytes(exportPath, ownerToken, WEB_ORIGIN,
+                "{\"confirmed\":true,\"snapshotId\":\"" + otherSnapshotId + "\"}");
+        assertNoFileResponse(cross, 403);
+        assertEquals(ownerDeniedBefore + 1, countAccessDenied(seed.ownerId(), courseId));
+        assertEquals(0, exportAuditCount());
+
+        // 3. 成功实时导出：四表工作簿、前导零/文本中和/无公式、审计先成功再交付。
+        long auditBeforeSuccess = countAllAudit();
+        long eventsBeforeSuccess = countTable("course_task_progress_event");
+        long snapshotsBeforeSuccess = countTable("course_analytics_snapshot");
+        long progressBeforeSuccess = countTable("course_task_progress");
+        HttpResponse<byte[]> live = postExportBytes(exportPath, ownerToken, WEB_ORIGIN, validBody);
+        assertEquals(200, live.statusCode());
+        assertXlsxHeaders(live, "course-analytics-" + courseId + "-live.xlsx");
+        assertTrue(live.body().length > 4);
+        assertTrue(new String(live.body(), 0, 2, StandardCharsets.US_ASCII).equals("PK"));
+        assertEquals(String.valueOf(live.body().length),
+                live.headers().firstValue("Content-Length").orElse(""));
+        assertFalse(live.headers().firstValue("Content-Disposition").orElse("").contains(".."));
+
+        List<SheetData> sheets = readSheets(live.body());
+        assertEquals(List.of("课程概览", "学生学习进度", "教学任务分析", "知识点分析"),
+                sheets.stream().map(SheetData::name).toList());
+        assertEquals(30, sheets.get(0).rows().size());
+        Map<String, String> overview = overviewMap(sheets.get(0).rows());
+        assertEquals(String.valueOf(courseId), overview.get("课程ID"));
+        assertEquals("F11导出课程-f11a", overview.get("课程名称"));
+        assertEquals("'@班级", overview.get("教学班"));
+        assertEquals("实时数据（LIVE）", overview.get("数据来源"));
+        assertEquals("M2.4-v1", overview.get("指标版本"));
+        assertTrue(overview.get("快照ID").isEmpty());
+        assertTrue(overview.get("口径说明").contains("比率分母为 0 时留空"));
+
+        List<Row> studentRows = sheets.get(1).rows();
+        assertEquals(List.of("学号", "姓名", "班级", "应完成数", "已完成数", "逾期数"),
+                headerTexts(studentRows.get(0), 6));
+        assertEquals(3, studentRows.size());
+        Row firstStudent = studentRows.get(1);
+        assertEquals(CellType.STRING, firstStudent.getCell(0).getType());
+        assertEquals("0020231001", firstStudent.getCell(0).getText());
+        assertEquals("'=1+1", firstStudent.getCell(1).getText());
+        assertEquals("'@班级", firstStudent.getCell(2).getText());
+        assertNumberCell("1", firstStudent.getCell(3));
+        assertNumberCell("1", firstStudent.getCell(4));
+        assertNumberCell("0", firstStudent.getCell(5));
+        Row secondStudent = studentRows.get(2);
+        assertEquals("s_f11a_2", secondStudent.getCell(0).getText());
+        assertEquals("'@学生二", secondStudent.getCell(1).getText());
+        assertEquals("二班", secondStudent.getCell(2).getText());
+        assertNumberCell("0", secondStudent.getCell(3));
+
+        List<Row> taskRows = sheets.get(2).rows();
+        Row requiredRow = null;
+        Row optionalRow = null;
+        for (Row row : taskRows.subList(1, taskRows.size())) {
+            if ("'+危险任务".equals(row.getCell(0).getText())) {
+                requiredRow = row;
+            } else if ("'-选做任务".equals(row.getCell(0).getText())) {
+                optionalRow = row;
+            }
+        }
+        assertNotNull(requiredRow, "缺少必做任务行");
+        assertNotNull(optionalRow, "缺少选做任务行");
+        assertEquals("REQUIRED", requiredRow.getCell(2).getText());
+        assertEquals("OPTIONAL", optionalRow.getCell(2).getText());
+        List<Row> knowledgeRows = sheets.get(3).rows();
+        assertEquals(2, knowledgeRows.size());
+        assertEquals("'=危险知识点", knowledgeRows.get(1).getCell(0).getText());
+        assertNumberCell("1", knowledgeRows.get(1).getCell(3));
+        assertNoWorkbookFormulas(live.body());
+
+        assertEquals(auditBeforeSuccess + 1, countAllAudit());
+        assertEquals(eventsBeforeSuccess, countTable("course_task_progress_event"));
+        assertEquals(snapshotsBeforeSuccess, countTable("course_analytics_snapshot"));
+        assertEquals(progressBeforeSuccess, countTable("course_task_progress"));
+        assertEquals(1, exportAuditCount());
+        assertEquals(seed.ownerId(), Long.parseLong(queryString(
+                "SELECT actor_user_id::text FROM sys_audit_log WHERE event_type = 'COURSE_ANALYTICS_EXPORTED'"
+                        + " ORDER BY id DESC LIMIT 1")));
+        JsonNode detail = latestExportAuditDetail();
+        assertEquals(String.valueOf(courseId), detail.path("courseId").asString());
+        assertEquals("EXPORT_COURSE_ANALYTICS", detail.path("action").asString());
+        assertEquals("LIVE", detail.path("source").asString());
+        assertTrue(detail.path("snapshotId").isMissingNode() || detail.path("snapshotId").isNull());
+        assertTrue(detail.path("sequenceNo").isMissingNode() || detail.path("sequenceNo").isNull());
+        assertEquals("M2.4-v1", detail.path("metricVersion").asString());
+        assertEquals("OVERVIEW,STUDENT_PROGRESS,TASK_ANALYSIS,KNOWLEDGE_POINTS",
+                detail.path("scope").asString());
+        assertEquals(29, detail.path("overviewRowCount").asInt());
+        assertEquals(2, detail.path("studentRowCount").asInt());
+        assertEquals(2, detail.path("taskRowCount").asInt());
+        assertEquals(1, detail.path("knowledgeRowCount").asInt());
+        String auditDetailText = detail.toString();
+        for (String forbidden : List.of("0020231001", "1+1", "危险", "学生二")) {
+            assertFalse(auditDetailText.contains(forbidden), "审计不得记录表格内容: " + forbidden);
+        }
+        assertNotNull(adminId);
+    }
+
+    @Test
+    void f11ExportUsesSnapshotAfterArchiveLiveAfterRestoreAndDeliversNoFileOnFailure() throws Exception {
+        ExportSeed seed = seedExportCourse("f11b", "0020231001");
+        long courseId = seed.courseId();
+        String ownerToken = seed.ownerToken();
+        String exportPath = "/api/web/courses/" + courseId + "/analytics/export";
+
+        expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0);
+        String snapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + courseId);
+        exec("UPDATE course_task SET title = '归档后改名任务' WHERE id = " + seed.requiredTask());
+        exec("UPDATE course_task_progress SET completed = FALSE, completed_at = NULL WHERE course_id = " + courseId
+                + " AND task_id = " + seed.requiredTask() + " AND student_id = " + seed.s1());
+        assertEquals(0, countWhere("SELECT COUNT(*) FROM course_task_progress WHERE course_id = " + courseId
+                + " AND task_id = " + seed.requiredTask() + " AND student_id = " + seed.s1()
+                + " AND completed = TRUE"));
+
+        // 归档默认导出冻结快照，不受当前表修改影响。
+        HttpResponse<byte[]> archived = postExportBytes(exportPath, ownerToken, WEB_ORIGIN,
+                "{\"confirmed\":true}");
+        assertEquals(200, archived.statusCode());
+        assertXlsxHeaders(archived, "course-analytics-" + courseId + "-snapshot-" + snapshotId + ".xlsx");
+        List<SheetData> archivedSheets = readSheets(archived.body());
+        assertEquals("归档快照（ARCHIVE）", overviewMap(archivedSheets.get(0).rows()).get("数据来源"));
+        assertEquals(snapshotId, overviewMap(archivedSheets.get(0).rows()).get("快照ID"));
+        assertEquals("1", overviewMap(archivedSheets.get(0).rows()).get("批次序号"));
+        assertNumberCell("1", archivedSheets.get(1).rows().get(1).getCell(4));
+        assertEquals("'+危险任务", findTaskRow(archivedSheets.get(2).rows(), "'+危险任务").getCell(0).getText());
+        JsonNode archivedAudit = latestExportAuditDetail();
+        assertEquals("ARCHIVE", archivedAudit.path("source").asString());
+        assertEquals(snapshotId, archivedAudit.path("snapshotId").asString());
+        assertEquals(1, archivedAudit.path("sequenceNo").asInt());
+        assertEquals(1, exportAuditCount());
+
+        // 恢复后默认导出实时；旧快照仍可显式指定。
+        long courseVersion = Long.parseLong(queryString("SELECT version::text FROM course WHERE id = " + courseId));
+        expectCode(postJson("/api/web/courses/" + courseId + "/restore", ownerToken, null,
+                "{\"version\":" + courseVersion + "}"), 0);
+        HttpResponse<byte[]> live = postExportBytes(exportPath, ownerToken, WEB_ORIGIN,
+                "{\"confirmed\":true}");
+        assertEquals(200, live.statusCode());
+        assertXlsxHeaders(live, "course-analytics-" + courseId + "-live.xlsx");
+        List<SheetData> liveSheets = readSheets(live.body());
+        assertEquals("实时数据（LIVE）", overviewMap(liveSheets.get(0).rows()).get("数据来源"));
+        assertNumberCell("0", liveSheets.get(1).rows().get(1).getCell(4));
+        assertNotNull(findTaskRow(liveSheets.get(2).rows(), "归档后改名任务"));
+        JsonNode liveAudit = latestExportAuditDetail();
+        assertEquals("LIVE", liveAudit.path("source").asString());
+        assertTrue(liveAudit.path("snapshotId").isMissingNode() || liveAudit.path("snapshotId").isNull());
+
+        HttpResponse<byte[]> explicit = postExportBytes(exportPath, ownerToken, WEB_ORIGIN,
+                "{\"confirmed\":true,\"snapshotId\":\"" + snapshotId + "\"}");
+        assertEquals(200, explicit.statusCode());
+        assertXlsxHeaders(explicit, "course-analytics-" + courseId + "-snapshot-" + snapshotId + ".xlsx");
+        List<SheetData> explicitSheets = readSheets(explicit.body());
+        assertEquals("归档快照（ARCHIVE）", overviewMap(explicitSheets.get(0).rows()).get("数据来源"));
+        assertNumberCell("1", explicitSheets.get(1).rows().get(1).getCell(4));
+        assertNotNull(findTaskRow(explicitSheets.get(2).rows(), "'+危险任务"));
+        assertEquals(3, exportAuditCount());
+
+        // 生成失败：返回 JSON 错误，不交付文件、不写导出审计、不改变业务事实。
+        long auditBeforeGenFail = countAllAudit();
+        long eventsBeforeGenFail = countTable("course_task_progress_event");
+        long snapshotsBeforeGenFail = countTable("course_analytics_snapshot");
+        long progressBeforeGenFail = countTable("course_task_progress");
+        FAIL_WORKBOOK_GENERATION = true;
+        try {
+            HttpResponse<byte[]> genFailed = postExportBytes(exportPath, ownerToken, WEB_ORIGIN,
+                    "{\"confirmed\":true}");
+            assertJsonErrorNoFile(genFailed, 200, 500);
+        } finally {
+            FAIL_WORKBOOK_GENERATION = false;
+        }
+        assertEquals(auditBeforeGenFail, countAllAudit());
+        assertEquals(eventsBeforeGenFail, countTable("course_task_progress_event"));
+        assertEquals(snapshotsBeforeGenFail, countTable("course_analytics_snapshot"));
+        assertEquals(progressBeforeGenFail, countTable("course_task_progress"));
+        assertEquals(3, exportAuditCount());
+
+        // 审计写入失败：独立事务失败回滚，控制器返回 JSON 503，无 XLSX 头/字节、无审计残留。
+        long auditBeforeAuditFail = countAllAudit();
+        long eventsBeforeAuditFail = countTable("course_task_progress_event");
+        long snapshotsBeforeAuditFail = countTable("course_analytics_snapshot");
+        long progressBeforeAuditFail = countTable("course_task_progress");
+        exec("""
+                CREATE OR REPLACE FUNCTION fail_course_analytics_export_audit() RETURNS trigger AS $$
+                BEGIN
+                    IF NEW.event_type = 'COURSE_ANALYTICS_EXPORTED' THEN
+                        RAISE EXCEPTION 'injected export audit failure';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$ LANGUAGE plpgsql
+                """);
+        exec("CREATE TRIGGER trg_fail_course_analytics_export_audit BEFORE INSERT ON sys_audit_log "
+                + "FOR EACH ROW EXECUTE FUNCTION fail_course_analytics_export_audit()");
+        try {
+            HttpResponse<byte[]> auditFailed = postExportBytes(exportPath, ownerToken, WEB_ORIGIN,
+                    "{\"confirmed\":true}");
+            assertJsonErrorNoFile(auditFailed, 503, 503);
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_fail_course_analytics_export_audit ON sys_audit_log");
+            exec("DROP FUNCTION IF EXISTS fail_course_analytics_export_audit()");
+        }
+        assertEquals(auditBeforeAuditFail, countAllAudit());
+        assertEquals(eventsBeforeAuditFail, countTable("course_task_progress_event"));
+        assertEquals(snapshotsBeforeAuditFail, countTable("course_analytics_snapshot"));
+        assertEquals(progressBeforeAuditFail, countTable("course_task_progress"));
+        assertEquals(3, exportAuditCount());
+    }
+
     private HttpResponse<String> postJson(String path, String token, String origin, String body) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create("http://127.0.0.1:" + port + path))
@@ -1535,6 +2208,198 @@ class CourseAnalyticsPostgresTest {
     private static void assertDecimal(String expected, JsonNode actual) {
         assertFalse(actual.isNull(), "expected decimal " + expected + " but was null");
         assertEquals(new BigDecimal(expected), new BigDecimal(actual.asString()));
+    }
+
+    private long exportAuditCount() throws Exception {
+        return countWhere("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ANALYTICS_EXPORTED'");
+    }
+
+    private JsonNode latestExportAuditDetail() throws Exception {
+        String detail = queryString("SELECT detail::text FROM sys_audit_log "
+                + "WHERE event_type = 'COURSE_ANALYTICS_EXPORTED' ORDER BY id DESC LIMIT 1");
+        return objectMapper.readTree(detail);
+    }
+
+    private void createRoleWithPermissions(String roleCode, String... permissionCodes) throws Exception {
+        exec("INSERT INTO sys_role (role_code, role_name) VALUES ('" + roleCode + "', '" + roleCode + "')");
+        for (String permissionCode : permissionCodes) {
+            exec("INSERT INTO sys_role_permission (role_id, permission_id) "
+                    + "SELECT r.id, p.id FROM sys_role r JOIN sys_permission p ON p.permission_code = '"
+                    + permissionCode + "' WHERE r.role_code = '" + roleCode + "'");
+        }
+    }
+
+    private ExportSeed seedExportCourse(String tag, String studentNo) throws Exception {
+        long ownerId = insertUser("t_" + tag + "_owner", "导出教师", "teacher", "ENABLED", "teacher");
+        long s1 = insertUser(studentNo, "=1+1", "student", "ENABLED", "student");
+        long s2 = insertUser("s_" + tag + "_2", "@学生二", "student", "ENABLED", "student");
+        exec("INSERT INTO sys_student_profile (user_id, class_name) VALUES (" + s1 + ", '@班级')");
+        exec("INSERT INTO sys_student_profile (user_id, class_name) VALUES (" + s2 + ", '二班')");
+        long courseId = createCourse(ownerId, "F11导出课程-" + tag, "ONGOING");
+        exec("UPDATE course SET class_name = '@班级' WHERE id = " + courseId);
+        addMember(courseId, s1, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        addMember(courseId, s2, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        long requiredTask = createTask(courseId, "+危险任务", "REQUIRED", DUE, "PUBLISHED", ownerId);
+        long optionalTask = createTask(courseId, "-选做任务", "OPTIONAL", null, "PUBLISHED", ownerId);
+        long pointId = createPoint(courseId, null, "POINT", "=危险知识点", "ACTIVE", 1);
+        linkTask(courseId, requiredTask, pointId);
+        assign(courseId, requiredTask, s1, true);
+        assign(courseId, optionalTask, s1, false);
+        assign(courseId, optionalTask, s2, false);
+        complete(courseId, requiredTask, s1, LocalDateTime.of(2026, 12, 27, 10, 0, 0));
+        return new ExportSeed(ownerId, courseId, s1, s2, requiredTask, optionalTask, pointId,
+                loginWeb("t_" + tag + "_owner"));
+    }
+
+    private HttpResponse<byte[]> postExportBytes(String path, String token, String origin, String body)
+            throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + token)
+                .header("Origin", origin)
+                .header("X-LearnLoop-Request", "1")
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(body));
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private void assertXlsxHeaders(HttpResponse<byte[]> resp, String expectedFileName) {
+        assertEquals(200, resp.statusCode());
+        String contentType = resp.headers().firstValue("Content-Type").orElse("");
+        assertTrue(contentType.startsWith("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                contentType);
+        assertEquals("attachment; filename=\"" + expectedFileName + "\"",
+                resp.headers().firstValue("Content-Disposition").orElse(""));
+        assertTrue(resp.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+        assertEquals("nosniff", resp.headers().firstValue("X-Content-Type-Options").orElse(""));
+    }
+
+    private void assertNoFileHeaders(HttpResponse<byte[]> resp) {
+        String contentType = resp.headers().firstValue("Content-Type").orElse("");
+        assertFalse(contentType.contains("spreadsheetml"), "失败时不得返回 XLSX Content-Type: " + contentType);
+        assertTrue(resp.headers().firstValue("Content-Disposition").isEmpty(),
+                "失败时不得返回下载 Content-Disposition");
+        byte[] body = resp.body();
+        if (body != null && body.length >= 2) {
+            assertFalse(body[0] == 'P' && body[1] == 'K', "失败时不得返回 XLSX 字节");
+        }
+    }
+
+    private void assertNoFileResponse(HttpResponse<byte[]> resp, int expectedStatus) throws Exception {
+        assertEquals(expectedStatus, resp.statusCode(),
+                resp.body() == null ? "" : new String(resp.body(), StandardCharsets.UTF_8));
+        assertNoFileHeaders(resp);
+        JsonNode root = objectMapper.readTree(resp.body());
+        assertEquals(expectedStatus, root.path("code").asInt(), new String(resp.body(), StandardCharsets.UTF_8));
+        assertFalse(new String(resp.body(), StandardCharsets.UTF_8).contains("0020231001"));
+        assertFalse(new String(resp.body(), StandardCharsets.UTF_8).contains("危险任务"));
+    }
+
+    private JsonNode assertJsonErrorNoFile(HttpResponse<byte[]> resp, int expectedStatus, int expectedCode)
+            throws Exception {
+        assertEquals(expectedStatus, resp.statusCode(),
+                resp.body() == null ? "" : new String(resp.body(), StandardCharsets.UTF_8));
+        assertNoFileHeaders(resp);
+        String text = new String(resp.body(), StandardCharsets.UTF_8);
+        JsonNode root = objectMapper.readTree(text);
+        assertEquals(expectedCode, root.path("code").asInt(), text);
+        assertFalse(text.contains("0020231001"));
+        assertFalse(text.contains("危险任务"));
+        return root;
+    }
+
+    private static List<SheetData> readSheets(byte[] bytes) throws Exception {
+        List<SheetData> result = new ArrayList<>();
+        try (ReadableWorkbook workbook = new ReadableWorkbook(new ByteArrayInputStream(bytes))) {
+            for (org.dhatim.fastexcel.reader.Sheet sheet : workbook.getSheets().toList()) {
+                result.add(new SheetData(sheet.getName(), sheet.read()));
+            }
+        }
+        return result;
+    }
+
+    private static Map<String, String> overviewMap(List<Row> rows) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (Row row : rows.subList(1, rows.size())) {
+            String value = row.getOptionalCell(1).map(Cell::getText).orElse("");
+            map.put(row.getCellText(0), value);
+        }
+        return map;
+    }
+
+    private static List<String> headerTexts(Row row, int count) {
+        List<String> values = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            values.add(row.getCellText(i));
+        }
+        return values;
+    }
+
+    private static Row findTaskRow(List<Row> rows, String title) {
+        for (Row row : rows.subList(1, rows.size())) {
+            if (title.equals(row.getCellText(0))) {
+                return row;
+            }
+        }
+        throw new AssertionError("task row not found: " + title);
+    }
+
+    private static void assertNumberCell(String expected, Cell cell) {
+        assertEquals(CellType.NUMBER, cell.getType(), "expected numeric cell " + expected);
+        assertEquals(0, new BigDecimal(expected).compareTo(cell.asNumber()),
+                "expected " + expected + " but was " + cell.asNumber());
+    }
+
+    private static void assertNoWorkbookFormulas(byte[] bytes) throws Exception {
+        try (ZipFile zip = ZipFile.builder().setByteArray(bytes).get()) {
+            var entries = zip.getEntries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                String name = entry.getName();
+                assertFalse(name.toLowerCase().contains("vbaproject"), "不得包含宏: " + name);
+                assertFalse(name.startsWith("xl/externalLinks/"), "不得包含外部链接: " + name);
+                if (name.startsWith("xl/worksheets/") && name.endsWith(".xml")) {
+                    String xml = new String(zip.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8);
+                    assertFalse(xml.contains("<f"), "不得包含公式: " + name);
+                    assertFalse(xml.contains("<hyperlinks"), "不得包含超链接: " + name);
+                }
+            }
+        }
+    }
+
+    private static void assertTrendDay(JsonNode trend, String date, long expected) {
+        for (JsonNode item : trend.path("items")) {
+            if (date.equals(item.path("date").asString())) {
+                assertEquals(expected, item.path("completedCount").asLong(), item.toString());
+                return;
+            }
+        }
+        throw new AssertionError("trend date not found: " + date + " in " + trend);
+    }
+
+    private static List<String> ruleCodes(JsonNode item) {
+        List<String> codes = new ArrayList<>();
+        for (JsonNode rule : item.path("rules")) {
+            codes.add(rule.path("code").asString());
+        }
+        return codes;
+    }
+
+    private static JsonNode findRule(JsonNode item, String code) {
+        for (JsonNode rule : item.path("rules")) {
+            if (code.equals(rule.path("code").asString())) {
+                return rule;
+            }
+        }
+        throw new AssertionError("rule not found: " + code + " in " + item);
+    }
+
+    private record ExportSeed(long ownerId, long courseId, long s1, long s2, long requiredTask,
+                              long optionalTask, long pointId, String ownerToken) {
+    }
+
+    private record SheetData(String name, List<Row> rows) {
     }
 
     private static String envOrDefault(String key, String fallback) {
