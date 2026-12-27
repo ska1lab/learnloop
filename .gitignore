@@ -4,6 +4,8 @@ paper/
 # Local environment secrets
 .env
 .env.local
+.claude/settings.local.json
+.claude/worktrees/
 
 # Maven / Java build outputs
 target/
