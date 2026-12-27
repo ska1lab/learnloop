@@ -18,7 +18,7 @@
 | M2 课程数据模型与迁移 | [course-database.md](course-database.md) | M2.1 四张表、M2.2 两张知识点表、M2.3 六张任务表、M2.4 T11 P0 两张快照表及 V022 教师导出权限均已落地至 V022（教师 40、管理员 14、学生 14） |
 | M2 课程 API 与权限清单 | [course-api.md](course-api.md) | M2.1、M2.2、M2.3 T07–T09 及 M2.4 T10/T11 全部已实现：Web 学情 9 项（含快照列表、趋势、待关注、导出）、Mobile 个人概览与本人趋势 2 项 |
 | M2 课程访问、安全与事务 | [course-security.md](course-security.md) | M2.1–M2.3 T09 双重权限、并发锁、跨课隔离、导入绑定预览、进度事务与归档互斥及审计，M2.4 T10 只读学情与隐私边界、T11 P0 归档快照事务一致性/不可变约束/升级补建隔离及 P1 受控导出先审计后交付/文本安全已实现 |
-| M2 交付与验收 | [course-acceptance.md](course-acceptance.md) | 含 M2.1、M2.2、M2.3 T07–T09（#77–#79）、M2.4 T10（#80）与 T11（#81）P0→门槛→P1 阶段证据及后续待验项 |
+| M2 交付与验收 | [course-acceptance.md](course-acceptance.md) | M2.1–M2.4（#71–#81）与最终全量验收 T12（#82，57 项矩阵、M1 回归、真实浏览器 H01–H06）均已通过，待维护者确认关闭 #70 |
 | 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现） |
 | 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |
 | 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 全部接口（#39–#46）与 `101001`/`101002`/`101003` 错误码已实现 |

@@ -1,6 +1,6 @@
 # M2 交付与验收
 
-> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度、T09（#79）任务延期/撤回/复制与教师任务进度与真实工作台、M2.4 T10（#80）实时学情统计与本人学习概览、T11（#81）P0 归档快照/升级补建/归档读取、P0→P1 硬门槛（G10 扩充虚构教学数据与真实浏览器 H01–H05 联调）及 P1 北京时间趋势/教师待关注线索/受控四表导出（F09–F11、H06）均已实现并通过。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77)、[M2.3 T08 阶段证据](#m23-t08-阶段证据78)、[M2.3 T09 阶段证据](#m23-t09-阶段证据79)、[M2.3 汇总证据](#m23-汇总证据)、[M2.4 T10 阶段证据](#m24-t10-阶段证据80)、[M2.4 T11 P0 阶段证据](#m24-t11-p0-阶段证据81)、[P0→P1 硬门槛记录](#p0p1-硬门槛记录2026-12-27) 与 [M2.4 T11 P1 阶段证据](#m24-t11-p1-阶段证据81)。分期范围见[课程总览](course-loop.md#m2-交付范围)。
+> **M2.1–M2.4（#71–#81）全部业务能力已实现，且 M2 最终全量验收（#82 / T12，基线 `main @ 67df4d1`，2026-12-27）已通过**：涵盖基线/演示数据隔离/Flyway 双启与生产 fail-fast 守卫、三端串行全量检查、57 项验收矩阵（A01–H06）与受影响 M1 回归核验，以及本机 Chromium 1248 真实浏览器 H01–H06 单轮全绿实测。见 [M2 最终全量验收汇总（#82 / T12，2026-12-27）](#m2-最终全量验收汇总82--t122026-12-27)。分期证据保留在下方各阶段章节及[历史记录](#历史记录)。
 
 ## 阶段门槛
 
@@ -492,6 +492,71 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 - **复审后完整检查**：后端 `test package`（含真实 PG/Redis，`learnloop-admin` 181 项、0 skipped，其中 `CourseAnalyticsPostgresTest` 16 项）通过；Web `lint` / `format:check` / `type-check` / `test:unit`（34 文件 273 项）/ `build-only` 通过；Mobile 仅 H5：`build:h5` / `type-check` / `lint` / `test:run`（19 文件 134 项）通过。未重新运行原生 App/小程序（按约定仅验收 H5），未新增独立真实浏览器截图；既有 H06 浏览器证据仍对应原 P1 前端行为，复审修正部分由上述组件/集成测试覆盖。
 
 **P1 未运行项与边界**：按约定未运行原生 App 或小程序（仅 H5）；H06 的浏览器失败路径使用服务端 `503` 契约响应模拟，真实审计失败/生成失败的无文件与无审计残留由后端真实 PG 条件注入测试证明；未重新执行 M1 全量回归之外的独立人工真机测试。
+
+### M2 最终全量验收汇总（#82 / T12，2026-12-27）
+
+- **基线提交与环境**：`main @ 67df4d1`（工作区干净，`#71–#81` 已全部合入并关闭，`#70` 与 `#82` 待维护者确认关闭）；Windows 10/11 + PowerShell 5.1、JDK `21.0.12.1`、PostgreSQL 17（`pgvector`）、Redis 7、Node `v24.21.0`、pnpm `12.31.0`、本机 Playwright Chromium `1248`。**仅验收 Mobile H5，原生 App 与微信小程序按约定不在验收范围。**
+- **隔离规则与安全卫生**：未修改任何已发布 Flyway 迁移（`V001–V022`），未提交 `paper/`，未写入任何生产凭据、真实学生记录或未脱敏文件；未执行 `git commit`/`push`/创建 PR/关闭 `#70`。
+
+#### 1. 打包 JAR、Flyway 双启、演示数据幂等与生产守卫
+
+| 检查项 | 实测结果 |
+| --- | --- |
+| JAR 迁移资源比对 | `backend/learnloop-admin/target/learnloop-admin-1.0.0-SNAPSHOT.jar` 内 `BOOT-INF/classes/db/migration/V*.sql` 共 **22** 份，与 `sql/migrations/` 逐字节 SHA-256 比对 **0 差异** |
+| DEV1 空库首启 | `GET /api/health` → HTTP 200、`code=0`、`UP`；Flyway 成功应用 **22** 份迁移至 `v022`；演示初始化创建 45 账号（`demo_admin`、4 教师、40 学生）、4 门课程（C1–C4）、1766 行教学数据及 C4 `UPGRADE_BASELINE` 快照（1 条头 / 47 条明细，操作者为空，`M2.4-v1`）。逐表计数：`22\|45\|4\|40\|4\|54\|56\|8\|24\|547\|451\|317\|1\|47` |
+| DEV1 课程隔离核验 | `LL-DEMO-C1`（数据库原理 · 软件1班，`ONGOING`，`T10001`，学生 39/活跃 35，6 章 22 点，12 任务）；`LL-DEMO-C2`（同名平行班软件2班，`ONGOING`，`T10003`，非 C1 成员，共享学生 `2023001001`/`2023001101`）；`LL-DEMO-C3`（Java 程序设计，`ONGOING`，兼管教师 `T10002`）；`LL-DEMO-C4`（数据结构，`ARCHIVED`，`T10001`，学生 7/活跃 5，6 章 22 点，12 任务，1 条 `UPGRADE_BASELINE`） |
+| DEV2 同库重启幂等 | `GET /api/health` → HTTP 200、`code=0`、`UP`；Flyway 日志 `Schema "public" is up to date. No migration necessary.`；账号/课程/教学数据新增均为 `0`，逐表计数与 DEV1 完全一致（`IDEMPOTENT_MATCH: True`） |
+| `prod` 启用演示拒绝 | `SPRING_PROFILES_ACTIVE=prod` + 合法非占位凭据与 HTTPS 来源 + `LEARNLOOP_DEMO_ENABLED=true` 触发 fail-fast，日志报错 `Production environment validation failed: learnloop.demo.enabled must be false in prod` 并中止初始化 |
+| 日志凭据扫描 | 所有冒烟日志匹配临时演示密码与邀请码测试密钥 **0 命中** |
+
+#### 2. 三端串行全量检查
+
+| 端 | 执行命令 | 实测结果 |
+| --- | --- | --- |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PG 17 + Redis 7） | **390** 项通过（`learnloop-common` 1 类/4、`learnloop-framework` 3 类/11、`learnloop-system` 40 类/194 [含 `course` 单测 22 类/106]、`learnloop-admin` 49 类/181），**0 失败 / 0 错误 / 0 跳过**；其中 **38** 个 `*PostgresTest` 类 **114** 项均真实运行 |
+| Web（`web/`） | `pnpm lint` → `format:check` → `type-check` → `test:unit` → `build-only` | 全部退出 0；ESLint **0 错误 / 9 条既有测试文件 `vue/one-component-per-file` 告警**；Prettier 通过；`vue-tsc -b` 通过；Vitest **34 文件 / 273 项** 通过；`build-only` 通过（4.72s） |
+| Mobile H5（`mobile/`） | `pnpm build:h5` → `type-check` → `lint` → `test:run` | 全部退出 0；Vitest **19 文件 / 134 项** 通过；原生 App 与小程序按约定未检查 |
+
+#### 3. 57 项验收矩阵（A01–H06）最终核验状态
+
+| 编号 | 结论 | 主要代码 / 测试证据（基线 `67df4d1`） |
+| --- | --- | --- |
+| A01–A05 | 通过 | `CourseLifecyclePostgresTest`（5 项）、`CourseRulesTest`（8 项）、`CourseKnowledgePointPostgresTest`、`CourseTaskDraftPostgresTest`、`CourseTaskTrackingPostgresTest`、`CourseWorkspace.spec.ts` |
+| B01–B09 | 通过 | `CourseTeacherTeamHandoverPostgresTest`（5 项）、`CourseStudentMemberImportPostgresTest`（2 项）、`CourseInvitationPostgresTest`（11 项）、`MobileCoursePostgresTest`（1 项）、`CourseTaskAssignmentPostgresTest`（3 项） |
+| C01–C05 | 通过 | `KnowledgePointTreeRulesTest`（4 项）、`KnowledgePointImportPlannerTest`（3 项）、`KnowledgePointImportWorkbookTest`（5 项）、`CourseKnowledgePointPostgresTest`（6 项）、`CourseKnowledgeImportPostgresTest`（1 项）、`MobileKnowledgePointPostgresTest`（1 项）、`WebKnowledgePointControllerTest`（3 项） |
+| D01–D05 | 通过 | `CourseTaskDraftPostgresTest`（1 项）、`CourseTaskPublishPostgresTest`（1 项）、`CourseTaskTrackingPostgresTest`（6 项）、`CourseTaskRulesTest`（6 项）、`WebCourseTaskControllerTest`（2 项） |
+| E01–E06 | 通过 | `CourseTaskAssignmentPostgresTest`（3 项）、`MobileCourseTaskPostgresTest`（4 项）、`StudentTaskRulesTest`（7 项）、`CourseTaskTrackingPostgresTest`、`mobile/src/utils/__tests__/beijingTime.spec.ts` |
+| F01–F11 | 通过 | `AnalyticsRulesTest`（6 项）、`AnalyticsCalculatorTest`（4 项）、`AnalyticsTrendRulesTest`（6 项）、`AnalyticsAttentionRulesTest`（5 项）、`AnalyticsExportWorkbookTest`（4 项）、`SpreadsheetTextSafetyTest`（2 项）、`CourseAnalyticsPostgresTest`（16 项）、`WebCourseAnalyticsControllerTest`（5 项） |
+| G01–G10 | 通过 | `FlywayMigrationPostgresTest`（6 项）、`MigrationResourcesTest`（1 项）、`CourseAccessSecurityPostgresTest`（3 项）、`AuditOutboxPostgresTest`（1 项）、`TimeZoneSemanticsPostgresTest`（3 项）、`CourseDemoTeachingDataPostgresTest`（1 项）、`CourseDemoDataBootstrapServiceTest`（2 项）、`ProductionIsolationTest`（12 项）及上述并发/上传边界测试与本轮 JAR 双启/prod 守卫实测 |
+| H01–H06 | 通过（真实浏览器单轮全绿） | 本轮本机 Chromium `1248` 隔离环境端到端实测，详见下方证据；H06 失败提示为前端接收契约 `503` JSON 模拟，后端真实故障无文件/无审计残留由 `CourseAnalyticsPostgresTest` 证明 |
+
+#### 4. 受影响 M1 回归核验（23 个测试类全部通过，0 跳过）
+
+`WebAuthPostgresTest`(1)、`MobileAuthIsolationPostgresTest`(1)、`TokenRotationPostgresTest`(2)、`ConcurrentSessionLimitPostgresTest`(1)、`ForcedPasswordChangePostgresTest`(1)、`ChangePasswordPostgresTest`(1)、`SystemUserCreatePostgresTest`(8)、`SystemUserStatusPostgresTest`(1)、`SystemUserRolePostgresTest`(1)、`SystemUserQueryPostgresTest`(1)、`SystemUserUpdatePostgresTest`(5)、`SystemAuditPostgresTest`(1)、`SystemSessionPostgresTest`(1)、`MySessionPostgresTest`(1)、`AuditOutboxPostgresTest`(1)、`RedisOutageConsistencyPostgresTest`(1)、`LoginTransactionPoolPostgresTest`(3)、`TimeZoneSemanticsPostgresTest`(3)、`DataRetentionPostgresTest`(3)、`ProfilePostgresTest`(3)、`TeacherMultiRolePostgresTest`(1)、`ProductionIsolationTest`(12)、`CookieRequestGuardTest`(8)。此外，本轮 E2E 过程中因多次硬刷新 `/api/web/auth/refresh` 实际触发了 M1 刷新限流（`code=429 msg=刷新过于频繁，请稍后重试`），侧面印证真实浏览器限流防护生效。
+
+#### 5. 真实浏览器 H01–H06 单轮贯通证据（2026-12-27，Chromium 1248）
+
+隔离库 `learnloop_t12_e2e_20261227`（测毕已删除）、Redis DB 15（测毕已清空）、打包 JAR `8080` + Web Vite `5173` + Mobile H5 Vite `9000`（测毕已 `taskkill /T /F` 释放三端口），运行期随机演示密码仅存临时文件并在 `finally` 删除，未打印任何密码或完整邀请码。
+
+- **H01**：`T10001` 在 Web 创建筹备课「操作系统 · T12验收班 / 验收2024级1班」，确认筹备中邀请码按钮禁用；开启后发放邀请码（响应含 `Cache-Control: no-store`），关闭弹窗重开仅显示掩码、不含明文；`2023001004` 在 H5 输入小写码预览恰含 5 个约定字段，确认加入后课程列表与详情正常展示。
+- **H02**：`2023001101` 在 H5 同时可见 C1（软件1班）与 C2（软件2班）；拦截暂缓 C1 详情响应后快速切至 C2 再放行，界面仅展示软件2班无旧课串染；教师从 C1 移除该生后，原会话重访 C1 即返回 `403` 提示（未踢出登录），列表仅余 C2 且 C2 仍可访问。
+- **H03**：`T10001` 在 C1 上传 2 行标准 6 列 `.xlsx`（`T12导入验收章 / 子章A & 子章B / 验收同名点`），预览确认后目录由 `6 章 22 点` 增至 `9 章 24 点` 并支持移动排序；`2023001001` 在 H5 搜索「验收同名点」可按路径区分 `子章A`/`子章B`，查看「范式」展示「仅作学习建议，不锁定顺序」并可自由跳转前置节点。
+- **H04**：`T10001` 经全局 `/tasks` 入口选择 C1，创建必做任务「T12验收任务：关系模型练习」（`taskId=25`）并关联「关系模型」，发布预览确认教学班「软件1班」与 `34` 名活跃学生（H02 已移除 1 人）后确认发布；`2023001001` 在 H5 首页待办进入详情，精确跳转知识点详情并核对关联任务，返回后执行「标记完成 → 弹窗确认撤销 → 再次完成」，PG `course_task_progress_event` 恰为 `3` 条。
+- **H06**：`T10001` 在 C1 切换趋势 `近 7 天`、`近 30 天` 仅发起 `2` 次 `/analytics/trend`、`0` 次概览重拉且概览百分比不变；打开导出弹窗点「取消」发送 `0` 次导出请求；再次确认下载真实 `course-analytics-1-live.xlsx`，解析确认恰含 `课程概览(30行) / 学生学习进度(35行) / 教学任务分析(14行) / 知识点分析(34行)` 四张表、`FORMULAS: 0`、`EXTERNAL_OR_MACRO: []`、`LEADING_ZERO_0020231001_PRESERVED: True`、`有效学生数 | 34`，PG `sys_audit_log` 恰有 `1` 条 `COURSE_ANALYTICS_EXPORTED` 且不含学号或课名正文；拦截下一次导出返回契约 `503` JSON（`msg: '导出审计写入失败，未导出文件'`），弹窗停留并展示错误且 `0` 下载；切至「学生分析」未预拉 `/attention`，切至「待关注线索」才发起 `1` 次请求并展示规则依据；`2023001001` 在 H5 进度页切换趋势 `近 7 天` 仅发起 `/analytics/me/trend`、`0` 次 `/me` 重拉且无同学/待关注/导出信息。
+- **H05**：`T10001` 浏览 C1 四视图与归档课 C4（显示「升级时补建」）；在课程设置二次确认归档 C1 生成快照 `#1`，Web 学情显示「归档冻结」，H5 进度页与任务详情处于只读态（隐藏完成/撤销按钮，全程 `0` 次课程写请求）；恢复 C1 后 Web 默认回到 `LIVE` 实时统计；再次归档生成快照 `#2`（PG 核验 `course_analytics_snapshot` 共 `2` 条）。
+- **控制台与日志记录**：后端日志 **0 条 `ERROR`、0 条 `/api/** 404`**（仅启动提示、4 条预期初始未登录 `/refresh 100004` 探测及 H02 预期 `403`）；浏览器端 `pageerror` 为 **0**，另有 **2 条静态资源 `404` 控制台记录**（未影响任何业务交互，非 API 失败）。
+
+#### 6. 设计与实现差异、遗留项及 M3 准入建议
+
+| 类别 | 发现与说明 | 风险评估 |
+| --- | --- | --- |
+| 文档漂移（低） | [README.md](../../README.md) 顶部状态（第 11–16、22、42 行）仍描述 M1 完成与 `V001–V006`（文末第 246 行已更新至 M2） | 无功能影响，建议合并后或 M3 前顺手同步 |
+| 文档漂移（低） | [course-loop.md](course-loop.md) 仍保留 `源码位置与当前实现（M2.1）` 标题与 `后续待补充`；[course-interaction.md](course-interaction.md) 第 45 行仍写“关联任务占位提示”，实际 `KnowledgePointDetailPanel.vue` 已渲染 `detail.linkedTasks` | 无功能影响 |
+| 标识待更新（低） | `CourseServiceImpl.java:168` 仍返回 `TeachingOverviewVO.Capabilities(true, false)`（`analyticsReady=false`），与 `course-api.md`/`course-interaction.md` 描述一致但滞后于 M2.4 学情已落地事实 | 低风险，可在后续小修统一为 `true` 并同步文档 |
+| 测试覆盖补充项（低） | `CourseTaskServiceImpl.java:686` 通过 `auditLogService.recordInCurrentTx(AuditEventType.COURSE_TASK_WITHDRAWN, ...)` 保证撤回与审计同事务回滚，但未单独编写 PG 触发器故障注入用例（其他关键写路径均有触发器回滚验证） | 低风险，可在需要时补单测 |
+| 验收边界（已知） | Mobile 原生 App 与微信小程序按约定未构建/未验收（仅验收 H5）；H06 浏览器导出失败提示为契约 `503` 模拟（后端真实故障注入无文件/无审计残留已由 `CourseAnalyticsPostgresTest` 覆盖） | 符合本项目冻结边界 |
+
+**结论与建议**：M2 全部 57 项验收场景（A01–H06）、受影响 M1 回归、三端全量构建与测试、空库/增量迁移/双启幂等与生产隔离均已验证通过，未发现阻塞性业务或安全缺陷。**建议维护者审阅并提交本轮 `#82` 验收文档后，关闭父 Issue `#70`，正式进入 M3（课程级 RAG 问答与引用追溯）。**
 
 ### 历史记录
 
