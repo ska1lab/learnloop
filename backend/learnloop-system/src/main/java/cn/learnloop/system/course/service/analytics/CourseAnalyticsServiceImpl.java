@@ -36,7 +36,6 @@ import cn.learnloop.system.course.service.lifecycle.CourseRules;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -299,7 +298,7 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
                     AnalyticsStudentRow target = findStudent(dataset, userId);
                     if (target == null || !CourseMemberRole.STUDENT.name().equals(target.getMemberRole())) {
                         throw datasetResolver.accessDenied(actor, course, ACTION_STUDENT_DETAIL,
-                                RESOURCE_SNAPSHOT, meta, requestPath);
+                                RESOURCE_STUDENT, meta, requestPath);
                     }
                     boolean current = Boolean.TRUE.equals(target.getCurrentEligible());
                     CourseAnalyticsStudentDetailVO vo = new CourseAnalyticsStudentDetailVO();
@@ -414,8 +413,8 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
             });
         } catch (ServiceException ex) {
             throw ex;
-        } catch (DataAccessException ex) {
-            log.error("[course-analytics][db error courseId={} action={} err={}]",
+        } catch (RuntimeException ex) {
+            log.error("[course-analytics][query error courseId={} action={} err={}]",
                     courseId, ACTION_SNAPSHOTS, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
@@ -499,8 +498,8 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (ServiceException ex) {
             throw ex;
-        } catch (DataAccessException ex) {
-            log.error("[course-analytics][db error courseId={} action={} err={}]",
+        } catch (RuntimeException ex) {
+            log.error("[course-analytics][query error courseId={} action={} err={}]",
                     courseId, action, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }

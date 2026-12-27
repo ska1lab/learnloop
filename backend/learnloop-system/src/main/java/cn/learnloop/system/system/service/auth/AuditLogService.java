@@ -71,24 +71,8 @@ public class AuditLogService {
                                     boolean success,
                                     String reasonCode,
                                     Map<String, Object> detail) {
-        String eventId = UUID.randomUUID().toString();
-        LocalDateTime occurredAt = LocalDateTime.now(ZoneOffset.UTC);
-        String detailJson = serializeSanitizedDetail(detail);
-        String safeIp = sanitizeIp(ipAddress);
-        sysAuditMapper.insertAuditLogIgnoreDuplicate(
-                eventId,
-                eventType.name(),
-                actorUserId,
-                targetUserId,
-                sessionId,
-                clientType,
-                safeIp,
-                success ? "SUCCESS" : "FAILURE",
-                reasonCode,
-                detailJson,
-                occurredAt
-        );
-        return eventId;
+        return insertAuditEvent(eventType, actorUserId, targetUserId, sessionId, clientType, ipAddress,
+                success, reasonCode, detail);
     }
 
     /**
@@ -105,21 +89,8 @@ public class AuditLogService {
                                   String reasonCode,
                                   Map<String, Object> detail) {
         try {
-            String eventId = UUID.randomUUID().toString();
-            LocalDateTime occurredAt = LocalDateTime.now(ZoneOffset.UTC);
-            sysAuditMapper.insertAuditLogIgnoreDuplicate(
-                    eventId,
-                    eventType.name(),
-                    actorUserId,
-                    targetUserId,
-                    sessionId,
-                    clientType,
-                    sanitizeIp(ipAddress),
-                    success ? "SUCCESS" : "FAILURE",
-                    reasonCode,
-                    serializeSanitizedDetail(detail),
-                    occurredAt
-            );
+            insertAuditEvent(eventType, actorUserId, targetUserId, sessionId, clientType, ipAddress,
+                    success, reasonCode, detail);
         } catch (Exception ex) {
             log.warn("[audit][independent write failed eventType={} err={}]", eventType, ex.getClass().getSimpleName());
         }
@@ -139,6 +110,19 @@ public class AuditLogService {
                                         boolean success,
                                         String reasonCode,
                                         Map<String, Object> detail) {
+        insertAuditEvent(eventType, actorUserId, targetUserId, sessionId, clientType, ipAddress,
+                success, reasonCode, detail);
+    }
+
+    private String insertAuditEvent(AuditEventType eventType,
+                                    Long actorUserId,
+                                    Long targetUserId,
+                                    Long sessionId,
+                                    String clientType,
+                                    String ipAddress,
+                                    boolean success,
+                                    String reasonCode,
+                                    Map<String, Object> detail) {
         String eventId = UUID.randomUUID().toString();
         LocalDateTime occurredAt = LocalDateTime.now(ZoneOffset.UTC);
         sysAuditMapper.insertAuditLogIgnoreDuplicate(
@@ -154,6 +138,7 @@ public class AuditLogService {
                 serializeSanitizedDetail(detail),
                 occurredAt
         );
+        return eventId;
     }
 
     /**

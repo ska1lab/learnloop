@@ -8,7 +8,6 @@ import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
@@ -157,20 +156,6 @@ public final class AnalyticsTrendRules {
         return utcDateTime.toInstant(ZoneOffset.UTC)
                 .atZone(BEIJING_ZONE)
                 .toLocalDate();
-    }
-
-    /**
-     * 北京自然日 {@code [00:00, 次日 00:00)} 对应的 UTC 左闭右开区间。
-     */
-    public static UtcDayWindow utcWindow(LocalDate beijingDate) {
-        LocalDateTime start = LocalDateTime.of(beijingDate, LocalTime.MIDNIGHT)
-                .atZone(BEIJING_ZONE)
-                .withZoneSameInstant(ZoneOffset.UTC)
-                .toLocalDateTime();
-        return new UtcDayWindow(start, start.plusDays(1));
-    }
-
-    public record UtcDayWindow(LocalDateTime startInclusiveUtc, LocalDateTime endExclusiveUtc) {
     }
 
     private static String trimToNull(String raw) {

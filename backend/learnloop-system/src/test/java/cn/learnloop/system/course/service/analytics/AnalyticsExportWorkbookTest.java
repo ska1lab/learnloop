@@ -147,21 +147,18 @@ class AnalyticsExportWorkbookTest {
 
         // 知识点分析：完整路径文本安全、分母为 0 的完成率留空不伪造 0%
         List<Row> knowledgeRows = sheets.get(3).rows();
-        assertEquals(List.of("知识点完整路径", "节点类型", "状态", "关联必做任务数", "关联选做任务数",
-                "涉及学生数", "任务完成率(%)"), header(knowledgeRows.get(0)));
+        assertEquals(List.of("知识点完整路径", "关联必做任务数", "关联选做任务数", "任务完成率(%)"),
+                header(knowledgeRows.get(0)));
         Row point = knowledgeRows.get(2);
         assertEquals("'=第一章/公式", point.getCell(0).getText());
         assertEquals("@", cellFormat(generated.bytes(), 3, "A3"));
-        assertEquals("POINT", point.getCell(1).getText());
-        assertEquals("ACTIVE", point.getCell(2).getText());
-        assertNumber("1", point.getCell(3));
-        assertNumber("1", point.getCell(4));
-        assertNumber("2", point.getCell(5));
-        assertNumber("50.0", point.getCell(6));
+        assertNumber("1", point.getCell(1));
+        assertNumber("1", point.getCell(2));
+        assertNumber("50.0", point.getCell(3));
 
         Row emptyPoint = knowledgeRows.get(3);
         assertEquals("第二章/空", emptyPoint.getCell(0).getText());
-        assertTrue(emptyPoint.getOptionalCell(6).isEmpty() || emptyPoint.getCell(6).getType() == CellType.EMPTY);
+        assertTrue(emptyPoint.getOptionalCell(3).isEmpty() || emptyPoint.getCell(3).getType() == CellType.EMPTY);
     }
 
     @Test

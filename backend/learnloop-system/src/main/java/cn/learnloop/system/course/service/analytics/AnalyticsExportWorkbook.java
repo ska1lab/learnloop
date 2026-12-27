@@ -40,7 +40,7 @@ public final class AnalyticsExportWorkbook {
             "任务名称", "类型", "要求", "发布时间", "截止时间", "必做完成率(%)", "到期人次",
             "按时完成率(%)", "逾期完成率(%)", "逾期未完成率(%)", "到期完成率(%)", "选做参与率(%)");
     private static final List<String> KNOWLEDGE_HEADERS = List.of(
-            "知识点完整路径", "节点类型", "状态", "关联必做任务数", "关联选做任务数", "涉及学生数", "任务完成率(%)");
+            "知识点完整路径", "关联必做任务数", "关联选做任务数", "任务完成率(%)");
 
     private static final String SCOPE_NOTE =
             "仅统计统计时点下当前有效学生与已发布未撤回任务；比率分母为 0 时留空，不伪造比例。";
@@ -209,12 +209,9 @@ public final class AnalyticsExportWorkbook {
                 continue;
             }
             text(sheet, row, 0, item.getFullPath() != null ? item.getFullPath() : item.getName());
-            text(sheet, row, 1, item.getNodeType());
-            text(sheet, row, 2, item.getStatus());
-            number(sheet, row, 3, item.getRequiredTaskCount());
-            number(sheet, row, 4, item.getOptionalTaskCount());
-            number(sheet, row, 5, item.getInvolvedStudentCount());
-            percent(sheet, row, 6, item.getRequiredCompletion());
+            number(sheet, row, 1, item.getRequiredTaskCount());
+            number(sheet, row, 2, item.getOptionalTaskCount());
+            percent(sheet, row, 3, item.getRequiredCompletion());
             row++;
         }
         return row - 1;

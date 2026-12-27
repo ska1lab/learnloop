@@ -22,7 +22,6 @@ import cn.learnloop.system.course.service.access.CourseAccessService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -114,8 +113,8 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
             });
         } catch (ServiceException ex) {
             throw ex;
-        } catch (DataAccessException ex) {
-            log.error("[mobile-analytics][db error courseId={} err={}]", courseId, ex.getClass().getSimpleName());
+        } catch (RuntimeException ex) {
+            log.error("[mobile-analytics][query error courseId={} err={}]", courseId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
@@ -160,8 +159,8 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
             });
         } catch (ServiceException ex) {
             throw ex;
-        } catch (DataAccessException ex) {
-            log.error("[mobile-analytics][db error courseId={} err={}]", courseId, ex.getClass().getSimpleName());
+        } catch (RuntimeException ex) {
+            log.error("[mobile-analytics][query error courseId={} err={}]", courseId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }

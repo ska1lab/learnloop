@@ -772,6 +772,10 @@ class CourseAnalyticsPostgresTest {
         assertEquals(403, get(ownerToken, WEB_ORIGIN,
                 "/api/web/courses/" + courseId + "/analytics/students/" + outsider).statusCode());
         assertEquals(deniedBefore + 1, countAccessDenied(ownerId, courseId));
+        JsonNode deniedDetail = latestAccessDeniedDetail(ownerId, courseId,
+                "VIEW_COURSE_ANALYTICS_STUDENT_DETAIL");
+        assertEquals("STUDENT_ANALYTICS", deniedDetail.path("resourceType").asString());
+        assertEquals("COURSE_RESOURCE_MISMATCH", deniedDetail.path("reason").asString());
 
         // 归档课程：授权后返回 200601，绝不返回实时值或伪造零值。
         exec("UPDATE course SET status = 'ARCHIVED', archived_at = NOW() WHERE id = " + courseId);
@@ -1382,6 +1386,121 @@ class CourseAnalyticsPostgresTest {
     }
 
     @Test
+    void t11ArchivedSnapshotTrendExportRemainReadableByHandoverRecipient() throws Exception {
+        long ownerId = insertUser("t_t11ho_owner", "交接待接教师", "teacher", "ENABLED", "teacher");
+        long targetId = insertUser("t_t11ho_target", "交接待接目标", "teacher", "ENABLED", "teacher");
+        insertUser("admin_t11ho", "交接管理员", "admin", "ENABLED", "admin");
+        long s1 = insertUser("s_t11ho_1", "交接学生", "student", "ENABLED", "student");
+        long courseId = createCourse(ownerId, "交接快照课程", "ONGOING");
+        addMember(courseId, s1, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        long task = createTask(courseId, "交接冻结任务", "REQUIRED", DUE, "PUBLISHED", ownerId);
+        assign(courseId, task, s1, true);
+        complete(courseId, task, s1, LAST_ON_TIME);
+
+        String ownerToken = loginWeb("t_t11ho_owner");
+        JsonNode archived = expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0).path("data");
+        assertEquals("ARCHIVED", archived.path("status").asString());
+        String snapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + courseId);
+
+        // 负责人停用后由独立管理员接管；接管教师成为归档课程的新负责人，可读取冻结快照、趋势并导出。
+        exec("UPDATE sys_user SET status = 'DISABLED' WHERE id = " + ownerId);
+        String adminToken = loginWeb("admin_t11ho");
+        JsonNode handover = expectCode(postJson("/api/web/system/course-handovers/" + courseId + "/transfer",
+                adminToken, null, "{\"targetUserId\":\"" + targetId + "\",\"version\":"
+                        + archived.path("version").asInt() + ",\"reason\":\"负责人停用后的异常交接验收\"}"), 0)
+                .path("data");
+        assertEquals("ARCHIVED", handover.path("status").asString());
+        assertEquals(String.valueOf(targetId), queryString(
+                "SELECT owner_user_id::text FROM course WHERE id = " + courseId));
+
+        String targetToken = loginWeb("t_t11ho_target");
+        JsonNode snapshots = ok(get(targetToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/snapshots"));
+        assertEquals(snapshotId, snapshots.path("defaultSnapshotId").asString());
+        JsonNode overview = ok(get(targetToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics"));
+        assertEquals("ARCHIVE", overview.path("meta").path("source").asString());
+        assertEquals(snapshotId, overview.path("meta").path("snapshotId").asString());
+        assertRatio(overview.path("requiredCompletion"), 1, 1, "100.0");
+        JsonNode tasks = ok(get(targetToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/tasks"));
+        assertEquals("交接冻结任务", findByTaskId(tasks.path("items"), task).path("title").asString());
+
+        JsonNode trend = ok(get(targetToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/trend"));
+        assertEquals("ARCHIVE", trend.path("meta").path("source").asString());
+        assertEquals(snapshotId, trend.path("meta").path("snapshotId").asString());
+        assertTrendDay(trend, "2026-12-28", 1);
+        assertEquals(1, trend.path("totalCompletedCount").asLong());
+
+        HttpResponse<byte[]> exported = postExportBytes("/api/web/courses/" + courseId + "/analytics/export",
+                targetToken, WEB_ORIGIN, "{\"confirmed\":true}");
+        assertEquals(200, exported.statusCode());
+        assertXlsxHeaders(exported, "course-analytics-" + courseId + "-snapshot-" + snapshotId + ".xlsx");
+        List<SheetData> sheets = readSheets(exported.body());
+        assertEquals("归档快照（ARCHIVE）", overviewMap(sheets.get(0).rows()).get("数据来源"));
+        assertNotNull(findTaskRow(sheets.get(2).rows(), "交接冻结任务"));
+        JsonNode detail = latestExportAuditDetail();
+        assertEquals("ARCHIVE", detail.path("source").asString());
+        assertEquals(snapshotId, detail.path("snapshotId").asString());
+        assertEquals(String.valueOf(targetId), queryString(
+                "SELECT actor_user_id::text FROM sys_audit_log WHERE event_type = 'COURSE_ANALYTICS_EXPORTED'"
+                        + " ORDER BY id DESC LIMIT 1"));
+    }
+
+    @Test
+    void t11CorruptedSnapshotFailsClosedWith503AcrossReadsTrendMobileAndExport() throws Exception {
+        ExportSeed seed = seedExportCourse("corrupt", "0020231002");
+        long courseId = seed.courseId();
+        String ownerToken = seed.ownerToken();
+        String studentToken = loginMobile("0020231002");
+        expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0);
+        String snapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + courseId);
+        long exportAuditBefore = exportAuditCount();
+
+        exec("DROP TRIGGER trg_course_analytics_snapshot_immutable ON course_analytics_snapshot");
+        try {
+            exec("UPDATE course_analytics_snapshot SET summary = '{\"courseStatus\": {\"bad\": 1}}'::jsonb WHERE id = "
+                    + snapshotId);
+
+            HttpResponse<String> overview = get(ownerToken, WEB_ORIGIN,
+                    "/api/web/courses/" + courseId + "/analytics");
+            assertEquals(503, overview.statusCode(), overview.body());
+            assertEquals(503, objectMapper.readTree(overview.body()).path("code").asInt(), overview.body());
+
+            HttpResponse<String> teacherTrend = get(ownerToken, WEB_ORIGIN,
+                    "/api/web/courses/" + courseId + "/analytics/trend");
+            assertEquals(503, teacherTrend.statusCode(), teacherTrend.body());
+            assertEquals(503, objectMapper.readTree(teacherTrend.body()).path("code").asInt(), teacherTrend.body());
+
+            HttpResponse<String> mobile = get(studentToken, MOBILE_ORIGIN,
+                    "/api/mobile/courses/" + courseId + "/analytics/me");
+            assertEquals(503, mobile.statusCode(), mobile.body());
+            assertEquals(503, objectMapper.readTree(mobile.body()).path("code").asInt(), mobile.body());
+
+            HttpResponse<String> mobileTrend = get(studentToken, MOBILE_ORIGIN,
+                    "/api/mobile/courses/" + courseId + "/analytics/me/trend");
+            assertEquals(503, mobileTrend.statusCode(), mobileTrend.body());
+            assertEquals(503, objectMapper.readTree(mobileTrend.body()).path("code").asInt(), mobileTrend.body());
+
+            HttpResponse<byte[]> exported = postExportBytes(
+                    "/api/web/courses/" + courseId + "/analytics/export",
+                    ownerToken, WEB_ORIGIN, "{\"confirmed\":true}");
+            assertNoFileResponse(exported, 503);
+            assertEquals(exportAuditBefore, exportAuditCount());
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_course_analytics_snapshot_immutable ON course_analytics_snapshot");
+            exec("CREATE TRIGGER trg_course_analytics_snapshot_immutable "
+                    + "BEFORE UPDATE OR DELETE ON course_analytics_snapshot "
+                    + "FOR EACH ROW EXECUTE FUNCTION reject_course_analytics_snapshot_mutation()");
+        }
+    }
+
+    @Test
     void f10AttentionEvaluatesFourRulesAtBoundariesFrozenSnapshotsAndWritesNothing() throws Exception {
         long ownerId = insertUser("t_f10", "关注教师", "teacher", "ENABLED", "teacher");
         long sOverdue = insertUser("s_f10_a_overdue", "逾期三项", "student", "ENABLED", "student");
@@ -1707,8 +1826,12 @@ class CourseAnalyticsPostgresTest {
         assertEquals("OPTIONAL", optionalRow.getCell(2).getText());
         List<Row> knowledgeRows = sheets.get(3).rows();
         assertEquals(2, knowledgeRows.size());
+        assertEquals(List.of("知识点完整路径", "关联必做任务数", "关联选做任务数", "任务完成率(%)"),
+                headerTexts(knowledgeRows.get(0), 4));
         assertEquals("'=危险知识点", knowledgeRows.get(1).getCell(0).getText());
-        assertNumberCell("1", knowledgeRows.get(1).getCell(3));
+        assertNumberCell("1", knowledgeRows.get(1).getCell(1));
+        assertNumberCell("0", knowledgeRows.get(1).getCell(2));
+        assertNumberCell("100.0", knowledgeRows.get(1).getCell(3));
         assertNoWorkbookFormulas(live.body());
 
         assertEquals(auditBeforeSuccess + 1, countAllAudit());
@@ -2099,6 +2222,26 @@ class CourseAnalyticsPostgresTest {
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return rs.getInt(1);
+            }
+        }
+    }
+
+    private JsonNode latestAccessDeniedDetail(long actorUserId, long courseId, String action) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement("""
+                     SELECT detail::text FROM sys_audit_log
+                     WHERE event_type = 'COURSE_ACCESS_DENIED'
+                       AND actor_user_id = ?
+                       AND detail ->> 'courseId' = ?
+                       AND detail ->> 'action' = ?
+                     ORDER BY id DESC LIMIT 1
+                     """)) {
+            ps.setLong(1, actorUserId);
+            ps.setString(2, String.valueOf(courseId));
+            ps.setString(3, action);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next(), "missing COURSE_ACCESS_DENIED audit detail");
+                return objectMapper.readTree(rs.getString(1));
             }
         }
     }

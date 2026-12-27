@@ -62,16 +62,6 @@ public interface CourseAnalyticsSnapshotMapper {
             SELECT id, course_id, sequence_no, source, archived_at, captured_at,
                    actor_user_id, metric_version, summary::text AS summary_json
             FROM course_analytics_snapshot
-            WHERE course_id = #{courseId} AND id = #{snapshotId}
-            """)
-    @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    CourseAnalyticsSnapshot selectByIdAndCourseId(@Param("courseId") Long courseId,
-                                                 @Param("snapshotId") Long snapshotId);
-
-    @Select("""
-            SELECT id, course_id, sequence_no, source, archived_at, captured_at,
-                   actor_user_id, metric_version, summary::text AS summary_json
-            FROM course_analytics_snapshot
             WHERE id = #{snapshotId}
             """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE)

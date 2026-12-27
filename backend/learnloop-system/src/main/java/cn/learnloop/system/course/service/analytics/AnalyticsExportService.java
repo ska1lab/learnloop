@@ -16,7 +16,6 @@ import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -95,8 +94,8 @@ public class AnalyticsExportService {
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (ServiceException ex) {
             throw ex;
-        } catch (DataAccessException ex) {
-            log.error("[course-analytics-export][read db error courseId={} err={}]",
+        } catch (RuntimeException ex) {
+            log.error("[course-analytics-export][read error courseId={} err={}]",
                     courseId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
