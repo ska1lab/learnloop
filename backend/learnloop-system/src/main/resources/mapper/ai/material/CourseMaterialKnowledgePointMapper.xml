@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.material.mapper.CourseMaterialKnowledgePointMapper">
+
+    <insert id="insertBatch">
+        INSERT INTO course_material_knowledge_point (course_id, material_id, knowledge_point_id)
+        VALUES
+        <foreach collection="knowledgePointIds" item="kpId" separator=",">
+            (#{courseId}, #{materialId}, #{kpId})
+        </foreach>
+    </insert>
+
+    <delete id="deleteByMaterial">
+        DELETE FROM course_material_knowledge_point
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+    </delete>
+
+    <select id="selectKnowledgePointIds" resultType="long" flushCache="true">
+        SELECT knowledge_point_id
+        FROM course_material_knowledge_point
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+        ORDER BY knowledge_point_id
+    </select>
+
+    <select id="selectKnowledgePointRows" resultType="cn.learnloop.system.ai.material.domain.vo.MaterialKnowledgePointRow" flushCache="true">
+        SELECT kp.id, kp.name, kp.node_type, kp.status
+        FROM course_material_knowledge_point map
+        JOIN knowledge_point kp
+          ON kp.course_id = map.course_id
+         AND kp.id = map.knowledge_point_id
+        WHERE map.course_id = #{courseId}
+          AND map.material_id = #{materialId}
+          AND kp.deleted = FALSE
+        <if test="activeOnly">
+          AND kp.status = 'ACTIVE'
+        </if>
+        ORDER BY kp.id ASC
+    </select>
+
+    <select id="countReferencesByKnowledgePoint" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_material_knowledge_point map
+        JOIN course_material m
+          ON m.id = map.material_id
+         AND m.course_id = map.course_id
+        WHERE map.course_id = #{courseId}
+          AND map.knowledge_point_id = #{knowledgePointId}
+          AND m.purged_at IS NULL
+    </select>
+</mapper>

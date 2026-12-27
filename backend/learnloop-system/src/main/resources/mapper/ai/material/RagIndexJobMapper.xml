@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.material.mapper.RagIndexJobMapper">
+
+    <insert id="insertJob" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO rag_index_job (
+            course_id, material_id, version_id, job_kind, status,
+            retry_count, max_retries, next_attempt_at, lease_owner, lease_expires_at,
+            last_failure_code, last_failure_reason, version,
+            creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{materialId}, #{versionId}, #{jobKind}, #{status},
+            #{retryCount}, #{maxRetries}, #{nextAttemptAt}, #{leaseOwner}, #{leaseExpiresAt},
+            #{lastFailureCode}, #{lastFailureReason}, #{version},
+            #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+    </insert>
+
+    <update id="cancelActiveByMaterial">
+        UPDATE rag_index_job
+        SET status = 'CANCELLED',
+            last_failure_code = #{failureCode},
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE material_id = #{materialId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </update>
+
+    <update id="cancelActiveByVersion">
+        UPDATE rag_index_job
+        SET status = 'CANCELLED',
+            last_failure_code = #{failureCode},
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE version_id = #{versionId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </update>
+
+    <update id="cancelActiveCandidateByCourse">
+        UPDATE rag_index_job
+        SET status = 'CANCELLED',
+            last_failure_code = #{failureCode},
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+          AND version_id IN (
+              SELECT id FROM course_material_version
+              WHERE course_id = #{courseId}
+                AND state = 'CANDIDATE'
+          )
+    </update>
+
+    <select id="countActiveByCourse" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_index_job
+        WHERE course_id = #{courseId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </select>
+
+    <select id="countActiveByFileId" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_index_job j
+        JOIN course_material_version v ON v.id = j.version_id
+        WHERE v.file_id = #{fileId}
+          AND j.status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </select>
+</mapper>

@@ -1,8 +1,9 @@
 spring:
   servlet:
     multipart:
-      max-file-size: 6MB
-      max-request-size: 8MB
+      # M3-E03 课程资料单文件上限 50 MiB（业务层仍按格式保留更严格限额：PDF/PPTX 50 MiB、DOCX 30 MiB、TXT/MD 5 MiB）
+      max-file-size: 50MB
+      max-request-size: 55MB
       file-size-threshold: 1MB
   application:
     name: learnloop-admin
@@ -60,6 +61,19 @@ learnloop:
       allow-local-targets: ${LEARNLOOP_AI_ALLOW_LOCAL_TARGETS:false}
     registry:
       drain-timeout: ${LEARNLOOP_AI_DRAIN_TIMEOUT:PT30S}
+  material:
+    storage-dir: ${MATERIAL_STORAGE_DIR:${user.home}/.learnloop/materials}
+    default-quota-bytes: ${LEARNLOOP_MATERIAL_DEFAULT_QUOTA_BYTES:2147483648}
+    trash-retention: ${LEARNLOOP_MATERIAL_TRASH_RETENTION:P30D}
+    orphan-retention: ${LEARNLOOP_MATERIAL_ORPHAN_RETENTION:PT24H}
+    access-log-retention: ${LEARNLOOP_MATERIAL_ACCESS_LOG_RETENTION:P90D}
+    idempotency-retention: ${LEARNLOOP_MATERIAL_IDEMPOTENCY_RETENTION:PT24H}
+    maintenance:
+      enabled: ${LEARNLOOP_MATERIAL_MAINTENANCE_ENABLED:true}
+      cron: ${LEARNLOOP_MATERIAL_MAINTENANCE_CRON:0 15 3 * * *}
+      zone: ${LEARNLOOP_MATERIAL_MAINTENANCE_ZONE:UTC}
+      batch-size: ${LEARNLOOP_MATERIAL_MAINTENANCE_BATCH_SIZE:100}
+      max-batches-per-run: ${LEARNLOOP_MATERIAL_MAINTENANCE_MAX_BATCHES_PER_RUN:20}
   course:
     knowledge-import:
       max-file-bytes: ${LEARNLOOP_COURSE_KNOWLEDGE_IMPORT_MAX_FILE_BYTES:5242880}

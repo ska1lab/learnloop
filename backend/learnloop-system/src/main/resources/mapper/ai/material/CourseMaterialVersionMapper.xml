@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.material.mapper.CourseMaterialVersionMapper">
+
+    <sql id="versionColumns">
+        id, course_id, material_id, file_id, version_no, original_file_name,
+        state, index_status, hidden_content_status, hidden_confirmed_by, hidden_confirmed_at,
+        failure_code, failure_reason, creator, create_time, updater, update_time
+    </sql>
+
+    <insert id="insertVersion" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO course_material_version (
+            course_id, material_id, file_id, version_no, original_file_name,
+            state, index_status, hidden_content_status, hidden_confirmed_by, hidden_confirmed_at,
+            failure_code, failure_reason, creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{materialId}, #{fileId}, #{versionNo}, #{originalFileName},
+            #{state}, #{indexStatus}, #{hiddenContentStatus}, #{hiddenConfirmedBy}, #{hiddenConfirmedAt},
+            #{failureCode}, #{failureReason}, #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+    </insert>
+
+    <select id="selectById" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion" flushCache="true">
+        SELECT <include refid="versionColumns"/>
+        FROM course_material_version
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion" flushCache="true">
+        SELECT <include refid="versionColumns"/>
+        FROM course_material_version
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectInMaterial" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion" flushCache="true">
+        SELECT <include refid="versionColumns"/>
+        FROM course_material_version
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND id = #{id}
+    </select>
+
+    <select id="selectInMaterialForUpdate" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion" flushCache="true">
+        SELECT <include refid="versionColumns"/>
+        FROM course_material_version
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByMaterialId" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion" flushCache="true">
+        SELECT <include refid="versionColumns"/>
+        FROM course_material_version
+        WHERE material_id = #{materialId}
+        ORDER BY version_no DESC, id DESC
+    </select>
+
+    <select id="selectCurrentByMaterial" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion" flushCache="true">
+        SELECT <include refid="versionColumns"/>
+        FROM course_material_version
+        WHERE material_id = #{materialId}
+          AND state = 'CURRENT'
+        LIMIT 1
+    </select>
+
+    <select id="selectCandidateByMaterial" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion" flushCache="true">
+        SELECT <include refid="versionColumns"/>
+        FROM course_material_version
+        WHERE material_id = #{materialId}
+          AND state = 'CANDIDATE'
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <select id="maxVersionNo" resultType="int" flushCache="true">
+        SELECT COALESCE(MAX(version_no), 0)
+        FROM course_material_version
+        WHERE material_id = #{materialId}
+    </select>
+
+    <update id="updateState">
+        UPDATE course_material_version
+        SET state = #{newState},
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND state = #{expectedState}
+    </update>
+
+    <update id="invalidateCandidatesByMaterial">
+        UPDATE course_material_version
+        SET state = 'INVALIDATED',
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE material_id = #{materialId}
+          AND state = 'CANDIDATE'
+    </update>
+
+    <update id="invalidateCandidatesByCourse">
+        UPDATE course_material_version
+        SET state = 'INVALIDATED',
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND state = 'CANDIDATE'
+    </update>
+
+    <update id="updateHiddenConfirm">
+        UPDATE course_material_version
+        SET hidden_confirmed_by = #{confirmedBy},
+            hidden_confirmed_at = #{confirmedAt},
+            updater = #{updater},
+            update_time = #{confirmedAt}
+        WHERE id = #{id}
+          AND hidden_content_status = 'HIDDEN_DETECTED'
+          AND hidden_confirmed_by IS NULL
+          AND hidden_confirmed_at IS NULL
+    </update>
+
+    <update id="resetIndexForRestore">
+        UPDATE course_material_version
+        SET index_status = 'PENDING',
+            failure_code = NULL,
+            failure_reason = NULL,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+    </update>
+
+    <update id="resetHiddenForRestore">
+        UPDATE course_material_version
+        SET hidden_content_status = #{hiddenContentStatus},
+            hidden_confirmed_by = NULL,
+            hidden_confirmed_at = NULL,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+    </update>
+
+    <update id="markPurgedByMaterialId">
+        UPDATE course_material_version
+        SET state = 'PURGED',
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE material_id = #{materialId}
+          AND state &lt;&gt; 'PURGED'
+    </update>
+
+    <select id="countCandidatesByCourse" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_material_version
+        WHERE course_id = #{courseId}
+          AND state = 'CANDIDATE'
+    </select>
+</mapper>

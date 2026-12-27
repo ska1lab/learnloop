@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.material.mapper.CourseMaterialFileMapper">
+
+    <sql id="fileColumns">
+        id, course_id, storage_key, file_format, size_bytes, sha256,
+        purge_requested_at, purged_at, creator, create_time, updater, update_time
+    </sql>
+
+    <insert id="insertFile" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO course_material_file (
+            course_id, storage_key, file_format, size_bytes, sha256,
+            purge_requested_at, purged_at, creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{storageKey}, #{fileFormat}, #{sizeBytes}, #{sha256},
+            #{purgeRequestedAt}, #{purgedAt}, #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+    </insert>
+
+    <select id="selectById" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialFile" flushCache="true">
+        SELECT <include refid="fileColumns"/>
+        FROM course_material_file
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialFile" flushCache="true">
+        SELECT <include refid="fileColumns"/>
+        FROM course_material_file
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectActiveByCourseAndSha" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialFile" flushCache="true">
+        SELECT <include refid="fileColumns"/>
+        FROM course_material_file
+        WHERE course_id = #{courseId}
+          AND sha256 = #{sha256}
+          AND purged_at IS NULL
+        LIMIT 1
+    </select>
+
+    <update id="markPurgeRequestedByMaterialId">
+        UPDATE course_material_file f
+        SET purge_requested_at = #{requestedAt},
+            updater = #{updater},
+            update_time = #{requestedAt}
+        WHERE f.purged_at IS NULL
+          AND f.purge_requested_at IS NULL
+          AND f.id IN (
+              SELECT v.file_id FROM course_material_version v WHERE v.material_id = #{materialId}
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM course_material_version v2
+              JOIN course_material m2 ON m2.id = v2.material_id
+              WHERE v2.file_id = f.id
+                AND m2.id &lt;&gt; #{materialId}
+                AND m2.purged_at IS NULL
+          )
+    </update>
+
+    <select id="selectPurgeReadyFilesForMaterial" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialFile" flushCache="true">
+        SELECT <include refid="fileColumns"/>
+        FROM course_material_file f
+        WHERE f.purged_at IS NULL
+          AND f.purge_requested_at IS NOT NULL
+          AND f.id IN (
+              SELECT v.file_id FROM course_material_version v WHERE v.material_id = #{materialId}
+          )
+        ORDER BY f.id
+    </select>
+
+    <select id="selectFilesForMaterial" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialFile" flushCache="true">
+        SELECT DISTINCT f.id, f.course_id, f.storage_key, f.file_format, f.size_bytes, f.sha256,
+               f.purge_requested_at, f.purged_at, f.creator, f.create_time, f.updater, f.update_time
+        FROM course_material_file f
+        JOIN course_material_version v ON v.file_id = f.id
+        WHERE v.material_id = #{materialId}
+        ORDER BY f.id
+    </select>
+
+    <update id="markPurged">
+        UPDATE course_material_file
+        SET purged_at = #{purgedAt},
+            updater = #{updater},
+            update_time = #{purgedAt}
+        WHERE id = #{id}
+          AND purged_at IS NULL
+    </update>
+
+    <select id="countUnpurgedByStorageKey" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_material_file
+        WHERE storage_key = #{storageKey}
+          AND purged_at IS NULL
+    </select>
+
+    <select id="countActiveJobsForStorageKey" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_material_file f
+        JOIN course_material_version v ON v.file_id = f.id
+        JOIN rag_index_job j ON j.version_id = v.id
+        WHERE f.storage_key = #{storageKey}
+          AND j.status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </select>
+
+    <select id="countUnpurgedReferencesForFileExcludingMaterial" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_material_version v
+        JOIN course_material m ON m.id = v.material_id
+        WHERE v.file_id = #{fileId}
+          AND m.id &lt;&gt; #{excludeMaterialId}
+          AND m.purged_at IS NULL
+    </select>
+</mapper>

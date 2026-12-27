@@ -1,6 +1,6 @@
 # M3 课程资料、模型与问答工程契约
 
-> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）已实现，见[模型接入实现（M3-E02）](#模型接入实现m3-e02)；其余业务模块仍为待实现基线。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
+> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）与独立文档解析组件（M3-E04，#98）已实现；索引、检索与问答仍为待实现基线。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
 
 ## 模块与数据模型
 
@@ -9,7 +9,7 @@
 | 子包 | 职责 | 计划核心表 |
 | --- | --- | --- |
 | `model` | 模型配置、凭据、客户端注册与调用 | `ai_model_config`、`ai_model_config_version`、`ai_embedding_space` |
-| `material` | 资料、版本、原件、回收站和知识点关联 | `course_material`、`course_material_version`、`course_material_file`、`course_material_knowledge_point` |
+| `material` | 资料、版本、原件、回收站、知识点关联、配额、幂等与访问日志（E03 已实现） | `course_material`、`course_material_version`、`course_material_file`、`course_material_knowledge_point`、`course_material_quota`、`course_material_idempotency`、`course_material_access_log`（另有 E03 前置的 `rag_index_job`） |
 | `indexing` | 解析、分块、向量化和任务调度 | `rag_chunk_set`、`rag_document_chunk`、`rag_chunk_embedding`、`rag_index_job`、`rag_course_index_state` |
 | `retrieval` | 授权检索、证据选择 | 关联成员、资料、版本、切片与向量，执行[受控 SQL](../adr/0007-custom-pgvector-table-over-spring-ai-vectorstore.md) |
 | `qa` | 会话范围、轮次、回答、证据、引用与反馈 | `rag_conversation`、`rag_conversation_material`、`rag_qa_turn`、`rag_qa_evidence`、`rag_qa_citation`、`rag_qa_feedback` |
@@ -29,13 +29,15 @@
 - **迁移与路由**：**不占用 Flyway 迁移号**，无新增表、Mapper XML、权限种子、控制器、文件路由或配置项。
 - **验证**：`.\backend\mvnw.cmd -f backend/pom.xml -pl learnloop-system -am test '-Dtest=cn.learnloop.system.ai.indexing.parser.*Test' '-Dsurefire.failIfNoSpecifiedTests=false'`（8 个测试类 112 项通过）；解析在保留总预算的同时使用有界工作池与许可准入，满载快速拒绝，超时后无法中断的第三方调用会占用名额直至返回（有界降级，后续可评估进程级隔离）；记录见 [M3 验收实施证据](rag-acceptance.md#实施证据登记)。
 
+E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/V025__create_course_material_tables.sql) 与 [V026__seed_course_material_permissions.sql](../../sql/migrations/V026__seed_course_material_permissions.sql)：建立 7 张资料表与 `rag_index_job`，种子 8 项 `course:material:{list,query,upload,update,replace,delete,restore,download}` 权限（教师全部、学生仅 list/query/download、管理员不授予）。
+
 ## 资源与授权
 
 沿用[统一 API 契约](api-contract.md)与[课程 API](course-api.md)，返回 `CommonResult<T>`、`PageResult<T>`，ID 用十进制字符串，时间点传 UTC。下表中 W、M 分别表示 `/api/web/courses/{courseId}`、`/api/mobile/courses/{courseId}`，S 表示 `/api/web/system`。
 
 | 资源路径 | 操作边界 |
 | --- | --- |
-| W、M 下的 `/materials` | 教师查阅、上传、编辑、替换、删除、恢复。学生仅查阅和下载获授权的资料 |
+| W、M 下的 `/materials` | 教师查阅、上传、编辑、替换、删除、恢复及确认隐藏内容（`POST .../versions/{versionId}/confirm-hidden-content`）；另有 `/quota` 与 `GET .../versions/{versionId}/original`。学生仅查阅和下载获授权的资料。E03 已实现后端接口，Web/H5 页面待接入 |
 | W 下的 `/rag-index` | 本课教师维护索引 |
 | W、M 下的 `/conversations` | 本人会话与历史。首问可在一次请求中原子创建会话和首轮 |
 | `/conversations/{conversationId}/turns` | 同一课程路径下本人提交、查询轮次及管理本人反馈 |
@@ -53,13 +55,13 @@
 
 | 业务码段 | 领域 |
 | --- | --- |
-| `3000xx` | 资料与文件校验 |
-| `3001xx` | 版本、配额与回收站 |
+| `3000xx` | 资料与文件校验（E03 已定义 `300001`–`300010`） |
+| `3001xx` | 版本、配额与回收站（E03 已定义 `300101`–`300112`） |
 | `3002xx` | 索引与向量空间 |
 | `3003xx` | 模型配置与服务调用 |
 | `3004xx` | 会话、问答与引用 |
 | `3005xx` | 反馈与运行统计 |
-| `3009xx` | 并发、幂等与状态冲突 |
+| `3009xx` | 并发、幂等与状态冲突（E03 已定义 `300901`–`300903`） |
 
 请求层沿用 HTTP 401、403、429、503 及现有业务错误约定。成功读到轮次时，即使该轮失败或取消，查询仍返回成功，客户端依据持久化状态展示结果。
 
@@ -125,7 +127,7 @@
 | `ai_embedding_space` | 不可变向量空间身份：SHA-256 语义键（provider + modelName + 实测模型修订 + dimensions + inputProcessingVersion）、创建来源版本、退役时间 | `space_key` 唯一；同维度不同模型必得不同空间；退役空间可被再次切回时激活 |
 | `ai_runtime_control` | 单行（`id=1`）全局紧急停用状态、操作人、时间、版本 | 迁移内初始化启用行；仅允许 `global_disabled` 与对应字段一致的状态 |
 | `ai_invocation_log` | 每次实际外部调用：purpose、模型/配置/版本、traceId、任务引用、时间/耗时、成功与脱敏失败分类、重试次数、HTTP 状态、token 用量 | 不保存问题/回答/资料正文/提示词/向量/供应商原始响应；索引覆盖时间、配置、用途、追踪号 |
-| `ai_idempotency_record` | 通用幂等记录：`(actor_user_id, operation, scope_key, idem_key)` 唯一、请求指纹、状态、只含白名单结果的响应 JSON、过期时间（24h） | 供模型测试及后续 E03/E06/E07 复用 |
+| `ai_idempotency_record` | 通用幂等记录：`(actor_user_id, operation, scope_key, idem_key)` 唯一、请求指纹、状态、只含白名单结果的响应 JSON、过期时间（24h） | 供模型测试及后续 E06/E07 复用（E03 使用独立的 `course_material_idempotency`） |
 
 - `V023__create_ai_model_tables.sql` 创建上述表、约束、检查与索引，并插入 `ai_runtime_control` 初始行。
 - `V024__seed_ai_model_permissions.sql` 仅向 `admin` 角色授予 10 项 `system:ai-model:{list,query,create,update,delete,test,activate,disable,emergency-disable,emergency-restore}`，不授予教师/学生或课程权限。
@@ -230,3 +232,11 @@
 - 定向检查命令（需真实 PG 与 `DB_PASSWORD`）：
   `./backend/mvnw.cmd -f backend/pom.xml -pl learnloop-admin -am test -Dtest="AiModelAdminPostgresTest,AiEmbeddingSwitchPostgresTest,FlywayMigrationPostgresTest,ProductionIsolationTest" -Dsurefire.failIfNoSpecifiedTests=false`
   以及 `-pl learnloop-system -am test -Dtest="cn.learnloop.system.ai.**"`；全量检查见[编码规范](../code-standards.md#验收清单acceptance-criteria)。
+
+## E03 实现位置与验证
+
+- 迁移与权限：`sql/migrations/V025__create_course_material_tables.sql`、`sql/migrations/V026__seed_course_material_permissions.sql`（7 张资料表与 `rag_index_job`；8 项 `course:material:*` 权限：教师全部、学生仅 list/query/download、管理员不授予）。
+- 领域与服务：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/material/`（`domain`、`mapper`、`storage`、`validation`、`service`、`maintenance`）；XML 位于 `backend/learnloop-system/src/main/resources/mapper/ai/material/`；错误码位于 `backend/learnloop-common/src/main/java/cn/learnloop/common/exception/enums/MaterialErrorCodeConstants.java`；审计事件追加于 `backend/learnloop-system/src/main/java/cn/learnloop/system/system/domain/enums/AuditEventType.java`。
+- 接口：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseMaterialController.java` 与 `.../mobile/MobileCourseMaterialController.java`；私有原件存储、配额、留存与 multipart 限额配置在 `backend/learnloop-admin/src/main/resources/application.yaml` 的 `learnloop.material.*` 与 `spring.servlet.multipart.*`（单文件 50 MiB/请求 55 MiB，业务层按格式保留更严格上限）。
+- 维护与钩子：`MaterialMaintenanceService`/`MaterialMaintenanceScheduler` 处理到期回收站清理、幂等与访问日志留存、孤立原件与暂存区清理；`MaterialArchiveHook`、`MaterialVersionGuard`、`MaterialKnowledgePointReferenceChecker`、`MaterialCourseDeletableChecker` 供归档、索引、知识点与课程删除调用。
+- 已验证（2026-12-28，含 #98/#96 合入后）：单元/控制器 `PptxHiddenContentInspectorTest`、`MaterialFileValidatorTest`、`MaterialRulesTest`、`MaterialFileStorageTest`、`WebCourseMaterialControllerTest`、`MobileCourseMaterialControllerTest`、`MigrationResourcesTest`、`MaterialMultipartLimitContainerTest`（2 项，容器层单文件/请求超限均映射 `300004` 且不暴露旧 2 MB 文案）通过；真实 PostgreSQL `CourseMaterialPostgresTest` 6 项与 `FlywayMigrationPostgresTest` 的 E03 迁移/权限/约束用例通过、零跳过；全量测试统计见 [M3 验收实施证据](rag-acceptance.md#实施证据登记)。Web/H5 页面、`rag_index_job` 消费、索引、检索与问答未实现。

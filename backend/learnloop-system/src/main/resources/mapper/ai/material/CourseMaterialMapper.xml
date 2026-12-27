@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.material.mapper.CourseMaterialMapper">
+
+    <sql id="materialColumns">
+        id, course_id, name, description, category, visibility, current_version_id,
+        deleted, deleted_at, deleted_by, purged_at, version,
+        creator, create_time, updater, update_time
+    </sql>
+
+    <insert id="insertMaterial" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO course_material (
+            course_id, name, description, category, visibility, current_version_id,
+            deleted, deleted_at, deleted_by, purged_at, version,
+            creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{name}, #{description}, #{category}, #{visibility}, #{currentVersionId},
+            #{deleted}, #{deletedAt}, #{deletedBy}, #{purgedAt}, #{version},
+            #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+    </insert>
+
+    <select id="selectByIdAny" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterial" flushCache="true">
+        SELECT <include refid="materialColumns"/>
+        FROM course_material
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterial" flushCache="true">
+        SELECT <include refid="materialColumns"/>
+        FROM course_material
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <update id="bindInitialCurrentVersion">
+        UPDATE course_material
+        SET current_version_id = #{currentVersionId},
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND current_version_id IS NULL
+          AND deleted = FALSE
+          AND purged_at IS NULL
+    </update>
+
+    <update id="updateMetadata">
+        UPDATE course_material
+        SET name = #{name},
+            description = #{description},
+            category = #{category},
+            visibility = #{visibility},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+          AND purged_at IS NULL
+    </update>
+
+    <update id="softDelete">
+        UPDATE course_material
+        SET deleted = TRUE,
+            deleted_at = #{deletedAt},
+            deleted_by = #{deletedBy},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{deletedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = FALSE
+          AND purged_at IS NULL
+    </update>
+
+    <update id="restore">
+        UPDATE course_material
+        SET deleted = FALSE,
+            deleted_at = NULL,
+            deleted_by = NULL,
+            visibility = 'TEACHER_ONLY',
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND deleted = TRUE
+          AND purged_at IS NULL
+    </update>
+
+    <update id="markPurged">
+        UPDATE course_material
+        SET purged_at = #{purgedAt},
+            updater = #{updater},
+            update_time = #{purgedAt}
+        WHERE id = #{id}
+          AND purged_at IS NULL
+    </update>
+
+    <sql id="listFromWhere">
+        FROM course_material m
+        LEFT JOIN course_material_version v
+               ON v.id = m.current_version_id AND v.material_id = m.id
+        LEFT JOIN course_material_file f
+               ON f.id = v.file_id
+        WHERE m.course_id = #{filter.courseId}
+        <choose>
+            <when test="filter.scope == 'TRASH'">
+                AND m.deleted = TRUE
+                AND m.purged_at IS NULL
+            </when>
+            <when test="filter.scope == 'STUDENT'">
+                AND m.deleted = FALSE
+                AND m.purged_at IS NULL
+                AND m.visibility = 'ALL_COURSE'
+                AND v.id IS NOT NULL
+                AND v.state = 'CURRENT'
+                AND (v.hidden_content_status = 'CLEAR'
+                     OR (v.hidden_content_status = 'HIDDEN_DETECTED' AND v.hidden_confirmed_at IS NOT NULL))
+            </when>
+            <otherwise>
+                AND m.deleted = FALSE
+                AND m.purged_at IS NULL
+            </otherwise>
+        </choose>
+        <if test="filter.scope == 'PROCESSING'">
+            AND (v.index_status IN ('PENDING', 'INDEXING')
+                 OR EXISTS (SELECT 1 FROM course_material_version cv
+                            WHERE cv.material_id = m.id AND cv.state = 'CANDIDATE'))
+        </if>
+        <if test="filter.scope == 'FAILED'">
+            AND (v.index_status = 'FAILED'
+                 OR EXISTS (SELECT 1 FROM course_material_version cv
+                            WHERE cv.material_id = m.id AND cv.state = 'CANDIDATE' AND cv.index_status = 'FAILED'))
+        </if>
+        <if test="filter.keywordPattern != null">
+            AND (m.name ILIKE #{filter.keywordPattern} ESCAPE '\'
+                 OR COALESCE(m.description, '') ILIKE #{filter.keywordPattern} ESCAPE '\')
+        </if>
+        <if test="filter.category != null">
+            AND m.category = #{filter.category}
+        </if>
+        <if test="filter.visibility != null">
+            AND m.visibility = #{filter.visibility}
+        </if>
+        <if test="filter.indexStatus != null">
+            AND v.index_status = #{filter.indexStatus}
+        </if>
+        <if test="filter.knowledgePointId != null">
+            AND EXISTS (SELECT 1 FROM course_material_knowledge_point kp
+                        WHERE kp.course_id = m.course_id
+                          AND kp.material_id = m.id
+                          AND kp.knowledge_point_id = #{filter.knowledgePointId})
+        </if>
+    </sql>
+
+    <select id="countMaterials" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        <include refid="listFromWhere"/>
+    </select>
+
+    <select id="selectMaterialPage" resultType="cn.learnloop.system.ai.material.domain.vo.MaterialListRow" flushCache="true">
+        SELECT m.id, m.course_id, m.name, m.description, m.category, m.visibility,
+               m.current_version_id, m.version, m.deleted, m.deleted_at, m.purged_at,
+               m.create_time, m.update_time,
+               v.id AS version_id,
+               v.version_no,
+               v.original_file_name,
+               f.file_format,
+               f.size_bytes,
+               v.index_status,
+               v.hidden_content_status,
+               v.hidden_confirmed_by,
+               v.hidden_confirmed_at,
+               v.failure_code,
+               v.failure_reason
+        <include refid="listFromWhere"/>
+        <choose>
+            <when test="filter.scope == 'TRASH'">
+                ORDER BY m.deleted_at DESC, m.id DESC
+            </when>
+            <otherwise>
+                ORDER BY m.update_time DESC, m.id DESC
+            </otherwise>
+        </choose>
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectMaterialIdsDueForPurge" resultType="long" flushCache="true">
+        SELECT m.id
+        FROM course_material m
+        JOIN course c ON c.id = m.course_id
+        WHERE m.purged_at IS NULL
+          AND m.deleted = TRUE
+          AND (m.deleted_at &lt;= #{deletedBefore} OR c.deleted = TRUE)
+          AND EXISTS (
+              SELECT 1
+              FROM course_material_version v
+              JOIN course_material_file f ON f.id = v.file_id
+              WHERE v.material_id = m.id
+                AND v.course_id = m.course_id
+                AND f.purged_at IS NULL
+                AND f.purge_requested_at IS NULL
+          )
+        ORDER BY m.id
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectMaterialIdsPendingPurge" resultType="long" flushCache="true">
+        SELECT DISTINCT v.material_id
+        FROM course_material_version v
+        JOIN course_material_file f ON f.id = v.file_id
+        WHERE f.purge_requested_at IS NOT NULL
+          AND f.purged_at IS NULL
+          AND v.state &lt;&gt; 'PURGED'
+        ORDER BY v.material_id
+        LIMIT #{limit}
+    </select>
+
+    <select id="countActiveByCourse" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_material
+        WHERE course_id = #{courseId}
+          AND deleted = FALSE
+          AND purged_at IS NULL
+    </select>
+</mapper>

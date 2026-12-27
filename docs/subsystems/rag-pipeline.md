@@ -1,6 +1,6 @@
 # 课程级 RAG 问答与引用追溯
 
-> 状态：**需求与设计基线已冻结**（业务表与接口待开发）。见[阶段、任务依赖及范围](rag-delivery.md)。
+> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端与 M3-E04 独立文档解析组件（#98）已实现（含上传/替换、版本与回收站、隐藏内容检测与确认、教师/学生接口、原件 Range 下载及五类文档解析分块），Web/H5 页面及索引、检索、问答待开发；见[阶段、任务依赖及范围](rag-delivery.md)。
 
 ## 职责与边界
 
@@ -8,7 +8,7 @@
 
 ## 离线索引流程（资料入库）
 
-1. 教师上传课程资料并绑定 `course_id` 和可见范围，可按[教学要素关联规则](course-knowledge.md#教学要素关联)关联本课程的多个知识点。
+1. 教师上传课程资料并绑定 `course_id` 和可见范围，可按[教学要素关联规则](course-knowledge.md#教学要素关联)关联本课程的多个知识点。E03 已实现该步后端的文件格式与大小校验、课程配额、同课判重、幂等上传/替换、私有原件分片存储与原子切换、PPTX 隐藏页/备注检测（`CLEAR`/`HIDDEN_DETECTED`/`INDETERMINATE`，仅全课开放前须教师逐版本确认）、删除/恢复与到期永久清理；切片与向量化尚未接入 `rag_index_job`。
 2. [索引任务](../adr/0016-persistent-index-jobs-with-leases.md)异步解析 PDF、PPTX、DOCX、TXT 或 Markdown，按[原文单元分块](../adr/0015-preserve-source-boundaries-when-chunking.md)。
 3. 每条切片须能定位到 `course_id`、`material_id`、`material_name`、`visibility`、`page_or_section`、`version` 和 `chunk_index`。检索时关联资料取得当前名称、可见性和知识点，引用位置取自原文，知识点路径不能替代原文位置。
 4. 生成 Embedding 向量写入 `pgvector` 表，并更新资料索引状态（`PENDING` / `INDEXING` / `READY` / `FAILED`）。
@@ -64,10 +64,10 @@
 
 模块分工、核心表、迁移顺序、资源路径与权限、错误与轮次状态、幂等、审计及留存见 [M3 工程契约](rag-engineering.md)。
 
-- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/`（`domain/{entity,bo,vo}`、`service/impl`、`mapper`）
+- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/`（E03 `material/` 的 `domain/{entity,bo,vo}`、`service/impl`、`storage`、`validation`、`maintenance`、`mapper`；其余子包待建）
 - 已实现解析组件（M3-E04 #98）：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/parser/`。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)` 只接收已授权文件名与字节（不接收路径或 URL），输出不可变 `ParsedMaterial`（原文单元、切片、预览、覆盖、告警、Office 信号），失败抛 `MaterialParseException(ParseFailureCode)`；不访问数据库、网络或模型。
-- XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`
-- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`）
+- XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`（E03 位于 `material/`）
+- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`；E03 已实现 `WebCourseMaterialController` 与 `MobileCourseMaterialController`）
 
 ## 待补充（业务开发落地后）
 

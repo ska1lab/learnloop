@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.material.mapper.CourseMaterialAccessLogMapper">
+
+    <insert id="insertLog" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO course_material_access_log (
+            course_id, material_id, version_id, actor_user_id, actor_role,
+            access_type, range_start, range_end, client_type, ip_address, accessed_at
+        ) VALUES (
+            #{courseId}, #{materialId}, #{versionId}, #{actorUserId}, #{actorRole},
+            #{accessType}, #{rangeStart}, #{rangeEnd}, #{clientType}, #{ipAddress}, #{accessedAt}
+        )
+    </insert>
+
+    <delete id="deleteOlderThan">
+        DELETE FROM course_material_access_log
+        WHERE id IN (
+            SELECT id FROM course_material_access_log
+            WHERE accessed_at &lt; #{cutoff}
+            ORDER BY id
+            LIMIT #{limit}
+        )
+    </delete>
+</mapper>
