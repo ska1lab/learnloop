@@ -317,6 +317,40 @@ export async function downloadXlsx(url: string): Promise<Blob> {
   return new Blob([response.data], { type: xlsxMime })
 }
 
+export interface XlsxDownloadResult {
+  blob: Blob
+  fileName: string | null
+}
+
+/**
+ * 发起 POST 并下载 XLSX；业务错误或服务不可用时按统一 JSON 错误抛出，绝不返回伪造文件。
+ */
+export async function downloadXlsxPost(
+  url: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<XlsxDownloadResult> {
+  const response = await rawClient.post<ArrayBuffer>(url, body, {
+    responseType: 'arraybuffer',
+    signal,
+  })
+  if (!(response.data instanceof ArrayBuffer)) {
+    throw new ApiError({ kind: 'invalid_response', code: null, message: '导出文件下载失败' })
+  }
+  let fileName: string | null = null
+  const disposition = response.headers['content-disposition']
+  if (typeof disposition === 'string') {
+    const match = /filename="?([^";]+)"?/i.exec(disposition)
+    if (match?.[1]) {
+      fileName = match[1].trim()
+    }
+  }
+  return {
+    blob: new Blob([response.data], { type: xlsxMime }),
+    fileName,
+  }
+}
+
 export async function downloadAvatar(url: string): Promise<Blob> {
   if (!/^\/api\/web\/(profile|system\/users\/\d+)\/avatar\?v=[a-f0-9-]{36}$/.test(url))
     throw new Error('头像地址无效')

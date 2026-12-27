@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { AlertCircle, CheckCircle2, Clock3, Users } from 'lucide-vue-next'
 import AnalyticsRatioBar from '@/components/courses/analytics/AnalyticsRatioBar.vue'
+import CourseAnalyticsTrendPanel from '@/components/courses/analytics/CourseAnalyticsTrendPanel.vue'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -11,6 +12,12 @@ import {
 
 const props = defineProps<{
   overview: CourseAnalyticsOverview
+  courseId: string
+  snapshotId: string | null
+}>()
+
+const emit = defineEmits<{
+  forbidden: [message: string]
 }>()
 
 const statusTotal = computed(() => {
@@ -97,6 +104,12 @@ const deadlineCards = computed(() => {
         </CardContent>
       </Card>
     </div>
+
+    <CourseAnalyticsTrendPanel
+      :course-id="courseId"
+      :snapshot-id="snapshotId"
+      @forbidden="emit('forbidden', $event)"
+    />
 
     <div class="grid gap-4 lg:grid-cols-2">
       <Card data-testid="overview-deadlines">

@@ -1,4 +1,6 @@
 import type {
+  CourseAnalyticsAttention,
+  CourseAnalyticsExportFile,
   CourseAnalyticsKnowledgeList,
   CourseAnalyticsOverview,
   CourseAnalyticsSnapshotList,
@@ -7,8 +9,10 @@ import type {
   CourseAnalyticsStudentQuery,
   CourseAnalyticsTaskPage,
   CourseAnalyticsTaskQuery,
+  CourseAnalyticsTrend,
+  CourseAnalyticsTrendPreset,
 } from '@/types/courseAnalytics'
-import { request } from '@/utils/request'
+import { downloadXlsxPost, request } from '@/utils/request'
 
 export interface CourseAnalyticsRequestOptions {
   snapshotId?: string | null
@@ -112,4 +116,53 @@ export function fetchCourseAnalyticsSnapshotsApi(
     method: 'GET',
     signal,
   })
+}
+
+export interface CourseAnalyticsTrendQuery {
+  range?: CourseAnalyticsTrendPreset | ''
+  from?: string
+  to?: string
+}
+
+export function fetchCourseAnalyticsTrendApi(
+  courseId: string,
+  query: CourseAnalyticsTrendQuery = {},
+  options: CourseAnalyticsRequestOptions = {},
+): Promise<CourseAnalyticsTrend> {
+  const params: Record<string, string | number> = {}
+  const snapshotId = options.snapshotId?.trim()
+  if (snapshotId) params.snapshotId = snapshotId
+  if (query.range !== undefined && query.range !== '') params.range = query.range
+  if (query.from?.trim()) params.from = query.from.trim()
+  if (query.to?.trim()) params.to = query.to.trim()
+  return request<CourseAnalyticsTrend>({
+    url: `${basePath(courseId)}/trend`,
+    method: 'GET',
+    params,
+    signal: options.signal,
+  })
+}
+
+export function fetchCourseAnalyticsAttentionApi(
+  courseId: string,
+  options: CourseAnalyticsRequestOptions = {},
+): Promise<CourseAnalyticsAttention> {
+  return request<CourseAnalyticsAttention>({
+    url: `${basePath(courseId)}/attention`,
+    method: 'GET',
+    params: snapshotParams(options.snapshotId),
+    signal: options.signal,
+  })
+}
+
+export function exportCourseAnalyticsApi(
+  courseId: string,
+  snapshotId: string | null,
+  signal?: AbortSignal,
+): Promise<CourseAnalyticsExportFile> {
+  return downloadXlsxPost(
+    `${basePath(courseId)}/export`,
+    { snapshotId: snapshotId ?? null, confirmed: true },
+    signal,
+  )
 }
