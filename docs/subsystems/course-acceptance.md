@@ -480,6 +480,17 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 - **失败反馈**：拦截下一次导出请求并按服务端审计失败契约返回 HTTP `503` JSON“导出审计写入失败，未导出文件”，弹窗保留并展示错误及“本次未触发浏览器下载”，下载计数不变；未生成文件。
 - **H5 个人趋势**：学生 `2023001001` 在 H5 课程 C1「进度」页查看默认 14 天（合计 2 人次）并切换近 7 天（合计 1 人次），网络仅发出 `/analytics/me/trend?range=7`、无 `/analytics/me` 概览重拉，上方必做概要与到期信息保持不变；页面不含其他学生学号、待关注或导出入口。
 
+### T11 P1 双轴代码复审与修正（2026-12-27 后续）
+
+对 `4ae275a..HEAD`（`b880cf4`、`e8e726d`、`96208b1`、`5386d89`、`79959f0`、`4e692ad`）完成 Standards 与 Spec 双轴复审后，在不改变已记录契约与 P0/P1 结果的前提下修正并补齐回归测试：
+
+- **归档交接后可读**：`CourseAnalyticsPostgresTest.t11ArchivedSnapshotTrendExportRemainReadableByHandoverRecipient` 覆盖原负责人被禁用、管理员异常交接已归档课程后，新负责人读取快照列表、概览、任务、趋势与导出（归档来源、批次、冻结任务、审计操作者为新负责人），验证交接不破坏归档只读与审计边界。
+- **损坏快照 fail-closed**：`CourseAnalyticsPostgresTest.t11CorruptedSnapshotFailsClosedWith503AcrossReadsTrendMobileAndExport` 在隔离测试内暂时移除不可变触发器写入合法 JSON 但缺少必需字段的快照内容，验证概览、教师趋势、Mobile `/me`、`/me/trend` 与导出均返回 `503` JSON，导出无文件头/字节且不新增导出审计；测试结束恢复触发器。后端查询与反序列化异常统一映射 `503`（快照 JSON 内容损坏不降级为实时值，也不逃逸为 `500`）。
+- **Web 批次列表失败不伪装为空/实时**：`CourseAnalyticsView.spec.ts` 覆盖 `/analytics/snapshots` 首次 `503` 时显示“批次列表加载失败”与重试、归档来源仍读归档元数据、不显示批次选择器且不提供实时兜底；重试成功后恢复选择器。快照列表失败或归档且无默认批次时不再按“无默认批次”回退 `LIVE`。
+- **H5 趋势缓存与来源联动**：`mobileAnalytics.spec.ts` 验证趋势缓存按“课程 + 规范化查询”区分，切换范围互不覆盖，课程级清理同时清除该课全部查询缓存；`MobileAnalyticsTrendPanel.spec.ts` 覆盖页面保持挂载且概览来源由 `LIVE` 变为 `ARCHIVE` 时按当前范围重拉趋势并展示归档来源；`MobileProgressTab.spec.ts` 验证范围结果与概览不受影响。
+- **导出范围收敛**：知识点工作表移除未要求的 `节点类型`/`状态`/`涉及学生数` 列，仅保留契约规定的知识点完整路径、关联必做/选做任务数与去重任务完成率；实时导出回退文件名带 `-live.xlsx`。删除未使用的 mapper SQL、趋势 UTC 窗口辅助与重复审计插入代码，学生明细目标不存在拒绝事件改记 `STUDENT_ANALYTICS` 资源类型。
+- **复审后完整检查**：后端 `test package`（含真实 PG/Redis，`learnloop-admin` 181 项、0 skipped，其中 `CourseAnalyticsPostgresTest` 16 项）通过；Web `lint` / `format:check` / `type-check` / `test:unit`（34 文件 273 项）/ `build-only` 通过；Mobile 仅 H5：`build:h5` / `type-check` / `lint` / `test:run`（19 文件 134 项）通过。未重新运行原生 App/小程序（按约定仅验收 H5），未新增独立真实浏览器截图；既有 H06 浏览器证据仍对应原 P1 前端行为，复审修正部分由上述组件/集成测试覆盖。
+
 **P1 未运行项与边界**：按约定未运行原生 App 或小程序（仅 H5）；H06 的浏览器失败路径使用服务端 `503` 契约响应模拟，真实审计失败/生成失败的无文件与无审计残留由后端真实 PG 条件注入测试证明；未重新执行 M1 全量回归之外的独立人工真机测试。
 
 ### 历史记录
