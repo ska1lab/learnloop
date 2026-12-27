@@ -161,10 +161,11 @@ export const APP_PAGES = {
     title: '学情分析',
     group: '课程管理',
     allowedUserTypes: ['teacher'],
-    requiredPermission: 'course:course:query',
+    requiredPermission: 'course:analytics:query',
     apiPrefix: '/api/web/courses/:courseId/analytics',
-    constraint: '按课程范围聚合，避免跨课程数据泄漏',
-    summary: '展示当前课程的任务完成情况、学生与知识点统计分析（待 M2.4 接入）。',
+    constraint:
+      '双重权限：RBAC + 课程成员关系校验；仅统计当前有效学生与已发布任务，归档课程不返回实时值',
+    summary: '查看当前课程实时学情概览、任务分析、学生分析与知识点分析，历史成员与选做单列。',
   },
   [ROUTE_NAMES.courseSettings]: {
     path: 'settings',
@@ -191,9 +192,10 @@ export const APP_PAGES = {
     title: '学情追踪',
     group: '课程管理',
     allowedUserTypes: ['teacher'],
-    apiPrefix: '/api/web/analytics',
-    constraint: '按课程范围聚合，避免跨课程数据泄漏',
-    summary: '面向授课教师展示知识点掌握进度、薄弱环节与待关注学生清单。',
+    requiredPermission: 'course:analytics:query',
+    apiPrefix: '/api/web/courses/:courseId/analytics',
+    constraint: '按课程范围聚合，先选择授权课程再查看；独立管理员无教学统计入口与权限',
+    summary: '先选择一门授权授课课程，再进入该课程查看实时学情分析与学生任务完成情况。',
   },
   [ROUTE_NAMES.materials]: {
     path: 'materials',

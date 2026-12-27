@@ -9,6 +9,7 @@ import { createHttpError } from '@/http/tools/enum'
 import CourseDetail from '@/pages/course/detail.vue'
 import KnowledgeDetail from '@/pages/course/knowledge-detail.vue'
 import TaskDetail from '@/pages/course/task-detail.vue'
+import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { useMobileTasksStore } from '@/store/mobileTasks'
@@ -162,6 +163,34 @@ it('rejects a stale confirmation after another completion replaced the original'
   page.confirmRevoke()
   modal.mock.calls[1][0].success({ confirm: true })
   expect(update).toHaveBeenCalledWith('101', '7', false)
+})
+
+it('clears personal analytics cache and returns to forbidden state when progress reports 403', async () => {
+  vi.spyOn(courseApi, 'fetchMobileCourseDetailApi').mockResolvedValue({ id: '101' } as MobileCourseDetail)
+  vi.spyOn(useMobileTasksStore(), 'loadRecentTasks').mockResolvedValue([])
+  const coursesStore = useMobileCourseStore()
+  const analyticsStore = useMobileAnalyticsStore()
+  coursesStore.courses = [{ id: '101' }, { id: '202' }] as any
+  const page = setupPage(CourseDetail, { courseId: '101' }) as {
+    handleProgressForbidden: (message: string) => void
+  }
+  await vi.waitFor(() => expect(coursesStore.currentCourse?.id).toBe('101'))
+  analyticsStore.cache = {
+    101: { courseId: '101' } as any,
+    202: { courseId: '202' } as any,
+  }
+
+  page.handleProgressForbidden('无权访问该课程')
+  expect(analyticsStore.getAnalytics('101')).toBeNull()
+  expect(analyticsStore.getAnalytics('202')).not.toBeNull()
+  expect(coursesStore.currentCourse).toBeNull()
+  expect(coursesStore.detailErrorType).toBe('forbidden')
+  expect(coursesStore.detailError).toBe('无权访问该课程')
+  expect(coursesStore.courses.map(item => item.id)).toEqual(['202'])
+
+  analyticsStore.cache = { 101: { courseId: '101' } as any }
+  hooks.onUnload.mock.calls[0][0]()
+  expect(analyticsStore.getAnalytics('101')).toBeNull()
 })
 
 it('reloads for point-only and course changes but preserves the hidden knowledge page', async () => {

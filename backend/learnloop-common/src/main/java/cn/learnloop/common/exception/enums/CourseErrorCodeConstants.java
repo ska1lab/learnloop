@@ -35,6 +35,9 @@ public interface CourseErrorCodeConstants {
     // ========== 2005xx 学生任务执行与个人进度（#78） ==========
     ErrorCode COURSE_TASK_PROGRESS_NOT_CHANGEABLE = new ErrorCode(200501, "当前学习进度不可更改，请刷新后重试");
 
+    // ========== 2006xx 学情统计（#80） ==========
+    ErrorCode COURSE_ANALYTICS_BATCH_UNAVAILABLE = new ErrorCode(200601, "该课程统计批次暂不可用");
+
     // ========== 2007xx 异常交接（供 #72 复用） ==========
     ErrorCode COURSE_HANDOVER_CONDITION_CHANGED = new ErrorCode(200701, "课程交接条件已变化，请刷新后重试");
     ErrorCode COURSE_HANDOVER_DUPLICATE_OFFERING = new ErrorCode(200702, "交接会导致目标教师重复开课冲突");

@@ -1,6 +1,6 @@
 # M2 交付与验收
 
-> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度、T09（#79）任务延期/撤回/复制与教师任务进度与真实工作台已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77)、[M2.3 T08 阶段证据](#m23-t08-阶段证据78)、[M2.3 T09 阶段证据](#m23-t09-阶段证据79) 与 [M2.3 汇总证据](#m23-汇总证据)。M2.4 学情统计、归档快照与完整统计排除（T10 #80）尚未实现与验收。分期范围见[课程总览](course-loop.md#m2-交付范围)。
+> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度、T09（#79）任务延期/撤回/复制与教师任务进度与真实工作台，以及 M2.4 T10（#80）实时学情统计与本人学习概览已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77)、[M2.3 T08 阶段证据](#m23-t08-阶段证据78)、[M2.3 T09 阶段证据](#m23-t09-阶段证据79)、[M2.3 汇总证据](#m23-汇总证据) 与 [M2.4 T10 阶段证据](#m24-t10-阶段证据80)。**完整 H05 尚未通过**：归档快照、升级补建、趋势、待关注名单与导出（T11 #81）尚未实现与验收；#80 仅完成 LIVE 口径、归档 `200601` 门禁与自动化/浏览器分项证据。分期范围见[课程总览](course-loop.md#m2-交付范围)。
 
 ## 阶段门槛
 
@@ -364,6 +364,33 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 | H5 自动化 | 最终依次运行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`，均退出 0。15 文件 106 项全部通过。其中[页面测试](../../mobile/src/router/__tests__/courseDetail.spec.ts) 8 项覆盖滚动、改参、隐藏与卸载、跨版本撤销确认等。[任务 Store 测试](../../mobile/src/store/__tests__/mobileTasks.spec.ts) 20 项，新增迟到查看、完成、冲突重载错误，以及进度版本保护和并发查看去重。 |
 | Playwright · 改参与返回 | 同课仅改 `pointId` 原先无请求，修复后重新取数并移除旧关联任务，前置点入栈和返回各加载一次。跨课知识点与任务显示 403，保留会话。空白课程参数显示错误。390×550 连续改参后筛选「有截止」进入详情再返回，补修前 375px 降至 44px，补修后保持 375px，带 `due=WITH_DUE` 的列表请求仅一次。切到同名 2 班无原任务。 |
 | Playwright · 查看与进度 | 从任务进入知识点，在可见文档主动派发 `visibilitychange`，隐藏任务的查看上报从 1 次降至 0 次，返回任务后上报 1 次。另暂挂 A 的 `/views` 请求，切到 B 后由教师撤回 A，再放行至真实后端。A 返回 `200402`，B 保持可见并可完成、确认撤销、重做。 |
+
+### M2.4 T10 阶段证据（#80）
+
+2026-12-27 在 `issue-80-course-analytics`（基于 `main @ 5b7464d`）完成 #80 交付：仅补充 V020 学情读取权限种子、Web 5 项与 Mobile 1 项实时（`LIVE`）学情接口、Web 四视图/全局选课与 H5 本人学习概览。**不含** T11（#81）的归档快照表/归档 hook/升级补建/快照读取、趋势 F09、待关注 F10、导出 F11 与完整 H05；归档课程在 #80 仅验证授权后返回 `200601` 且不展示实时值。
+
+| 编号 | 结论 | 主要证据 | 边界/未运行 |
+| --- | --- | --- | --- |
+| F01 | 通过 | `AnalyticsRulesTest`、`AnalyticsCalculatorTest` 与 `CourseAnalyticsPostgresTest.f01RequiredCompletionUsesPersonTimesAndZeroDenominatorIsNull`：2/2、1/2、0/1 → 3/5 = 60.0%（非个人百分比平均），无必做课程 `percent=null`、任务/学生比例为 null；Web `CourseAnalyticsView.spec.ts` 与 H5 `MobileProgressTab.spec.ts` 断言零分母显示“暂无数据”。 | 无 |
+| F02 | 通过 | `AnalyticsRulesTest`、`AnalyticsCalculatorTest` 与 `f02DeadlinesClassifyOnTimeOverdueCompletedOverdueIncompleteAndDedupeStudents`：100 个到期人次中按时 70、逾期完成 10、逾期未完成 20，四项比例 70/10/20/80；五类状态分布不重不漏；逾期人数 5 人按学生去重；北京时间截止分钟边界 `due_at+1min` 前后切换、未到期/无截止/选做/历史/撤回/草稿排除，延期后按当前 `due_at` 重算。 | 无 |
+| F03 | 通过 | `AnalyticsCalculatorTest.knowledgeAggregationCountsEachLeafPointButDeduplicatesChapterAndCourse` 与 `f03KnowledgePointsDeduplicateChapterAndCourseAndKeepArchivedReferencedPoints`：同任务关联同章三点，三点各 1 次、章节与课程按 `(taskId, studentId)` 去重各 1 次；保留仍被已发布任务引用的停用节点并标记；Web 任务/知识点面板与 H5 文案仅称任务进度，不出现“掌握度”字段或文案。 | 无 |
+| F04 | 通过（#80 LIVE 口径） | `f04MembershipChangesOptionalHistoricalAndWithdrawnAreSeparated` 与真实 HTTP：账号禁用/成员退课/移除退出当前有效学生并进入历史单列，重新启用/重入按当前成员计算；未打开任务学生仍出现在列表；撤回任务完全移出当前统计；选做仅算单项参与率且无逾期指标；历史补学只单列，不进入必做分子/分母、逾期、状态分布或选做参与率。 | 归档快照内历史口径留待 #81 |
+| F05 | 通过（#80 LIVE 范围） | `f05G02H05PermissionsPrivacyNoWriteArchivedPreparingAnd503`：负责人/协作教师仅见本课必要字段；学生 `/me` 仅本人，不含 `activeStudentCount`、同学名单、排名、掌握度或他人记录；独立管理员、其他教师、非成员兼任管理员、教师调用 Mobile 接口均 `403`；筹备课教师 `200002`、学生 `403` 并记拒绝；归档教师/学生均 `200601` 且 `data=null`；读取前后审计、进度、进度事件、`last_viewed_at` 均无变化；跨课明细目标 `403`；数据库错误 `503` 而非空态/“暂无数据”。`WebCourseAnalyticsControllerTest` 验证 5 个 Web 接口显式 `@PreAuthorize("@ss.hasPermission('course:analytics:query')")`、Mobile 接口 `course:analytics:me` 与 `Cache-Control: no-store`。 | 归档快照内容、导出审计与完整 H05 留待 #81 |
+| G02 | 通过（#80） | `f05...` 真实 HTTP 覆盖缺操作权限/缺成员资格/跨课 `courseId`/跨课学生明细/管理员/兼任管理员/教师越端均 `403`、保留会话并写 `COURSE_ACCESS_DENIED`；Web `guard.spec.ts` 验证 `/analytics` 与 `/courses/:id/analytics` 需要 `course:analytics:query`，无权限或独立管理员被拦截并保持会话；`CourseAnalyticsView.spec.ts` 验证 `403` 走课程禁止访问态；Mobile `courseDetail.spec.ts` 验证进度返回 `403` 清理对应课程缓存并回到无权态、保留其他课程缓存。 | 快照隔离与 #81 接口留待 #81 |
+| H05（本轮部分） | 自动化 + 真实浏览器（LIVE 部分）通过；**完整 H05 未通过** | 自动化：Web `CourseAnalyticsView.spec.ts` 覆盖四视图、课程/页签切换丢弃迟到响应、历史学生筛选、零分母“暂无数据”、归档 `200601`、筹备 `200002`、`503` 重试与 `403`；`GlobalAnalyticsView.spec.ts` 覆盖选择授权课程；`guard.spec.ts` 覆盖管理员无入口/直达拒绝；H5 `MobileProgressTab.spec.ts`、`mobileAnalytics.spec.ts`、`courseDetail.spec.ts` 覆盖仅本人数据与隐私文案、无同学/排名/掌握度、零分母“暂无数据”、归档 `200601` 不展示实时值、`503` 重试、`403` 清缓存、可见性恢复刷新、近期截止跳转，且打开不上报查看。真实浏览器（Playwright Chromium，隔离库演示数据）：Web 教师登录→全局学情选课→四视图（概览 `LIVE`、`60.0%`、`3 / 5`、到期 `66.7%`/`33.3%`；任务视图排除撤回/草稿并单列选做参与率 `33.3%`；当前/历史学生筛选、历史行“未计入当前统计”、当前学生明细 `50.0%` 与待完成必做、历史学生明细不计入提示；知识点视图保留已停用被引用节点并标记、章节去重 `60.0%`、无“掌握度”）；切页签触发归档后 `200601` 提示且不残留实时值。H5 学生登录→进入课程“进度”页签：仅本人 `50.0%`（`1 / 2`）、`LIVE` 元数据、隐私声明、无同学姓名/有效学生总数/掌握度、即将截止必做可进入任务详情并返回、`focus` 与返回后重新加载、全过程无课程写请求或查看上报；归档后重新加载显示“归档学情快照尚未接入”且不显示实时值。 | **归档后读取快照、恢复课程转实时统计与完整 H05 仍未验证，留待 #81；不得将 H05 标为通过** |
+| G01 / 迁移 | 通过 | `V020__seed_course_analytics_permissions.sql` 仅向 `teacher` 授予 `course:analytics:query`、向 `student` 授予 `course:analytics:me`，`ON CONFLICT DO NOTHING` 幂等，不授予 `admin`，不含 `course:analytics:export`，不创建快照表；`FlywayMigrationPostgresTest` 验证空库 20 次、`V001 → V020` 19 次、`V006 → V020` 14 次、`V012 → V020` 8 次、`V015 → V020` 5 次、`V017 → V020` 3 次、重复启动 0 次与精确权限 `admin`=14、`teacher`=39、`student`=14，并断言 `course_analytics_snapshot*` 不存在；`MigrationResourcesTest` 与 JAR 核对 `V001–V020` 完整存在。 | 快照表与导出权限留待 #81 |
+
+> 本轮完整检查、浏览器验证与隔离环境清理结果见下；`code-review` 补修在提交后记录；移动端仅验收 H5，未运行原生 App 或小程序。
+
+**本轮三端检查（2026-12-27，`issue-80-course-analytics`）**
+
+| 范围 | 命令与结果 |
+| --- | --- |
+| 后端 | `\.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PostgreSQL 17 + Redis 7）退出 0：`learnloop-common` 4 项、`learnloop-framework` 11 项、`learnloop-system` 175 项、`learnloop-admin` 166 项，合计 356 项全部通过，失败/错误/跳过均为 0；其中 37 个 `*PostgresTest` 类实际执行 102 项；分析专项 `AnalyticsRulesTest` 6 项、`AnalyticsCalculatorTest` 4 项、`CourseAnalyticsPostgresTest` 5 项、`WebCourseAnalyticsControllerTest` 2 项通过；`FlywayMigrationPostgresTest`（含 V020 权限与无快照表断言）与 `MigrationResourcesTest` 通过。 |
+| Web | 在 `web/` 执行 `pnpm lint`（0 错误，9 条既有 `one-component-per-file` 告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（33 文件 260 项）、`pnpm build-only` 全部退出 0。 |
+| Mobile H5 | 在 `mobile/` 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（18 文件 118 项）全部退出 0；仅验收 H5，未运行原生 App 或小程序。 |
+| 浏览器证据 | 使用独立临时 PostgreSQL 库与 Redis DB 启动打包 JAR 与 Web/H5 开发服务，Playwright 无头 Chromium 完成上述 Web 四视图/归档状态与 H5 本人进度页/归档状态验证，测试后已停止本轮启动的服务并删除临时库、清空临时 Redis DB。 |
+
 
 ### 历史记录
 

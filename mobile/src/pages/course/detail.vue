@@ -14,9 +14,11 @@ import {
   resolveMobileCoverGradient,
 } from '@/api/courses'
 import MobileKnowledgeTab from '@/components/MobileKnowledgeTab.vue'
+import MobileProgressTab from '@/components/MobileProgressTab.vue'
 import MobileTaskTab from '@/components/MobileTaskTab.vue'
 import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
 import { useCoursePage } from '@/composables/useCoursePage'
+import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { useMobileTasksStore } from '@/store/mobileTasks'
@@ -32,6 +34,7 @@ type DetailTab = 'overview' | 'tasks' | 'knowledge' | 'progress'
 
 const courseStore = useMobileCourseStore()
 const knowledgeStore = useMobileKnowledgeStore()
+const analyticsStore = useMobileAnalyticsStore()
 const tasksStore = useMobileTasksStore()
 const courseId = ref('')
 const activeTab = ref<DetailTab>('overview')
@@ -110,6 +113,7 @@ function goBackToCourseList() {
 
 function handleKnowledgeForbidden(message: string) {
   knowledgeStore.clearTree(courseId.value)
+  analyticsStore.clearCache(courseId.value)
   tasksStore.clearCourseCache(courseId.value)
   courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
   courseStore.currentCourse = null
@@ -118,6 +122,18 @@ function handleKnowledgeForbidden(message: string) {
 }
 
 function handleTaskForbidden(message: string) {
+  tasksStore.clearCourseCache(courseId.value)
+  analyticsStore.clearCache(courseId.value)
+  knowledgeStore.clearTree(courseId.value)
+  knowledgeStore.clearDetail(courseId.value)
+  courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
+  courseStore.currentCourse = null
+  courseStore.detailErrorType = 'forbidden'
+  courseStore.detailError = message
+}
+
+function handleProgressForbidden(message: string) {
+  analyticsStore.clearCache(courseId.value)
   tasksStore.clearCourseCache(courseId.value)
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
@@ -180,6 +196,7 @@ async function refreshActiveView() {
     return
   if (courseStore.detailErrorType === 'forbidden') {
     tasksStore.clearCourseCache(cid)
+    analyticsStore.clearCache(cid)
     return
   }
   if (result && activeTab.value === 'overview')
@@ -204,6 +221,7 @@ onBeforeRouteLeave(() => {
 function clearCourseView() {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
+  analyticsStore.clearCache(courseId.value)
   tasksStore.clearList(courseId.value)
   tasksStore.clearRecentTasks(courseId.value)
   courseStore.clearCourseDetail(courseId.value)
@@ -456,14 +474,11 @@ function clearCourseView() {
         @forbidden="handleKnowledgeForbidden"
       />
 
-      <view v-else class="ll-card p-6 text-center">
-        <view class="text-14px text-[#17211f] font-600">
-          本人学习进度待 M2.4 接入
-        </view>
-        <view class="mt-1.5 text-12px text-[#5a6663]">
-          仅展示本人学习概览与完成趋势，不含其他同学数据。
-        </view>
-      </view>
+      <MobileProgressTab
+        v-else
+        :course-id="course.id"
+        @forbidden="handleProgressForbidden"
+      />
     </template>
   </view>
 </template>

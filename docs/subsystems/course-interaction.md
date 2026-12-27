@@ -1,6 +1,6 @@
 # M2 Web 与 Mobile H5 交互设计
 
-> **M2.1 课程与成员界面、M2.2（#75–#76）Web/H5 知识点管理/导入/学习导航与 M2.3 T07–T09（#77–#79）Web 任务管理/已发布任务跟踪与 H5 学习首页/任务执行/更新同步已实现**，学情（M2.4）页面按 [M2 四阶段范围](course-loop.md#m2-交付范围) 后续接入。
+> **M2.1 课程与成员界面、M2.2（#75–#76）Web/H5 知识点管理/导入/学习导航、M2.3 T07–T09（#77–#79）Web 任务管理/已发布任务跟踪与 H5 学习首页/任务执行/更新同步，以及 M2.4 T10（#80）Web 实时学情四视图与 H5 本人学习概览已实现**。归档快照、趋势、待关注与导出（T11 #81）尚未接入；趋势/待关注位置不展示占位结果或虚构数字。
 
 ## Web 教师与管理员端
 
@@ -54,7 +54,7 @@ Mobile H5 课程详情页「知识点」页签已接入 [MobileKnowledgeTab.vue]
 - [TaskWithdrawDialog.vue](../../web/src/components/courses/TaskWithdrawDialog.vue) 打开时只读拉取进度汇总展示已分配/已完成人数；第一步必填撤回原因（≤500 字符），第二步展示完成人数与原因并二次确认；成功关闭并刷新列表，失败保留弹窗与输入并提示错误，冲突关闭/刷新并提示。[TaskHistoryDrawer.vue](../../web/src/components/courses/TaskHistoryDrawer.vue) 通过任务详情展示时间线事件（类型、版本、时间、操作者、撤回原因）及 `beforeData`→`afterData` 字段前后值对照表（北京时间格式化），已撤回含只读提示。
 - [CourseTaskEditorView.vue](../../web/src/views/courses/CourseTaskEditorView.vue) 已发布模式将任务类型、必做/选做与知识点控件冻结为只读，截止时间仅允许保持或延后（`min` 为当前值，不提供清空）；客户端拦截空白标题/说明、缩短/清空截止及原无截止新增截止，`PATCH` 仅提交白名单字段（`version`、`title`、`instructions`、`learningObjective`、`estimatedMinutes`、`priority`、`dueAt`）；保存成功区分延期提示“不扩大原分配范围、保留历史完成记录”，`200901` 保留本地输入并提示重新加载；已撤回或归档课程显示只读提示与撤回时间。详情页可直接打开变更记录抽屉。
 - 新增只读进度页 [CourseTaskProgressView.vue](../../web/src/views/courses/CourseTaskProgressView.vue)（路由 `/courses/:courseId/tasks/:taskId/progress`，权限 `course:task:progress`，课程工作区“教学任务”页签保持选中）：展示任务汇总（分配/完成/未完成/已查看人数、当前截止、撤回时间与只读徽章）、按完成状态与分配范围筛选、分页学生进度表（最小身份、成员状态、分配范围/来源/要求/原截止快照、完成/查看事实、服务端派生状态）；已撤回或归档课程显示只读追溯提示；页面不提供代标完成、撤销或修改学生进度入口；`403` 调用 `courseContext.markForbidden` 不展示学生数据，通用失败提供重试。
-- 学情追踪仍待 M2.4 接入[教师端看板](course-analytics.md#教师端看板)，学情明细使用表格展示；统计、导出和待关注原因均受当前课程权限限制。
+- **已实现（T10 #80）**：[CourseAnalyticsView.vue](../../web/src/views/courses/CourseAnalyticsView.vue)（路由 `/courses/:courseId/analytics`，权限 `course:analytics:query`）提供“课程概览 / 任务分析 / 学生分析 / 知识点分析”四个页签，共用 [AnalyticsMetaBar.vue](../../web/src/components/courses/analytics/AnalyticsMetaBar.vue) 展示 `LIVE` 来源、北京时间统计时点、口径版本 `M2.4-v1` 与“当前为实时计算，非归档冻结快照”，并明确当前有效学生/已发布任务范围；[AnalyticsRatioBar.vue](../../web/src/components/courses/analytics/AnalyticsRatioBar.vue) 统一展示比例进度条、`分子/分母` 与一位小数百分比，分母为零显示“暂无数据”。四面板分别为 [CourseAnalyticsOverviewPanel.vue](../../web/src/components/courses/analytics/CourseAnalyticsOverviewPanel.vue)（当前有效学生/已发布任务/必做完成率/去重逾期未完成人数、到期四项比例、五类状态分布条、完成率较低必做任务前 5）、[CourseAnalyticsTasksPanel.vue](../../web/src/components/courses/analytics/CourseAnalyticsTasksPanel.vue)（必做/选做筛选、关键词、分页、必做完成率与逾期人数、选做参与率单列且无逾期指标）、[CourseAnalyticsStudentsPanel.vue](../../web/src/components/courses/analytics/CourseAnalyticsStudentsPanel.vue)（当前/历史学生范围筛选、关键词、分页、历史行“未计入当前统计”）与 [CourseAnalyticsKnowledgePanel.vue](../../web/src/components/courses/analytics/CourseAnalyticsKnowledgePanel.vue)（目录层级缩进、完整路径、停用标记、关联必做/选做任务数、涉及学生数与去重完成率）。[CourseAnalyticsStudentDetailSheet.vue](../../web/src/components/courses/analytics/CourseAnalyticsStudentDetailSheet.vue) 右侧 Sheet 展示当前学生待完成必做（含逾期标记）或历史学生已记录任务。切换页签/课程取消旧请求并丢弃迟到响应；`403` 走 `courseContext.markForbidden` 禁止访问态，`200601` 显示归档快照尚未接入、`200002` 显示课程状态不可统计、`503` 可重试，均不显示零值。[GlobalAnalyticsView.vue](../../web/src/views/GlobalAnalyticsView.vue)（路由 `/analytics`，权限 `course:analytics:query`）复用课程选择器，仅列出本人有权的课程并进入课程学情页；独立管理员无入口且直达 `403`。趋势、待关注名单与导出按钮不在 #80 页面中展示。
 
 ## Mobile H5 学生端
 
@@ -75,9 +75,13 @@ Mobile H5 课程详情页「知识点」页签已接入 [MobileKnowledgeTab.vue]
 | 概览 | 课程简介、目标、教师团队与近期任务 |
 | 任务 | 必做、选做、历史补学分别展示，提供完成状态与截止筛选。历史补学允许标记与撤销，不显示逾期。 |
 | 知识点 | 可展开目录、名称搜索和[知识点详情](course-knowledge.md#学生端浏览) |
-| 进度 | [本人学习概览](course-analytics.md#学生端与数据可见范围)、完成趋势和知识点关联任务进度 |
+| 进度 | **已接入（T10 #80）**：[MobileProgressTab.vue](../../mobile/src/components/MobileProgressTab.vue) 展示[本人学习概览](course-analytics.md#学生端与数据可见范围)与知识点关联任务进度；完成趋势待 #81，不展示占位 |
 
 在进行中的课程进入独立任务详情页时记录查看行为，列表展示与 `GET` 详情加载不计为查看；显式查看上报在首次加载详情成功后触发，从知识点返回重新进入详情时再次上报最近查看时间，同一任务并发上报去重。详情展示要求、截止时间、预计时长、说明、目标及可跳转的知识点。任务修改后显示“任务已更新”提示卡（最近更新时间与版本，提示以当前截止时间与状态为准且历史完成记录不变），卡片与标题同时展示更新徽标；延期后按服务器最新 `dueAt` 与派生 `progressState` 展示，不覆盖本人历史完成/撤销记录。任务详情监听 `visibilitychange` 在页面重新可见时静默刷新详情与服务端同步标记（`onShow` 刷新保留，`onUnload` 移除监听）。本人应做任务逾期时明确可补完成。历史补学标明“不计入必做进度”。底部固定主要操作（`position: fixed`）：标记完成直接提交，成功后同步更新任务列表、首页待办、近期任务与当前详情缓存；撤销须二次确认；提交期间禁用按钮防重复，遇 `200501` 自动刷新进度并提示，遇 `200402` 提示已撤回、清除详情/列表/待办/近期任务缓存并返回任务列表，遇 `200002` 切换为归档只读且停止写入，失去资格（`403`）清理对应缓存并提示。课程详情与知识点详情页同样在 `onLoad` 注册、`onUnload` 移除 `visibilitychange` 监听并在重新可见时刷新当前视图（详情/关联任务），同时保留 `onShow` 刷新。返回列表保留当前课程页签的筛选（`scope`/`completion`/`due`）与滚动位置：按 `courseId` 保存在 Pinia，页面滚动时记录，返回刷新列表时不清空旧数据，数据更新后恢复滚动；切换课程立即清空旧课程列表并用请求序号丢弃迟到响应。归档课程只读，不上报查看或修改进度。
+
+### 学情进度页签（T10 #80）
+
+课程详情「进度」页签已替换原占位，接入 [MobileProgressTab.vue](../../mobile/src/components/MobileProgressTab.vue) 与 `mobile/src/store/mobileAnalytics.ts`：顶部固定说明“仅本人任务执行进度，不代表知识掌握程度，不含同学数据或排名。”，仅展示本人必做完成率与分子分母、完成/未完成数、到期四项计数（不返回逾期人数）、选做与历史补学单列计数、即将截止未完成必做（最多 5 条，可跳转任务详情）与知识点关联任务 `x/y` 进度及进度条；不展示同学名单、有效学生总数、排名、课程级聚合或趋势占位，不以“掌握度”指代进度。状态区分加载骨架、`403` 无权态（通知课程页清理该课程缓存并回到无权态）、`200601` 归档快照未接入提示（不显示实时值或零值）、`503` 可重试与通用失败；零分母比例显示“暂无数据”。页面在课程可见性恢复、窗口聚焦、切换回该课程与 `visibilitychange` 时刷新，离开或切课取消迟到响应；仅只读查询，不写查看时间、进度或安全审计。课程页 [detail.vue](../../mobile/src/pages/course/detail.vue) 在进度页或其余子视图返回 `403` 时同步清理 `mobileAnalytics`、任务与知识点缓存并进入禁止访问态。
 
 知识点详情与任务详情双向联动：任务详情的知识点条目跳转知识点详情，知识点详情的关联任务跳转任务详情，任一入口完成/撤销后，经页面 `onShow` 刷新与共享缓存同步保证首页、课程任务列表、任务详情与知识点关联任务状态一致。
 
@@ -90,6 +94,7 @@ Mobile H5 课程详情页「知识点」页签已接入 [MobileKnowledgeTab.vue]
 | 任务撤回、课程归档 | 任务撤回时提示并返回任务列表，立即清除该任务在详情、列表、待办与近期任务中的缓存，知识点关联任务在返回/刷新时重新拉取最新列表；课程归档时刷新状态并切换为只读。 |
 | 版本冲突、重复提交 | 冲突时提示其他教师已修改，禁止静默覆盖；Web 已发布编辑冲突保留本地输入并提示重新加载；提交期间禁用操作按钮，后端保证幂等。 |
 | 任务更新（T09） | 教师受限修改/延期后，H5 任务列表、待办、近期任务、知识点关联与详情显示“任务已更新”与最近更新时间，同步最新截止时间与派生状态；页面重新可见或详情重进时刷新。 |
+| 学情不可用与隐私（T10） | Web 学情 `403` 清除课程数据并展示禁止访问态，`200601`（归档快照未接入）/`200002`（课程状态不可统计）展示专属提示且不显示实时值或零值，`503` 提供重试，零分母比例显示“暂无数据”；H5 进度页固定本人/非掌握度说明，`403` 清理对应课程缓存，归档 `200601` 不展示实时值，切课与迟到响应丢弃一致。 |
 
 进入页面、重新获得焦点或从后台恢复时刷新关键数据和权限。成功操作后刷新受影响的数据，学生列表支持下拉刷新。M2 不引入 WebSocket 推送。
 

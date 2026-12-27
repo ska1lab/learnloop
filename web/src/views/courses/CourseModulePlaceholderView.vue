@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { BarChart3, ClipboardList, Info } from 'lucide-vue-next'
+import { ClipboardList, Info } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ROUTE_NAMES } from '@/config/pages'
@@ -20,14 +20,6 @@ const moduleInfo = computed(() => {
         title: '教学任务',
         description: '接入后将提供教学任务起草、预览确认发布、撤回、复制及学生完成进度查看。',
         icon: ClipboardList,
-      }
-    case ROUTE_NAMES.courseAnalytics:
-      return {
-        phase: 'M2.4 待接入',
-        title: '学情分析',
-        description:
-          '接入后将展示本课程的实时/归档学情概览、任务与知识点统计、待关注名单及 Excel 导出。',
-        icon: BarChart3,
       }
     default:
       return {
