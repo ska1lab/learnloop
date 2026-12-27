@@ -1,6 +1,6 @@
 # M3 质量评测与交付验收
 
-> 设计基线。以下场景均未运行，所有数值均为目标。实现范围见[问答流程](rag-pipeline.md)和[工程契约](rag-engineering.md)。实验边界见 [ADR-0020](../adr/0020-isolate-rag-evaluation-from-course-qa.md)。
+> 设计基线。M3-E02 阶段自动化证据见文末[“M3-E02 阶段证据”](#m3-e02-阶段证据)；其余场景均未运行，所有数值均为目标。实现范围见[问答流程](rag-pipeline.md)和[工程契约](rag-engineering.md)。实验边界见 [ADR-0020](../adr/0020-isolate-rag-evaluation-from-course-qa.md)。
 
 ## 执行与登记
 
@@ -189,10 +189,10 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 
 ### M3-E04（#98）五类文档解析、原文定位与中文分块
 
-- **基线与环境**：实现分支 `issue-98-slot-3`（基线提交 `0133751`，工作区改动尚未提交/合并）；JDK 21、Spring Boot 4.1.2、Maven wrapper。
+- **基线与环境**：实现分支 `issue-98-slot-3`（基线提交 `0133751`，已通过 PR #109 合入 main）；JDK 21、Spring Boot 4.1.2、Maven wrapper。
 - **范围**：新增独立无状态解析组件 `cn.learnloop.system.ai.indexing.parser.MaterialDocumentParser`（`learnloop-system`），消费调用方已授权的私有字节；不新增控制器/文件路由、数据库表/迁移/权限种子、模型调用、OCR 或前端页面。
 - **定向测试证据**（2026-12-28，`.\backend\mvnw.cmd -f backend/pom.xml -pl learnloop-system -am test '-Dtest=cn.learnloop.system.ai.indexing.parser.*Test' '-Dsurefire.failIfNoSpecifiedTests=false'`）：8 个测试类共 112 项，Failures 0、Errors 0、Skipped 0。新增回归覆盖有界解析工作池与许可准入、满载拒绝、取消排队不泄漏许可、`printerSettings` 精确白名单与宏/OLE 优先拦截、GB18030 重复字符边界、混合表格分块、空白表格行物理行号、单元格 OMML、清单字符引用与看门狗超时。
-- **涉及端完整检查**（2026-12-28，`.\backend\mvnw.cmd -f backend/pom.xml test package`）：`BUILD SUCCESS`；`learnloop-system` 48 个测试类共 306 项测试 0 失败/0 错误/0 跳过；`learnloop-admin` 49 个测试类共 182 项测试 0 失败/0 错误/0 跳过（在隔离环境设置 `DB_URL`/`DB_PASSWORD`/`REDIS_DATABASE=3` 连接真实 PostgreSQL + pgvector 与 Redis 运行，真实 PostgreSQL 零跳过；GitHub Actions 当前因仓库工作流运行问题不可用，由本机完整检查替代）；`MigrationResourcesTest` 通过且未新增迁移；`web/`、`mobile/` 无改动未运行其检查。
+- **涉及端完整检查**（2026-12-28，`.\backend\mvnw.cmd -f backend/pom.xml test package`）：`BUILD SUCCESS`；`learnloop-system` 48 个测试类共 306 项测试 0 失败/0 错误/0 跳过；`learnloop-admin` 49 个测试类共 182 项测试 0 失败/0 错误/0 跳过（在隔离环境设置 `DB_URL`/`DB_PASSWORD`/`REDIS_DATABASE=3` 连接真实 PostgreSQL + pgvector 与 Redis 运行，真实 PostgreSQL 零跳过；PR #110 修复工作流解析后 PR #109 的 Backend CI 检查通过）；`MigrationResourcesTest` 通过且未新增迁移；`web/`、`mobile/` 无改动未运行其检查。
 - **已知限制**：不可中断的 PDFBox/POI 解析调用在超时后仍可能占用有界工作池名额与许可直至返回，连续占满后后续解析以限额错误快速拒绝（避免无限线程累积的有界降级，后续可评估进程级隔离或熔断告警）；仅由同一 GB18030 扩展汉字（4 字节）或 emoji 重复组成的合法文本仍会被重复字符启发式判定为伪文本而拒绝，需以 UTF-8 或带 BOM 的编码提交。
 - **验收映射（解析层）**：
   - **C01 PDF 混合页/扫描件**：`PdfMaterialParserTest` 验证混合文字页/空白页原始物理页号、`CoverageReport.emptyPages`、`PDF_PARTIAL_TEXT_COVERAGE` 告警、全空/纯扫描 `NO_EXTRACTABLE_TEXT`、加密/损坏/格式不匹配/超页数/超字符/超时失败、逐页切片偏移与预览顺序。跨任务待补：上传登记与页面展示由 E03/E05 完成。
@@ -201,4 +201,34 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
   - **C04 TXT/Markdown**：`PlainTextMaterialParserTest` 验证 UTF-8（含/不含 BOM）、UTF-16LE/BE BOM、无 BOM 的 ASCII 主导 UTF-16、GB18030、`\r\n`/`\r`/`\n` 换行、章节标题路径与行段定位、非法字节/控制字符、空白与超限失败；`MarkdownMaterialParserTest` 验证重名标题路径与行号区分、GFM 表格、围栏/缩进代码块语言与缩进、列表/引用、原始 HTML 字面文本、链接/图片目标剥离、非法编码与空文档失败。
   - **C05 中文分块**：`TextChunkerTest` 验证 500/400–600/80/50 默认参数、目标与上限、重叠 80 字（最大长度约束下自动收敛）、短尾合并、不跨单元、代理对安全、超长表格按行组切分且续块上下文带表头、超长单行回退字素切分、代码优先按行边界、确定性、超切片数失败；`ParserLimitsTest` 验证默认限额、公开入口校验、并发确定性与注入时钟超时。
   - **H24 不可信 HTML/外部资源（解析器层）**：`MarkdownMaterialParserTest` 验证 `<script>`、内联 HTML 仅作为字面纯文本块输出、链接与图片目标 URL 不出现在单元/切片/预览文本；`ParserLimitsTest` 反射断言输出记录无 HTML/URL/脚本字段且 `BlockType` 仅含白名单枚举。跨任务待补：Web/H5 浏览器安全渲染与真实浏览器验证由 E05/E08/E11 执行；本任务不宣称浏览器验收通过。
-- **未运行项**：真实模型调用、OCR/从扫描件识别文字、数据库持久化、Web/H5 构建与真实浏览器测试（超出 #98 范围或依赖后续交付单元）；真实 PostgreSQL 集成测试零跳过需在 CI/隔离环境复验。
+- **未运行项**：真实模型调用、OCR/从扫描件识别文字、数据库持久化、Web/H5 构建与真实浏览器测试（超出 #98 范围或依赖后续交付单元）；真实 PostgreSQL 集成测试零跳过已由本机完整检查与 PR #109 的 Backend CI 复验通过。
+
+### M3-E02 阶段证据
+
+> 范围：Issue #96（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)）动态模型接入、密钥保护及调用记录。证据只覆盖后端、迁移与受控模型替身；不代表 M3 整体验收通过，也不替代真实模型、真实浏览器或后续任务证据。
+
+- 基线提交：`6d8d7672cc7e8edd0dc4149892920dbac1c4ded0`（含 #98 合入后的 main；分支 `issue-96-slot-1`）。
+- 环境：JDK 21、Spring Boot 4.1.2、Spring AI 2.0.4（OpenAI SDK 4.101.0）、PostgreSQL 17.12 + pgvector（本地容器端口 5434）、Redis 6379；自动化使用本地 `127.0.0.1` 受控 HTTP 模型替身与测试隔离临时数据库/Redis 前缀，**未调用任何真实供应商**。
+- 定向测试文件：`backend/learnloop-system/src/test/java/cn/learnloop/system/ai/**`；`backend/learnloop-admin/src/test/java/cn/learnloop/web/AiModelAdminPostgresTest.java`、`AiModelAdminKeylessPostgresTest.java`、`AiEmbeddingSwitchPostgresTest.java`、`AiRuntimeLocalHttpTest.java`、`FlywayMigrationPostgresTest.java`、`MigrationResourcesTest.java`、`ProductionIsolationTest.java`。
+- 全量检查（2026-12-28 合并 #98 后复验）：在隔离库与 Redis 逻辑库 1（各测试使用自身隔离前缀；AI 集成测试使用 `ll:96:test:*`）执行 `.\backend\mvnw.cmd -f backend/pom.xml test package`，`BUILD SUCCESS`，`learnloop-system` 55 个测试类 341 项、`learnloop-admin` 52 个测试类 192 项全部通过、0 失败 0 错误 0 跳过（真实 PostgreSQL + pgvector 与 Redis）；PR #109 的 Backend CI 已通过。实现阶段曾执行 `.\scripts\smoke-jar.ps1`：双启幂等计数一致（`IDEMPOTENT_MATCH: True`）、`prod` 守卫 fail-fast 通过、密钥扫描 0 命中（合入前未重复运行）。
+
+| 编号 | 本批自动化证据与操作 | 实际结果 | 结论与缺口 |
+| --- | --- | --- | --- |
+| A01 | PG 空配置启动与空列表（`AiModelAdminPostgresTest`）；模型停用后 `registry.acquire` 返回 `MODEL_UNAVAILABLE`；本地 HTTP 替身在途调用被 `revokeAll`/单模型停用取消并记 `CANCELLED`（`AiRuntimeLocalHttpTest`）；`/disable` 端点级在途取消、失败停用不影响在途与 `CANCELLED` 调用明细（`AiModelAdminPostgresTest`）；无主密钥免密 CLEAR/KEEP 成功、REPLACE 与带旧凭据 KEEP 返回 `300306` 并回滚（`AiModelAdminKeylessPostgresTest`）；停用/恢复幂等与确认 | 新调用停止、在途取消、恢复后仅通过测试的生效配置可用；M1/M2 既有测试在全量构建中回归 | **部分**：真实模型在途取消、全局停用暂停索引与迟到结果跨检索丢弃依赖 E06/E07/E11 |
+| A02 | PG 草稿版本测试绑定版本、编辑产生新草稿后旧测试不沿用且旧版本 `DISCARDED`、未测试启用 `300308`；两管理员并发启用同一版本仅一方 `code=0`、另一方 `300901/300904`，数据库仅一条 `ACTIVE` 且生效指针正确 | 通过（受控替身 + 真实 PG） | 通过（阶段） |
+| A03 | 本地受控 HTTP 替身：热切换新请求走新版本、旧在途请求以旧密钥完成；密钥轮换后旧在途不受影响、新请求用新版本，缓存实例数正确（`AiRuntimeLocalHttpTest`） | 通过（替身阶段） | **部分**：真实模型与真实浏览器场景待 E11 |
+| A04 | 替身模拟 429→200 有限重试（`retryCount=1`）、401 不重试、连接失败、超时、异常 SSE/非法响应、流式探针与维度不符分类（`*LocalHttpTest`、`AiFailureClassifierTest`）；响应/审计/明细无原始异常与探针正文 | 通过（替身阶段） | 通过（替身阶段） |
+| G02 | PG 校验 `ai_invocation_log` 的 purpose、config/version、traceId、耗时、HTTP 状态、重试次数、token 用量、taskRef；调用明细独立短事务写入失败不改变调用结果 | 连通性测试用途字段核对通过 | **部分**：建索引、诊断、生成、引用修正用途的实际调用点待 E06/E07 |
+| H08 | PG：仅 `admin` 身份管理员访问 `/api/web/courses` 返回 HTTP 403；独立管理员可维护模型配置 | 通过 | 通过（后端接口） |
+| H09 | PG：兼任管理员角色的教师直访 12 个 AI 端点全部 HTTP 403 且产生越权审计；兼管教师审计查询接口不返回任何 `AI_MODEL_*` 事件 | 后端接口阶段通过 | **部分**：Web 页面直接地址与运行概览待 E05/E08/E09 |
+| H25 | 单元/本地替身：未批准目标零请求、重定向不再发第二请求（`REDIRECT_BLOCKED`）、云元数据/私网/回环阻断；PG：未批准目标保存返回 `300303`；`ProductionIsolationTest` 校验 `prod` 禁本地目标 | 通过（受控替身） | 通过（受控服务） |
+| H26 | 单元/本地替身/PG：响应仅 `****` 掩码、数据库仅存密文/nonce/密钥版本/掩码；日志、审计详情、调用明细与响应无明文凭据、探针正文、供应商原始响应；凭据 KEEP 按新版本 AAD 重加密 | 通过 | 通过（阶段） |
+| H27 | PG 无重建 SPI：同维度不同模型语义空间切换返回 `300201`，原生效版本/空间/草稿状态不变且不产生混搜；同模型换密钥复用同一空间。`AiEmbeddingSwitchPostgresTest`：存在 SPI 时未确认 `300202`，确认后原子切换并传完整上下文、旧空间退役；SPI 异常整体回滚 | 空间隔离与门禁通过（真实 PG） | **部分**：旧空间检索隔离、在途问答失效与真实重建由 E06/E07 实现后补证 |
+| H29 | PG 审计/outbox 故障注入：普通 PATCH 审计失败 HTTP 503 且回滚；紧急停用 outbox 入队失败 503 且状态未变；停用提交后补偿审计失败不回滚停用、outbox 保留并可补偿；全局恢复审计失败回滚保持停用；审计失败时越权仍 403 | 通过（真实 PG） | 通过（阶段） |
+
+#### M3-E02 跨任务待补与未运行项
+
+- 真实供应商 Chat/Embedding 真模型调用与真实浏览器管理端验收（I01、E11）未运行：需另行授权目标、凭据与费用；当前仅使用本地受控 HTTP 替身。
+- 索引暂停/重建、向量空间切换后的旧空间检索隔离与在途问答失效（E06/E07）待实现后补证；本批仅完成 `EmbeddingSpaceSwitchSupport` 门禁与回滚契约。
+- 运行概览查询、用量/留存清理（E09）与 Web 管理页面（E05/E08）未实现；本批只交付后端 API 与持久化。
+- 其他 A–G/H 场景与本文件 J 组实验未运行。

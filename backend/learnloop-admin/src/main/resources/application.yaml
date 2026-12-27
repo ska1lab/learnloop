@@ -49,6 +49,17 @@ server:
 learnloop:
   avatar:
     storage-dir: ${AVATAR_STORAGE_DIR:${user.home}/.learnloop/avatars}
+  ai:
+    security:
+      # 主密钥环：v2:<base64 32B>,v1:<base64 32B>；未配置或非法时仅关闭模型密钥能力，不阻止应用启动
+      master-keys: ${LEARNLOOP_AI_MASTER_KEYS:}
+      active-key-version: ${LEARNLOOP_AI_ACTIVE_KEY_VERSION:v1}
+    outbound:
+      # 部署方批准的模型服务目标（origin + 可选路径前缀），逗号分隔
+      approved-targets: ${LEARNLOOP_AI_APPROVED_TARGETS:}
+      allow-local-targets: ${LEARNLOOP_AI_ALLOW_LOCAL_TARGETS:false}
+    registry:
+      drain-timeout: ${LEARNLOOP_AI_DRAIN_TIMEOUT:PT30S}
   course:
     knowledge-import:
       max-file-bytes: ${LEARNLOOP_COURSE_KNOWLEDGE_IMPORT_MAX_FILE_BYTES:5242880}

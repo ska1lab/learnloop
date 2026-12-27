@@ -20,9 +20,9 @@
 | M2 课程访问、安全与事务 | [course-security.md](course-security.md) | M2.1–M2.3 T09 双重权限、并发锁、跨课隔离、导入绑定预览、进度事务与归档互斥及审计，M2.4 T10 只读学情与隐私边界、T11 P0 归档快照事务一致性/不可变约束/升级补建隔离及 P1 受控导出先审计后交付/文本安全已实现 |
 | M2 交付与验收 | [course-acceptance.md](course-acceptance.md) | M2.1–M2.4（#71–#81）与最终全量验收 T12（#82，57 项矩阵、M1 回归、真实浏览器 H01–H06）均已完成并关闭 #70 / #82，准备进入 M3（课程级 RAG） |
 | M3 交付计划与范围 | [rag-delivery.md](rag-delivery.md) | 159 项决策已冻结，按[方案 E](../agents/sprint-e.md)重排为 11 个交付单元（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)），业务待实施 |
-| 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现）；M3-E04（#98）独立文档解析组件已实现（待合入），其余待实施 |
-| M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | 设计基线（待实现）；已记录 #98 解析组件边界、限额与“不占迁移号” |
-| M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | 验收设计基线（未运行）；已登记 #98 解析层 C01–C05/H24 自动化证据，跨任务与未运行项待补 |
+| 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现）；M3-E04（#98）独立文档解析组件已实现，其余待实施 |
+| M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | 模型接入 E02（#96：模型迁移 V023–V024、凭据保护、受控出口、动态注册表、管理接口与审计）与解析组件 E04（#98：边界、限额与“不占迁移号”）已实现；其余模块仍为设计基线（待实现） |
+| M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | E02 阶段自动化证据与 E04 解析层 C01–C05/H24 自动化证据已登记；其余场景与真实模型/浏览器/离线评测未运行 |
 | 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |
 | 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 全部接口（#39–#46）与 `101001`/`101002`/`101003` 错误码已实现 |
 

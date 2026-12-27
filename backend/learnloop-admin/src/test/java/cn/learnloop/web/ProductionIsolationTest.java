@@ -269,6 +269,38 @@ class ProductionIsolationTest {
     }
 
     @Test
+    void productionGuardRejectsUnsafeAiOutboundTargetsAndAllowsHttpsPrefix() {
+        MockEnvironment valid = validProdEnv();
+        valid.setProperty("learnloop.ai.outbound.allow-local-targets", "false");
+        valid.setProperty("learnloop.ai.outbound.approved-targets[0]", "https://api.learnloop.edu.cn/v1");
+        valid.setProperty("learnloop.ai.outbound.approved-targets[1]", "https://chat.example.com:8443/openai");
+        assertTrue(ProductionEnvironmentGuard.collectViolations(valid).isEmpty());
+
+        MockEnvironment local = validProdEnv();
+        local.setProperty("learnloop.ai.outbound.allow-local-targets", "true");
+        IllegalStateException localEx = assertThrows(
+                IllegalStateException.class, () -> ProductionEnvironmentGuard.validate(local));
+        assertTrue(localEx.getMessage().contains("learnloop.ai.outbound.allow-local-targets"));
+
+        MockEnvironment targets = validProdEnv();
+        targets.setProperty("learnloop.ai.outbound.approved-targets[0]", "http://api.learnloop.edu.cn");
+        targets.setProperty("learnloop.ai.outbound.approved-targets[1]", "https://localhost:8443");
+        targets.setProperty("learnloop.ai.outbound.approved-targets[2]", "https://10.0.0.8/v1");
+        targets.setProperty("learnloop.ai.outbound.approved-targets[3]", "https://[::1]/v1");
+        targets.setProperty("learnloop.ai.outbound.approved-targets[4]", "https://*.example.com");
+        targets.setProperty("learnloop.ai.outbound.approved-targets[5]", "https://user@api.example.com");
+        targets.setProperty("learnloop.ai.outbound.approved-targets[6]", "https://169.254.169.254/latest");
+        IllegalStateException targetsEx = assertThrows(
+                IllegalStateException.class, () -> ProductionEnvironmentGuard.validate(targets));
+        String message = targetsEx.getMessage();
+        assertTrue(message.contains("https:// scheme"));
+        assertTrue(message.contains("loopback"));
+        assertTrue(message.contains("private, loopback or link-local"));
+        assertTrue(message.contains("wildcard"));
+        assertTrue(message.contains("userinfo"));
+    }
+
+    @Test
     void demoBootstrapRunnerIsNeverRegisteredWhenProdProfileIsActive() {
         ApplicationContextRunner runner = new ApplicationContextRunner()
                 .withUserConfiguration(BootstrapConfiguration.class)
