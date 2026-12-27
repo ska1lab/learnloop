@@ -299,4 +299,69 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.dashboard)
     expect(router.currentRoute.value.fullPath).toBe('/dashboard')
   })
+
+  it('requires course:analytics:query for teacher course and global analytics routes', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession(
+      {
+        username: 'T10001',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions: ['course:course:list', 'course:course:query'],
+      },
+      'teacher-token',
+    )
+
+    const globalFailure = await router.push('/analytics?from=no-analytics-perm')
+    expect(globalFailure).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(router.currentRoute.value.query.from).toBe('/analytics?from=no-analytics-perm')
+    expect(auth.isAuthenticated).toBe(true)
+
+    const courseFailure = await router.push('/courses/42/analytics?from=no-analytics-perm')
+    expect(courseFailure).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(router.currentRoute.value.query.from).toBe(
+      '/courses/42/analytics?from=no-analytics-perm',
+    )
+    expect(auth.isAuthenticated).toBe(true)
+
+    setActivePinia(createPinia())
+    seedAuthenticatedSession(
+      {
+        username: 'T10001',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions: ['course:course:list', 'course:course:query', 'course:analytics:query'],
+      },
+      'teacher-token-2',
+    )
+
+    expect(await router.push('/analytics?allowed=1')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.analytics)
+    expect(await router.push('/courses/42/analytics?allowed=1')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courseAnalytics)
+  })
+
+  it('denies admin without teaching permissions access to analytics routes', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession(
+      {
+        username: 'demo_admin',
+        role: 'admin',
+        userType: 'admin',
+        roles: ['admin'],
+        permissions: ['system:user:list', 'system:user:query'],
+      },
+      'admin-token',
+    )
+
+    expect(await router.push('/analytics?admin=1')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('admin-token')
+
+    expect(await router.push('/courses/42/analytics?admin=1')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+  })
 })

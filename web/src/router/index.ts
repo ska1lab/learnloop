@@ -86,7 +86,7 @@ const routes: RouteRecordRaw[] = [
           {
             path: APP_PAGES[ROUTE_NAMES.courseAnalytics].path,
             name: ROUTE_NAMES.courseAnalytics,
-            component: () => import('@/views/courses/CourseModulePlaceholderView.vue'),
+            component: () => import('@/views/courses/CourseAnalyticsView.vue'),
             meta: toRouteMeta(ROUTE_NAMES.courseAnalytics),
           },
           {
@@ -106,7 +106,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: APP_PAGES[ROUTE_NAMES.analytics].path,
         name: ROUTE_NAMES.analytics,
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/GlobalAnalyticsView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.analytics),
       },
       {

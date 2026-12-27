@@ -31,7 +31,8 @@ class MigrationResourcesTest {
             "V016__create_course_task_tables.sql",
             "V017__seed_course_task_permissions.sql",
             "V018__seed_student_task_permissions.sql",
-            "V019__seed_course_task_withdraw_progress_permissions.sql"
+            "V019__seed_course_task_withdraw_progress_permissions.sql",
+            "V020__seed_course_analytics_permissions.sql"
     );
 
     @Test

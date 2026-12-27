@@ -14,9 +14,11 @@ import {
   resolveMobileCoverGradient,
 } from '@/api/courses'
 import MobileKnowledgeTab from '@/components/MobileKnowledgeTab.vue'
+import MobileProgressTab from '@/components/MobileProgressTab.vue'
 import MobileTaskTab from '@/components/MobileTaskTab.vue'
 import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
 import { useCoursePage } from '@/composables/useCoursePage'
+import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { useMobileTasksStore } from '@/store/mobileTasks'
@@ -32,6 +34,7 @@ type DetailTab = 'overview' | 'tasks' | 'knowledge' | 'progress'
 
 const courseStore = useMobileCourseStore()
 const knowledgeStore = useMobileKnowledgeStore()
+const analyticsStore = useMobileAnalyticsStore()
 const tasksStore = useMobileTasksStore()
 const courseId = ref('')
 const activeTab = ref<DetailTab>('overview')
@@ -108,19 +111,11 @@ function goBackToCourseList() {
   })
 }
 
-function handleKnowledgeForbidden(message: string) {
-  knowledgeStore.clearTree(courseId.value)
-  tasksStore.clearCourseCache(courseId.value)
-  courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
-  courseStore.currentCourse = null
-  courseStore.detailErrorType = 'forbidden'
-  courseStore.detailError = message
-}
-
-function handleTaskForbidden(message: string) {
-  tasksStore.clearCourseCache(courseId.value)
+function handleForbidden(message: string) {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
+  analyticsStore.clearCache(courseId.value)
+  tasksStore.clearCourseCache(courseId.value)
   courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
   courseStore.currentCourse = null
   courseStore.detailErrorType = 'forbidden'
@@ -172,6 +167,14 @@ function confirmLeaveCourse() {
   })
 }
 
+async function refreshProgressAnalytics(cid: string) {
+  const result = await analyticsStore.loadAnalytics(cid)
+  if (!isVisible() || cid !== courseId.value)
+    return
+  if (!result && analyticsStore.errorType === 'forbidden')
+    handleForbidden(analyticsStore.error || '无权访问该课程或您已不再是该课程成员')
+}
+
 async function refreshActiveView() {
   const cid = courseId.value
   restoreTop = activeTab.value === 'tasks' ? tasksStore.getListScrollTop(cid) : 0
@@ -179,11 +182,13 @@ async function refreshActiveView() {
   if (!isVisible() || cid !== courseId.value)
     return
   if (courseStore.detailErrorType === 'forbidden') {
-    tasksStore.clearCourseCache(cid)
+    handleForbidden(courseStore.detailError || '无权访问该课程或您已不再是该课程成员')
     return
   }
   if (result && activeTab.value === 'overview')
     void tasksStore.loadRecentTasks(cid)
+  if (result && activeTab.value === 'progress')
+    void refreshProgressAnalytics(cid)
 }
 
 function saveScrollTop(top: number) {
@@ -204,6 +209,7 @@ onBeforeRouteLeave(() => {
 function clearCourseView() {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
+  analyticsStore.clearCache(courseId.value)
   tasksStore.clearList(courseId.value)
   tasksStore.clearRecentTasks(courseId.value)
   courseStore.clearCourseDetail(courseId.value)
@@ -446,24 +452,21 @@ function clearCourseView() {
         v-else-if="activeTab === 'tasks'"
         :course-id="course.id"
         :read-only="course.readOnly"
-        @forbidden="handleTaskForbidden"
+        @forbidden="handleForbidden"
       />
 
       <MobileKnowledgeTab
         v-else-if="activeTab === 'knowledge'"
         :course-id="course.id"
         :read-only="course.readOnly"
-        @forbidden="handleKnowledgeForbidden"
+        @forbidden="handleForbidden"
       />
 
-      <view v-else class="ll-card p-6 text-center">
-        <view class="text-14px text-[#17211f] font-600">
-          本人学习进度待 M2.4 接入
-        </view>
-        <view class="mt-1.5 text-12px text-[#5a6663]">
-          仅展示本人学习概览与完成趋势，不含其他同学数据。
-        </view>
-      </view>
+      <MobileProgressTab
+        v-else
+        :course-id="course.id"
+        @forbidden="handleForbidden"
+      />
     </template>
   </view>
 </template>
