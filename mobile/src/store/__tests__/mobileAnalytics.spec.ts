@@ -98,7 +98,8 @@ describe('useMobileAnalyticsStore', () => {
     mockedFetch.mockRejectedValueOnce(createHttpError({ type: 'business', statusCode: 200, code: 200601, message: '批次不可用' }))
     await store.loadAnalytics('101')
     expect(store.errorType).toBe('batch_unavailable')
-    expect(store.error).toContain('归档学情快照尚未接入')
+    expect(store.error).toContain('暂无可用的归档学情快照或不包含本人记录')
+    expect(store.error).not.toContain('尚未接入')
     expect(store.getAnalytics('101')).toBeNull()
 
     mockedFetch.mockRejectedValueOnce(createHttpError({ type: 'service_unavailable', statusCode: 503, code: 503, message: '服务暂不可用' }))

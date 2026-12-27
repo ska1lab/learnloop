@@ -107,7 +107,7 @@ export const useMobileAnalyticsStore = defineStore('mobileAnalytics', () => {
       else if (isBatchUnavailableError(err)) {
         removeCachedCourse(normalized)
         errorType.value = 'batch_unavailable'
-        error.value = '该课程统计批次暂不可用：归档学情快照尚未接入，不展示实时值。'
+        error.value = '该课程统计批次暂不可用：暂无可用的归档学情快照或不包含本人记录，不展示实时值。'
       }
       else if (isServiceUnavailableError(err)) {
         errorType.value = 'service_unavailable'

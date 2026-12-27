@@ -1,6 +1,6 @@
 # M2 交付与验收
 
-> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度、T09（#79）任务延期/撤回/复制与教师任务进度与真实工作台，以及 M2.4 T10（#80）实时学情统计与本人学习概览已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77)、[M2.3 T08 阶段证据](#m23-t08-阶段证据78)、[M2.3 T09 阶段证据](#m23-t09-阶段证据79)、[M2.3 汇总证据](#m23-汇总证据) 与 [M2.4 T10 阶段证据](#m24-t10-阶段证据80)。**完整 H05 尚未通过**：归档快照、升级补建、趋势、待关注名单与导出（T11 #81）尚未实现与验收；#80 仅完成 LIVE 口径、归档 `200601` 门禁与自动化/浏览器分项证据。分期范围见[课程总览](course-loop.md#m2-交付范围)。
+> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度、T09（#79）任务延期/撤回/复制与教师任务进度与真实工作台、M2.4 T10（#80）实时学情统计与本人学习概览，以及 T11 P0（#81）归档快照、升级补建、归档读取与 Web/H5 快照展示已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77)、[M2.3 T08 阶段证据](#m23-t08-阶段证据78)、[M2.3 T09 阶段证据](#m23-t09-阶段证据79)、[M2.3 汇总证据](#m23-汇总证据)、[M2.4 T10 阶段证据](#m24-t10-阶段证据80) 与 [M2.4 T11 P0 阶段证据](#m24-t11-p0-阶段证据81)。**完整 H05 与 P0→P1 门槛（G10 虚构教学数据扩充与真实浏览器 H01–H05 联调）尚未通过**：T11 P1（趋势 F09、待关注 F10、受控导出 F11）尚未开始实现与验收。分期范围见[课程总览](course-loop.md#m2-交付范围)。
 
 ## 阶段门槛
 
@@ -399,6 +399,32 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 - 同步 `docs/subsystems/README.md`、`course-loop.md` 及学情相关契约文档中的状态与字段描述。
 - 补修后重新执行完整检查：后端 `test package` 退出 0（356 项全部通过）；Web `pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（33 文件 260 项）、`pnpm build-only` 退出 0；Mobile 按顺序 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（18 文件 120 项）退出 0。审查指出的其余判断项（如跨服务重复只读事务骨架、XML 投影复用）未改动，保持本次补修范围可控。
 
+
+### M2.4 T11 P0 阶段证据（#81）
+
+2026-12-27 在 `issue-81-analytics-snapshots-export`（基于 `main @ 4ae275a`）完成 T11 P0：V021 快照两表与不可变触发器、归档同事务写快照与失败回滚、升级基线幂等补建、Web/Mobile 归档与基线读取展示。**尚未进入 P1**（趋势、待关注、导出未实现）；**P0→P1 硬门槛（扩充虚构教学数据 G10 与真实浏览器 H01–H05）待执行**，因此完整 H05 仍未通过。
+
+| 编号 | 结论 | 主要证据 | 边界/未运行 |
+| --- | --- | --- | --- |
+| F06 | 通过（P0 自动化 + 组件） | `CourseAnalyticsPostgresTest.t11ArchiveSnapshotIsFrozenHistoricalReadsRecheckCurrentAccessAndAreImmutable`：归档后修改任务标题、学生姓名、知识点名称与成员状态，快照读取仍返回冻结标签与范围；触发器拒绝两表 UPDATE/DELETE；移出协作教师后即使携带旧 `snapshotId` 也先被当前资格拒绝 `403`；恢复课程默认回到 `LIVE`，显式旧批次仍可读；再归档生成序号 2 并按 ID 读回序号 1；跨课快照 `403` + `COURSE_ACCESS_DENIED`，本课不存在批次 `200601`；Mobile `/me` 归档读取本人最新快照；Web `CourseAnalyticsView.spec.ts` 覆盖归档默认批次、切换旧批次与明细传参、恢复默认 LIVE、基线标注；H5 `MobileProgressTab.spec.ts`/`mobileAnalytics.spec.ts` 覆盖归档/基线标注与错误分类。 | 真实浏览器 H05 归档—恢复—再归档待门槛执行 |
+| F07 | 通过（P0 自动化） | `t11SnapshotFailureRollsBackCourseInvitationSnapshotAndAuditThenRetrySucceeds`：重命名明细表注入写快照失败，归档失败后课程仍 `ONGOING`、版本未递增、邀请码保持 `OPEN`、快照 0 条、`COURSE_ARCHIVED` 审计 0 条；恢复后重试成功且仅 1 快照/1 审计。`t11ConcurrentArchiveOnlyOneWinsAndLateCompletionLeavesSnapshotUnchanged`：两路并发归档同版本恰一成功（另一 `200901`）、仅 1 快照/1 归档审计；归档后迟到完成写入被拒 `200002` 且无进度/事件、快照比例保持 `0/1=0.0`。`t11EmptyCourseSnapshotKeepsHeaderZeroCountsAndNullRatios`：空课程保留快照头、零计数、零明细与 `null` 比例。 | 无 |
+| F08 | 通过（P0 自动化；启动器已接入） | `t11UpgradeBaselineBackfillIsIdempotentConcurrentSafeAndKeepsArchiveBatches`：存量 `ARCHIVED` 缺快照课程补建 `UPGRADE_BASELINE`，操作者为空，`archived_at` 仅复制已有值（无则空），`captured_at` 为实际采集时钟；重复扫描新增 0；并发两路扫描合计新增 1；不覆盖已有正常 `ARCHIVE` 批次；读取 meta 显示 `UPGRADE_BASELINE`/采集与归档时点/序号 1。Web/H5 明确显示“升级时补建 · 采集于 …”，不冒充原始归档结果。 | 启动器真实启动两次与旧库升级结果记录在门槛/最终证据 |
+| G01 | 通过（V021） | `FlywayMigrationPostgresTest` 验证空库 21 次、`V001 → V021` 20 次、`V006 → V021` 15 次、`V012 → V021` 9 次、`V015 → V021` 6 次、`V017 → V021` 4 次、重复启动 0 次，精确权限 `admin`=14、`teacher`=39、`student`=14 未变且不含 `course:analytics:export`，快照两表存在；`MigrationResourcesTest` 核对 JAR 内 `V001–V021` 完整。 | V022 导出权限属 P1 |
+| G02 | 通过（快照范围） | `t11Archive...` 覆盖跨课 `snapshotId` 返回 `403` 并写 `COURSE_ACCESS_DENIED`、移除教师当前资格复核、不存在批次 `200601` 不泄露他课信息；Web/H5 `403` 清理状态与原有 LIVE 权限测试保持通过。 | 导出权限隔离属 P1 |
+| G05 | 通过（快照并发） | `t11ConcurrentArchiveOnlyOneWinsAndLateCompletionLeavesSnapshotUnchanged`（课程锁下仅 1 版归档/1 快照、迟到完成 `200002` 零写入）与 `t11Upgrade...`（并发补建仅 1 条基线）；既有 T08/T09 归档互斥回归通过。 | 导出并发/审计失败属 P1 |
+| G07 | 通过（P0 相关） | 失败回滚测试保证审计与快照同提交；`ProductionIsolationTest`、`CourseInvitationPostgresTest`、`CourseLifecyclePostgresTest` 等回归通过；读取接口成功不写审计、不写查看/进度。 | 导出先审计后交付属 P1 |
+| H05（P0 部分） | 自动化 + 组件通过；完整 H05 未通过 | Web `CourseAnalyticsView.spec.ts`（33 文件 262 项全通过）覆盖源标签、批次选择器、归档/恢复/基线/明细、错误分类；H5 `MobileProgressTab.spec.ts` 等（18 文件 122 项全通过）覆盖归档本人快照、基线标注、确实缺快照的 `200601` 提示且无旧占位文案；后端真实 HTTP 覆盖快照接口与 Mobile 归档读取。 | **真实浏览器归档读取/恢复/再归档与 G10 联调属 P0→P1 门槛，尚未通过** |
+| G10 / 门槛 | 未开始 | 现有 C1–C4 演示数据仅含基础成员；扩充教学数据、两次启动新增 0、生产隔离与浏览器 H01–H05 证据待门槛执行。 | P1 代码在门槛记录前不得开始 |
+
+> 说明：P0 提交后先执行 P0→P1 门槛（补充演示教学内容、隔离库/打包 JAR/真实浏览器 H01–H05 与 G10），通过并更新本节后再开始 P1 代码与证据。
+
+**本轮三端检查（2026-12-27，`issue-81-analytics-snapshots-export`，P0）**
+
+| 范围 | 命令与结果 |
+| --- | --- |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PostgreSQL 17 + Redis 7）退出 0：`learnloop-common` 4 项、`learnloop-framework` 11 项、`learnloop-system` 175 项、`learnloop-admin` 171 项，合计 361 项全部通过，失败/错误/跳过均为 0；`CourseAnalyticsPostgresTest` 10 项、`WebCourseAnalyticsControllerTest` 2 项、`FlywayMigrationPostgresTest` 与 `MigrationResourcesTest` 通过。 |
+| Web | 在 `web/` 执行 `pnpm lint`（0 错误，9 条既有 `one-component-per-file` 告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（33 文件 262 项）、`pnpm build-only` 全部退出 0。 |
+| Mobile H5 | 在 `mobile/` 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（18 文件 122 项）全部退出 0；仅验收 H5，未运行原生 App 或小程序。 |
 
 ### 历史记录
 

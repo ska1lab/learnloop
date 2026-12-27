@@ -5,6 +5,7 @@ import {
   formatMobileAnalyticsPercent,
   formatMobileAnalyticsPercentValue,
   formatMobileAnalyticsRatioCount,
+  formatMobileAnalyticsSourceLabel,
   mobileAnalyticsPercentWidth,
   mobileAnalyticsPercentWidthValue,
 } from '@/api/courseAnalytics'
@@ -44,6 +45,20 @@ const deadlineItems = computed(() => {
   if (!analytics.value)
     return []
   return buildMobileDeadlineItems(analytics.value.deadlines)
+})
+
+const meta = computed(() => analytics.value?.meta ?? null)
+
+const metaSourceLabel = computed(() => (meta.value ? formatMobileAnalyticsSourceLabel(meta.value) : ''))
+
+const metaAsOfLabel = computed(() => {
+  if (!meta.value)
+    return '统计时点'
+  if (meta.value.source === 'ARCHIVE')
+    return '归档统计时点'
+  if (meta.value.source === 'UPGRADE_BASELINE')
+    return '采集时点'
+  return '统计时点'
 })
 
 function hasPercent(ratio: { percent: number | null } | null | undefined): boolean {
@@ -148,13 +163,13 @@ onBeforeUnmount(() => {
       </view>
     </view>
 
-    <!-- 归档课程 200601：不展示实时值、零值或伪造快照 -->
+    <!-- 批次不可用 200601：不展示实时值、零值或伪造快照 -->
     <view v-else-if="errorType === 'batch_unavailable'" class="ll-card p-5" data-testid="progress-batch-unavailable">
       <view class="text-14px text-[#17211f] font-600">
-        归档学情快照尚未接入
+        统计批次暂不可用
       </view>
       <view class="mt-1.5 text-12px text-[#5a6663] leading-relaxed">
-        该课程已归档。归档学情快照将在后续版本接入，当前不展示实时值、零值或伪造快照。
+        该课程暂无可用归档学情快照或不包含本人记录，不展示实时值、零值或伪造快照。
       </view>
     </view>
 
@@ -183,14 +198,27 @@ onBeforeUnmount(() => {
 
     <template v-else-if="analytics">
       <!-- 统计元数据 -->
-      <view class="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-11px text-[#5a6663]" data-testid="progress-meta">
-        <view class="border border-[#dfe6e3] rounded-full bg-[#f7f8f6] px-2 py-0.5 text-10px">
-          {{ analytics.meta.source === 'LIVE' ? '实时统计 LIVE' : analytics.meta.source }}
+      <view v-if="meta" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-11px text-[#5a6663]" data-testid="progress-meta">
+        <view
+          class="border border-[#dfe6e3] rounded-full bg-[#f7f8f6] px-2 py-0.5 text-10px"
+          data-testid="progress-meta-source"
+        >
+          {{ metaSourceLabel }}
         </view>
-        <text>统计时点：{{ formatBeijingDateTime(analytics.meta.asOf) }}（北京时间）</text>
-        <text>口径版本：{{ analytics.meta.metricVersion }}</text>
-        <text v-if="analytics.meta.snapshotId">快照：{{ analytics.meta.snapshotId }}</text>
+        <text v-if="meta.sequenceNo" data-testid="progress-meta-sequence">批次 #{{ meta.sequenceNo }}</text>
+        <text>{{ metaAsOfLabel }}：{{ formatBeijingDateTime(meta.asOf) }}（北京时间）</text>
+        <text v-if="meta.source === 'UPGRADE_BASELINE' && meta.archivedAt">
+          原课程归档时间：{{ formatBeijingDateTime(meta.archivedAt) }}（北京时间）
+        </text>
+        <text>口径版本：{{ meta.metricVersion }}</text>
+        <text v-if="meta.snapshotId">快照：{{ meta.snapshotId }}</text>
         <text v-else>当前为实时计算，非归档冻结快照</text>
+        <text v-if="meta.source === 'UPGRADE_BASELINE'" data-testid="progress-meta-baseline-note">
+          升级时补建基线：依据升级时保留的课程事实采集，不代表原始归档时点数据
+        </text>
+        <text v-else-if="meta.source === 'ARCHIVE'" data-testid="progress-meta-archive-note">
+          归档冻结快照：按归档时点课程事实只读展示
+        </text>
       </view>
 
       <!-- 必做任务完成率 -->

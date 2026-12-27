@@ -80,7 +80,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(20, first.migrationsExecuted);
+            assertEquals(21, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -98,8 +98,9 @@ class FlywayMigrationPostgresTest {
                         "course_task", "course_task_knowledge_point", "course_task_assignment",
                         "course_task_progress", "course_task_event", "course_task_progress_event"
                 )));
-                assertTrue(!tables.contains("course_analytics_snapshot"), "course_analytics_snapshot must wait for M2.4");
-                assertTrue(!tables.contains("course_analytics_snapshot_detail"), "course_analytics_snapshot_detail must wait for M2.4");
+                assertTrue(tables.containsAll(Set.of(
+                        "course_analytics_snapshot", "course_analytics_snapshot_detail"
+                )));
 
                 assertEquals(3, queryInt(stmt, "SELECT COUNT(*) FROM sys_role"));
                 assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE '%*%'"));
@@ -438,7 +439,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(14, upgrade.migrationsExecuted);
+            assertEquals(15, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -503,7 +504,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(19, upgrade.migrationsExecuted);
+            assertEquals(20, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -563,7 +564,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(8, upgrade.migrationsExecuted);
+            assertEquals(9, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -582,7 +583,9 @@ class FlywayMigrationPostgresTest {
                         "course_task", "course_task_knowledge_point", "course_task_assignment",
                         "course_task_progress", "course_task_event", "course_task_progress_event"
                 )));
-                assertTrue(!tables.contains("course_analytics_snapshot"));
+                assertTrue(tables.containsAll(Set.of(
+                        "course_analytics_snapshot", "course_analytics_snapshot_detail"
+                )));
 
                 Set<String> teacherPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");
@@ -660,7 +663,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(5, upgrade.migrationsExecuted);
+            assertEquals(6, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -682,8 +685,9 @@ class FlywayMigrationPostgresTest {
                         "course_task", "course_task_knowledge_point", "course_task_assignment",
                         "course_task_progress", "course_task_event", "course_task_progress_event"
                 )));
-                assertTrue(!tables.contains("course_analytics_snapshot"));
-                assertTrue(!tables.contains("course_analytics_snapshot_detail"));
+                assertTrue(tables.containsAll(Set.of(
+                        "course_analytics_snapshot", "course_analytics_snapshot_detail"
+                )));
 
                 Set<String> teacherPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");
@@ -732,7 +736,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(3, upgrade.migrationsExecuted);
+            assertEquals(4, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)

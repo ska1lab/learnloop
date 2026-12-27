@@ -3,11 +3,43 @@ import type { CourseTaskPriority, CourseTaskRequirement, CourseTaskType } from '
 export const COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE = 200601
 export const COURSE_ANALYTICS_METRIC_VERSION = 'M2.4-v1'
 
+export const COURSE_ANALYTICS_SOURCE_LIVE = 'LIVE'
+export const COURSE_ANALYTICS_SOURCE_ARCHIVE = 'ARCHIVE'
+export const COURSE_ANALYTICS_SOURCE_UPGRADE_BASELINE = 'UPGRADE_BASELINE'
+
 export interface AnalyticsMeta {
   source: string
   asOf: string
   metricVersion: string
   snapshotId: string | null
+  archivedAt?: string | null
+  capturedAt?: string | null
+  sequenceNo?: number | null
+}
+
+export interface CourseAnalyticsSnapshotItem {
+  id: string
+  sequenceNo: number
+  source: string
+  archivedAt: string | null
+  capturedAt: string | null
+  actorUserId: string | null
+  metricVersion: string
+  defaultSnapshot: boolean
+}
+
+export interface CourseAnalyticsSnapshotList {
+  courseId: string
+  defaultSnapshotId: string | null
+  items: CourseAnalyticsSnapshotItem[]
+}
+
+export function analyticsSourceLabel(source: string | null | undefined): string {
+  if (!source) return '—'
+  if (source === COURSE_ANALYTICS_SOURCE_LIVE) return '实时统计 LIVE'
+  if (source === COURSE_ANALYTICS_SOURCE_ARCHIVE) return '归档快照 ARCHIVE'
+  if (source === COURSE_ANALYTICS_SOURCE_UPGRADE_BASELINE) return '升级时补建'
+  return source
 }
 
 export interface AnalyticsRatio {

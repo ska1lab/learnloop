@@ -5,6 +5,7 @@ import {
   formatMobileAnalyticsPercent,
   formatMobileAnalyticsPercentValue,
   formatMobileAnalyticsRatioCount,
+  formatMobileAnalyticsSourceLabel,
   mobileAnalyticsPercentWidth,
   mobileAnalyticsPercentWidthValue,
 } from '@/api/courseAnalytics'
@@ -47,6 +48,30 @@ describe('mobile course analytics api', () => {
     expect(formatMobileAnalyticsPercentValue(null)).toBe('暂无数据')
     expect(mobileAnalyticsPercentWidthValue(null)).toBe(0)
     expect(mobileAnalyticsPercentWidthValue(120)).toBe(100)
+  })
+
+  it('labels live, archive and upgrade baseline metadata truthfully', () => {
+    expect(formatMobileAnalyticsSourceLabel({
+      source: 'LIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: null,
+    })).toBe('实时统计 LIVE')
+    expect(formatMobileAnalyticsSourceLabel({
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+    })).toBe('归档快照 ARCHIVE')
+    expect(formatMobileAnalyticsSourceLabel({
+      source: 'UPGRADE_BASELINE',
+      asOf: '2026-12-28T01:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '900',
+      archivedAt: '2026-12-27T16:00:00Z',
+      capturedAt: '2026-12-28T01:00:00Z',
+      sequenceNo: 1,
+    })).toBe('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
   })
 
   it('builds personal deadline items without exposing class-level ranking', () => {

@@ -167,7 +167,7 @@ describe('mobileProgressTab', () => {
     expect(html).not.toContain('NaN')
   })
 
-  it('renders dedicated archived batch-unavailable state with no live values', async () => {
+  it('renders dedicated batch-unavailable state with no live values or placeholder', async () => {
     mockedFetch.mockRejectedValueOnce(createHttpError({
       type: 'business',
       statusCode: 200,
@@ -181,9 +181,64 @@ describe('mobileProgressTab', () => {
 
     const html = await renderWithStore(pinia)
 
-    expect(html).toContain('归档学情快照尚未接入')
+    expect(html).toContain('统计批次暂不可用')
+    expect(html).toContain('不包含本人记录')
+    expect(html).not.toContain('归档学情快照尚未接入')
     expect(html).not.toContain('60.0%')
     expect(html).not.toContain('实时统计 LIVE')
+  })
+
+  it('renders archived own snapshot and upgrade baseline labels without live wording', async () => {
+    mockedFetch.mockResolvedValueOnce(makeAnalytics({
+      meta: {
+        source: 'UPGRADE_BASELINE',
+        asOf: '2026-12-28T01:00:00Z',
+        metricVersion: 'M2.4-v1',
+        snapshotId: '900',
+        archivedAt: '2026-12-27T16:00:00Z',
+        capturedAt: '2026-12-28T01:00:00Z',
+        sequenceNo: 1,
+      },
+      courseStatus: 'ARCHIVED',
+    }))
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useMobileAnalyticsStore()
+    await store.loadAnalytics('101')
+
+    const baselineHtml = await renderWithStore(pinia)
+
+    expect(baselineHtml).toContain('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
+    expect(baselineHtml).toContain('批次 #1')
+    expect(baselineHtml).toContain('原课程归档时间：2026-12-28 00:00（北京时间）')
+    expect(baselineHtml).toContain('不代表原始归档时点数据')
+    expect(baselineHtml).toContain('60.0%')
+    expect(baselineHtml).not.toContain('当前为实时计算，非归档冻结快照')
+    expect(baselineHtml).not.toContain('归档学情快照尚未接入')
+
+    mockedFetch.mockResolvedValueOnce(makeAnalytics({
+      meta: {
+        source: 'ARCHIVE',
+        asOf: '2026-12-28T16:00:00Z',
+        metricVersion: 'M2.4-v1',
+        snapshotId: '901',
+        archivedAt: '2026-12-28T16:00:00Z',
+        capturedAt: '2026-12-28T16:00:00Z',
+        sequenceNo: 2,
+      },
+      courseStatus: 'ARCHIVED',
+    }))
+    const archivePinia = createPinia()
+    setActivePinia(archivePinia)
+    const archiveStore = useMobileAnalyticsStore()
+    await archiveStore.loadAnalytics('101')
+
+    const archiveHtml = await renderWithStore(archivePinia)
+
+    expect(archiveHtml).toContain('归档快照 ARCHIVE')
+    expect(archiveHtml).toContain('归档统计时点：2026-12-29 00:00（北京时间）')
+    expect(archiveHtml).toContain('归档冻结快照：按归档时点课程事实只读展示')
+    expect(archiveHtml).not.toContain('当前为实时计算，非归档冻结快照')
   })
 
   it('emits forbidden on 403, clears course cache and refreshes on visibility restore', async () => {

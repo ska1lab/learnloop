@@ -4,20 +4,17 @@ import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.CourseErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.framework.security.LoginUser;
-import cn.learnloop.system.course.domain.analytics.AnalyticsMetaVO;
+import cn.learnloop.system.course.domain.analytics.AnalyticsDataset;
 import cn.learnloop.system.course.domain.analytics.AnalyticsPairRow;
-import cn.learnloop.system.course.domain.analytics.AnalyticsTaskRow;
+import cn.learnloop.system.course.domain.analytics.AnalyticsStudentRow;
+import cn.learnloop.system.course.domain.analytics.CourseAnalyticsSnapshot;
 import cn.learnloop.system.course.domain.analytics.MobileCourseAnalyticsVO;
 import cn.learnloop.system.course.domain.entity.Course;
-import cn.learnloop.system.course.domain.entity.CourseTaskKnowledgePoint;
-import cn.learnloop.system.course.domain.entity.KnowledgePoint;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
-import cn.learnloop.system.course.mapper.CourseAnalyticsMapper;
+import cn.learnloop.system.course.mapper.CourseAnalyticsSnapshotMapper;
 import cn.learnloop.system.course.mapper.CourseMapper;
-import cn.learnloop.system.course.mapper.CourseTaskKnowledgePointMapper;
-import cn.learnloop.system.course.mapper.KnowledgePointMapper;
 import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
@@ -36,9 +33,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
- * Mobile H5 学生本人学习概览服务（M2.4 T10 / Issue #80）。
+ * Mobile H5 学生本人学习概览服务（M2.4 T10/T11）。
  * <p>学生身份只来自登录会话，不接受 {@code studentId} 参数；不返回课程聚合、同学数据或排名。
- * 只读不写：不更新查看时间、进度、进度事件或成功审计。</p>
+ * 进行中读取 LIVE；归档读取最新快照中本人的冻结记录，若归档时本人不在统计学生中则返回
+ * {@code 200601}（不制造零值）。读取不更新查看时间、进度、事件或成功审计。</p>
  */
 @Slf4j
 @Service
@@ -48,10 +46,9 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
     private static final String ACTION = "VIEW_MY_LEARNING_ANALYTICS";
     private static final int UPCOMING_LIMIT = 5;
 
-    private final CourseAnalyticsMapper analyticsMapper;
+    private final CourseAnalyticsSnapshotMapper snapshotMapper;
     private final CourseMapper courseMapper;
-    private final CourseTaskKnowledgePointMapper taskKnowledgePointMapper;
-    private final KnowledgePointMapper knowledgePointMapper;
+    private final AnalyticsDatasetLoader datasetLoader;
     private final CourseAccessService courseAccessService;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
@@ -75,13 +72,9 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
                     CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath, null);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         }
-        if (CourseStatus.ARCHIVED.name().equals(ctx.course().getStatus())) {
-            throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
-        }
 
         Long studentId = actor.getUserId();
-        LocalDateTime asOf = nowUtcMicros();
-        String asOfText = AnalyticsCalculator.formatUtc(asOf);
+        LocalDateTime now = nowUtcMicros();
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.setReadOnly(true);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
@@ -91,21 +84,35 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
                 if (course == null || CourseStatus.PREPARING.name().equals(course.getStatus())) {
                     throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
                 }
+                AnalyticsDataset dataset;
                 if (CourseStatus.ARCHIVED.name().equals(course.getStatus())) {
-                    throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
-                }
-                if (!CourseStatus.ONGOING.name().equals(course.getStatus())) {
+                    CourseAnalyticsSnapshot latest = snapshotMapper.selectLatestByCourseId(courseId);
+                    if (latest == null) {
+                        throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
+                    }
+                    dataset = datasetLoader.loadSnapshot(latest);
+                    boolean participantAtCapture = dataset.getCurrentStudents().stream()
+                            .anyMatch(row -> studentId.equals(row.getUserId()));
+                    if (!participantAtCapture) {
+                        throw new ServiceException(CourseErrorCodeConstants.COURSE_ANALYTICS_BATCH_UNAVAILABLE);
+                    }
+                } else if (CourseStatus.ONGOING.name().equals(course.getStatus())) {
+                    dataset = datasetLoader.loadLive(course, now);
+                } else {
                     throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
                 }
 
-                List<AnalyticsPairRow> pairs = safeList(analyticsMapper.selectCurrentPairs(courseId, studentId));
+                List<AnalyticsPairRow> pairs = dataset.getCurrentPairs().stream()
+                        .filter(pair -> studentId.equals(pair.getStudentId()))
+                        .toList();
+                LocalDateTime asOf = dataset.getAsOf();
                 AnalyticsCalculator.RequiredSummary required = AnalyticsCalculator.summarizeRequired(pairs, asOf);
                 AnalyticsCalculator.OptionalSummary optional = AnalyticsCalculator.summarizeOptional(pairs, 0L);
 
                 MobileCourseAnalyticsVO vo = new MobileCourseAnalyticsVO();
-                vo.setMeta(AnalyticsMetaVO.live(asOfText, AnalyticsRules.METRIC_VERSION));
+                vo.setMeta(dataset.meta());
                 vo.setCourseId(String.valueOf(courseId));
-                vo.setCourseStatus(course.getStatus());
+                vo.setCourseStatus(dataset.getSummary().getCourseStatus());
                 vo.setRequiredCompletion(required.completionRatio());
                 vo.setRequiredCompletedCount(required.completed());
                 vo.setRequiredIncompleteCount(required.total() - required.completed());
@@ -119,13 +126,16 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
                 vo.setUpcomingDeadlines(
                         AnalyticsCalculator.upcomingRequiredTasks(pairs, asOf, UPCOMING_LIMIT));
 
-                List<KnowledgePoint> points = safeList(knowledgePointMapper.selectActiveByCourseId(courseId));
-                List<AnalyticsTaskRow> tasks = safeList(analyticsMapper.selectPublishedTasks(courseId, null, null));
-                List<Long> taskIds = tasks.stream().map(AnalyticsTaskRow::getTaskId).toList();
-                List<CourseTaskKnowledgePoint> links = taskIds.isEmpty()
-                        ? List.of()
-                        : safeList(taskKnowledgePointMapper.selectByTaskIds(courseId, taskIds));
-                vo.setKnowledgePoints(AnalyticsCalculator.buildMobileKnowledgePoints(points, links, tasks, pairs));
+                if (AnalyticsDatasetSource.isSnapshot(dataset)) {
+                    vo.setKnowledgePoints(dataset.getMobileKnowledgeByStudent()
+                            .getOrDefault(studentId, List.of()));
+                } else {
+                    vo.setKnowledgePoints(AnalyticsCalculator.buildMobileKnowledgePoints(
+                            dataset.getRawKnowledgePoints(),
+                            dataset.getRawKnowledgeLinks(),
+                            dataset.getTasks(),
+                            pairs));
+                }
                 return vo;
             });
         } catch (ServiceException ex) {
@@ -136,8 +146,10 @@ public class MobileCourseAnalyticsServiceImpl implements IMobileCourseAnalyticsS
         }
     }
 
-    private static <T> List<T> safeList(List<T> list) {
-        return list == null ? List.of() : list;
+    private static final class AnalyticsDatasetSource {
+        private static boolean isSnapshot(AnalyticsDataset dataset) {
+            return !"LIVE".equals(dataset.getSource());
+        }
     }
 
     private LocalDateTime nowUtcMicros() {

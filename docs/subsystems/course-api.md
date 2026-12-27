@@ -1,6 +1,6 @@
 # M2 课程 API 与权限清单
 
-> **M2.1（#71–#74）、M2.2（#75–#76）、M2.3 T07–T09（#77–#79）与 M2.4 T10（#80）实时学情已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口、Web 知识点目录树/前置关系/引用保护 8 项、Web 知识点 Excel 导入 3 项、Web 教学任务 11 项（含撤回、复制与任务进度）、Web 实时学情 5 项、Mobile H5 知识点只读浏览 2 项、学生任务待办/列表/详情/查看/完成/进度事件 6 项与本人学习概览 1 项接口。M2.4 的归档快照、趋势、待关注名单与导出（T11 #81）仍为契约草案。
+> **M2.1（#71–#74）、M2.2（#75–#76）、M2.3 T07–T09（#77–#79）与 M2.4 T10（#80）实时学情、T11 P0（#81）归档快照/升级补建/归档读取已实现**，包括课程生命周期、教师团队与交接、学生成员、导入、邀请码、H5 课程接口、Web 知识点目录树/前置关系/引用保护 8 项、Web 知识点 Excel 导入 3 项、Web 教学任务 11 项（含撤回、复制与任务进度）、Web 学情 6 项（5 个视图支持可选 `snapshotId` + 快照批次列表）、Mobile H5 知识点只读浏览 2 项、学生任务待办/列表/详情/查看/完成/进度事件 6 项与本人学习概览 1 项（归档读取本人最新快照）接口。M2.4 P1 的趋势、待关注名单与导出（T11 #81）仍为契约草案。
 
 ## 通用契约
 
@@ -21,7 +21,7 @@
 | `GET W` | `course:course:query` | 基本信息、负责人、状态、版本与可用操作。 |
 | `PATCH W` | `course:course:update` | 负责人编辑基本信息，不能更换编号、状态或负责人。 |
 | `POST W/open` | `course:course:open` | 负责人开启筹备课程。 |
-| `POST W/archive` | `course:course:archive` | 负责人归档；M2.4 起同时生成快照。 |
+| `POST W/archive` | `course:course:archive` | 负责人归档；同一事务内切换课程状态、关闭邀请码、写入不可变学情快照（`ARCHIVE`）与课程审计，任一步失败全部回滚。 |
 | `POST W/restore` | `course:course:restore` | 负责人恢复原课程。 |
 | `DELETE W` | `course:course:delete` | 负责人逻辑删除空白筹备课程（查询参数 `?version={version}`，避免代理丢弃 DELETE 请求体）。 |
 | `GET W/members` | `course:member:list` | 本课成员分页，支持身份、状态、班级以及姓名或学号筛选。 |
@@ -99,31 +99,31 @@
 | `POST M/tasks/{taskId}/views` | `course:task:view` | 进行中课程实际打开详情后显式上报：首次查看时间仅首次写入，最近查看时间更新为服务器当前时间，无进度行时新建 `version=1`；不改变完成状态/版本、不写进度事件或安全审计。返回 `firstViewedAt`、`lastViewedAt`、`progressVersion`；归档 `200002` 零写入（已实现）。 |
 | `PUT M/tasks/{taskId}/completion` | `course:task:complete` | 请求体严格为 `{"completed": boolean, "progressVersion": 正整数}`（缺失/未知字段/非法版本 `400`）。返回本人 `completed`、`completedAt`、`progressState`、`overdue`、`progressVersion`、`viewed`、`canComplete`、`readOnly`。相同目标状态重复提交幂等无新事件（旧版本亦直接返回当前状态）；目标相反且版本不符返 `200501`；归档 `200002`、撤回 `200402`（已实现）。 |
 | `GET M/tasks/{taskId}/progress-events` | `course:task:history` | 仅本人任务的完成与撤销历史 `{ taskId, events: [{ id, eventType, progressVersion, occurredAt }] }`，按时间与 ID 倒序；查看不产生事件，已撤回 `200402`（已实现）。 |
-| `GET M/analytics/me` | `course:analytics:me` | **已实现（T10 #80）**。仅本人实时学习概览，无 `studentId` 参数，身份仅取登录会话：返回 `meta`、`courseId/courseStatus`、必做 `requiredCompletion` 与 `requiredCompletedCount/requiredIncompleteCount`、`deadlines`（四项比例及分母，不含逾期人数）、`optionalAssignedCount/optionalCompletedCount`、`historicalAssignedCount/historicalCompletedCount`、`upcomingDeadlines`（未完成且未逾期的必做，按 `dueAt` 升序最多 5 条）与 `knowledgePoints`（`pointId/name/fullPath/pointStatus/completedCount/totalCount/percent`，其中 `percent` 无必做对时为 `null`；仅任务执行进度，无掌握度）。不含同学名单、排名、有效学生总数或课程级聚合。归档 `200601`、筹备课学生 `403` 并记 `COURSE_ACCESS_DENIED`、曾为学生但已退出/移除/禁用以学生资格访问 `403`；读接口不写查看/进度/事件/审计（除越权拒绝）。见 [MobileCourseAnalyticsController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileCourseAnalyticsController.java)。 |
+| `GET M/analytics/me` | `course:analytics:me` | **已实现（T10 #80 / T11 P0 #81）**。仅本人学习概览，无 `studentId` 参数，身份仅取登录会话：进行中返回实时统计，归档课程返回最新快照中本人记录（仅当本人在归档时属于当前统计学生；否则 `200601`），每次读取前仍复核当前成员、账号与状态。返回 `meta`（归档/补建含 `archivedAt/capturedAt/sequenceNo`）、`courseId/courseStatus`、必做 `requiredCompletion` 与 `requiredCompletedCount/requiredIncompleteCount`、`deadlines`（四项比例及分母，不含逾期人数）、`optionalAssignedCount/optionalCompletedCount`、`historicalAssignedCount/historicalCompletedCount`、`upcomingDeadlines`（未完成且未逾期的必做，按 `dueAt` 升序最多 5 条）与 `knowledgePoints`（`pointId/name/fullPath/pointStatus/completedCount/totalCount/percent`，其中 `percent` 无必做对时为 `null`；仅任务执行进度，无掌握度）。不含同学名单、排名、有效学生总数或课程级聚合。无可用快照或本人不在归档快照统计范围时 `200601`、筹备课或非当前成员 `403` 并记 `COURSE_ACCESS_DENIED`；读接口不写查看/进度/事件/审计（除越权拒绝）。见 [MobileCourseAnalyticsController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileCourseAnalyticsController.java)。 |
 
 任务视图分开返回 `requirement`（教师要求）、`assignmentScope`（`REQUIRED/OPTIONAL/HISTORICAL`）、`completed`、`completedAt`、`firstViewedAt`、`lastViewedAt`、`progressVersion`、`progressState`、`viewed`、`overdue`、`canComplete`、`readOnly`，详情另含 `instructions`、`learningObjective`、`estimatedMinutes` 与 `knowledgePoints`。任务摘要/列表/待办/关联任务另返回 `taskVersion`、`updatedAfterPublish`、`latestUpdateAt`（存在发布后修改/延期事件及最近时间），供 H5 展示“任务已更新”；该标记只读。`progressState` 由服务端时钟按当前有效 `due_at` 派生（`NOT_STARTED`、`PENDING`、`OVERDUE`、`COMPLETED`、`OVERDUE_COMPLETED`，选做/历史为 `COMPLETED` 或 `INCOMPLETE` 且 `overdue=false`），`progressVersion` 无进度行时为 `1`，仅有效完成/撤销递增，详见[教学任务](course-tasks.md#标记与撤销完成)。`HISTORICAL` 表示[历史补学](course-tasks.md#发布范围与中途入课)，不能由客户端按当前截止时间反推。归档只读，不上报查看或修改进度。全部 Mobile 任务接口仅从登录会话确定学生，不接受 `studentId` 参数，不存在教师代标或查看他人进度的入口；已撤回任务从学生端全部读取路径移除，详情/查看/完成/撤销/历史返回 `200402`。
 
 ## Web 学情与导出
 
-### 实时学情（T10 #80 已实现）
+### 学情视图（T10 #80 与 T11 P0 #81 已实现）
 
-仅 `course:analytics:query`（仅 `teacher` 角色，负责人与协作教师均可，服务层仍校验当前课程教师成员资格）。全部为只读 `GET`，响应带 `Cache-Control: no-store` 与元数据 `meta: { source: "LIVE", asOf: UTC ISO 8601, metricVersion: "M2.4-v1", snapshotId: null }`（#80 恒为 `LIVE`）。课程状态门禁：`ONGOING` 可读；`PREPARING` 返回业务码 `200002`（HTTP 200）；`ARCHIVED` 在授权后直接返回 `200601`（“该课程统计批次暂不可用”，HTTP 200），不计算实时值；数据库/查询异常返回 `503`。比例字段均为 `{ numerator, denominator, percent }`，`percent` 为 0–100 一位小数 `HALF_UP`，分母为 0 时 `null`。实现见 [WebCourseAnalyticsController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseAnalyticsController.java)。
-
-| 方法与路径 | 操作权限 | 输入与结果 |
-| --- | --- | --- |
-| `GET W/analytics` | `course:analytics:query` | 课程概览：`meta`、课程信息、`activeStudentCount`、`publishedTaskCount/requiredTaskCount/optionalTaskCount`、`requiredCompletion`、`deadlines`（`denominator/onTime/overdueCompleted/overdueIncomplete/dueCompleted/overdueStudentCount`）、`statusDistribution`（五类必做人次）、`lowCompletionTasks`（完成率较低的必做任务前 5，仅分母大于 0）。不含趋势/待关注/导出字段。 |
-| `GET W/analytics/tasks` | `course:analytics:query` | 查询参数 `pageNo/pageSize`、可选 `requirement=REQUIRED\|OPTIONAL`、`keyword`（非法值 `400`）。返回 `meta`、`total/pageNo/pageSize`、当前有效学生数、任务计数与分页 `items`：必做含 `requiredCompletion` 与 `deadlines`；选做仅含 `optionalParticipation`（分母为当前有效学生数），不返回逾期指标。 |
-| `GET W/analytics/students` | `course:analytics:query` | 查询参数 `pageNo/pageSize`、可选 `scope=CURRENT\|HISTORICAL`（默认 `CURRENT`）、`keyword`（非法值 `400`）。当前行含最小身份、成员/账号状态、必做完成率、逾期未完成数、选做/历史单列计数并包含零分配学生；历史行 `includedInCurrentStats=false`，仅有 `recordedTaskCount/recordedCompletedCount`，不计入当前比例。 |
-| `GET W/analytics/students/{userId}` | `course:analytics:query` | 本课当前或历史学生明细：当前学生含 `requiredCompletion`、`deadlines`、选做/历史计数与 `pendingRequiredTasks`（含 `overdue`）；历史学生仅展示“不计入当前统计”与 `recordedTasks`；非本课学生成员返回 `403` 并记 `COURSE_ACCESS_DENIED`。 |
-| `GET W/analytics/knowledge-points` | `course:analytics:query` | 未删除知识点/章节（含停用节点及 `status`）：`pointId/parentId/nodeType/name/fullPath/depth`、必做/选做关联任务数、`involvedStudentCount` 与按 `(taskId, studentId)` 去重后的 `requiredCompletion`。 |
-
-### 归档快照、趋势、待关注与导出（T11 #81 待实现）
+仅 `course:analytics:query`（仅 `teacher` 角色，负责人与协作教师均可，服务层仍校验当前课程教师成员资格）。全部为只读 `GET`，响应带 `Cache-Control: no-store` 与元数据 `meta: { source, asOf, metricVersion: "M2.4-v1", snapshotId, archivedAt?, capturedAt?, sequenceNo? }`：进行中默认 `LIVE`（`snapshotId=null`，其余快照字段为空）；归档默认最新快照（`ARCHIVE` 或 `UPGRADE_BASELINE`，`asOf` 为归档时点或补建采集时点）。5 个视图接口均接受可选查询参数 `snapshotId`（十进制字符串）：只在完成当前教师成员资格授权后解析并只允许本课批次；跨课快照返回 `403` 并记 `COURSE_ACCESS_DENIED`（不暴露是否存在），本课不存在批次或课程无可用快照返回 `200601`。课程状态门禁：`ONGOING` 默认可读实时；`PREPARING` 返回 `200002`；`ARCHIVED` 无可用快照返回 `200601`，绝不计算实时值；恢复课程后默认回到 `LIVE`，旧批次仅在显式传 `snapshotId` 时读取；再次归档新增下一序号并保留旧批次。数据库/查询异常返回 `503`。比例字段均为 `{ numerator, denominator, percent }`，`percent` 为 0–100 一位小数 `HALF_UP`，分母为 0 时 `null`；空课程快照头保留零计数与 `null` 比例。实现见 [WebCourseAnalyticsController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseAnalyticsController.java)。
 
 | 方法与路径 | 操作权限 | 输入与结果 |
 | --- | --- | --- |
-| `GET W/analytics/trend` | `course:analytics:query` | 北京日期 `from/to` 仅筛选完成趋势。 |
+| `GET W/analytics` | `course:analytics:query` | 课程概览：`meta`、课程信息、`activeStudentCount`、`publishedTaskCount/requiredTaskCount/optionalTaskCount`、`requiredCompletion`、`deadlines`（`denominator/onTime/overdueCompleted/overdueIncomplete/dueCompleted/overdueStudentCount`）、`statusDistribution`（五类必做人次）、`lowCompletionTasks`（完成率较低的必做任务前 5，仅分母大于 0）。可选 `snapshotId`。 |
+| `GET W/analytics/tasks` | `course:analytics:query` | 查询参数 `pageNo/pageSize`、可选 `requirement=REQUIRED\|OPTIONAL`、`keyword`（非法值 `400`）与 `snapshotId`。返回 `meta`、`total/pageNo/pageSize`、学生数、任务计数与分页 `items`：必做含 `requiredCompletion` 与 `deadlines`；选做仅含 `optionalParticipation`（分母为统计范围内有效学生数），不返回逾期指标。 |
+| `GET W/analytics/students` | `course:analytics:query` | 查询参数 `pageNo/pageSize`、可选 `scope=CURRENT\|HISTORICAL`（默认 `CURRENT`）、`keyword`（非法值 `400`）与 `snapshotId`。当前行含最小身份、成员/账号状态、必做完成率、逾期未完成数、选做/历史单列计数并包含零分配学生；历史行 `includedInCurrentStats=false`，仅有 `recordedTaskCount/recordedCompletedCount`，不计入当前比例。 |
+| `GET W/analytics/students/{userId}` | `course:analytics:query` | 可选 `snapshotId`。本课当前或历史学生明细：当前学生含 `requiredCompletion`、`deadlines`、选做/历史计数与 `pendingRequiredTasks`（含 `overdue`）；历史学生仅展示“不计入当前统计”与 `recordedTasks`；非本课统计范围内学生成员返回 `403` 并记 `COURSE_ACCESS_DENIED`（快照读取按快照冻结的学生范围）。 |
+| `GET W/analytics/knowledge-points` | `course:analytics:query` | 可选 `snapshotId`。未删除知识点/章节（含停用节点及 `status`）：`pointId/parentId/nodeType/name/fullPath/depth`、必做/选做关联任务数、`involvedStudentCount` 与按 `(taskId, studentId)` 去重后的 `requiredCompletion`（快照返回冻结子树）。 |
+| `GET W/analytics/snapshots` | `course:analytics:query` | **已实现（T11 P0）**。返回本课快照批次列表（按 `sequenceNo` 倒序）：`courseId`、`defaultSnapshotId`（仅 `ARCHIVED` 且存在快照时为最新批次，否则 `null`）、`items[{ id, sequenceNo, source, archivedAt, capturedAt, actorUserId, metricVersion, defaultSnapshot }]`。仅本课批次，不跨课；`actorUserId` 为最小标识，升级补建为空。 |
+
+### 趋势、待关注与导出（T11 P1 待实现）
+
+| 方法与路径 | 操作权限 | 输入与结果 |
+| --- | --- | --- |
+| `GET W/analytics/trend` | `course:analytics:query` | 北京日期 `from/to` 或 `range` 仅筛选完成趋势。 |
 | `GET W/analytics/attention` | `course:analytics:query` | 待关注名单及规则依据。 |
-| `GET W/analytics/snapshots` | `course:analytics:query` | 本课快照批次、来源、归档及采集时间。 |
 | `POST W/analytics/export` | `course:analytics:export` | 同时校验查询权限及导出范围，确认后返回 [Excel 工作簿](course-analytics.md#excel-学情导出)。 |
 
 各视图按[统计范围](course-analytics.md#统计范围)计算。比例同时返回 `numerator`、`denominator` 与 `percent`（0–100，分母为零时为 `null`）。区分 `LIVE`、`ARCHIVE` 和 `UPGRADE_BASELINE` 数据来源，返回 `asOf`、`metricVersion` 和适用的 `snapshotId`。历史批次参数只在本课权限范围内解析，归档课程默认使用当前归档批次。
@@ -140,7 +140,7 @@
 | `2003xx` 知识点 | `200301` 同级重名、`200302` 结构冲突、`200303` 已引用 | 纠正目录或改为停用 |
 | `2004xx` 任务 | `200401` 发布条件不足、`200402` 已撤回、`200403` 不允许的修改 | 核对知识点或刷新任务；`200403` 含固定字段改动、缩短/清空/新增截止、草稿查看进度或编辑已撤回任务 |
 | `2005xx` 进度 | `200501` 当前进度不可更改（进展版本冲突/并发相反操作） | 刷新本人进度后重试 |
-| `2006xx` 学情 | `200601` 统计批次不可用（#80 用于已归档课程 `ARCHIVED`，授权通过后返回，不使用实时值伪装冻结快照） | 核对批次或等待快照接入，不用实时值伪装历史 |
+| `2006xx` 学情 | `200601` 统计批次不可用（完成授权后，本课不存在指定快照、归档课程无可用快照、或 Mobile 本人不在归档快照统计范围内；绝不使用实时值或零值伪装冻结快照） | 核对批次或等待快照生成，不用实时值伪装历史 |
 | `2007xx` 异常交接 | `200701` 交接条件变化、`200702` 重复开课冲突 | 刷新待交接清单或重选教师 |
 | `2008xx` 导入 | `200801` 文件或行数超限、`200802` 模板无效、`200803` 预览已变化 | 修正文件或重新预览 |
 | `2009xx` 通用 | `200901` 版本冲突、`200902` 幂等键参数冲突 | 保留本地输入，提示重新加载后核对 |

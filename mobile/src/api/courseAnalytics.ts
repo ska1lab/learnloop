@@ -1,4 +1,5 @@
 import { http } from '@/http/http'
+import { formatBeijingDateTime } from '@/utils/beijingTime'
 
 export const COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE = 200601
 
@@ -7,6 +8,21 @@ export interface MobileAnalyticsMeta {
   asOf: string
   metricVersion: string
   snapshotId: string | null
+  archivedAt?: string | null
+  capturedAt?: string | null
+  sequenceNo?: number | null
+}
+
+export function formatMobileAnalyticsSourceLabel(meta: MobileAnalyticsMeta): string {
+  if (meta.source === 'LIVE')
+    return '实时统计 LIVE'
+  if (meta.source === 'ARCHIVE')
+    return '归档快照 ARCHIVE'
+  if (meta.source === 'UPGRADE_BASELINE') {
+    const captured = formatBeijingDateTime(meta.capturedAt ?? meta.asOf, '—')
+    return `升级时补建 · 采集于 ${captured}（北京时间）`
+  }
+  return meta.source
 }
 
 export interface MobileAnalyticsRatio {

@@ -55,11 +55,29 @@
                cm.member_role,
                cm.member_status,
                u.status AS account_status,
-               TRUE AS current_eligible
+               TRUE AS current_eligible,
+               cm.joined_at
         <include refid="currentStudentFrom"/>
         <include refid="currentStudentWhere"/>
         ORDER BY u.username ASC, cm.user_id ASC
         LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectAllCurrentStudents"
+            resultType="cn.learnloop.system.course.domain.analytics.AnalyticsStudentRow"
+            flushCache="true">
+        SELECT cm.user_id,
+               u.username,
+               u.real_name,
+               sp.class_name,
+               cm.member_role,
+               cm.member_status,
+               u.status AS account_status,
+               TRUE AS current_eligible,
+               cm.joined_at
+        <include refid="currentStudentFrom"/>
+        <include refid="currentStudentWhere"/>
+        ORDER BY u.username ASC, cm.user_id ASC
     </select>
 
     <select id="countHistoricalStudents" resultType="long" flushCache="true">
@@ -78,11 +96,29 @@
                cm.member_role,
                cm.member_status,
                CASE WHEN u.deleted = TRUE THEN 'DELETED' ELSE u.status END AS account_status,
-               FALSE AS current_eligible
+               FALSE AS current_eligible,
+               cm.joined_at
         <include refid="currentStudentFrom"/>
         <include refid="historicalStudentWhere"/>
         ORDER BY u.username ASC, cm.user_id ASC
         LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectAllHistoricalStudents"
+            resultType="cn.learnloop.system.course.domain.analytics.AnalyticsStudentRow"
+            flushCache="true">
+        SELECT cm.user_id,
+               u.username,
+               u.real_name,
+               sp.class_name,
+               cm.member_role,
+               cm.member_status,
+               CASE WHEN u.deleted = TRUE THEN 'DELETED' ELSE u.status END AS account_status,
+               FALSE AS current_eligible,
+               cm.joined_at
+        <include refid="currentStudentFrom"/>
+        <include refid="historicalStudentWhere"/>
+        ORDER BY u.username ASC, cm.user_id ASC
     </select>
 
     <select id="selectStudentMember"
@@ -95,7 +131,8 @@
                cm.member_role,
                cm.member_status,
                CASE WHEN u.deleted = TRUE THEN 'DELETED' ELSE u.status END AS account_status,
-               (cm.member_status = 'ACTIVE' AND u.deleted = FALSE AND u.status = 'ENABLED') AS current_eligible
+               (cm.member_status = 'ACTIVE' AND u.deleted = FALSE AND u.status = 'ENABLED') AS current_eligible,
+               cm.joined_at
         <include refid="currentStudentFrom"/>
         WHERE cm.course_id = #{courseId}
           AND cm.user_id = #{userId}
@@ -115,9 +152,12 @@
                t.requirement,
                t.due_at,
                t.published_at,
+               a.assigned_at,
                a.required_for_student,
                COALESCE(p.completed, FALSE) AS completed,
-               p.completed_at
+               p.completed_at,
+               p.first_viewed_at,
+               p.last_viewed_at
         FROM course_task_assignment a
         INNER JOIN course_task t
             ON t.course_id = a.course_id
@@ -162,9 +202,12 @@
                t.requirement,
                t.due_at,
                t.published_at,
+               a.assigned_at,
                a.required_for_student,
                COALESCE(p.completed, FALSE) AS completed,
-               p.completed_at
+               p.completed_at,
+               p.first_viewed_at,
+               p.last_viewed_at
         FROM course_task_assignment a
         INNER JOIN course_task t
             ON t.course_id = a.course_id
@@ -178,6 +221,57 @@
         WHERE a.course_id = #{courseId}
           AND a.student_id = #{studentId}
         ORDER BY t.published_at DESC NULLS LAST, t.id DESC
+    </select>
+
+    <select id="selectAllRecordedPairs"
+            resultType="cn.learnloop.system.course.domain.analytics.AnalyticsPairRow"
+            flushCache="true">
+        SELECT a.task_id,
+               a.student_id,
+               t.title,
+               t.task_type,
+               t.priority,
+               t.requirement,
+               t.due_at,
+               t.published_at,
+               a.assigned_at,
+               a.required_for_student,
+               COALESCE(p.completed, FALSE) AS completed,
+               p.completed_at,
+               p.first_viewed_at,
+               p.last_viewed_at
+        FROM course_task_assignment a
+        INNER JOIN course_task t
+            ON t.course_id = a.course_id
+           AND t.id = a.task_id
+           AND t.status = 'PUBLISHED'
+           AND t.deleted = FALSE
+        LEFT JOIN course_task_progress p
+            ON p.course_id = a.course_id
+           AND p.task_id = a.task_id
+           AND p.student_id = a.student_id
+        WHERE a.course_id = #{courseId}
+        ORDER BY a.student_id ASC, a.task_id ASC
+    </select>
+
+    <select id="selectAllRecordedCounts"
+            resultType="cn.learnloop.system.course.domain.analytics.AnalyticsRecordedCountRow"
+            flushCache="true">
+        SELECT a.student_id,
+               COUNT(*) AS recorded_task_count,
+               COALESCE(SUM(CASE WHEN COALESCE(p.completed, FALSE) THEN 1 ELSE 0 END), 0) AS recorded_completed_count
+        FROM course_task_assignment a
+        INNER JOIN course_task t
+            ON t.course_id = a.course_id
+           AND t.id = a.task_id
+           AND t.status = 'PUBLISHED'
+           AND t.deleted = FALSE
+        LEFT JOIN course_task_progress p
+            ON p.course_id = a.course_id
+           AND p.task_id = a.task_id
+           AND p.student_id = a.student_id
+        WHERE a.course_id = #{courseId}
+        GROUP BY a.student_id
     </select>
 
     <select id="selectRecordedCounts"

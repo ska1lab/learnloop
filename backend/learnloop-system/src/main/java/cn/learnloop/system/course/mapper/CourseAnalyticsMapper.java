@@ -26,6 +26,9 @@ public interface CourseAnalyticsMapper {
                                                     @Param("offset") long offset,
                                                     @Param("limit") int limit);
 
+    List<AnalyticsStudentRow> selectAllCurrentStudents(@Param("courseId") Long courseId,
+                                                       @Param("keywordPattern") String keywordPattern);
+
     long countHistoricalStudents(@Param("courseId") Long courseId,
                                  @Param("keywordPattern") String keywordPattern);
 
@@ -33,6 +36,9 @@ public interface CourseAnalyticsMapper {
                                                        @Param("keywordPattern") String keywordPattern,
                                                        @Param("offset") long offset,
                                                        @Param("limit") int limit);
+
+    List<AnalyticsStudentRow> selectAllHistoricalStudents(@Param("courseId") Long courseId,
+                                                          @Param("keywordPattern") String keywordPattern);
 
     AnalyticsStudentRow selectStudentMember(@Param("courseId") Long courseId,
                                             @Param("userId") Long userId);
@@ -43,8 +49,12 @@ public interface CourseAnalyticsMapper {
     List<AnalyticsPairRow> selectRecordedPairsForStudent(@Param("courseId") Long courseId,
                                                          @Param("studentId") Long studentId);
 
+    List<AnalyticsPairRow> selectAllRecordedPairs(@Param("courseId") Long courseId);
+
     List<AnalyticsRecordedCountRow> selectRecordedCounts(@Param("courseId") Long courseId,
                                                          @Param("studentIds") Collection<Long> studentIds);
+
+    List<AnalyticsRecordedCountRow> selectAllRecordedCounts(@Param("courseId") Long courseId);
 
     List<AnalyticsTaskRow> selectPublishedTasks(@Param("courseId") Long courseId,
                                                 @Param("requirement") String requirement,

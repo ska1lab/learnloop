@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import {
   fetchCourseAnalyticsKnowledgePointsApi,
   fetchCourseAnalyticsOverviewApi,
+  fetchCourseAnalyticsSnapshotsApi,
   fetchCourseAnalyticsStudentDetailApi,
   fetchCourseAnalyticsStudentsApi,
   fetchCourseAnalyticsTasksApi,
@@ -17,6 +18,7 @@ import type {
   AnalyticsRatio,
   CourseAnalyticsKnowledgeList,
   CourseAnalyticsOverview,
+  CourseAnalyticsSnapshotList,
   CourseAnalyticsStudentDetail,
   CourseAnalyticsStudentPage,
   CourseAnalyticsTaskPage,
@@ -30,6 +32,7 @@ vi.mock('@/api/courseAnalytics', () => ({
   fetchCourseAnalyticsStudentsApi: vi.fn(),
   fetchCourseAnalyticsStudentDetailApi: vi.fn(),
   fetchCourseAnalyticsKnowledgePointsApi: vi.fn(),
+  fetchCourseAnalyticsSnapshotsApi: vi.fn(),
 }))
 
 const meta: AnalyticsMeta = {
@@ -37,6 +40,10 @@ const meta: AnalyticsMeta = {
   asOf: '2026-12-28T16:00:00Z',
   metricVersion: 'M2.4-v1',
   snapshotId: null,
+}
+
+function emptySnapshots(): CourseAnalyticsSnapshotList {
+  return { courseId: '10', defaultSnapshotId: null, items: [] }
 }
 
 function ratio(numerator: number, denominator: number, percent: number | null): AnalyticsRatio {
@@ -249,6 +256,7 @@ describe('CourseAnalyticsView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue(emptySnapshots())
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -288,7 +296,10 @@ describe('CourseAnalyticsView', () => {
 
     await mountAnalytics()
 
-    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith('10', expect.any(AbortSignal))
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
     const metaBar = container.querySelector('[data-testid="analytics-meta-bar"]')
     expect(metaBar?.textContent).toContain('实时统计 LIVE')
     expect(metaBar?.textContent).toContain('2026-12-29 00:00（北京时间）')
@@ -390,7 +401,7 @@ describe('CourseAnalyticsView', () => {
     expect(fetchCourseAnalyticsTasksApi).toHaveBeenCalledWith(
       '10',
       { pageNo: 1, pageSize: 20, requirement: '', keyword: '' },
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
     const requiredRow = container.querySelector('[data-testid="analytics-task-row-100"]')
     expect(requiredRow?.textContent).toContain('必做阅读')
@@ -415,7 +426,7 @@ describe('CourseAnalyticsView', () => {
     expect(fetchCourseAnalyticsTasksApi).toHaveBeenLastCalledWith(
       '10',
       { pageNo: 1, pageSize: 20, requirement: 'REQUIRED', keyword: '' },
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
   })
 
@@ -448,7 +459,7 @@ describe('CourseAnalyticsView', () => {
     expect(fetchCourseAnalyticsStudentDetailApi).toHaveBeenCalledWith(
       '10',
       '201',
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
     const sheet = document.body.querySelector('[data-testid="analytics-student-detail-sheet"]')
     expect(sheet?.textContent).toContain('计入当前统计')
@@ -490,7 +501,7 @@ describe('CourseAnalyticsView', () => {
     expect(fetchCourseAnalyticsStudentsApi).toHaveBeenLastCalledWith(
       '10',
       { pageNo: 1, pageSize: 20, scope: 'HISTORICAL', keyword: '' },
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
     const row203 = container.querySelector('[data-testid="analytics-student-row-203"]')
     expect(row203?.textContent).toContain('未计入当前统计')
@@ -582,7 +593,7 @@ describe('CourseAnalyticsView', () => {
 
     expect(fetchCourseAnalyticsKnowledgePointsApi).toHaveBeenCalledWith(
       '10',
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
     expect(
       container.querySelector('[data-testid="analytics-knowledge-row-1"]')?.textContent,
@@ -633,7 +644,9 @@ describe('CourseAnalyticsView', () => {
     await mountAnalytics()
 
     const archived = container.querySelector('[data-testid="analytics-batch-unavailable"]')
-    expect(archived?.textContent).toContain('归档学情快照尚未接入')
+    expect(archived?.textContent).toContain('统计批次暂不可用')
+    expect(archived?.textContent).toContain('课程暂无可用归档快照或指定批次不存在')
+    expect(archived?.textContent).not.toContain('尚未接入')
     expect(container.querySelector('[data-testid="analytics-overview-panel"]')).toBeNull()
     expect(container.querySelector('[data-testid="analytics-meta-bar"]')).toBeNull()
 
@@ -696,5 +709,188 @@ describe('CourseAnalyticsView', () => {
     expect(ctx.errorKind).toBe('forbidden')
     expect(ctx.forbiddenMessage).toContain('没有该操作权限')
     expect(container.querySelector('[data-testid="analytics-overview-panel"]')).toBeNull()
+  })
+
+  it('loads archived default snapshot, labels baseline truthfully and passes selected batch to detail', async () => {
+    const archiveMeta: AnalyticsMeta = {
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+      archivedAt: '2026-12-28T16:00:00Z',
+      capturedAt: '2026-12-28T16:00:00Z',
+      sequenceNo: 2,
+    }
+    const baselineMeta: AnalyticsMeta = {
+      source: 'UPGRADE_BASELINE',
+      asOf: '2026-12-28T01:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '900',
+      archivedAt: '2026-12-27T16:00:00Z',
+      capturedAt: '2026-12-28T01:00:00Z',
+      sequenceNo: 1,
+    }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue({
+      courseId: '10',
+      defaultSnapshotId: '901',
+      items: [
+        {
+          id: '901',
+          sequenceNo: 2,
+          source: 'ARCHIVE',
+          archivedAt: '2026-12-28T16:00:00Z',
+          capturedAt: '2026-12-28T16:00:00Z',
+          actorUserId: '7',
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: true,
+        },
+        {
+          id: '900',
+          sequenceNo: 1,
+          source: 'UPGRADE_BASELINE',
+          archivedAt: '2026-12-27T16:00:00Z',
+          capturedAt: '2026-12-28T01:00:00Z',
+          actorUserId: null,
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: false,
+        },
+      ],
+    })
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta }),
+    )
+
+    await mountAnalytics()
+
+    expect(fetchCourseAnalyticsSnapshotsApi).toHaveBeenCalledWith('10', expect.any(AbortSignal))
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: '901', signal: expect.any(AbortSignal) }),
+    )
+    const metaBar = container.querySelector('[data-testid="analytics-meta-bar"]')
+    expect(metaBar?.textContent).toContain('归档快照 ARCHIVE')
+    expect(metaBar?.textContent).toContain('批次 #2')
+    expect(metaBar?.textContent).toContain('归档统计时点：2026-12-29 00:00（北京时间）')
+    expect(metaBar?.textContent).toContain('归档冻结快照')
+    expect(metaBar?.textContent).not.toContain('实时计算')
+    expect(
+      container.querySelector('[data-testid="analytics-header-source"]')?.textContent,
+    ).toContain('归档冻结 ARCHIVE')
+
+    const selector = container.querySelector(
+      '[data-testid="analytics-snapshot-selector"]',
+    ) as HTMLSelectElement
+    expect(selector).not.toBeNull()
+    expect(selector.value).toBe('901')
+    expect(selector.textContent).toContain('批次 #2 · 归档快照 ARCHIVE · 归档于 2026-12-29 00:00')
+    expect(selector.textContent).toContain(
+      '批次 #1 · 升级时补建 · 采集于 2026-12-28 09:00（北京时间）',
+    )
+
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: baselineMeta }),
+    )
+    selector.value = '900'
+    selector.dispatchEvent(new Event('change'))
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenLastCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: '900', signal: expect.any(AbortSignal) }),
+    )
+    const baselineBar = container.querySelector('[data-testid="analytics-meta-bar"]')
+    expect(baselineBar?.textContent).toContain('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
+    expect(baselineBar?.textContent).toContain('原课程归档时间：2026-12-28 00:00（北京时间）')
+    expect(baselineBar?.textContent).toContain('不代表原始归档时点数据')
+    expect(
+      container.querySelector('[data-testid="analytics-header-source"]')?.textContent,
+    ).toContain('升级时补建')
+
+    vi.mocked(fetchCourseAnalyticsStudentsApi).mockResolvedValue(
+      makeStudentPage({ meta: baselineMeta }),
+    )
+    vi.mocked(fetchCourseAnalyticsStudentDetailApi).mockResolvedValue(
+      makeStudentDetail({ meta: baselineMeta }),
+    )
+    ;(
+      container.querySelector('[data-testid="analytics-tab-students"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(fetchCourseAnalyticsStudentsApi).toHaveBeenLastCalledWith(
+      '10',
+      { pageNo: 1, pageSize: 20, scope: 'CURRENT', keyword: '' },
+      expect.objectContaining({ snapshotId: '900' }),
+    )
+    ;(
+      container.querySelector('[data-testid="analytics-student-detail-201"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(fetchCourseAnalyticsStudentDetailApi).toHaveBeenLastCalledWith(
+      '10',
+      '201',
+      expect.objectContaining({ snapshotId: '900' }),
+    )
+    const sheet = document.body.querySelector('[data-testid="analytics-student-detail-sheet"]')
+    expect(sheet?.textContent).toContain('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
+  })
+
+  it('defaults restored course to LIVE while keeping archived batches selectable', async () => {
+    const archiveMeta: AnalyticsMeta = {
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+      archivedAt: '2026-12-28T16:00:00Z',
+      capturedAt: '2026-12-28T16:00:00Z',
+      sequenceNo: 1,
+    }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue({
+      courseId: '10',
+      defaultSnapshotId: null,
+      items: [
+        {
+          id: '901',
+          sequenceNo: 1,
+          source: 'ARCHIVE',
+          archivedAt: '2026-12-28T16:00:00Z',
+          capturedAt: '2026-12-28T16:00:00Z',
+          actorUserId: '7',
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: false,
+        },
+      ],
+    })
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
+
+    await mountAnalytics()
+
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
+    const selector = container.querySelector(
+      '[data-testid="analytics-snapshot-selector"]',
+    ) as HTMLSelectElement
+    expect(selector.value).toBe('')
+    expect(selector.textContent).toContain('实时统计 LIVE（默认）')
+    expect(selector.textContent).toContain('批次 #1 · 归档快照 ARCHIVE')
+    expect(container.querySelector('[data-testid="analytics-meta-bar"]')?.textContent).toContain(
+      '当前为实时计算，非归档冻结快照',
+    )
+
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta }),
+    )
+    selector.value = '901'
+    selector.dispatchEvent(new Event('change'))
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenLastCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: '901', signal: expect.any(AbortSignal) }),
+    )
+    expect(container.querySelector('[data-testid="analytics-meta-bar"]')?.textContent).toContain(
+      '归档冻结快照：按归档时点课程事实只读展示',
+    )
   })
 })

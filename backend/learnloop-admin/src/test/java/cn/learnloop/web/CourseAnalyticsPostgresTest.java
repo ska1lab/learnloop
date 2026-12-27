@@ -1,5 +1,6 @@
 package cn.learnloop.web;
 
+import cn.learnloop.system.course.service.analytics.CourseAnalyticsBaselineBackfillService;
 import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,11 +40,16 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -107,6 +113,9 @@ class CourseAnalyticsPostgresTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private CourseAnalyticsBaselineBackfillService baselineBackfillService;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private String passHash;
@@ -774,6 +783,434 @@ class CourseAnalyticsPostgresTest {
         }
     }
 
+    @Test
+    void t11ArchiveSnapshotIsFrozenHistoricalReadsRecheckCurrentAccessAndAreImmutable() throws Exception {
+        long ownerId = insertUser("t_t11_owner", "快照负责人", "teacher", "ENABLED", "teacher");
+        long collabId = insertUser("t_t11_collab", "快照协作", "teacher", "ENABLED", "teacher");
+        long s1 = insertUser("s_t11_1", "快照学生一", "student", "ENABLED", "student");
+        long s2 = insertUser("s_t11_2", "快照学生二", "student", "ENABLED", "student");
+        long courseId = createCourse(ownerId, "快照冻结课程", "ONGOING");
+        addMember(courseId, collabId, "TEACHER", "ACTIVE", "TEACHER_ADD");
+        addMember(courseId, s1, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        addMember(courseId, s2, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        long chapter = createPoint(courseId, null, "CHAPTER", "旧章节", "ACTIVE", 1);
+        long point = createPoint(courseId, chapter, "POINT", "旧知识点", "ACTIVE", 1);
+        long task = createTask(courseId, "旧任务标题", "REQUIRED", DUE, "PUBLISHED", ownerId);
+        linkTask(courseId, task, point);
+        assign(courseId, task, s1, true);
+        complete(courseId, task, s1, LAST_ON_TIME);
+        assign(courseId, task, s2, true);
+        progressViewed(courseId, task, s2, LocalDateTime.of(2026, 12, 1, 0, 0, 0));
+
+        String ownerToken = loginWeb("t_t11_owner");
+        String collabToken = loginWeb("t_t11_collab");
+        String s1Token = loginMobile("s_t11_1");
+
+        JsonNode beforeList = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/snapshots"));
+        assertEquals(0, beforeList.path("items").size());
+        assertTrue(beforeList.path("defaultSnapshotId").isNull());
+
+        JsonNode archived = expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0).path("data");
+        assertEquals("ARCHIVED", archived.path("status").asString());
+        assertEquals(1, countTable("course_analytics_snapshot"));
+        assertEquals("ARCHIVE", queryString("SELECT source FROM course_analytics_snapshot WHERE course_id = " + courseId));
+        assertEquals(String.valueOf(ownerId), queryString(
+                "SELECT actor_user_id::text FROM course_analytics_snapshot WHERE course_id = " + courseId));
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = " + courseId
+                + " AND archived_at = captured_at AND archived_at = TIMESTAMP '2026-12-28 16:00:00'"));
+
+        JsonNode overview = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics"));
+        JsonNode meta = overview.path("meta");
+        assertEquals("ARCHIVE", meta.path("source").asString());
+        assertEquals("2026-12-28T16:00:00Z", meta.path("asOf").asString());
+        assertEquals("2026-12-28T16:00:00Z", meta.path("archivedAt").asString());
+        assertEquals("2026-12-28T16:00:00Z", meta.path("capturedAt").asString());
+        assertEquals(1, meta.path("sequenceNo").asInt());
+        String firstSnapshotId = meta.path("snapshotId").asString();
+        assertFalse(firstSnapshotId.isBlank());
+        assertEquals(2, overview.path("activeStudentCount").asInt());
+        assertRatio(overview.path("requiredCompletion"), 1, 2, "50.0");
+        assertEquals("ARCHIVED", overview.path("courseStatus").asString());
+        JsonNode tasks = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics/tasks"));
+        assertEquals("旧任务标题", findByTaskId(tasks.path("items"), task).path("title").asString());
+        JsonNode students = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/students?scope=CURRENT"));
+        assertEquals("快照学生一", findByUserId(students.path("items"), s1).path("realName").asString());
+        JsonNode knowledge = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/knowledge-points"));
+        assertEquals("旧知识点", findById(knowledge.path("items"), point).path("name").asString());
+
+        JsonNode snapshotList = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/snapshots"));
+        assertEquals(firstSnapshotId, snapshotList.path("defaultSnapshotId").asString());
+        assertEquals(1, snapshotList.path("items").size());
+        assertEquals("ARCHIVE", snapshotList.path("items").get(0).path("source").asString());
+        assertTrue(snapshotList.path("items").get(0).path("defaultSnapshot").asBoolean());
+
+        JsonNode mobile = ok(get(s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/analytics/me"));
+        assertEquals("ARCHIVE", mobile.path("meta").path("source").asString());
+        assertEquals(firstSnapshotId, mobile.path("meta").path("snapshotId").asString());
+        assertRatio(mobile.path("requiredCompletion"), 1, 1, "100.0");
+        assertEquals(1, mobile.path("knowledgePoints").size());
+
+        // 归档后修改当前表与成员状态，读取快照仍冻结当时姓名/任务/知识点/学生范围。
+        exec("UPDATE course_task SET title = '改名后的任务' WHERE id = " + task);
+        exec("UPDATE sys_user SET real_name = '改名后的学生' WHERE id = " + s1);
+        exec("UPDATE knowledge_point SET name = '改名后的知识点' WHERE id = " + point);
+        exec("UPDATE course_member SET member_status = 'LEFT', ended_at = NOW() WHERE course_id = " + courseId
+                + " AND user_id = " + s2);
+        JsonNode frozenTasks = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics/tasks"));
+        assertEquals("旧任务标题", findByTaskId(frozenTasks.path("items"), task).path("title").asString());
+        JsonNode frozenStudents = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/students?scope=CURRENT"));
+        assertEquals("快照学生一", findByUserId(frozenStudents.path("items"), s1).path("realName").asString());
+        assertNotNull(findByUserIdOrNull(frozenStudents.path("items"), s2));
+        JsonNode frozenKnowledge = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/knowledge-points"));
+        assertEquals("旧知识点", findById(frozenKnowledge.path("items"), point).path("name").asString());
+        JsonNode frozenDetail = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/students/" + s1));
+        assertEquals("快照学生一", frozenDetail.path("realName").asString());
+
+        // 旧快照不可变：数据库触发器拒绝更新/删除。
+        assertThrows(Exception.class, () -> exec(
+                "UPDATE course_analytics_snapshot SET metric_version = 'tampered' WHERE course_id = " + courseId));
+        assertThrows(Exception.class, () -> exec(
+                "DELETE FROM course_analytics_snapshot WHERE course_id = " + courseId));
+        assertThrows(Exception.class, () -> exec(
+                "UPDATE course_analytics_snapshot_detail SET item_key = 'tampered' WHERE course_id = " + courseId));
+        assertThrows(Exception.class, () -> exec(
+                "DELETE FROM course_analytics_snapshot_detail WHERE course_id = " + courseId));
+
+        // 失去当前教师资格后，即使携带旧 snapshotId 也先被当前资格拒绝并记录审计。
+        exec("UPDATE course_member SET member_status = 'REMOVED', ended_at = NOW() WHERE course_id = " + courseId
+                + " AND user_id = " + collabId);
+        int deniedBefore = countAccessDenied(collabId, courseId);
+        assertEquals(403, get(collabToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics").statusCode());
+        assertEquals(403, get(collabToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics?snapshotId=" + firstSnapshotId).statusCode());
+        assertEquals(deniedBefore + 2, countAccessDenied(collabId, courseId));
+
+        // 恢复后默认返回实时统计，旧快照仍可通过显式 snapshotId 回读。
+        expectCode(postJson("/api/web/courses/" + courseId + "/restore", ownerToken, null,
+                "{\"version\":2}"), 0);
+        JsonNode live = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics"));
+        assertEquals("LIVE", live.path("meta").path("source").asString());
+        assertTrue(live.path("meta").path("snapshotId").isNull());
+        assertEquals(1, live.path("activeStudentCount").asInt());
+        JsonNode oldExplicit = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics?snapshotId=" + firstSnapshotId));
+        assertEquals("ARCHIVE", oldExplicit.path("meta").path("source").asString());
+        assertEquals(firstSnapshotId, oldExplicit.path("meta").path("snapshotId").asString());
+        assertEquals(2, oldExplicit.path("activeStudentCount").asInt());
+        JsonNode explicitTasks = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/tasks?snapshotId=" + firstSnapshotId));
+        assertEquals("旧任务标题", findByTaskId(explicitTasks.path("items"), task).path("title").asString());
+        JsonNode liveTasks = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics/tasks"));
+        assertEquals("改名后的任务", findByTaskId(liveTasks.path("items"), task).path("title").asString());
+
+        // 再归档生成新批次并保留旧批次，旧批次内容不变。
+        expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":3}"), 0);
+        JsonNode latest = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics"));
+        assertEquals("ARCHIVE", latest.path("meta").path("source").asString());
+        assertEquals(2, latest.path("meta").path("sequenceNo").asInt());
+        String secondSnapshotId = latest.path("meta").path("snapshotId").asString();
+        assertFalse(secondSnapshotId.equals(firstSnapshotId));
+        assertEquals(1, latest.path("activeStudentCount").asInt());
+        JsonNode latestTasks = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics/tasks"));
+        assertEquals("改名后的任务", findByTaskId(latestTasks.path("items"), task).path("title").asString());
+        JsonNode oldAfterReArchive = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics?snapshotId=" + firstSnapshotId));
+        assertEquals(2, oldAfterReArchive.path("activeStudentCount").asInt());
+        JsonNode listAfter = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/snapshots"));
+        assertEquals(2, listAfter.path("items").size());
+        assertEquals(secondSnapshotId, listAfter.path("defaultSnapshotId").asString());
+        assertEquals(2, countTable("course_analytics_snapshot"));
+
+        // 跨课快照按资源不匹配 403 并记拒绝审计；不存在的本课批次 200601。
+        long otherTeacher = insertUser("t_t11_other", "他课教师", "teacher", "ENABLED", "teacher");
+        long otherCourse = createCourse(otherTeacher, "他课", "ONGOING");
+        String otherToken = loginWeb("t_t11_other");
+        expectCode(postJson("/api/web/courses/" + otherCourse + "/archive", otherToken, null,
+                "{\"version\":1}"), 0);
+        String otherSnapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + otherCourse);
+        int crossDeniedBefore = countAccessDenied(ownerId, courseId);
+        assertEquals(403, get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics?snapshotId=" + otherSnapshotId).statusCode());
+        assertEquals(crossDeniedBefore + 1, countAccessDenied(ownerId, courseId));
+        HttpResponse<String> missingBatch = get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics?snapshotId=99999999");
+        assertEquals(200, missingBatch.statusCode(), missingBatch.body());
+        assertEquals(200601, objectMapper.readTree(missingBatch.body()).path("code").asInt(), missingBatch.body());
+    }
+
+    @Test
+    void t11EmptyCourseSnapshotKeepsHeaderZeroCountsAndNullRatios() throws Exception {
+        long ownerId = insertUser("t_t11_empty", "空课教师", "teacher", "ENABLED", "teacher");
+        long courseId = createCourse(ownerId, "空归档课程", "ONGOING");
+        String ownerToken = loginWeb("t_t11_empty");
+
+        expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0);
+        assertEquals(1, countTable("course_analytics_snapshot"));
+        assertEquals(0, countTable("course_analytics_snapshot_detail"));
+
+        JsonNode overview = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics"));
+        assertEquals("ARCHIVE", overview.path("meta").path("source").asString());
+        assertEquals(0, overview.path("activeStudentCount").asInt());
+        assertEquals(0, overview.path("publishedTaskCount").asInt());
+        assertEquals(0, overview.path("requiredTaskCount").asInt());
+        assertEquals(0, overview.path("optionalTaskCount").asInt());
+        assertNullRatio(overview.path("requiredCompletion"), 0, 0);
+        assertEquals(0, overview.path("lowCompletionTasks").size());
+        assertNullRatio(overview.path("deadlines").path("onTime"), 0, 0);
+        assertNullRatio(overview.path("deadlines").path("dueCompleted"), 0, 0);
+        assertEquals(0, overview.path("deadlines").path("overdueStudentCount").asInt());
+        JsonNode tasks = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics/tasks"));
+        assertEquals(0, tasks.path("total").asInt());
+        assertEquals(0, tasks.path("items").size());
+        JsonNode students = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/students"));
+        assertEquals(0, students.path("total").asInt());
+        JsonNode knowledge = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/analytics/knowledge-points"));
+        assertEquals(0, knowledge.path("items").size());
+    }
+
+    @Test
+    void t11SnapshotFailureRollsBackCourseInvitationSnapshotAndAuditThenRetrySucceeds() throws Exception {
+        long ownerId = insertUser("t_t11_fail", "失败教师", "teacher", "ENABLED", "teacher");
+        long studentId = insertUser("s_t11_fail", "失败学生", "student", "ENABLED", "student");
+        long courseId = createCourse(ownerId, "失败回滚课程", "ONGOING");
+        addMember(courseId, studentId, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        long task = createTask(courseId, "回滚任务", "REQUIRED", DUE, "PUBLISHED", ownerId);
+        assign(courseId, task, studentId, true);
+        complete(courseId, task, studentId, LAST_ON_TIME);
+        exec("INSERT INTO course_invitation "
+                + "(course_id, code_verifier, code_hint, state, expires_at, issued_by, issued_at) VALUES ("
+                + courseId + ", 'verifier-fail', 'HINT', 'OPEN', "
+                + "TIMESTAMP '2026-12-29 00:00:00', " + ownerId + ", TIMESTAMP '2026-12-28 00:00:00')");
+        String ownerToken = loginWeb("t_t11_fail");
+
+        exec("ALTER TABLE course_analytics_snapshot_detail RENAME TO course_analytics_snapshot_detail_broken");
+        try {
+            HttpResponse<String> failed = postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                    "{\"version\":1}");
+            assertTrue(failed.statusCode() != 200 || objectMapper.readTree(failed.body()).path("code").asInt() != 0,
+                    failed.body());
+            assertEquals("ONGOING", queryString("SELECT status FROM course WHERE id = " + courseId));
+            assertEquals("1", queryString("SELECT version::text FROM course WHERE id = " + courseId));
+            assertEquals("OPEN", queryString("SELECT state FROM course_invitation WHERE course_id = " + courseId));
+            assertEquals(0, countTable("course_analytics_snapshot"));
+            assertEquals(0, countWhere("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ARCHIVED'"));
+        } finally {
+            exec("ALTER TABLE course_analytics_snapshot_detail_broken RENAME TO course_analytics_snapshot_detail");
+        }
+
+        JsonNode retried = expectCode(postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0).path("data");
+        assertEquals("ARCHIVED", retried.path("status").asString());
+        assertEquals("CLOSED", queryString("SELECT state FROM course_invitation WHERE course_id = " + courseId));
+        assertEquals(1, countTable("course_analytics_snapshot"));
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ARCHIVED'"));
+    }
+
+    @Test
+    void t11UpgradeBaselineBackfillIsIdempotentConcurrentSafeAndKeepsArchiveBatches() throws Exception {
+        long ownerId = insertUser("t_t11_base", "基线教师", "teacher", "ENABLED", "teacher");
+        long studentId = insertUser("s_t11_base", "基线学生", "student", "ENABLED", "student");
+
+        // 存量归档课一：有 archived_at，无快照。
+        long legacyWithTime = createCourse(ownerId, "存量归档一", "ARCHIVED");
+        exec("UPDATE course SET archived_at = TIMESTAMP '2026-11-01 10:00:00' WHERE id = " + legacyWithTime);
+        addMember(legacyWithTime, studentId, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        long legacyTask = createTask(legacyWithTime, "存量任务", "REQUIRED", DUE, "PUBLISHED", ownerId);
+        assign(legacyWithTime, legacyTask, studentId, true);
+        complete(legacyWithTime, legacyTask, studentId, LAST_ON_TIME);
+
+        // 存量归档课二：archived_at 为空，不得伪造归档时间。
+        long legacyNoTime = createCourse(ownerId, "存量归档二", "ARCHIVED");
+        addMember(legacyNoTime, studentId, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+
+        // 已有正常 ARCHIVE 快照的课程不得被补建覆盖。
+        long normalCourse = createCourse(ownerId, "正常归档课", "ONGOING");
+        addMember(normalCourse, studentId, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        String ownerToken = loginWeb("t_t11_base");
+        expectCode(postJson("/api/web/courses/" + normalCourse + "/archive", ownerToken, null,
+                "{\"version\":1}"), 0);
+        String normalSnapshotId = queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + normalCourse);
+
+        int firstRun = baselineBackfillService.backfillMissing();
+        assertEquals(2, firstRun);
+        assertEquals(0, baselineBackfillService.backfillMissing());
+
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = " + legacyWithTime));
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = " + legacyNoTime));
+        assertEquals(0, baselineBackfillService.backfillMissing());
+
+        assertEquals("UPGRADE_BASELINE", queryString(
+                "SELECT source FROM course_analytics_snapshot WHERE course_id = " + legacyWithTime));
+        assertEquals("0", queryString(
+                "SELECT COUNT(*)::text FROM course_analytics_snapshot WHERE course_id = " + legacyWithTime
+                        + " AND actor_user_id IS NOT NULL"));
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = "
+                + legacyWithTime + " AND archived_at = TIMESTAMP '2026-11-01 10:00:00'"
+                + " AND captured_at = TIMESTAMP '2026-12-28 16:00:00'"));
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = "
+                + legacyNoTime + " AND archived_at IS NULL AND captured_at = TIMESTAMP '2026-12-28 16:00:00'"));
+        assertEquals(normalSnapshotId, queryString(
+                "SELECT id::text FROM course_analytics_snapshot WHERE course_id = " + normalCourse));
+        assertEquals("ARCHIVE", queryString(
+                "SELECT source FROM course_analytics_snapshot WHERE course_id = " + normalCourse));
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = " + normalCourse));
+
+        JsonNode baseline = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + legacyWithTime + "/analytics"));
+        JsonNode meta = baseline.path("meta");
+        assertEquals("UPGRADE_BASELINE", meta.path("source").asString());
+        assertEquals("2026-12-28T16:00:00Z", meta.path("asOf").asString());
+        assertEquals("2026-12-28T16:00:00Z", meta.path("capturedAt").asString());
+        assertEquals("2026-11-01T10:00:00Z", meta.path("archivedAt").asString());
+        assertEquals(1, meta.path("sequenceNo").asInt());
+        assertRatio(baseline.path("requiredCompletion"), 1, 1, "100.0");
+
+        JsonNode noTimeBaseline = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + legacyNoTime + "/analytics"));
+        assertTrue(noTimeBaseline.path("meta").path("archivedAt").isNull());
+        assertEquals("UPGRADE_BASELINE", noTimeBaseline.path("meta").path("source").asString());
+
+        // 并发补建：两路同时扫描，仍只有一条基线。
+        long concurrentCourse = createCourse(ownerId, "并发补建课", "ARCHIVED");
+        addMember(concurrentCourse, studentId, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            Future<Integer> f1 = executor.submit(() -> {
+                ready.countDown();
+                go.await();
+                return baselineBackfillService.backfillMissing();
+            });
+            Future<Integer> f2 = executor.submit(() -> {
+                ready.countDown();
+                go.await();
+                return baselineBackfillService.backfillMissing();
+            });
+            ready.await();
+            go.countDown();
+            assertEquals(1, f1.get() + f2.get());
+        } finally {
+            executor.shutdownNow();
+        }
+        assertEquals(1, countWhere(
+                "SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = " + concurrentCourse));
+        assertEquals("UPGRADE_BASELINE", queryString(
+                "SELECT source FROM course_analytics_snapshot WHERE course_id = " + concurrentCourse));
+    }
+
+    @Test
+    void t11ConcurrentArchiveOnlyOneWinsAndLateCompletionLeavesSnapshotUnchanged() throws Exception {
+        long ownerId = insertUser("t_t11_race", "并发归档教师", "teacher", "ENABLED", "teacher");
+        long studentId = insertUser("s_t11_race", "并发归档学生", "student", "ENABLED", "student");
+        long courseId = createCourse(ownerId, "并发归档课程", "ONGOING");
+        addMember(courseId, studentId, "STUDENT", "ACTIVE", "STUDENT_SINGLE_ADD");
+        long task = createTask(courseId, "并发归档任务", "REQUIRED", DUE, "PUBLISHED", ownerId);
+        assign(courseId, task, studentId, true);
+        String ownerToken = loginWeb("t_t11_race");
+        String studentToken = loginMobile("s_t11_race");
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            Future<HttpResponse<String>> f1 = executor.submit(() -> {
+                ready.countDown();
+                go.await();
+                return postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                        "{\"version\":1}");
+            });
+            Future<HttpResponse<String>> f2 = executor.submit(() -> {
+                ready.countDown();
+                go.await();
+                return postJson("/api/web/courses/" + courseId + "/archive", ownerToken, null,
+                        "{\"version\":1}");
+            });
+            ready.await();
+            go.countDown();
+            HttpResponse<String> resp1 = f1.get();
+            HttpResponse<String> resp2 = f2.get();
+            assertEquals(200, resp1.statusCode(), resp1.body());
+            assertEquals(200, resp2.statusCode(), resp2.body());
+            int code1 = objectMapper.readTree(resp1.body()).path("code").asInt();
+            int code2 = objectMapper.readTree(resp2.body()).path("code").asInt();
+            assertTrue((code1 == 0 && code2 == 200901) || (code1 == 200901 && code2 == 0),
+                    resp1.body() + " / " + resp2.body());
+        } finally {
+            executor.shutdownNow();
+        }
+        assertEquals("ARCHIVED", queryString("SELECT status FROM course WHERE id = " + courseId));
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = " + courseId));
+        assertEquals("ARCHIVE", queryString(
+                "SELECT source FROM course_analytics_snapshot WHERE course_id = " + courseId));
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ARCHIVED'"));
+
+        // 归档已提交后迟到的完成写入必须被拒绝，且不改变冻结快照。
+        HttpResponse<String> late = putJson(
+                "/api/mobile/courses/" + courseId + "/tasks/" + task + "/completion",
+                studentToken,
+                MOBILE_ORIGIN,
+                "{\"completed\":true,\"progressVersion\":1}");
+        expectCode(late, 200002);
+        assertEquals(0, countWhere("SELECT COUNT(*) FROM course_task_progress WHERE course_id = " + courseId
+                + " AND task_id = " + task + " AND student_id = " + studentId + " AND completed = TRUE"));
+        assertEquals(0, countWhere("SELECT COUNT(*) FROM course_task_progress_event WHERE course_id = " + courseId
+                + " AND task_id = " + task + " AND student_id = " + studentId));
+        JsonNode overview = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/analytics"));
+        assertEquals("ARCHIVE", overview.path("meta").path("source").asString());
+        assertRatio(overview.path("requiredCompletion"), 0, 1, "0.0");
+        assertEquals(1, countWhere("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id = " + courseId));
+    }
+
+    private HttpResponse<String> postJson(String path, String token, String origin, String body) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + token)
+                .header("Origin", origin == null ? WEB_ORIGIN : origin)
+                .header("X-LearnLoop-Request", "1")
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> putJson(String path, String token, String origin, String body) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + token)
+                .header("Origin", origin == null ? WEB_ORIGIN : origin)
+                .header("X-LearnLoop-Request", "1")
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .PUT(HttpRequest.BodyPublishers.ofString(body));
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode expectCode(HttpResponse<String> resp, int expectedCode) throws Exception {
+        assertEquals(200, resp.statusCode(), resp.body());
+        JsonNode root = objectMapper.readTree(resp.body());
+        assertEquals(expectedCode, root.path("code").asInt(), resp.body());
+        return root;
+    }
+
+    private int countWhere(String sql) throws Exception {
+        return Integer.parseInt(queryString(sql));
+    }
+
     // ---------- seed helpers ----------
 
     private long insertUser(String username, String realName, String userType, String status, String... roles) throws Exception {
@@ -1081,6 +1518,12 @@ class CourseAnalyticsPostgresTest {
         assertEquals(expectedAsOf, meta.path("asOf").asString());
         assertEquals("M2.4-v1", meta.path("metricVersion").asString());
         assertTrue(meta.path("snapshotId").isNull(), meta.toString());
+    }
+
+    private static void assertNullRatio(JsonNode ratio, long numerator, long denominator) {
+        assertEquals(numerator, ratio.path("numerator").asLong(), ratio.toString());
+        assertEquals(denominator, ratio.path("denominator").asLong(), ratio.toString());
+        assertTrue(ratio.path("percent").isNull(), ratio.toString());
     }
 
     private static void assertRatio(JsonNode ratio, long numerator, long denominator, String percent) {
