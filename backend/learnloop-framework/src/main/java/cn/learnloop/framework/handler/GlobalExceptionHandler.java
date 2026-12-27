@@ -3,6 +3,7 @@ package cn.learnloop.framework.handler;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.CourseErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
+import cn.learnloop.common.exception.enums.MaterialErrorCodeConstants;
 import cn.learnloop.common.pojo.CommonResult;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
@@ -39,6 +40,10 @@ public class GlobalExceptionHandler {
             "^/api/web/courses/\\d+/(?:members/import|knowledge-points/import(?:-preview)?)$"
     );
 
+    private static final Pattern MATERIAL_URI = Pattern.compile(
+            "^/api/(?:web|mobile)/courses/\\d+/materials(?:/.*)?$"
+    );
+
     @ExceptionHandler(ServiceException.class)
     public ResponseEntity<CommonResult<Void>> handleServiceException(ServiceException ex, HttpServletRequest request) {
         log.warn("[serviceException][uri={} code={} msg={}]",
@@ -62,6 +67,12 @@ public class GlobalExceptionHandler {
                 return CommonResult.error(CourseErrorCodeConstants.COURSE_IMPORT_LIMIT_EXCEEDED);
             }
             return CommonResult.error(CourseErrorCodeConstants.COURSE_IMPORT_TEMPLATE_INVALID, "请检查上传格式，仅支持单个 .xlsx 文件");
+        }
+        if (uri != null && MATERIAL_URI.matcher(uri).matches()) {
+            if (isMaxUploadSizeExceeded(ex)) {
+                return CommonResult.error(MaterialErrorCodeConstants.MATERIAL_FILE_TOO_LARGE);
+            }
+            return CommonResult.error(MaterialErrorCodeConstants.MATERIAL_FILE_INVALID);
         }
         return CommonResult.error(GlobalErrorCodeConstants.BAD_REQUEST, "请检查上传格式，文件不能超过 2 MB");
     }

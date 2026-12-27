@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.material.mapper.CourseMaterialQuotaMapper">
+
+    <sql id="quotaColumns">
+        course_id, quota_bytes, used_bytes, version, creator, create_time, updater, update_time
+    </sql>
+
+    <select id="selectByCourseId" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialQuota" flushCache="true">
+        SELECT <include refid="quotaColumns"/>
+        FROM course_material_quota
+        WHERE course_id = #{courseId}
+    </select>
+
+    <select id="selectByCourseIdForUpdate" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialQuota" flushCache="true">
+        SELECT <include refid="quotaColumns"/>
+        FROM course_material_quota
+        WHERE course_id = #{courseId}
+        FOR UPDATE
+    </select>
+
+    <insert id="insertQuota">
+        INSERT INTO course_material_quota (
+            course_id, quota_bytes, used_bytes, version, creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{quotaBytes}, #{usedBytes}, #{version}, #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+    </insert>
+
+    <update id="addUsed">
+        UPDATE course_material_quota
+        SET used_bytes = used_bytes + #{bytes},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND used_bytes + #{bytes} &lt;= quota_bytes
+    </update>
+
+    <update id="releaseUsed">
+        UPDATE course_material_quota
+        SET used_bytes = GREATEST(used_bytes - #{bytes}, 0),
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+    </update>
+</mapper>

@@ -19,10 +19,10 @@
 | M2 课程 API 与权限清单 | [course-api.md](course-api.md) | M2.1、M2.2、M2.3 T07–T09 及 M2.4 T10/T11 全部已实现：Web 学情 9 项（含快照列表、趋势、待关注、导出）、Mobile 个人概览与本人趋势 2 项 |
 | M2 课程访问、安全与事务 | [course-security.md](course-security.md) | M2.1–M2.3 T09 双重权限、并发锁、跨课隔离、导入绑定预览、进度事务与归档互斥及审计，M2.4 T10 只读学情与隐私边界、T11 P0 归档快照事务一致性/不可变约束/升级补建隔离及 P1 受控导出先审计后交付/文本安全已实现 |
 | M2 交付与验收 | [course-acceptance.md](course-acceptance.md) | M2.1–M2.4（#71–#81）与最终全量验收 T12（#82，57 项矩阵、M1 回归、真实浏览器 H01–H06）均已完成并关闭 #70 / #82，准备进入 M3（课程级 RAG） |
-| M3 交付计划与范围 | [rag-delivery.md](rag-delivery.md) | 159 项决策已冻结，按[方案 E](../agents/sprint-e.md)重排为 11 个交付单元（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)），业务待实施 |
-| 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | 设计基线（待实现）；M3-E04（#98）独立文档解析组件已实现，其余待实施 |
-| M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | 模型接入 E02（#96：模型迁移 V023–V024、凭据保护、受控出口、动态注册表、管理接口与审计）与解析组件 E04（#98：边界、限额与“不占迁移号”）已实现；其余模块仍为设计基线（待实现） |
-| M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | E02 阶段自动化证据与 E04 解析层 C01–C05/H24 自动化证据已登记；其余场景与真实模型/浏览器/离线评测未运行 |
+| M3 交付计划与范围 | [rag-delivery.md](rag-delivery.md) | 159 项决策已冻结，按[方案 E](../agents/sprint-e.md)重排为 11 个交付单元（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)），E02（#96）、E03（#97）、E04（#98）已实现，其余待实施 |
+| 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | E03 课程资料、私有原件、隐藏内容检测与授权下载后端（V025/V026）与 E04 独立文档解析组件已实现；Web/H5 页面与索引/检索/问答待实现 |
+| M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | 模型接入 E02（#96：V023–V024、凭据保护、受控出口、动态注册表、管理接口与审计）、资料管理 E03（#97：V025–V026、私有原件、隐藏内容、配额幂等与留存维护）与解析组件 E04（#98）已实现；索引、检索与问答仍为设计基线 |
+| M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | E02、E03 阶段自动化证据（含真实 PostgreSQL 零跳过）与 E04 解析层 C01–C05/H24 自动化证据已登记；其余场景与真实模型/浏览器/离线评测未运行 |
 | 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |
 | 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 全部接口（#39–#46）与 `101001`/`101002`/`101003` 错误码已实现 |
 

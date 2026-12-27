@@ -1,6 +1,6 @@
 # M3 质量评测与交付验收
 
-> 设计基线。M3-E02 阶段自动化证据见文末[“M3-E02 阶段证据”](#m3-e02-阶段证据)；其余场景均未运行，所有数值均为目标。实现范围见[问答流程](rag-pipeline.md)和[工程契约](rag-engineering.md)。实验边界见 [ADR-0020](../adr/0020-isolate-rag-evaluation-from-course-qa.md)。
+> 设计基线。M3-E02、M3-E03 阶段自动化证据与 M3-E04 解析层自动化证据已登记（见[实施证据登记](#实施证据登记)）；其余场景未完成验收，所有数值均为目标。实现范围见[问答流程](rag-pipeline.md)和[工程契约](rag-engineering.md)。实验边界见 [ADR-0020](../adr/0020-isolate-rag-evaluation-from-course-qa.md)。
 
 ## 执行与登记
 
@@ -232,3 +232,36 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 - 索引暂停/重建、向量空间切换后的旧空间检索隔离与在途问答失效（E06/E07）待实现后补证；本批仅完成 `EmbeddingSpaceSwitchSupport` 门禁与回滚契约。
 - 运行概览查询、用量/留存清理（E09）与 Web 管理页面（E05/E08）未实现；本批只交付后端 API 与持久化。
 - 其他 A–G/H 场景与本文件 J 组实验未运行。
+
+### M3-E03 课程资料管理、私有原件与授权查阅阶段证据
+
+> 范围：Issue #97（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)）资料上传/替换、版本与回收站、隐藏内容检测与确认、教师/学生后端接口、私有原件 Range 下载、配额/幂等/访问日志与维护钩子。证据只覆盖后端、迁移、控制器与真实 PostgreSQL；不代表 M3 整体验收通过，也不替代 Web/H5 页面、索引、检索与问答证据。
+
+- 基线提交：`514d8ccaebf542cfc427c4e8d932461895ec570c`（含 #98/#96 合入后的 main；分支 `issue-97-slot-2`）。
+- 环境：JDK 21、Spring Boot 4.1.2、MyBatis-Plus 3.5.18.1、PostgreSQL 17.12 + pgvector（本地容器端口 5434）、Redis 6379；后端全量测试在隔离库与 Redis 逻辑库 2 执行，真实 PostgreSQL 零跳过；**未调用任何模型或真实供应商**。
+- 定向测试文件：`backend/learnloop-system/src/test/java/cn/learnloop/system/ai/material/**`；`backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseMaterialPostgresTest.java`、`MaterialMultipartLimitContainerTest.java`、`WebCourseMaterialControllerTest.java`、`MobileCourseMaterialControllerTest.java`、`FlywayMigrationPostgresTest.java`、`MigrationResourcesTest.java`。
+- 涉及端完整检查（2026-12-28，`.\backend\mvnw.cmd -f backend/pom.xml test package`）：`BUILD SUCCESS`；`learnloop-system` 59 个测试类共 384 项测试 0 失败/0 错误/0 跳过；`learnloop-admin` 56 个测试类共 213 项测试 0 失败/0 错误/0 跳过（在隔离环境设置 `DB_URL`/`DB_PASSWORD`/`REDIS_DATABASE=2` 连接真实 PostgreSQL + pgvector 与 Redis 运行，真实 PostgreSQL 零跳过；`CourseMaterialPostgresTest` 6/6、`MaterialMultipartLimitContainerTest` 2/2、`FlywayMigrationPostgresTest` 7/7、`MigrationResourcesTest` 全部通过）。`web/`、`mobile/` 无改动未运行其检查。
+- 已知限制：Web/H5 页面、索引/切片/向量化、检索/问答与真实浏览器验证待后续交付单元；`rag_index_job` 仅建表并在上传/替换/恢复/删除事务内入队，尚无 E06 索引消费者；上传/替换为单文件接口，批量逐文件反馈由调用端或后续页面对接；全局 multipart 限额提升至单文件 50 MiB/请求 55 MiB，由业务层按格式执行更严格上限。
+
+| 编号 | 本批自动化证据与操作 | 实际结果 | 结论与缺口 |
+| --- | --- | --- | --- |
+| B01 | `CourseMaterialPostgresTest#teacherUploadEditVisibilityAndStudentAuthorizedReadWithRange`：上传、同内容判重 `300103`、缺少幂等键 `300903`、幂等重放同结果/不同载荷 `300902`、编辑与乐观锁 `300901`、可见范围授权；`#quotaFailureCompensationCrossCourseTeacherAndArchiveRestoreGuard`：配额不足 `300102` 时无数据库/物理对象残留；`MaterialFileValidatorTest` 与 `MaterialMultipartLimitContainerTest` 覆盖格式/大小与容器限额映射 `300004` | 通过（真实 PG + 文件；控制器与容器限额测试） | **部分**：批量上传逐文件中间失败属于调用端/页面交互，待 Web/H5 页面与 E05/E08 接入后补证 |
+| B02 | `CourseMaterialPostgresTest#hiddenPptxConfirmationReplacementCandidateDeleteRestoreRecheckAndPurge`：首版 `indexStatus=PENDING`；替换生成 `CANDIDATE` 版本且旧版仍为 `CURRENT`、重放幂等同版本、已存在候选再替换 `300104`；删除使候选 `INVALIDATED` 并取消未完成索引任务 | 通过（真实 PG + 文件） | **部分**：候选激活/索引完成后的原子切换、恢复旧版为新版本与失败重试依赖 E06/E07；本批覆盖候选创建、幂等、冲突与失效 |
+| B03 | `CourseMaterialPostgresTest#hiddenPptxConfirmationReplacementCandidateDeleteRestoreRecheckAndPurge`：删除后列表/回收站切换、下载返回 `300105`；恢复后 `TEACHER_ONLY` 且隐藏内容需重新确认（升级 `300008`）、旧确认不继承；再次删除并将 `deleted_at` 推进 31 天后执行 `MaterialMaintenanceService.runOnce()`：版本/文件 `PURGED`、物理对象删除、配额归零、审计 `MATERIAL_PURGED`/`MATERIAL_RESTORED`，恢复/下载已清理资料返回 `300108` | 通过（真实 PG + 注入 31 天时间戳 + 文件） | **部分**：定时调度器实际触发与 Web/H5 回收站展示待 E05/E08/E11；核心事务、收权与到期清理已验证 |
+| B04 | `CourseMaterialPostgresTest#postCommitIndexJobFailureRollsBackAndDeletesCommittedPhysicalFile`：在物理对象提交后注入 `rag_index_job` 插入失败，返回 HTTP 503 且资料/文件/版本/任务/幂等/配额行全部回滚、物理对象与暂存目录无残留，同一幂等键重试成功；`#hiddenPptx...`：孤立对象与过期暂存文件被维护清理；`WebCourseMaterialControllerTest#missingPhysicalObjectBeforeHeadersBecomesOriginalMissingError`：原件缺失映射 `300109` | 通过（真实 PG + 文件；控制器） | **部分**：清理失败重试/故障注入未单独覆盖，待 E06/E11 异常恢复演练补充 |
+| B05 | `CourseMaterialPostgresTest#knowledgePointReferenceCourseDeleteAndArchiveCandidateHooks`：资料引用知识点时删除知识点 `200303` 保留、删除课程 `200003` 保留；归档课程使正在创建的替换候选 `INVALIDATED` 且索引任务 `CANCELLED`，旧版仍为唯一 `CURRENT` | 通过（真实 PG） | **部分**：私人会话引用知识点的保护依赖 E07/E08 会话表与钩子，尚未实现 |
+| C02 | E03：`CourseMaterialPostgresTest#hiddenPptx...` 上传逐版本检测 `HIDDEN_DETECTED`、未确认禁止全课开放 `300008`、确认幂等生效后开放、干净替换候选 `CLEAR`；`#indeterminatePptxCannotBeConfirmedOrOpenedAndStaysHiddenFromStudents` 检测 `INDETERMINATE` 禁止确认 `300010`、禁止开放 `300009`、学生列表/详情/下载均不可见；`WebCourseMaterialControllerTest`/`MobileCourseMaterialControllerTest` 覆盖接口映射。E04：`PptxMaterialParserTest` 验证隐藏页/备注默认排除 | 通过（真实 PG + 控制器；解析层解析测试） | **部分**：Web 页面样本操作与真实浏览器验证待 E05/E08/E11；索引层默认排除证据待 E06/E07 |
+| D03 | E03：`CourseMaterialPostgresTest#knowledgePointReferenceCourseDeleteAndArchiveCandidateHooks` 验证候选执行前归档即失效并取消 `rag_index_job`；`#quotaFailureCompensationCrossCourseTeacherAndArchiveRestoreGuard` 验证归档课程拒绝恢复回收站资料 `200002` 且状态不变 | 通过（真实 PG） | **部分**：候选执行中的迟到结果丢弃、恢复课程后的维护重建与快照不变性依赖 E06/E08 |
+| H05 | 真实 PG：教师专属资料在学生 Mobile 列表 `total=0`、详情 `403`，授权 `ALL_COURSE` 后 `total=1`；非成员学生列表/详情/下载均 `403` 并产生 `COURSE_ACCESS_DENIED`；`MobileCourseMaterialControllerTest` 覆盖关键字/分类/知识点参数传递与过长关键字拒绝 | 通过（真实 PG + 控制器） | **部分**：真实 PG 未对关键字搜索逐词断言过滤；H5 页面与真实浏览器验证待 E08/E11 |
+| H06 | 真实 PG：学生直访教师专属资料详情 `403`、授权后每次请求重新校验成员与可见性；教师专属/非成员原件下载均 `403`；授权学生完整下载返回附件头与 `no-store`，Range `bytes=0-4` 返回 `206` 与 `Content-Range`，越界返回 `416`/`300110`；`WebCourseMaterialControllerTest` 与 `MobileCourseMaterialControllerTest` 覆盖完整/分段/416 响应头 | 通过（真实 PG + 控制器） | **部分**：浏览器直链下载与 H5 播放/预览待 E08/E11 |
+| H07 | `FlywayMigrationPostgresTest` 校验权限种子：教师 8 项 `course:material:*`、学生仅 `list/query/download`、管理员 0 项；`WebCourseMaterialControllerTest#declaresExplicitPreAuthorizeOnEveryEndpoint` 与 `MobileCourseMaterialControllerTest#declaresExplicitPreAuthorizeOnEveryEndpoint` 校验每个控制器端点显式 `@PreAuthorize` | 通过（迁移种子 + 控制器反射） | **部分**：缺少真实 PG 下“已入课但角色缺少具体操作权限”的请求级 RBAC 拒绝用例，待 E11 安全回归补齐 |
+| H08 | `FlywayMigrationPostgresTest` 校验管理员角色不授予任何 `course:material:*` 权限；E02 已覆盖仅管理员身份访问 `/api/web/courses` 返回 `403`（课程双重权限） | 通过（迁移种子 + 既有真实 PG 回归） | **部分**：管理员直接请求资料端点的真实 PG 拒绝用例未单独登记，待 E11 补齐 |
+| H29 | E03 未注入资料审计写入故障；E02 已对 AI 配置审计/outbox 故障阶段覆盖（见 M3-E02 表 H29） | E03 本批未运行 | **未运行**：资料普通变更审计失败回滚、紧急收权补偿与越权访问审计故障注入待 E11 异常恢复验收 |
+| H30 | E03 未模拟授权依赖（会话/Redis/数据库）不可用后重放旧请求 | 本批未运行 | **未运行**：鉴权依赖不可用时拒绝与旧授权不复用由 M1 会话机制与 E11 异常恢复验收覆盖 |
+
+#### M3-E03 跨任务待补与未运行项
+
+- Web/H5 资料管理页面与真实浏览器操作（E05/E08/E11）未实现；本批仅后端接口与控制器测试。
+- 索引任务消费者、解析入库、向量化、检索与问答（E06/E07/E08）未实现；`rag_index_job` 仅入队/取消，候选尚未激活切换。
+- H29、H30 及清理失败重试未运行；真实 PG 请求级 H07/H08 拒绝与关键字搜索过滤待 E11 补齐。
+- 其他 A–G/H 场景与本文件 I/J 组实验未运行。
