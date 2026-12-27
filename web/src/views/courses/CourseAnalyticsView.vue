@@ -81,6 +81,7 @@ const snapshots = ref<CourseAnalyticsSnapshotItem[]>([])
 const defaultSnapshotId = ref<string | null>(null)
 const snapshotSelection = ref<string | null>(null)
 const snapshotListLoaded = ref(false)
+const snapshotLoadError = ref('')
 
 const taskRequirement = ref<CourseTaskRequirement | ''>('')
 const taskKeyword = ref('')
@@ -106,10 +107,6 @@ const canExport = computed(
     hasPermission(COURSE_ANALYTICS_EXPORT_PERMISSION) && hasPermission('course:analytics:query'),
 )
 
-const allowLiveSnapshot = computed(
-  () => snapshotListLoaded.value && defaultSnapshotId.value === null,
-)
-
 const headerSourceLabel = computed(() => {
   const source = activeMeta.value?.source
   if (!source) return ''
@@ -132,6 +129,12 @@ const activeMeta = computed<AnalyticsMeta | null>(() => {
     default:
       return null
   }
+})
+
+const allowLiveSnapshot = computed(() => {
+  if (!snapshotListLoaded.value || defaultSnapshotId.value !== null) return false
+  if (snapshots.value.length > 0) return true
+  return activeMeta.value?.source === COURSE_ANALYTICS_SOURCE_LIVE
 })
 
 const hasActiveData = computed(() => {
@@ -174,6 +177,7 @@ function resetSnapshots() {
   defaultSnapshotId.value = null
   snapshotSelection.value = null
   snapshotListLoaded.value = false
+  snapshotLoadError.value = ''
 }
 
 async function loadSnapshots() {
@@ -183,6 +187,7 @@ async function loadSnapshots() {
   const controller = new AbortController()
   snapshotAbortController = controller
   const seq = ++snapshotSeq
+  snapshotLoadError.value = ''
   try {
     const res = await fetchCourseAnalyticsSnapshotsApi(cid, controller.signal)
     if (seq !== snapshotSeq || courseId.value !== cid) return
@@ -192,14 +197,21 @@ async function loadSnapshots() {
       snapshotSelection.value = null
     }
     snapshotListLoaded.value = true
+    snapshotLoadError.value = ''
   } catch (err) {
     if (seq !== snapshotSeq || courseId.value !== cid) return
     if (isApiError(err) && err.kind === 'canceled') return
-    snapshotListLoaded.value = true
+    snapshotListLoaded.value = false
     if (isApiError(err) && err.kind === 'forbidden') {
       const message = err.message || '无权访问该课程的学情统计'
       courseContext.markForbidden(message)
+      return
     }
+    const kind = classifyError(err)
+    snapshotLoadError.value =
+      kind === 'service_unavailable'
+        ? '学情批次列表加载失败（503），无法确认或切换统计批次，请稍后重试。'
+        : '学情批次列表加载失败，无法确认或切换统计批次，请稍后重试。'
   } finally {
     if (seq === snapshotSeq && snapshotAbortController === controller) {
       snapshotAbortController = null
@@ -551,8 +563,19 @@ onBeforeUnmount(() => {
 
     <div v-if="!errorKind" class="flex flex-col gap-2">
       <AnalyticsMetaBar v-if="activeMeta" :meta="activeMeta" />
+      <Alert v-if="snapshotLoadError" variant="destructive" data-testid="analytics-snapshot-error">
+        <AlertCircle />
+        <AlertTitle>批次列表加载失败</AlertTitle>
+        <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
+          <span>{{ snapshotLoadError }}</span>
+          <Button type="button" variant="outline" size="sm" class="h-7 text-xs" @click="refresh">
+            <RefreshCw class="size-3" />
+            重试
+          </Button>
+        </AlertDescription>
+      </Alert>
       <AnalyticsSnapshotSelector
-        v-if="allowLiveSnapshot || snapshots.length > 0"
+        v-if="!snapshotLoadError && (allowLiveSnapshot || snapshots.length > 0)"
         :snapshots="snapshots"
         :model-value="effectiveSnapshotId"
         :allow-live="allowLiveSnapshot"

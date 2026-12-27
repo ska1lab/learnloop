@@ -818,6 +818,8 @@ describe('CourseAnalyticsView', () => {
     expect(archived?.textContent).not.toContain('尚未接入')
     expect(container.querySelector('[data-testid="analytics-overview-panel"]')).toBeNull()
     expect(container.querySelector('[data-testid="analytics-meta-bar"]')).toBeNull()
+    expect(container.querySelector('[data-testid="analytics-snapshot-selector"]')).toBeNull()
+    expect(container.querySelector('[data-testid="analytics-snapshot-error"]')).toBeNull()
 
     app?.unmount()
     app = null
@@ -1001,6 +1003,76 @@ describe('CourseAnalyticsView', () => {
     )
     const sheet = document.body.querySelector('[data-testid="analytics-student-detail-sheet"]')
     expect(sheet?.textContent).toContain('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
+  })
+
+  it('reports snapshot list failure with retry and does not offer LIVE as fallback', async () => {
+    const archiveMeta: AnalyticsMeta = {
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+      archivedAt: '2026-12-28T16:00:00Z',
+      capturedAt: '2026-12-28T16:00:00Z',
+      sequenceNo: 1,
+    }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi)
+      .mockRejectedValueOnce(
+        new ApiError({
+          kind: 'service_unavailable',
+          code: 503,
+          httpStatus: 503,
+          businessCode: 503,
+          message: '服务暂不可用',
+        }),
+      )
+      .mockResolvedValueOnce({
+        courseId: '10',
+        defaultSnapshotId: '901',
+        items: [
+          {
+            id: '901',
+            sequenceNo: 1,
+            source: 'ARCHIVE',
+            archivedAt: '2026-12-28T16:00:00Z',
+            capturedAt: '2026-12-28T16:00:00Z',
+            actorUserId: '7',
+            metricVersion: 'M2.4-v1',
+            defaultSnapshot: true,
+          },
+        ],
+      })
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta, courseStatus: 'ARCHIVED' }),
+    )
+
+    await mountAnalytics()
+
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
+    const alert = container.querySelector('[data-testid="analytics-snapshot-error"]')
+    expect(alert?.textContent).toContain('批次列表加载失败')
+    expect(alert?.textContent).toContain('503')
+    expect(container.querySelector('[data-testid="analytics-snapshot-selector"]')).toBeNull()
+    expect(container.querySelector('[data-testid="analytics-meta-bar"]')?.textContent).toContain(
+      '归档快照 ARCHIVE',
+    )
+
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta, courseStatus: 'ARCHIVED' }),
+    )
+    ;(alert?.querySelector('button') as HTMLButtonElement).click()
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsSnapshotsApi).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[data-testid="analytics-snapshot-error"]')).toBeNull()
+    const selector = container.querySelector(
+      '[data-testid="analytics-snapshot-selector"]',
+    ) as HTMLSelectElement
+    expect(selector).not.toBeNull()
+    expect(selector.value).toBe('901')
+    expect(selector.textContent).not.toContain('实时统计 LIVE')
   })
 
   it('defaults restored course to LIVE while keeping archived batches selectable', async () => {
@@ -1384,7 +1456,7 @@ describe('CourseAnalyticsView', () => {
       vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
       vi.mocked(exportCourseAnalyticsApi).mockResolvedValue({
         blob: new Blob(['xlsx']),
-        fileName: 'course-analytics-10.xlsx',
+        fileName: '',
       })
 
       await mountAnalytics('10', ['course:analytics:query', 'course:analytics:export'])
@@ -1431,7 +1503,7 @@ describe('CourseAnalyticsView', () => {
       expect(download.revokeUrl).toHaveBeenCalledTimes(1)
       expect(download.anchorClick).toHaveBeenCalledTimes(1)
       const anchor = download.anchorClick.mock.instances[0] as unknown as HTMLAnchorElement
-      expect(anchor.download).toBe('course-analytics-10.xlsx')
+      expect(anchor.download).toBe('course-analytics-10-live.xlsx')
       expect(anchor.getAttribute('href')).toBe('blob:export')
       expect(container.querySelector('[data-testid="analytics-export-dialog"]')).toBeNull()
     } finally {

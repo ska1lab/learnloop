@@ -57,7 +57,7 @@ const fallbackFileName = computed(() => {
   const snapshotId = props.snapshotId?.trim()
   return snapshotId
     ? `course-analytics-${props.courseId}-snapshot-${snapshotId}.xlsx`
-    : `course-analytics-${props.courseId}.xlsx`
+    : `course-analytics-${props.courseId}-live.xlsx`
 })
 
 function cancelPending() {
