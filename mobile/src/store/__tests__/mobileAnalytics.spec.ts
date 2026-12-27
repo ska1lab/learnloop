@@ -185,8 +185,9 @@ describe('useMobileAnalyticsStore', () => {
     await store.loadTrend('101', { range: 7 })
     expect(mockedFetch).toHaveBeenCalledTimes(1)
     expect(store.getAnalytics('101')?.requiredCompletion.percent).toBe(60)
-    expect(store.getTrend('101')?.presetDays).toBe(7)
-    expect(store.getTrend('101')?.totalCompletedCount).toBe(5)
+    expect(store.getTrend('101', { range: 14 })?.presetDays).toBe(14)
+    expect(store.getTrend('101', { range: 7 })?.presetDays).toBe(7)
+    expect(store.getTrend('101', { range: 7 })?.totalCompletedCount).toBe(5)
   })
 
   it('discards stale trend responses across range and course switches', async () => {
@@ -205,14 +206,14 @@ describe('useMobileAnalyticsStore', () => {
     expect(newer?.presetDays).toBe(7)
     resolveFirst(makeTrend('101', { presetDays: 14, totalCompletedCount: 99 }))
     expect(await pending).toBeNull()
-    expect(store.getTrend('101')?.presetDays).toBe(7)
+    expect(store.getTrend('101', { range: 7 })?.presetDays).toBe(7)
     expect(store.trendLoading).toBe(false)
 
     mockedTrendFetch.mockResolvedValueOnce(makeTrend('202', { totalCompletedCount: 4 }))
     await store.loadTrend('202', { range: 14 })
     expect(store.trendCourseId).toBe('202')
     expect(store.getTrend('202')?.totalCompletedCount).toBe(4)
-    expect(store.getTrend('101')?.presetDays).toBe(7)
+    expect(store.getTrend('101', { range: 7 })?.presetDays).toBe(7)
   })
 
   it('invalidates pending trend requests without wiping overview cache and clears both caches on reset', async () => {
@@ -228,7 +229,7 @@ describe('useMobileAnalyticsStore', () => {
     expect(store.trendLoading).toBe(false)
     resolvePending(makeTrend('101', { presetDays: 7 }))
     expect(await pending).toBeNull()
-    expect(store.getTrend('101')).toBeNull()
+    expect(store.getTrend('101', { range: 7 })).toBeNull()
     expect(store.getAnalytics('101')?.courseId).toBe('101')
 
     mockedTrendFetch.mockResolvedValueOnce(makeTrend('101'))

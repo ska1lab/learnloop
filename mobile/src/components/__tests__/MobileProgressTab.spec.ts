@@ -320,12 +320,15 @@ describe('mobileProgressTab', () => {
     await store.loadTrend('101', { range: 7 })
     expect(mockedFetch).toHaveBeenCalledTimes(1)
 
-    const switchedHtml = await renderWithStore(pinia)
-    expect(switchedHtml).toContain('2026-12-23 至 2026-12-29（北京时间）')
-    expect(switchedHtml).toContain('12-23：0')
-    expect(switchedHtml).toContain('60.0%')
-    expect(switchedHtml).toContain('3 / 5')
-    expect(switchedHtml).toContain('B+树索引')
+    expect(store.getTrend('101', { range: 14 })?.presetDays).toBe(14)
+    expect(store.getTrend('101', { range: 7 })?.presetDays).toBe(7)
+    expect(store.getTrend('101', { range: 7 })?.totalCompletedCount).toBe(5)
+
+    const rerenderedHtml = await renderWithStore(pinia)
+    expect(rerenderedHtml).toContain('2026-12-16 至 2026-12-18（北京时间）')
+    expect(rerenderedHtml).toContain('60.0%')
+    expect(rerenderedHtml).toContain('3 / 5')
+    expect(rerenderedHtml).toContain('B+树索引')
   })
 
   it('supports retry after 503 and navigates upcoming deadline tasks to task detail', async () => {

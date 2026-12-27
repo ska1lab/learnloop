@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MOBILE_ANALYTICS_TREND_RANGE_OPTIONS } from '@/api/courseAnalytics'
-import type { MobileAnalyticsTrendPreset } from '@/api/courseAnalytics'
+import type { MobileAnalyticsTrendPreset, MobileAnalyticsTrendQuery } from '@/api/courseAnalytics'
 import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 
 type TrendRangeSelection = `${MobileAnalyticsTrendPreset}` | 'custom'
@@ -16,13 +16,22 @@ const emit = defineEmits<{
 
 const analyticsStore = useMobileAnalyticsStore()
 let loadToken = 0
+let lastCourseId = props.courseId
 
 const rangeSelection = ref<TrendRangeSelection>('14')
+const activeQuery = ref<MobileAnalyticsTrendQuery>({ range: 14 })
 const customFrom = ref('')
 const customTo = ref('')
 const customError = ref('')
 
-const trend = computed(() => analyticsStore.getTrend(props.courseId))
+const trend = computed(() => analyticsStore.getTrend(props.courseId, activeQuery.value))
+
+const trendContextKey = computed(() => {
+  const meta = analyticsStore.getAnalytics(props.courseId)?.meta
+  if (!meta)
+    return ''
+  return [meta.source, meta.snapshotId ?? '', meta.metricVersion, meta.asOf].join('|')
+})
 const loading = computed(
   () => analyticsStore.trendLoading && analyticsStore.trendCourseId === props.courseId,
 )
@@ -94,6 +103,7 @@ async function loadTrend() {
     ? { from: customFrom.value.trim(), to: customTo.value.trim() }
     : { range: Number(selection) as MobileAnalyticsTrendPreset }
   customError.value = ''
+  activeQuery.value = query
   const result = await analyticsStore.loadTrend(cid, query)
   if (token !== loadToken || props.courseId !== cid)
     return
@@ -125,11 +135,20 @@ function retry() {
   void loadTrend()
 }
 
+watch(trendContextKey, (nextKey, prevKey) => {
+  if (!nextKey || !prevKey || nextKey === prevKey || !props.courseId)
+    return
+  if (props.courseId !== lastCourseId)
+    return
+  void loadTrend()
+})
+
 watch(
   () => props.courseId,
   (nextId, prevId) => {
     if (!nextId || nextId === prevId)
       return
+    lastCourseId = nextId
     rangeSelection.value = '14'
     customFrom.value = ''
     customTo.value = ''

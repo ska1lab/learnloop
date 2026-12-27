@@ -1,5 +1,5 @@
 // @vitest-environment node
-import type { MobileCourseAnalyticsTrend } from '@/api/courseAnalytics'
+import type { MobileCourseAnalytics, MobileCourseAnalyticsTrend } from '@/api/courseAnalytics'
 import { createSSRApp, effectScope, nextTick, ssrContextKey, unref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createPinia, setActivePinia } from 'pinia'
@@ -199,6 +199,63 @@ describe('mobileAnalyticsTrendPanel', () => {
     await (page.loadTrend as () => Promise<void>)()
     expect(unref(page.error)).toBe('')
     expect(unref(page.trend)?.courseId).toBe('101')
+  })
+
+  it('reloads trend when the overview source changes while mounted', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useMobileAnalyticsStore()
+    const liveMeta = makeTrend().meta
+    mockedOverviewFetch.mockResolvedValueOnce({
+      courseId: '101',
+      meta: liveMeta,
+    } as unknown as MobileCourseAnalytics)
+    await store.loadAnalytics('101')
+
+    mockedTrendFetch
+      .mockResolvedValueOnce(makeTrend())
+      .mockResolvedValueOnce(makeTrend({
+        meta: {
+          source: 'ARCHIVE',
+          asOf: '2026-12-28T16:00:00Z',
+          metricVersion: 'M2.4-v1',
+          snapshotId: '901',
+          archivedAt: '2026-12-28T16:00:00Z',
+          capturedAt: '2026-12-28T16:00:00Z',
+          sequenceNo: 1,
+        },
+        presetDays: 7,
+        from: '2026-12-23',
+        to: '2026-12-29',
+        totalCompletedCount: 5,
+        items: [{ date: '2026-12-29', completedCount: 5 }],
+      }))
+    const { page, scope: localScope } = setupPanel('101')
+    scope = localScope
+    await (page.loadTrend as () => Promise<void>)()
+    expect(mockedTrendFetch).toHaveBeenCalledTimes(1)
+    expect(unref(page.trend)?.meta.source).toBe('LIVE')
+
+    mockedOverviewFetch.mockResolvedValueOnce({
+      courseId: '101',
+      courseStatus: 'ARCHIVED',
+      meta: {
+        source: 'ARCHIVE',
+        asOf: '2026-12-28T16:00:00Z',
+        metricVersion: 'M2.4-v1',
+        snapshotId: '901',
+        archivedAt: '2026-12-28T16:00:00Z',
+        capturedAt: '2026-12-28T16:00:00Z',
+        sequenceNo: 1,
+      },
+    } as unknown as MobileCourseAnalytics)
+    await store.loadAnalytics('101')
+    await flushAsync()
+
+    expect(mockedTrendFetch).toHaveBeenCalledTimes(2)
+    expect(mockedTrendFetch).toHaveBeenLastCalledWith('101', { range: 14 })
+    expect(unref(page.trend)?.meta.source).toBe('ARCHIVE')
+    expect(unref(page.trend)?.meta.snapshotId).toBe('901')
   })
 
   it('discards stale responses when switching range quickly', async () => {

@@ -57,17 +57,44 @@ export const useMobileAnalyticsStore = defineStore('mobileAnalytics', () => {
     return cache.value[id] ?? null
   }
 
-  function getTrend(courseId: string): MobileCourseAnalyticsTrend | null {
+  function trendQueryKey(query?: MobileAnalyticsTrendQuery): string {
+    const from = query?.from?.trim() ?? ''
+    const to = query?.to?.trim() ?? ''
+    if (from || to)
+      return `custom:${from}:${to}`
+    const range = query?.range ?? 14
+    return `range:${range}`
+  }
+
+  function trendCacheKey(courseId: string, query?: MobileAnalyticsTrendQuery): string {
+    return `${courseId}|${trendQueryKey(query)}`
+  }
+
+  function getTrend(
+    courseId: string,
+    query: MobileAnalyticsTrendQuery = { range: 14 },
+  ): MobileCourseAnalyticsTrend | null {
     const id = courseId.trim()
     if (!id)
       return null
-    return trendCache.value[id] ?? null
+    return trendCache.value[trendCacheKey(id, query)] ?? null
   }
 
   function deleteTrendCache(courseId: string) {
+    const normalized = courseId.trim()
+    if (!normalized)
+      return
+    const prefix = `${normalized}|`
     const next = { ...trendCache.value }
-    delete next[courseId]
-    trendCache.value = next
+    let changed = false
+    for (const key of Object.keys(next)) {
+      if (key.startsWith(prefix)) {
+        delete next[key]
+        changed = true
+      }
+    }
+    if (changed)
+      trendCache.value = next
   }
 
   function removeCachedCourse(courseId: string) {
@@ -194,11 +221,12 @@ export const useMobileAnalyticsStore = defineStore('mobileAnalytics', () => {
     }
 
     trendLoading.value = true
+    const cacheKey = trendCacheKey(normalized, query)
     try {
       const res = await fetchMobileCourseAnalyticsTrendApi(normalized, query)
       if (requestSeq !== trendSeq || trendCourseId.value !== normalized)
         return null
-      trendCache.value = { ...trendCache.value, [normalized]: res }
+      trendCache.value = { ...trendCache.value, [cacheKey]: res }
       return res
     }
     catch (err) {
