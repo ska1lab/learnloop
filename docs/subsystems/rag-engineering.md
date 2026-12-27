@@ -21,6 +21,14 @@
 
 沿用[扩展初始化脚本](../../sql/00_init_extensions.sql)准备 `vector`。Flyway 依次落地模型管理、资料与版本、索引与向量、问答与引用、反馈与运行统计，各批配套权限种子。从 V023 起规划，开发时按最新主线、在途分支与[合入顺序](../agents/parallel-development.md)分配实际版本。同步更新迁移资源、真实 PostgreSQL 迁移和权限种子测试。
 
+### 文档解析组件（M3-E04 #98 已实现，待合入）
+
+- **包与入口**：`cn.learnloop.system.ai.indexing.parser`（`learnloop-system` 纯 Java 包，无 Spring Bean、无数据库/网络/模型依赖、无共享可变解析状态，可并发实例调用）。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)`；`ParseInput` 仅含文件名与调用方已授权的 `byte[]`；产物 `ParsedMaterial`（`SourceUnit`/`ContentBlock`/`DocumentChunk`/`PreviewDocument`/`CoverageReport`/`ParseWarning`/`OfficeSignals`）。失败抛 `MaterialParseException` 与 `ParseFailureCode`；由 E06 映射到任务失败/`3002xx` 与后续接口错误，不修改共享错误码常量。
+- **格式与安全预检**：按扩展名与魔数/容器结构双重识别；PDF 使用 PDFBox 3.0.7（加密/损坏/纯无文字失败，保留物理页号、空页列表与部分覆盖告警）；PPTX/DOCX 先经内存 `ZipPackageGuard`（Commons Compress）预检条目数、累计解压体积、加密条目、重复/穿越路径、宏/VBA/ActiveX/嵌入对象、外部关系与宏内容类型，并配置 POI `ZipSecureFile` 全局 ZIP 阈值；对清单 `[Content_Types].xml` 与 `.rels` 使用禁用 DOCTYPE 与外部实体的安全 DOM 解析，其余 OOXML XML 部件依赖 POI/XMLBeans 自身的默认安全行为（测试覆盖 `word/document.xml` 的 DOCTYPE/XXE 拒绝）；不落盘、不执行宏、不解析外部实体或请求外链；Markdown 使用 CommonMark 0.22.0 + GFM 表格 + SourceSpan，原始 HTML 仅字面纯文本、链接/图片仅保留标签文字；TXT 使用严格 `CharsetDecoder`（BOM UTF-8/UTF-16LE/BE、无 BOM ASCII 主导 UTF-16、严格 UTF-8、GB18030）。
+- **默认限额（`ParseLimits.defaults()`）**：PDF/PPTX 50 MiB、DOCX 30 MiB、TXT/MD 5 MiB；PDF 1000 页、PPTX 500 张、Office 累计解压 256 MiB 且 5000 条目；单文档 200 万提取字符、5000 切片、120 秒解析预算；分块目标 500 字、范围 400–600 字、重叠 80 字、短片段合并 50 字。超限/超时/格式错误/恶意包明确失败，不截断为成功。
+- **迁移与路由**：**不占用 Flyway 迁移号**，无新增表、Mapper XML、权限种子、控制器、文件路由或配置项。
+- **验证**：`.\backend\mvnw.cmd -f backend/pom.xml -pl learnloop-system -am test '-Dtest=cn.learnloop.system.ai.indexing.parser.*Test' '-Dsurefire.failIfNoSpecifiedTests=false'`（8 个测试类 112 项通过）；解析在保留总预算的同时使用有界工作池与许可准入，满载快速拒绝，超时后无法中断的第三方调用会占用名额直至返回（有界降级，后续可评估进程级隔离）；记录见 [M3 验收实施证据](rag-acceptance.md#实施证据登记)。
+
 ## 资源与授权
 
 沿用[统一 API 契约](api-contract.md)与[课程 API](course-api.md)，返回 `CommonResult<T>`、`PageResult<T>`，ID 用十进制字符串，时间点传 UTC。下表中 W、M 分别表示 `/api/web/courses/{courseId}`、`/api/mobile/courses/{courseId}`，S 表示 `/api/web/system`。
