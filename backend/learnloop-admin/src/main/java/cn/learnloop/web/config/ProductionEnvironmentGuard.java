@@ -3,6 +3,8 @@ package cn.learnloop.web.config;
 import cn.learnloop.framework.config.SecurityConfig;
 import cn.learnloop.framework.config.SwaggerConfig;
 import cn.learnloop.framework.config.WebConfig;
+import cn.learnloop.system.ai.config.AiProperties;
+import cn.learnloop.system.ai.service.model.AiAddressRules;
 import cn.learnloop.system.system.service.auth.AuthProperties;
 import cn.learnloop.system.system.service.bootstrap.DemoDataProperties;
 import org.springframework.beans.BeansException;
@@ -15,6 +17,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
+import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -90,6 +93,8 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
                 .orElseGet(DemoDataProperties::new);
         SwaggerConfig.SwaggerProperties swaggerProperties = binder.bind("learnloop.swagger", SwaggerConfig.SwaggerProperties.class)
                 .orElseGet(SwaggerConfig.SwaggerProperties::new);
+        AiProperties aiProperties = binder.bind("learnloop.ai", AiProperties.class)
+                .orElseGet(AiProperties::new);
 
         if (environment.acceptsProfiles(Profiles.of("dev | test"))) {
             violations.add("prod profile must not be combined with dev or test profile");
@@ -151,7 +156,83 @@ public class ProductionEnvironmentGuard implements BeanFactoryPostProcessor, Env
             violations.add("learnloop.course.invitation.verifier-secret must be at least 32 bytes in prod");
         }
 
+        validateAiProperties(aiProperties, violations);
+
         return violations;
+    }
+
+    private static void validateAiProperties(AiProperties aiProperties, List<String> violations) {
+        AiProperties.Outbound outbound = aiProperties.getOutbound();
+        if (outbound == null) {
+            return;
+        }
+        if (outbound.isAllowLocalTargets()) {
+            violations.add("learnloop.ai.outbound.allow-local-targets must be false in prod");
+        }
+        validateAiApprovedTargets(outbound.getApprovedTargets(), violations);
+    }
+
+    private static void validateAiApprovedTargets(List<String> targets, List<String> violations) {
+        if (targets == null) {
+            return;
+        }
+        String propertyName = "learnloop.ai.outbound.approved-targets";
+        for (String raw : targets) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String target = raw.strip();
+            if (target.contains("*")) {
+                violations.add(propertyName + " must not contain wildcard '*': " + target);
+                continue;
+            }
+            for (int i = 0; i < target.length(); i++) {
+                char c = target.charAt(i);
+                if (c <= 0x20 || c >= 0x7F || c == '\\' || c == '%' || c == '?' || c == '#') {
+                    violations.add(propertyName + " contains invalid character: " + target);
+                    break;
+                }
+            }
+            if (!target.toLowerCase(Locale.ROOT).startsWith("https://")) {
+                violations.add(propertyName + " must use https:// scheme in prod: " + target);
+                continue;
+            }
+            try {
+                URI uri = URI.create(target);
+                String host = uri.getHost();
+                if (host == null || host.isBlank()) {
+                    violations.add(propertyName + " contains invalid HTTPS target: " + target);
+                    continue;
+                }
+                if (uri.getUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                    violations.add(propertyName + " must not contain userinfo, query or fragment in prod: " + target);
+                    continue;
+                }
+                String rawPath = uri.getRawPath();
+                if (rawPath != null && !rawPath.isEmpty()) {
+                    if (!rawPath.startsWith("/") || rawPath.contains("//") || rawPath.contains("/./")
+                            || rawPath.endsWith("/.") || rawPath.contains("/../") || rawPath.endsWith("/..")) {
+                        violations.add(propertyName + " contains invalid path prefix: " + target);
+                        continue;
+                    }
+                }
+                String hostLower = host.toLowerCase(Locale.ROOT);
+                if (isLoopbackHost(hostLower) || hostLower.endsWith(".localhost")) {
+                    violations.add(propertyName + " must not allow loopback host in prod: " + target);
+                    continue;
+                }
+                String literalHost = hostLower.startsWith("[") || AiAddressRules.isLiteral(hostLower)
+                        ? hostLower : null;
+                if (literalHost != null) {
+                    InetAddress address = AiAddressRules.parseLiteral(literalHost);
+                    if (address == null || !AiAddressRules.isAllowed(address, false)) {
+                        violations.add(propertyName + " must not target private, loopback or link-local address in prod: " + target);
+                    }
+                }
+            } catch (IllegalArgumentException ex) {
+                violations.add(propertyName + " contains malformed target: " + target);
+            }
+        }
     }
 
     private static void validateHttpsOrigins(String propertyName, List<String> origins, List<String> violations) {

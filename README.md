@@ -8,17 +8,17 @@
 - **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
-> **当前阶段**：各里程碑进度与迁移版本的单一事实来源见 [docs/subsystems/README.md](docs/subsystems/README.md)。当前已完成 **M1（用户认证与权限管理）** 与 **M2（课程管理、成员、知识点、任务、实时学情、归档快照、趋势、待关注线索与受控导出）**，迁移范围 `sql/migrations/V001–V022`；已移除全部预览认证与 `VITE_ENABLE_DEV_AUTH` 并完成生产环境隔离，**准备进入 M3（课程级 RAG 问答与引用追溯）**。
+> **当前阶段**：各里程碑进度与迁移版本的单一事实来源见 [docs/subsystems/README.md](docs/subsystems/README.md)。**M1（用户认证与权限管理）** 与 **M2（课程管理、成员、知识点、任务、实时学情、归档快照、趋势、待关注线索与受控导出）** 已完成；**M3（课程级 RAG）** 已启动，E02 动态模型接入、密钥保护及调用记录（#96）落地模型迁移 `V023–V024`，全仓迁移范围 `sql/migrations/V001–V024`。已移除全部预览认证与 `VITE_ENABLE_DEV_AUTH` 并完成生产环境隔离。
 
 ## 技术栈
 
 | 端 / 组件 | 选型 |
 | --- | --- |
 | JDK / 后端框架 | JDK `21 LTS` + Spring Boot `4.1.2`（经典 RuoYi 四模块） |
-| ORM / 数据库 / 向量库 | MyBatis-Plus `3.5.18.1` + PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 启用扩展，Flyway 管理 `sql/migrations/V001–V022`） |
+| ORM / 数据库 / 向量库 | MyBatis-Plus `3.5.18.1` + PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 启用扩展，Flyway 管理 `sql/migrations/V001–V024`） |
 | 缓存 / 认证 | Redis + Redisson `4.8.0` + Spring Security（Opaque 双令牌、跨端隔离、原子轮换与重用检测，默认 fail-closed） |
 | API 文档 | Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` |
-| AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector` |
+| AI / RAG | 官方 `org.springframework.ai` `2.0.4`（仅 OpenAI 兼容 Chat/Embedding 客户端，无 Starter/自动装配）+ `pgvector` |
 | Web 端（`web/`） | Vue 3 + Vite + TypeScript + Pinia + Vue Router + Tailwind CSS v4 + `shadcn-vue` |
 | 学生端（`mobile/`） | `unibest`（`uni-app` + Vue 3 + TypeScript + Vite 5 + UnoCSS + Pinia + WotUI v2） |
 
@@ -137,6 +137,11 @@ docker compose up -d
 | `LEARNLOOP_SWAGGER_ENABLED` | Spring Boot | `true`（`prod` 锁定 `false`） | 是否开放 Swagger / Knife4j / `/v3/api-docs`；关闭时统一返回 HTTP `404` |
 | `LEARNLOOP_TRUSTED_ORIGINS` | Spring Boot（`prod` 必填） | 开发态 `localhost:5173/9000`；`prod` 无默认值 | Cookie 会话可信 `Origin` 列表（逗号分隔，`prod` 必须为明确 `https://` 来源且禁 `*`/环回） |
 | `LEARNLOOP_CORS_ALLOWED_ORIGINS` | Spring Boot（`prod` 必填） | 开发态 `localhost:5173/9000`；`prod` 无默认值 | CORS 允许来源列表（逗号分隔，`prod` 必须为明确 `https://` 来源且禁 `*`/环回） |
+| `LEARNLOOP_AI_MASTER_KEYS` | Spring Boot | 空（未配置时关闭模型凭据加解密能力，不阻止启动） | 模型 API Key 主密钥环，`v2:<base64 32B>,v1:<base64 32B>` 逗号分隔；禁止写入日志、仓库或前端。缺失/非法只关闭模型凭据加解密能力（REPLACE 与带旧凭据 KEEP 返回 `300306`），不影响启动、非 AI 功能与已批准本地免密目标（CLEAR/免密 KEEP） |
+| `LEARNLOOP_AI_ACTIVE_KEY_VERSION` | Spring Boot | `v1` | 新加密使用的密钥版本，必须存在于主密钥环 |
+| `LEARNLOOP_AI_APPROVED_TARGETS` | Spring Boot | 空（拒绝所有模型目标） | 部署方批准的模型目标（规范化 origin + 可选路径前缀，逗号分隔），用于保存、测试与外呼校验；`prod` 仅允许 HTTPS 非环回地址且禁止 `*`/userinfo/query/fragment |
+| `LEARNLOOP_AI_ALLOW_LOCAL_TARGETS` | Spring Boot | `false` | 仅非生产可设为 `true`，允许白名单内显式本地/私网目标使用 `http` 及免密；`prod` 强制为 `false`，设为 `true` 拒绝启动 |
+| `LEARNLOOP_AI_DRAIN_TIMEOUT` | Spring Boot | `PT30S` | 模型热切换时旧客户端排空等待上限（ISO-8601 Duration），超时强制关闭并取消在途 |
 | `SPRING_PROFILES_ACTIVE` | Spring Boot | 默认无 profile | 生产部署必须设为 `prod`（且禁止与 `dev`/`test` 混配） |
 
 > **配置提示**：如需为后端配置 Redis 密码，请使用 `SPRING_DATA_REDIS_PASSWORD` 环境变量；同时注意 `.env.example` 中的数据库密码占位值与 `docker-compose.yml` 的回退默认值不同，本地启用 `.env` 时请确保 `POSTGRES_PASSWORD` 与 `DB_PASSWORD` 一致。

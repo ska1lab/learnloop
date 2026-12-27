@@ -9,6 +9,10 @@ mybatis-plus:
     log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
 
 learnloop:
+  ai:
+    outbound:
+      # 生产环境锁定：禁止本地/私网模型目标，且白名单必须为 HTTPS 非环回地址
+      allow-local-targets: false
   course:
     invitation:
       # 生产环境必须通过环境变量注入至少 32 字节的高熵 HMAC 密钥

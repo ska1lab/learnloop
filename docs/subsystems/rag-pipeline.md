@@ -65,7 +65,7 @@
 模块分工、核心表、迁移顺序、资源路径与权限、错误与轮次状态、幂等、审计及留存见 [M3 工程契约](rag-engineering.md)。
 
 - 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/`（`domain/{entity,bo,vo}`、`service/impl`、`mapper`）
-- 已实现解析组件（M3-E04 #98，改动待合入）：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/parser/`。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)` 只接收已授权文件名与字节（不接收路径或 URL），输出不可变 `ParsedMaterial`（原文单元、切片、预览、覆盖、告警、Office 信号），失败抛 `MaterialParseException(ParseFailureCode)`；不访问数据库、网络或模型。
+- 已实现解析组件（M3-E04 #98）：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/parser/`。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)` 只接收已授权文件名与字节（不接收路径或 URL），输出不可变 `ParsedMaterial`（原文单元、切片、预览、覆盖、告警、Office 信号），失败抛 `MaterialParseException(ParseFailureCode)`；不访问数据库、网络或模型。
 - XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`
 - 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`）
 

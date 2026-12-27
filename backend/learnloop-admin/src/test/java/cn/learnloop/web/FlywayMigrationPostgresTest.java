@@ -53,6 +53,13 @@ class FlywayMigrationPostgresTest {
             "course:analytics:query", "course:analytics:export"
     );
 
+    private static final Set<String> EXPECTED_M3_AI_ADMIN_PERMISSIONS = Set.of(
+            "system:ai-model:list", "system:ai-model:query", "system:ai-model:create",
+            "system:ai-model:update", "system:ai-model:delete", "system:ai-model:test",
+            "system:ai-model:activate", "system:ai-model:disable",
+            "system:ai-model:emergency-disable", "system:ai-model:emergency-restore"
+    );
+
     private static final Set<String> EXPECTED_M2_STUDENT_PERMISSIONS = Set.of(
             "course:course:list", "course:course:query", "course:member:leave",
             "course:invitation:preview", "course:invitation:join",
@@ -61,6 +68,12 @@ class FlywayMigrationPostgresTest {
             "course:task:view", "course:task:complete", "course:task:history",
             "course:analytics:me"
     );
+
+    private static Set<String> expectedAdminPermissions() {
+        Set<String> all = new HashSet<>(EXPECTED_M1_ADMIN_PERMISSIONS);
+        all.addAll(EXPECTED_M3_AI_ADMIN_PERMISSIONS);
+        return all;
+    }
 
     @Test
     void emptyDatabaseMigrationIsIdempotentAndEnforcesConstraints() throws Exception {
@@ -80,7 +93,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(22, first.migrationsExecuted);
+            assertEquals(24, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -101,13 +114,19 @@ class FlywayMigrationPostgresTest {
                 assertTrue(tables.containsAll(Set.of(
                         "course_analytics_snapshot", "course_analytics_snapshot_detail"
                 )));
+                assertTrue(tables.containsAll(Set.of(
+                        "ai_model_config", "ai_model_config_version", "ai_embedding_space",
+                        "ai_runtime_control", "ai_invocation_log", "ai_idempotency_record"
+                )));
+                assertEquals(1, queryInt(stmt,
+                        "SELECT COUNT(*) FROM ai_runtime_control WHERE id = 1 AND global_disabled = FALSE AND version = 1"));
 
                 assertEquals(3, queryInt(stmt, "SELECT COUNT(*) FROM sys_role"));
                 assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE '%*%'"));
 
                 Set<String> adminPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'admin'");
-                assertEquals(EXPECTED_M1_ADMIN_PERMISSIONS, adminPerms);
+                assertEquals(expectedAdminPermissions(), adminPerms);
                 assertEquals(0, adminPerms.stream().filter(c -> c.startsWith("course:")).count());
 
                 Set<String> teacherPerms = queryStrings(stmt,
@@ -392,6 +411,82 @@ class FlywayMigrationPostgresTest {
                         """.formatted(newCourseId, draftTaskId, rootPoint2Id));
                 assertThrows(SQLException.class, () -> stmt.executeUpdate(
                         "DELETE FROM knowledge_point WHERE id = " + rootPoint2Id));
+
+                // V023 AI model tables constraints
+                stmt.executeUpdate("INSERT INTO ai_model_config (model_type, name) VALUES ('CHAT', '主对话模型')");
+                long chatConfigId = queryLong(stmt, "SELECT id FROM ai_model_config WHERE name = '主对话模型'");
+                stmt.executeUpdate("""
+                        INSERT INTO ai_model_config_version
+                            (config_id, model_type, version_no, provider, base_url, model_name,
+                             credential_present, timeout_ms, max_retries, temperature, max_output_tokens,
+                             context_window, stream_enabled, reasoning_compat)
+                        VALUES (%d, 'CHAT', 1, 'OPENAI_COMPATIBLE', 'https://api.example.com', 'chat-model',
+                                FALSE, 60000, 1, 0.2, 2048, 8192, FALSE, 'NONE')
+                        """.formatted(chatConfigId));
+                // Duplicate (config_id, version_no) rejected
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO ai_model_config_version
+                            (config_id, model_type, version_no, provider, base_url, model_name,
+                             credential_present, timeout_ms, max_retries, temperature, max_output_tokens,
+                             context_window, stream_enabled, reasoning_compat)
+                        VALUES (%d, 'CHAT', 1, 'OPENAI_COMPATIBLE', 'https://api.example.com', 'chat-model',
+                                FALSE, 60000, 1, 0.2, 2048, 8192, FALSE, 'NONE')
+                        """.formatted(chatConfigId)));
+                // Second DRAFT for the same config rejected by partial unique index
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO ai_model_config_version
+                            (config_id, model_type, version_no, provider, base_url, model_name,
+                             credential_present, timeout_ms, max_retries, temperature, max_output_tokens,
+                             context_window, stream_enabled, reasoning_compat)
+                        VALUES (%d, 'CHAT', 2, 'OPENAI_COMPATIBLE', 'https://api.example.com', 'chat-model',
+                                FALSE, 60000, 1, 0.2, 2048, 8192, FALSE, 'NONE')
+                        """.formatted(chatConfigId)));
+                // Credential partial fields rejected
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO ai_model_config_version
+                            (config_id, model_type, version_no, provider, base_url, model_name,
+                             credential_present, credential_ciphertext, timeout_ms, max_retries, temperature,
+                             max_output_tokens, context_window, stream_enabled, reasoning_compat)
+                        VALUES (%d, 'CHAT', 2, 'OPENAI_COMPATIBLE', 'https://api.example.com', 'chat-model',
+                                TRUE, 'cipher-only', 60000, 1, 0.2, 2048, 8192, FALSE, 'NONE')
+                        """.formatted(chatConfigId)));
+                // Chat version must not carry embedding-only fields
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO ai_model_config_version
+                            (config_id, model_type, version_no, provider, base_url, model_name,
+                             credential_present, timeout_ms, max_retries, temperature, max_output_tokens,
+                             context_window, stream_enabled, reasoning_compat, dimensions)
+                        VALUES (%d, 'CHAT', 2, 'OPENAI_COMPATIBLE', 'https://api.example.com', 'chat-model',
+                                FALSE, 60000, 1, 0.2, 2048, 8192, FALSE, 'NONE', 8)
+                        """.formatted(chatConfigId)));
+                // Cross-type composite FK rejected
+                stmt.executeUpdate("INSERT INTO ai_model_config (model_type, name) VALUES ('EMBEDDING', '向量模型')");
+                long embConfigId = queryLong(stmt, "SELECT id FROM ai_model_config WHERE name = '向量模型'");
+                assertThrows(SQLException.class, () -> stmt.executeUpdate("""
+                        INSERT INTO ai_model_config_version
+                            (config_id, model_type, version_no, provider, base_url, model_name,
+                             credential_present, timeout_ms, max_retries, dimensions, max_input_length,
+                             max_batch_size, output_dimensions_enabled, input_processing_version)
+                        VALUES (%d, 'EMBEDDING', 1, 'OPENAI_COMPATIBLE', 'https://api.example.com', 'emb-model',
+                                FALSE, 30000, 2, 8, 512, 16, FALSE, 'v1')
+                        """.formatted(chatConfigId)));
+                stmt.executeUpdate("""
+                        INSERT INTO ai_model_config_version
+                            (config_id, model_type, version_no, provider, base_url, model_name,
+                             credential_present, timeout_ms, max_retries, dimensions, max_input_length,
+                             max_batch_size, output_dimensions_enabled, input_processing_version)
+                        VALUES (%d, 'EMBEDDING', 1, 'OPENAI_COMPATIBLE', 'https://api.example.com', 'emb-model',
+                                FALSE, 30000, 2, 8, 512, 16, FALSE, 'v1')
+                        """.formatted(embConfigId));
+                long embVersionId = queryLong(stmt, "SELECT id FROM ai_model_config_version WHERE config_id = " + embConfigId);
+                // ACTIVE embedding version requires embedding_space_id
+                assertThrows(SQLException.class, () -> stmt.executeUpdate(
+                        "UPDATE ai_model_config_version SET status = 'ACTIVE' WHERE id = " + embVersionId));
+                // Runtime control CHECK rejects invalid disabled state
+                assertThrows(SQLException.class, () -> stmt.executeUpdate(
+                        "UPDATE ai_runtime_control SET global_disabled = TRUE WHERE id = 1"));
+                assertThrows(SQLException.class, () -> stmt.executeUpdate(
+                        "INSERT INTO ai_runtime_control (id) VALUES (2)"));
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -439,7 +534,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(16, upgrade.migrationsExecuted);
+            assertEquals(18, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -456,7 +551,7 @@ class FlywayMigrationPostgresTest {
 
                 Set<String> adminPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'admin'");
-                assertEquals(EXPECTED_M1_ADMIN_PERMISSIONS, adminPerms);
+                assertEquals(expectedAdminPermissions(), adminPerms);
                 assertEquals(0, adminPerms.stream().filter(c -> c.startsWith("course:")).count());
 
                 Set<String> teacherPerms = queryStrings(stmt,
@@ -504,7 +599,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(21, upgrade.migrationsExecuted);
+            assertEquals(23, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -564,7 +659,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(10, upgrade.migrationsExecuted);
+            assertEquals(12, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -592,7 +687,7 @@ class FlywayMigrationPostgresTest {
                 assertEquals(EXPECTED_M2_TEACHER_PERMISSIONS, teacherPerms);
                 Set<String> adminPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'admin'");
-                assertEquals(EXPECTED_M1_ADMIN_PERMISSIONS, adminPerms);
+                assertEquals(expectedAdminPermissions(), adminPerms);
                 Set<String> studentPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
                 assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);
@@ -663,7 +758,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(7, upgrade.migrationsExecuted);
+            assertEquals(9, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -694,7 +789,7 @@ class FlywayMigrationPostgresTest {
                 assertEquals(EXPECTED_M2_TEACHER_PERMISSIONS, teacherPerms);
                 Set<String> adminPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'admin'");
-                assertEquals(EXPECTED_M1_ADMIN_PERMISSIONS, adminPerms);
+                assertEquals(expectedAdminPermissions(), adminPerms);
                 Set<String> studentPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
                 assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);
@@ -736,7 +831,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(5, upgrade.migrationsExecuted);
+            assertEquals(7, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -755,7 +850,7 @@ class FlywayMigrationPostgresTest {
                 ).contains(c)).count());
                 Set<String> adminPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'admin'");
-                assertEquals(EXPECTED_M1_ADMIN_PERMISSIONS, adminPerms);
+                assertEquals(expectedAdminPermissions(), adminPerms);
                 Set<String> studentPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
                 assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);

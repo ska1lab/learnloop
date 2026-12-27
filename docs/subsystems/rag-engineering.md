@@ -1,6 +1,6 @@
 # M3 课程资料、模型与问答工程契约
 
-> 设计基线，待实现。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
+> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）已实现，见[模型接入实现（M3-E02）](#模型接入实现m3-e02)；其余业务模块仍为待实现基线。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
 
 ## 模块与数据模型
 
@@ -21,7 +21,7 @@
 
 沿用[扩展初始化脚本](../../sql/00_init_extensions.sql)准备 `vector`。Flyway 依次落地模型管理、资料与版本、索引与向量、问答与引用、反馈与运行统计，各批配套权限种子。从 V023 起规划，开发时按最新主线、在途分支与[合入顺序](../agents/parallel-development.md)分配实际版本。同步更新迁移资源、真实 PostgreSQL 迁移和权限种子测试。
 
-### 文档解析组件（M3-E04 #98 已实现，待合入）
+### 文档解析组件（M3-E04 #98 已实现）
 
 - **包与入口**：`cn.learnloop.system.ai.indexing.parser`（`learnloop-system` 纯 Java 包，无 Spring Bean、无数据库/网络/模型依赖、无共享可变解析状态，可并发实例调用）。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)`；`ParseInput` 仅含文件名与调用方已授权的 `byte[]`；产物 `ParsedMaterial`（`SourceUnit`/`ContentBlock`/`DocumentChunk`/`PreviewDocument`/`CoverageReport`/`ParseWarning`/`OfficeSignals`）。失败抛 `MaterialParseException` 与 `ParseFailureCode`；由 E06 映射到任务失败/`3002xx` 与后续接口错误，不修改共享错误码常量。
 - **格式与安全预检**：按扩展名与魔数/容器结构双重识别；PDF 使用 PDFBox 3.0.7（加密/损坏/纯无文字失败，保留物理页号、空页列表与部分覆盖告警）；PPTX/DOCX 先经内存 `ZipPackageGuard`（Commons Compress）预检条目数、累计解压体积、加密条目、重复/穿越路径、宏/VBA/ActiveX/嵌入对象、外部关系与宏内容类型，并配置 POI `ZipSecureFile` 全局 ZIP 阈值；对清单 `[Content_Types].xml` 与 `.rels` 使用禁用 DOCTYPE 与外部实体的安全 DOM 解析，其余 OOXML XML 部件依赖 POI/XMLBeans 自身的默认安全行为（测试覆盖 `word/document.xml` 的 DOCTYPE/XXE 拒绝）；不落盘、不执行宏、不解析外部实体或请求外链；Markdown 使用 CommonMark 0.22.0 + GFM 表格 + SourceSpan，原始 HTML 仅字面纯文本、链接/图片仅保留标签文字；TXT 使用严格 `CharsetDecoder`（BOM UTF-8/UTF-16LE/BE、无 BOM ASCII 主导 UTF-16、严格 UTF-8、GB18030）。
@@ -111,3 +111,122 @@
 | 匿名汇总统计 | 365 天 |
 
 部署方可调整留存配置。定时任务分批执行、可安全重跑。跳过未完成的任务和待补偿审计。有效历史引用仍依赖的原文按资料生命周期管理，资料永久清理时同步清除可能泄露其内容的副本。
+
+## 模型接入实现（M3-E02）
+
+> 对应 Issue #96（父规格 #94），已实现范围仅后端、迁移与文档；Web/Mobile 页面、运行概览查询（E09）、真实供应商调用与向量重建实现不在本批。
+
+### 数据模型与迁移
+
+| 表 | 职责 | 关键约束 |
+| --- | --- | --- |
+| `ai_model_config` | 模型配置（CHAT/EMBEDDING）、名称/备注、生效指针、乐观版本、软删除 | 部分唯一索引保证每类至多一个生效配置（`active_version_id IS NOT NULL AND NOT deleted`） |
+| `ai_model_config_version` | 不可变参数快照 + 版本状态 `DRAFT/ACTIVE/SUPERSEDED/DISCARDED`、凭据密文/nonce/密钥版本/掩码、测试结果、Embedding 空间指针 | `(config_id, version_no)` 唯一；每配置至多一个 `DRAFT`/`ACTIVE`；凭据列同空或同非空；Chat/Embedding 专用列互斥；`ACTIVE` Embedding 必须绑定空间；复合外键保证版本与配置类型一致 |
+| `ai_embedding_space` | 不可变向量空间身份：SHA-256 语义键（provider + modelName + 实测模型修订 + dimensions + inputProcessingVersion）、创建来源版本、退役时间 | `space_key` 唯一；同维度不同模型必得不同空间；退役空间可被再次切回时激活 |
+| `ai_runtime_control` | 单行（`id=1`）全局紧急停用状态、操作人、时间、版本 | 迁移内初始化启用行；仅允许 `global_disabled` 与对应字段一致的状态 |
+| `ai_invocation_log` | 每次实际外部调用：purpose、模型/配置/版本、traceId、任务引用、时间/耗时、成功与脱敏失败分类、重试次数、HTTP 状态、token 用量 | 不保存问题/回答/资料正文/提示词/向量/供应商原始响应；索引覆盖时间、配置、用途、追踪号 |
+| `ai_idempotency_record` | 通用幂等记录：`(actor_user_id, operation, scope_key, idem_key)` 唯一、请求指纹、状态、只含白名单结果的响应 JSON、过期时间（24h） | 供模型测试及后续 E03/E06/E07 复用 |
+
+- `V023__create_ai_model_tables.sql` 创建上述表、约束、检查与索引，并插入 `ai_runtime_control` 初始行。
+- `V024__seed_ai_model_permissions.sql` 仅向 `admin` 角色授予 10 项 `system:ai-model:{list,query,create,update,delete,test,activate,disable,emergency-disable,emergency-restore}`，不授予教师/学生或课程权限。
+- 迁移约定：V001–V022 保持不变；模型迁移先于后续资料/索引迁移落地。
+
+### 凭据与出站策略
+
+- `AiCredentialCipher`（`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/service/model/AiCredentialCipher.java`）使用 AES-256-GCM（12 字节随机 nonce、128 位 tag），AAD 为 `modelType:configId:versionNo`。主密钥环来自 `learnloop.ai.security.master-keys`，当前活跃版本来自 `active-key-version`。主密钥缺失、格式非法、重复版本或缺少活跃版本时只关闭凭据能力，不影响应用启动与非 AI 功能；任何日志/异常/响应/审计均不输出现明文凭据。
+- 保存/响应只暴露 `credentialPresent` 与掩码（长度 ≥8 保留末 4 位，否则 `****`）。`credentialAction=KEEP` 不要求重新提交明文，由凭据组件在内部按新版本号 AAD 与新 nonce 重加密，旧密文不能跨版本直接搬运，旧版本历史也不可回滚取回旧凭据；`REPLACE` 重新加密；`CLEAR` 仅允许部署方批准的可免密本地目标。
+- 修改目标地址时必须 `REPLACE`（或获批本地目标 `CLEAR`），沿用旧凭据改地址返回 `300304`。
+- `AiOutboundPolicy` 负责保存、建连和请求前校验：目标须匹配批准的规范化 `origin + 路径前缀`，无 userinfo/query/fragment；默认仅允许 HTTPS；`allow-local-targets=true`（仅非生产）才允许白名单内显式本地/私网目标使用 HTTP 与免密。始终阻断云元数据/链路本地与未获批私网/回环地址。
+- `RestrictedHttpClient` 基于 OkHttp（okhttp 4.12.0）：自定义 `Dns` 对每次解析出的全部 IP 复核防 DNS 重绑定，`followRedirects(false)`、`followSslRedirects(false)`、`Proxy.NO_PROXY`、`retryOnConnectionFailure(false)`；3xx 直接映射 `REDIRECT_BLOCKED` 且不向第二目标发请求；并发监听器统计实际尝试次数（`retryCount = 尝试数 - 1`）。
+- `ProductionEnvironmentGuard` 在 `prod` 下拒绝 `learnloop.ai.outbound.allow-local-targets=true`，并校验批准目标为 HTTPS 非环回、无 `*`/userinfo/query/fragment（字面 IP 亦须通过公网判定）。
+
+### 动态客户端、热切换与调用执行
+
+- `AiModelClientFactory` 直接基于官方 Spring AI `2.0.4` 构建 `OpenAiChatModel`/`ChatClient`/`OpenAiEmbeddingModel`（`ObservationRegistry.NOOP`、`MetadataMode.NONE`），不启用 Starter 自动装配；OpenAI SDK 为 `openai-java-core 4.101.0`，超时与重试显式传入，重试仅由 SDK 执行且对认证/参数错误不重试。
+- `DynamicAiModelRegistry` 按 `(modelType, configId, versionId)` 缓存并复用客户端：
+  - 每次取得租约前读取 `ai_runtime_control` 与当前生效版本，保证切换/停用后新请求只走新状态；
+  - 普通启用提交后旧实例停止接收新租约并排空（超过 `learnloop.ai.registry.drain-timeout` 强制关闭）；在途旧调用完成，新调用走新版本；
+  - 单模型停用撤销该配置缓存与一次性客户端；全局停用撤销全部实例；`revoke` 取消 OkHttp 在途调用并让迟到结果映射为 `CANCELLED`；
+  - 连通性测试使用一次性租约，不进入缓存但纳入停用撤销范围。
+- `AiCallExecutor` 统一包装调用与异常映射：将连接失败、超时、限流、认证、参数、服务端、异常响应、维度不符、出站拒绝、重定向、取消、凭据不可用、模型不可用等映射为有限 `AiFailureCategory`，绝不透传供应商原始响应或异常 message；`InterruptedIOException` 归类为超时/连接失败而非取消（除非实例已被撤销）。
+- `AiInvocationRecorder` 在一次调用结束后以独立短事务尽力写 `ai_invocation_log`，写入失败只记脱敏类名，不改变调用结果；token 用量取 Spring AI 响应元数据，缺失保持 NULL。
+
+### 连通性测试与幂等
+
+- 测试只允许对 `DRAFT` 版本发起，强制请求头 `Idempotency-Key`（1–128 个可见 ASCII 字符），缺省或非法返回业务码 `400`；请求体可缺省或 `{}`，未知字段返回 `400`。
+- 测试详情：固定连通性探针（Chat 要求非空响应文本并按配置验证流式；Embedding 要求有限数值且实测维度等于配置 `dimensions`），单次请求超时上限 10 秒、`maxRetries=0`；成功后记录 `observedModel`、`observedDimensions`、耗时、状态码、重试次数、traceId 并置 `PASSED`，失败仅记录脱敏 `failureCategory` 并置 `FAILED`。任何版本编辑（新草稿）都会产生新版本号，旧测试结果不沿用。
+- 幂等键按 `(actorUserId, AI_MODEL_CONNECTIVITY_TEST, configId:versionNo, idemKey)` 唯一，`request_hash = SHA-256("AI_MODEL_CONNECTIVITY_TEST\u001FconfigId\u001FversionNo")`：
+  - 同键同参已完成且未过期：重放持久化的白名单结果 JSON，不再外呼、不新增调用明细与审计；
+  - 同键异参：`300902`（防御性校验：当前连通性测试接口没有可变请求参数，正常客户端无法对同一键产生不同哈希；仅保留用于数据库篡改或未来扩展请求参数）；
+  - 处理中（未过期 `IN_PROGRESS`）：`300903`；过期记录可在测试阶段被回收重排；
+  - 结果落库与审计、幂等完成同一事务；探针本身在事务外执行。
+- 全局停用期间连通性测试直接返回 `300307`，不发起外呼且不创建幂等记录。
+
+### 管理接口（Web 管理端，独立管理员）
+
+前缀 `/api/web/system/ai-models`，全部响应 `Cache-Control: no-store`。每个方法先 `@PreAuthorize("@ss.hasPermission('system:ai-model:...')")`，服务层再调用 `ManagementScopeGuard.requireIndependentAdminScope`（`admin` 角色且用户类型为 `ADMIN`）；兼任管理员的教师即使持有权限也返回 HTTP `403` 并写 `MANAGEMENT_SCOPE_DENIED` 独立审计。独立管理员不具备课程内容访问权。
+
+| 方法与路径 | 权限 | 行为 |
+| --- | --- | --- |
+| `GET /`（可选 `modelType=CHAT\|EMBEDDING`） | `list` | 返回 `{globalDisabled, globalVersion, disabledAt, disabledBy, items[]}`；配置项含生效/草稿版本摘要与仅掩码凭据 |
+| `POST /` | `create` | 新建配置与 v1 `DRAFT`；`credentialAction` 必填且不允许 `KEEP`；未知字段/越界/类型专用字段混用返回 `400` |
+| `GET /{id}`、`GET /{id}/versions` | `query` | 详情与版本历史（仅掩码，不含密文/明文/探针响应） |
+| `PATCH /{id}` | `update` | 仅允许 `name`/`remark`，必须提交 `expectedConfigVersion`；未知字段 `400`，过期 `300901` |
+| `POST /{id}/versions` | `update` | 新建草稿版本：旧 `DRAFT` 置 `DISCARDED`，版本号只增不复用，不动生效版本与在途调用；改地址沿用凭据返回 `300304` |
+| `POST /{id}/versions/{versionNo}/test` | `test` | 强制 `Idempotency-Key`；行为见上节 |
+| `POST /{id}/versions/{versionNo}/activate` | `activate` | 必须提供 `expectedConfigVersion` 且 `confirmed=true`；仅最新 `DRAFT` 且 `test_status=PASSED`；事务内锁定同模型类型全部配置行，旧 `ACTIVE→SUPERSEDED`、目标 `→ACTIVE`、更新配置生效指针；并发切换仅一方成功且失败方不覆盖生效版本；Embedding 语义空间变化需 `confirmSpaceChange=true` 且存在 `EmbeddingSpaceSwitchSupport` |
+| `DELETE /{id}?expectedConfigVersion=` | `delete` | 仅软删除非生效配置并置草稿 `DISCARDED`；生效中返回 `300904` |
+| `POST /{id}/disable` | `disable` | 单模型紧急停用（`expectedConfigVersion`）：清空生效指针、版本置 `SUPERSEDED`、同事务写待补偿审计 `AI_MODEL_DISABLED`，提交后撤销注册表实例并取消在途；无生效版本返回 `300904` |
+| `POST /emergency-disable` | `emergency-disable` | 全局紧急停用（可空请求体或 `{}`），幂等；同事务写待补偿审计 `AI_MODEL_EMERGENCY_DISABLED`，提交后 `revokeAll()`；实现为先持久化停用再补偿，数据库不可用入队失败时整体回滚并返回 HTTP `503` |
+| `POST /emergency-restore` | `emergency-restore` | 全局恢复，必须 `expectedGlobalVersion` 且 `confirmed=true`；版本不符 `300901`，非停用状态 `300904`；正常审计与恢复同事务，审计失败回滚 |
+
+### 向量空间门禁
+
+- 语义空间键 `AiSpaceKey.compute(provider, modelName, observedModel, dimensions, inputProcessingVersion)`；首次启用 Embedding 创建空间并绑定版本。
+- 当前存在生效 Embedding 且新版本语义键不同时：无 `EmbeddingSpaceSwitchSupport` 实现返回 `300201`（基线行为，原生效配置/版本/空间保持不变，禁止混搜）；有实现但未显式 `confirmSpaceChange=true` 返回 `300202`。
+- 若提供 SPI 实现并通过确认：在同一启用事务内先创建/激活新空间、调用 `support.prepareSwitch(context)`（含 configId、versionNo、actorUserId、前后空间 ID/键、provider、modelName、observedRevision、dimensions、inputProcessingVersion），随后退役旧空间并切换版本；SPI 抛异常则整个事务回滚，原状态与空间均不变。
+- 语义键未变（仅更换密钥/超时/重试等）复用既有空间，无需确认，也不触发 SPI。
+
+### 幂等、冲突与错误码
+
+| 业务码 | 含义 |
+| --- | --- |
+| `300201` | 尚未具备向量空间重建能力，拒绝语义切换 |
+| `300202` | 切换向量空间需要明确确认 |
+| `300203` | 向量空间信息不可用 |
+| `300301` | 模型配置不存在或已删除 |
+| `300302` | 版本不存在 |
+| `300303` | 目标不在批准范围或地址被禁止 |
+| `300304` | 修改目标地址须重新授权凭据 |
+| `300305` | 未获批本地目标禁止免密 |
+| `300306` | 凭据保护/解密不可用 |
+| `300307` | 模型不可用或全局停用 |
+| `300308` | 版本未通过当前连通性测试 |
+| `300901` | 配置/运行状态版本冲突 |
+| `300902` | 幂等键相同但请求参数不同（防御性校验，当前接口正常客户端不可达） |
+| `300903` | 相同幂等请求处理中 |
+| `300904` | 当前状态不允许该操作（非草稿/无生效版本/重复停用等） |
+
+权限不足保持 HTTP `403`；数据库/依赖不可用返回 HTTP `503`；业务错误沿用 `CommonResult` HTTP 200 + 业务码；未预期异常统一 HTTP 200 + `500` 且不暴露堆栈/供应商信息。
+
+### 审计与脱敏边界
+
+- 审计事件：`AI_MODEL_CONFIG_CREATED`、`AI_MODEL_CONFIG_UPDATED`、`AI_MODEL_CONFIG_DELETED`、`AI_MODEL_VERSION_TESTED`、`AI_MODEL_ACTIVATED`、`AI_MODEL_DISABLED`、`AI_MODEL_EMERGENCY_DISABLED`、`AI_MODEL_EMERGENCY_RESTORED`；`AuditLogService` 详情白名单仅追加 `modelType`、`configId`、`versionNo`、`changedFields`、`testOutcome`、`failureCategory`、`spaceId`、`previousSpaceId`、`credentialAction`、`globalDisabled`。
+- 写入边界：配置新增/修改/删除、测试结果落库、正常启用、全局恢复走 `recordInCurrentTx`（审计失败整事务回滚）；单模型/全局紧急停用走 `enqueueOutboxInCurrentTx` + 提交后补偿（补偿失败不回滚停用，outbox 保留按退避重试，手动 `flushOutboxBatch` 可补写）；越权拒绝走既有独立审计，审计失败不影响 `403` 拒绝。
+- AI 审计事件 `target_user_id` 为空且不在兼管教师可查事件范围内，兼管教师经审计查询接口不可见（H09）。所有 AI 事件/调用明细/日志均不记录明文凭据、掩码以外的凭据片段、请求/响应正文、探针或教学正文、供应商原始异常。
+
+### 源码与测试索引
+
+- 迁移：`sql/migrations/V023__create_ai_model_tables.sql`、`sql/migrations/V024__seed_ai_model_permissions.sql`
+- 错误码：`backend/learnloop-common/src/main/java/cn/learnloop/common/exception/enums/AiErrorCodeConstants.java`
+- 配置：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/config/{AiProperties,AiConfiguration}.java`
+- 领域与 Mapper：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/domain/**`、`.../ai/mapper/**`、`backend/learnloop-system/src/main/resources/mapper/ai/**`
+- 模型运行时：`.../ai/service/model/{AiCredentialCipher,AiOutboundPolicy,RestrictedHttpClient,AiModelClientFactory,DynamicAiModelRegistry,AiCallExecutor,AiConnectivityTester,AiSpaceKey,EmbeddingSpaceSwitchSupport}.java`
+- 调用监控：`.../ai/service/monitoring/{AiFailureClassifier,AiInvocationRecorder}.java`
+- 管理服务与控制器：`.../ai/service/impl/AiModelAdminServiceImpl.java`、`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebSystemAiModelController.java`
+- 生产守卫：`backend/learnloop-admin/src/main/java/cn/learnloop/web/config/ProductionEnvironmentGuard.java`
+- 单元与替身测试：`backend/learnloop-system/src/test/java/cn/learnloop/system/ai/**`（AES-GCM、出口策略、空间键、失败分类、本地受控 HTTP 的连通性/运行/重试/超时/流式/热切换/紧急停用）
+- 真实 PG 测试：`backend/learnloop-admin/src/test/java/cn/learnloop/web/AiModelAdminPostgresTest.java`、`AiEmbeddingSwitchPostgresTest.java`（配合 `FlywayMigrationPostgresTest`、`MigrationResourcesTest`、`ProductionIsolationTest`）
+- 定向检查命令（需真实 PG 与 `DB_PASSWORD`）：
+  `./backend/mvnw.cmd -f backend/pom.xml -pl learnloop-admin -am test -Dtest="AiModelAdminPostgresTest,AiEmbeddingSwitchPostgresTest,FlywayMigrationPostgresTest,ProductionIsolationTest" -Dsurefire.failIfNoSpecifiedTests=false`
+  以及 `-pl learnloop-system -am test -Dtest="cn.learnloop.system.ai.**"`；全量检查见[编码规范](../code-standards.md#验收清单acceptance-criteria)。

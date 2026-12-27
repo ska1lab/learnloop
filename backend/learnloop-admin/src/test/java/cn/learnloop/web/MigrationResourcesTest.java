@@ -8,7 +8,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
- * 校验打包资源中随 JAR 提供的 V001–V022 Flyway 迁移脚本完整存在（不依赖数据库）。
+ * 校验打包资源中随 JAR 提供的 V001–V024 Flyway 迁移脚本完整存在（不依赖数据库）。
  */
 class MigrationResourcesTest {
 
@@ -34,11 +34,13 @@ class MigrationResourcesTest {
             "V019__seed_course_task_withdraw_progress_permissions.sql",
             "V020__seed_course_analytics_permissions.sql",
             "V021__create_course_analytics_snapshot_tables.sql",
-            "V022__seed_course_analytics_export_permission.sql"
+            "V022__seed_course_analytics_export_permission.sql",
+            "V023__create_ai_model_tables.sql",
+            "V024__seed_ai_model_permissions.sql"
     );
 
     @Test
-    void classpathContainsAllReleasedMigrationsIncludingV022() throws Exception {
+    void classpathContainsAllReleasedMigrationsIncludingV024() throws Exception {
         ClassLoader loader = Thread.currentThread().getContextClassLoader();
         for (String migration : EXPECTED_MIGRATIONS) {
             try (InputStream in = loader.getResourceAsStream("db/migration/" + migration)) {
