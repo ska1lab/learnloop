@@ -118,7 +118,7 @@ jobs:
                           if m:
                               val = m.group(1).strip().strip('"\'')
                               if val and not val.startswith('${'):
-                                  errors.append(f"Literal api-key value in {fpath}:{lineno} (use env placeholder ${{...}})")
+                                  errors.append(f"Literal api-key value in {fpath}:{lineno} (use an environment variable placeholder)")
 
           vector_queries = 0
           mapper_dir = os.path.join('backend', 'learnloop-system', 'src', 'main', 'resources')
