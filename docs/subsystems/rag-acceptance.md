@@ -184,3 +184,21 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 正式报告披露样本规模、评分人员、实际模型版本及实验环境。逐项分析两组差异，包括普通模型表现更好或差异不明显的结果。
 
 将可复用的虚构资料、题集、标准答案、人工评分模板、评测程序与说明放在受版本管理的测试目录。提供完整两组对照结果、检索参数对比、引用与拒答统计、典型成功及失败分析、脱敏性能和成本数据及答辩演示流程。论文正文与个人材料仍放在忽略的 `paper/`，不提交凭据或真实私人问答。
+
+## 实施证据登记
+
+### M3-E04（#98）五类文档解析、原文定位与中文分块
+
+- **基线与环境**：实现分支 `issue-98-slot-3`（基线提交 `0133751`，工作区改动尚未提交/合并）；JDK 21、Spring Boot 4.1.2、Maven wrapper。
+- **范围**：新增独立无状态解析组件 `cn.learnloop.system.ai.indexing.parser.MaterialDocumentParser`（`learnloop-system`），消费调用方已授权的私有字节；不新增控制器/文件路由、数据库表/迁移/权限种子、模型调用、OCR 或前端页面。
+- **定向测试证据**（2026-12-28，`.\backend\mvnw.cmd -f backend/pom.xml -pl learnloop-system -am test '-Dtest=cn.learnloop.system.ai.indexing.parser.*Test' '-Dsurefire.failIfNoSpecifiedTests=false'`）：8 个测试类共 112 项，Failures 0、Errors 0、Skipped 0。新增回归覆盖有界解析工作池与许可准入、满载拒绝、取消排队不泄漏许可、`printerSettings` 精确白名单与宏/OLE 优先拦截、GB18030 重复字符边界、混合表格分块、空白表格行物理行号、单元格 OMML、清单字符引用与看门狗超时。
+- **涉及端完整检查**（2026-12-28，`.\backend\mvnw.cmd -f backend/pom.xml test package`）：`BUILD SUCCESS`；`learnloop-system` 48 个测试类共 306 项测试 0 失败/0 跳过；`learnloop-admin` 49 个测试类共 177 项测试中 110 项既有 `*PostgresTest` 因本机未配置 `DB_URL`/Redis 隔离环境按条件跳过，真实 PostgreSQL 零跳过须在 CI 或隔离环境复验；`MigrationResourcesTest` 通过且未新增迁移；`web/`、`mobile/` 无改动未运行其检查。
+- **已知限制**：不可中断的 PDFBox/POI 解析调用在超时后仍可能占用有界工作池名额与许可直至返回，连续占满后后续解析以限额错误快速拒绝（避免无限线程累积的有界降级，后续可评估进程级隔离或熔断告警）；仅由同一 GB18030 扩展汉字（4 字节）或 emoji 重复组成的合法文本仍会被重复字符启发式判定为伪文本而拒绝，需以 UTF-8 或带 BOM 的编码提交。
+- **验收映射（解析层）**：
+  - **C01 PDF 混合页/扫描件**：`PdfMaterialParserTest` 验证混合文字页/空白页原始物理页号、`CoverageReport.emptyPages`、`PDF_PARTIAL_TEXT_COVERAGE` 告警、全空/纯扫描 `NO_EXTRACTABLE_TEXT`、加密/损坏/格式不匹配/超页数/超字符/超时失败、逐页切片偏移与预览顺序。跨任务待补：上传登记与页面展示由 E03/E05 完成。
+  - **C02 PPTX 隐藏页/备注**：`PptxMaterialParserTest` 验证原页序与幻灯片编号保留、隐藏页与演讲者备注默认排除且不进入单元/切片/预览、`OfficeSignals` 计数与 `HIDDEN_CONTENT_EXCLUDED`、对应告警、组合图形与表格提取、无可见文字失败、幻灯片与字节上限、宏包拒绝。跨任务待补：上传逐版本检测、教师确认、未确认旧版继续生效及 Web 展示由 E03/E05/E06/E08 完成。
+  - **C03 DOCX**：`DocxMaterialParserTest` 验证多级标题路径栈、重名标题、无标题回退段号、表格行列与 `表 N` 定位、目录大纲级别、所有输出不出现页码/“页”、空文档失败、宏/外链/XXE/损坏/超限拒绝。
+  - **C04 TXT/Markdown**：`PlainTextMaterialParserTest` 验证 UTF-8（含/不含 BOM）、UTF-16LE/BE BOM、无 BOM 的 ASCII 主导 UTF-16、GB18030、`\r\n`/`\r`/`\n` 换行、章节标题路径与行段定位、非法字节/控制字符、空白与超限失败；`MarkdownMaterialParserTest` 验证重名标题路径与行号区分、GFM 表格、围栏/缩进代码块语言与缩进、列表/引用、原始 HTML 字面文本、链接/图片目标剥离、非法编码与空文档失败。
+  - **C05 中文分块**：`TextChunkerTest` 验证 500/400–600/80/50 默认参数、目标与上限、重叠 80 字（最大长度约束下自动收敛）、短尾合并、不跨单元、代理对安全、超长表格按行组切分且续块上下文带表头、超长单行回退字素切分、代码优先按行边界、确定性、超切片数失败；`ParserLimitsTest` 验证默认限额、公开入口校验、并发确定性与注入时钟超时。
+  - **H24 不可信 HTML/外部资源（解析器层）**：`MarkdownMaterialParserTest` 验证 `<script>`、内联 HTML 仅作为字面纯文本块输出、链接与图片目标 URL 不出现在单元/切片/预览文本；`ParserLimitsTest` 反射断言输出记录无 HTML/URL/脚本字段且 `BlockType` 仅含白名单枚举。跨任务待补：Web/H5 浏览器安全渲染与真实浏览器验证由 E05/E08/E11 执行；本任务不宣称浏览器验收通过。
+- **未运行项**：真实模型调用、OCR/从扫描件识别文字、数据库持久化、Web/H5 构建与真实浏览器测试（超出 #98 范围或依赖后续交付单元）；真实 PostgreSQL 集成测试零跳过需在 CI/隔离环境复验。
