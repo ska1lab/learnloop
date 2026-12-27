@@ -44,7 +44,9 @@ public class AuditLogService {
             "memberRole", "operationId", "resourceType", "skippedCount", "failedCount",
             "invitationVersion", "validForSeconds", "invitationState",
             "createdChapterCount", "createdPointCount",
-            "taskId", "taskVersion", "requirement", "assignedCount", "completedCount", "knowledgePointCount"
+            "taskId", "taskVersion", "requirement", "assignedCount", "completedCount", "knowledgePointCount",
+            "source", "snapshotId", "sequenceNo", "metricVersion", "scope",
+            "overviewRowCount", "studentRowCount", "taskRowCount", "knowledgeRowCount"
     );
 
     private static final Object OUTBOX_FLUSH_SYNC_KEY = new Object();
@@ -69,24 +71,8 @@ public class AuditLogService {
                                     boolean success,
                                     String reasonCode,
                                     Map<String, Object> detail) {
-        String eventId = UUID.randomUUID().toString();
-        LocalDateTime occurredAt = LocalDateTime.now(ZoneOffset.UTC);
-        String detailJson = serializeSanitizedDetail(detail);
-        String safeIp = sanitizeIp(ipAddress);
-        sysAuditMapper.insertAuditLogIgnoreDuplicate(
-                eventId,
-                eventType.name(),
-                actorUserId,
-                targetUserId,
-                sessionId,
-                clientType,
-                safeIp,
-                success ? "SUCCESS" : "FAILURE",
-                reasonCode,
-                detailJson,
-                occurredAt
-        );
-        return eventId;
+        return insertAuditEvent(eventType, actorUserId, targetUserId, sessionId, clientType, ipAddress,
+                success, reasonCode, detail);
     }
 
     /**
@@ -103,24 +89,56 @@ public class AuditLogService {
                                   String reasonCode,
                                   Map<String, Object> detail) {
         try {
-            String eventId = UUID.randomUUID().toString();
-            LocalDateTime occurredAt = LocalDateTime.now(ZoneOffset.UTC);
-            sysAuditMapper.insertAuditLogIgnoreDuplicate(
-                    eventId,
-                    eventType.name(),
-                    actorUserId,
-                    targetUserId,
-                    sessionId,
-                    clientType,
-                    sanitizeIp(ipAddress),
-                    success ? "SUCCESS" : "FAILURE",
-                    reasonCode,
-                    serializeSanitizedDetail(detail),
-                    occurredAt
-            );
+            insertAuditEvent(eventType, actorUserId, targetUserId, sessionId, clientType, ipAddress,
+                    success, reasonCode, detail);
         } catch (Exception ex) {
             log.warn("[audit][independent write failed eventType={} err={}]", eventType, ex.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * 独立事务严格记录：写入失败时向上抛出并回滚该独立事务（供导出等“先审计成功再交付”场景）。
+     * <p>调用方必须确保当前无外层业务事务，使本方法经代理以 {@code REQUIRES_NEW} 独立提交。</p>
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void recordIndependentStrict(AuditEventType eventType,
+                                        Long actorUserId,
+                                        Long targetUserId,
+                                        Long sessionId,
+                                        String clientType,
+                                        String ipAddress,
+                                        boolean success,
+                                        String reasonCode,
+                                        Map<String, Object> detail) {
+        insertAuditEvent(eventType, actorUserId, targetUserId, sessionId, clientType, ipAddress,
+                success, reasonCode, detail);
+    }
+
+    private String insertAuditEvent(AuditEventType eventType,
+                                    Long actorUserId,
+                                    Long targetUserId,
+                                    Long sessionId,
+                                    String clientType,
+                                    String ipAddress,
+                                    boolean success,
+                                    String reasonCode,
+                                    Map<String, Object> detail) {
+        String eventId = UUID.randomUUID().toString();
+        LocalDateTime occurredAt = LocalDateTime.now(ZoneOffset.UTC);
+        sysAuditMapper.insertAuditLogIgnoreDuplicate(
+                eventId,
+                eventType.name(),
+                actorUserId,
+                targetUserId,
+                sessionId,
+                clientType,
+                sanitizeIp(ipAddress),
+                success ? "SUCCESS" : "FAILURE",
+                reasonCode,
+                serializeSanitizedDetail(detail),
+                occurredAt
+        );
+        return eventId;
     }
 
     /**

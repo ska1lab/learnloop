@@ -25,6 +25,7 @@ type DetailErrorKind =
 const props = defineProps<{
   courseId: string
   userId: string | null
+  snapshotId?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -64,6 +65,7 @@ function resetDetail() {
 async function loadDetail() {
   const cid = props.courseId
   const uid = props.userId
+  const snapshotId = props.snapshotId ?? null
   if (!cid || !uid) return
   abortController?.abort()
   const controller = new AbortController()
@@ -74,11 +76,28 @@ async function loadDetail() {
   errorMessage.value = ''
   detail.value = null
   try {
-    const res = await fetchCourseAnalyticsStudentDetailApi(cid, uid, controller.signal)
-    if (seq !== requestSeq || props.userId !== uid || props.courseId !== cid) return
+    const res = await fetchCourseAnalyticsStudentDetailApi(cid, uid, {
+      snapshotId,
+      signal: controller.signal,
+    })
+    if (
+      seq !== requestSeq ||
+      props.userId !== uid ||
+      props.courseId !== cid ||
+      (props.snapshotId ?? null) !== snapshotId
+    ) {
+      return
+    }
     detail.value = res
   } catch (err) {
-    if (seq !== requestSeq || props.userId !== uid || props.courseId !== cid) return
+    if (
+      seq !== requestSeq ||
+      props.userId !== uid ||
+      props.courseId !== cid ||
+      (props.snapshotId ?? null) !== snapshotId
+    ) {
+      return
+    }
     if (isApiError(err) && err.kind === 'canceled') return
     const kind = classifyError(err)
     errorKind.value = kind
@@ -89,7 +108,7 @@ async function loadDetail() {
       return
     }
     if (kind === 'batch_unavailable') {
-      errorMessage.value = '该课程统计批次暂不可用：归档学情快照尚未接入，不展示实时值。'
+      errorMessage.value = '该统计批次不存在或暂不可用，不展示实时值或零值替代。'
     } else if (kind === 'course_status') {
       errorMessage.value = '当前课程状态不提供学情统计。'
     } else if (kind === 'service_unavailable') {
@@ -118,7 +137,7 @@ const pendingTasks = computed(() => detail.value?.pendingRequiredTasks ?? [])
 const recordedTasks = computed(() => detail.value?.recordedTasks ?? [])
 
 watch(
-  [() => props.courseId, () => props.userId],
+  [() => props.courseId, () => props.userId, () => props.snapshotId],
   ([cid, uid]) => {
     resetDetail()
     if (cid && uid) {

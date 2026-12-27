@@ -53,5 +53,8 @@ public enum AuditEventType {
 
     // M2.3 教学任务发布与撤回审计（#77/#79）
     COURSE_TASK_PUBLISHED,
-    COURSE_TASK_WITHDRAWN
+    COURSE_TASK_WITHDRAWN,
+
+    // M2.4 课程学情受控导出审计（#81）
+    COURSE_ANALYTICS_EXPORTED
 }

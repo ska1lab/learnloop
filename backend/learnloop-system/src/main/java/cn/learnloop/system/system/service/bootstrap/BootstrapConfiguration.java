@@ -1,6 +1,7 @@
 package cn.learnloop.system.system.service.bootstrap;
 
 import cn.learnloop.system.course.service.bootstrap.CourseDemoDataBootstrapService;
+import cn.learnloop.system.course.service.bootstrap.CourseDemoTeachingDataBootstrapService;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -37,5 +38,14 @@ public class BootstrapConfiguration {
     @ConditionalOnProperty(prefix = "learnloop.demo", name = "enabled", havingValue = "true")
     public ApplicationRunner courseDemoDataBootstrapRunner(CourseDemoDataBootstrapService courseDemoDataBootstrapService) {
         return args -> courseDemoDataBootstrapService.seedDemoCourses();
+    }
+
+    @Bean
+    @Order(28)
+    @Profile({"(dev | test) & !prod"})
+    @ConditionalOnProperty(prefix = "learnloop.demo", name = "enabled", havingValue = "true")
+    public ApplicationRunner courseDemoTeachingDataBootstrapRunner(
+            CourseDemoTeachingDataBootstrapService courseDemoTeachingDataBootstrapService) {
+        return args -> courseDemoTeachingDataBootstrapService.seedDemoTeachingData();
     }
 }

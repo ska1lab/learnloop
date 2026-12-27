@@ -1,6 +1,6 @@
 # M2 交付与验收
 
-> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度、T09（#79）任务延期/撤回/复制与教师任务进度与真实工作台，以及 M2.4 T10（#80）实时学情统计与本人学习概览已实现。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77)、[M2.3 T08 阶段证据](#m23-t08-阶段证据78)、[M2.3 T09 阶段证据](#m23-t09-阶段证据79)、[M2.3 汇总证据](#m23-汇总证据) 与 [M2.4 T10 阶段证据](#m24-t10-阶段证据80)。**完整 H05 尚未通过**：归档快照、升级补建、趋势、待关注名单与导出（T11 #81）尚未实现与验收；#80 仅完成 LIVE 口径、归档 `200601` 门禁与自动化/浏览器分项证据。分期范围见[课程总览](course-loop.md#m2-交付范围)。
+> **M2.1（#71–#74）课程与成员、M2.2（#75–#76）知识点体系与 H5 学习导航、M2.3 T07（#77）任务草稿与发布、T08（#78）学生任务执行与个人进度、T09（#79）任务延期/撤回/复制与教师任务进度与真实工作台、M2.4 T10（#80）实时学情统计与本人学习概览、T11（#81）P0 归档快照/升级补建/归档读取、P0→P1 硬门槛（G10 扩充虚构教学数据与真实浏览器 H01–H05 联调）及 P1 北京时间趋势/教师待关注线索/受控四表导出（F09–F11、H06）均已实现并通过。** 见 [M2.1 汇总证据](#m21-汇总证据)、[M2.2 汇总证据](#m22-汇总证据)、[M2.3 T07 阶段证据](#m23-t07-阶段证据77)、[M2.3 T08 阶段证据](#m23-t08-阶段证据78)、[M2.3 T09 阶段证据](#m23-t09-阶段证据79)、[M2.3 汇总证据](#m23-汇总证据)、[M2.4 T10 阶段证据](#m24-t10-阶段证据80)、[M2.4 T11 P0 阶段证据](#m24-t11-p0-阶段证据81)、[P0→P1 硬门槛记录](#p0p1-硬门槛记录2026-12-27) 与 [M2.4 T11 P1 阶段证据](#m24-t11-p1-阶段证据81)。分期范围见[课程总览](course-loop.md#m2-交付范围)。
 
 ## 阶段门槛
 
@@ -10,6 +10,7 @@
 | M2.2 | 教师导入与调整目录和前置关系，学生在 H5 查阅 | C、G、H03 |
 | M2.3 | 教师确认发布，学生查看、标记、撤销，教师核对分配与进度、受限纠错/延期、撤回与复制新草稿 | D、E、G、H04 |
 | M2.4 P0 | 师生查看授权范围内学情，归档冻结、恢复实时统计 | F01–F08、G、H05 |
+| P0→P1 硬门槛 | 补齐虚构教学数据并完成真实浏览器核心闭环联调 | G10、H01–H05 |
 | M2.4 P1 | 完成趋势增强、待关注依据和受控导出 | F09–F11、G、H06 |
 
 G 组随相关能力逐阶段执行，H 组覆盖 Web 与 Mobile H5，不要求原生 App 或小程序。P1 在核心闭环通过后实施，仍属于 M2 全量验收。阶段结束运行涉及端的[完整检查](../code-standards.md#验收清单acceptance-criteria)，M2 结束回归 A–H 和受影响的 [M1 基线](auth-acceptance.md)。
@@ -18,12 +19,14 @@ G 组随相关能力逐阶段执行，H 组覆盖 Web 与 Mobile H5，不要求�
 
 沿用 [M1 虚构账号](auth-acceptance.md#开发与答辩数据)，独立于正式 Flyway 迁移，仅在开发、测试环境按需初始化。按固定演示标识重复执行不重复插入，不覆盖真实账号与课程，不提交固定密码。测试使用可控时钟；演示可相对当天安排截止日期。
 
+当前演示数据实际包含 45 个虚构账号（1 名独立管理员、4 名教师与 40 名学生）和 C1–C4 四门课程：C1 有 39 条学生成员（35 名启用且在课、3 名停用账号、1 名已退课）、6 章 22 个知识点（共 28 个节点、4 条前置关系）、12 项任务（11 项必做、1 项选做），覆盖按时/逾期完成、逾期未完成、无截止、历史补学、撤销重做与选做参与样本；C2 与 C1 同名不同班并共享学生 `2023001101`；C3 由兼管教师 `T10002` 负责；C4 为归档课程，含 7 条学生成员（5 名当前计入、2 名停用或退课历史样本）、28 个知识点节点、12 项任务，并生成 1 条 `UPGRADE_BASELINE` 快照（47 条明细）。
+
 | 代号 | 负责人及课程 | 用途 |
 | --- | --- | --- |
-| C1 | T10001，数据库原理 · 软件1班 | 主演示课；1 名负责人、1 名协作教师、30–50 名学生、5–8 章、20–40 个知识点、10–15 项任务，覆盖必做、选做、按时、逾期与未完成 |
+| C1 | T10001，数据库原理 · 软件1班 | 主演示课；1 名负责人、1 名协作教师、35 名启用且在课学生、6 章 22 个知识点、12 项任务，覆盖必做、选做、按时、逾期与未完成 |
 | C2 | T10003，数据库原理 · 软件2班 | 与 C1 同名，T10003 不是 C1 成员，用于隔离验证 |
 | C3 | T10002，Java 程序设计 | 教师兼任管理员，验证两类权限分离 |
-| C4 | T10001，数据结构 | 归档课程、快照和历史导出 |
+| C4 | T10001，数据结构 | 归档课程、升级补建基线、快照和历史导出 |
 
 另备独立管理员、启用协作教师、账号含前导零的学生、非成员、在两课均有资格的学生与禁用学生。下列场景各自建立所需初态，不依赖上一项留下的数据。A–H 后的两位数字是验收编号；C1–C4 是演示课程代号。小样本计算用隔离课程，不混入主演示数据。
 
@@ -95,7 +98,7 @@ G 组随相关能力逐阶段执行，H 组覆盖 Web 与 Mobile H5，不要求�
 | F07 | 模拟快照写入失败，再对空课程正常归档 | 失败时课程、邀请码及快照一起回滚；空课程有快照头、零计数且无伪造比率 | PG |
 | F08 | 从已有归档课程的 M2.3 升级到 M2.4，重复启动 | 幂等补建，明确标注升级来源和采集时间，不伪造原始归档数据 | PG |
 | F09 | 同一进度完成后撤销并跨日重做，切换趋势时间区间 | 仅当前有效完成日计一次，切换区间不改变整体完成率 | PG + Web |
-| F10 | 分别构造 1/3 项逾期、已截止 4/5 项、完成率恰为或低于 60%、入课和分配未满或已满 7 天 | 按[待关注规则](course-analytics.md#待关注学生)展示可核对依据，不提前触发，不向学生发警告 | 单元 + 时钟 |
+| F10 | 分别构造 1/3 项逾期、已截止 4/5 项、完成率恰为或低于 60%、入课和分配未满或已满 7 天 | 按[待关注规则](course-analytics.md)展示可核对依据，不提前触发，不向学生发警告 | 单元 + 时钟 |
 | F11 | 导出进行中与归档课程，含前导零学号及可能被解释为公式的文本 | 四张工作表与授权查询一致，文本不执行，归档取对应快照，存在导出审计 | API + 文件 |
 
 ## G 安全、迁移与并发
@@ -399,6 +402,96 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 - 同步 `docs/subsystems/README.md`、`course-loop.md` 及学情相关契约文档中的状态与字段描述。
 - 补修后重新执行完整检查：后端 `test package` 退出 0（356 项全部通过）；Web `pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（33 文件 260 项）、`pnpm build-only` 退出 0；Mobile 按顺序 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（18 文件 120 项）退出 0。审查指出的其余判断项（如跨服务重复只读事务骨架、XML 投影复用）未改动，保持本次补修范围可控。
 
+
+### M2.4 T11 P0 阶段证据（#81）
+
+2026-12-27 在 `issue-81-analytics-snapshots-export`（基于 `main @ 4ae275a`，P0 提交 `b880cf4`）完成 T11 P0：V021 快照两表与不可变触发器、归档同事务写快照与失败回滚、升级基线幂等补建、Web/Mobile 归档与基线读取展示。**P0→P1 硬门槛（扩充虚构教学数据 G10 与真实浏览器 H01–H05）已于同日通过，见下方门槛记录；尚未进入 P1**（趋势、待关注、导出未实现）。
+
+| 编号 | 结论 | 主要证据 | 边界/未运行 |
+| --- | --- | --- | --- |
+| F06 | 通过（P0 自动化 + 组件 + 门槛真实浏览器） | `CourseAnalyticsPostgresTest.t11ArchiveSnapshotIsFrozenHistoricalReadsRecheckCurrentAccessAndAreImmutable`：归档后修改任务标题、学生姓名、知识点名称与成员状态，快照读取仍返回冻结标签与范围；触发器拒绝两表 UPDATE/DELETE；移出协作教师后即使携带旧 `snapshotId` 也先被当前资格拒绝 `403`；恢复课程默认回到 `LIVE`，显式旧批次仍可读；再归档生成序号 2 并按 ID 读回序号 1；跨课快照 `403` + `COURSE_ACCESS_DENIED`，本课不存在批次 `200601`；Mobile `/me` 归档读取本人最新快照；Web `CourseAnalyticsView.spec.ts` 覆盖归档默认批次、切换旧批次与明细传参、恢复默认 LIVE、基线标注；H5 `MobileProgressTab.spec.ts`/`mobileAnalytics.spec.ts` 覆盖归档/基线标注与错误分类。 | 真实浏览器 H05 归档—改名—冻结回读—恢复—再归档—旧批次保留与成员移除复核见门槛记录，已通过 |
+| F07 | 通过（P0 自动化） | `t11SnapshotFailureRollsBackCourseInvitationSnapshotAndAuditThenRetrySucceeds`：重命名明细表注入写快照失败，归档失败后课程仍 `ONGOING`、版本未递增、邀请码保持 `OPEN`、快照 0 条、`COURSE_ARCHIVED` 审计 0 条；恢复后重试成功且仅 1 快照/1 审计。`t11ConcurrentArchiveOnlyOneWinsAndLateCompletionLeavesSnapshotUnchanged`：两路并发归档同版本恰一成功（另一 `200901`）、仅 1 快照/1 归档审计；归档后迟到完成写入被拒 `200002` 且无进度/事件、快照比例保持 `0/1=0.0`。`t11EmptyCourseSnapshotKeepsHeaderZeroCountsAndNullRatios`：空课程保留快照头、零计数、零明细与 `null` 比例。 | 无 |
+| F08 | 通过（P0 自动化 + 启动器真实两次启动） | `t11UpgradeBaselineBackfillIsIdempotentConcurrentSafeAndKeepsArchiveBatches`：存量 `ARCHIVED` 缺快照课程补建 `UPGRADE_BASELINE`，操作者为空，`archived_at` 仅复制已有值（无则空），`captured_at` 为实际采集时钟；重复扫描新增 0；并发两路扫描合计新增 1；不覆盖已有正常 `ARCHIVE` 批次；读取 meta 显示 `UPGRADE_BASELINE`/采集与归档时点/序号 1。Web/H5 明确显示“升级时补建 · 采集于 …”，不冒充原始归档结果。 | 门槛隔离库打包 JAR 首次启动实测补建 C4 基线 1 条/47 明细，二次启动新增 0；生产隔离拒绝启用演示 |
+| G01 | 通过（V021） | `FlywayMigrationPostgresTest` 验证空库 21 次、`V001 → V021` 20 次、`V006 → V021` 15 次、`V012 → V021` 9 次、`V015 → V021` 6 次、`V017 → V021` 4 次、重复启动 0 次，精确权限 `admin`=14、`teacher`=39、`student`=14 未变且不含 `course:analytics:export`，快照两表存在；`MigrationResourcesTest` 核对 JAR 内 `V001–V021` 完整。 | V022 导出权限属 P1 |
+| G02 | 通过（快照范围） | `t11Archive...` 覆盖跨课 `snapshotId` 返回 `403` 并写 `COURSE_ACCESS_DENIED`、移除教师当前资格复核、不存在批次 `200601` 不泄露他课信息；Web/H5 `403` 清理状态与原有 LIVE 权限测试保持通过。 | 导出权限隔离属 P1 |
+| G05 | 通过（快照并发） | `t11ConcurrentArchiveOnlyOneWinsAndLateCompletionLeavesSnapshotUnchanged`（课程锁下仅 1 版归档/1 快照、迟到完成 `200002` 零写入）与 `t11Upgrade...`（并发补建仅 1 条基线）；既有 T08/T09 归档互斥回归通过。 | 导出并发/审计失败属 P1 |
+| G07 | 通过（P0 相关） | 失败回滚测试保证审计与快照同提交；`ProductionIsolationTest`、`CourseInvitationPostgresTest`、`CourseLifecyclePostgresTest` 等回归通过；读取接口成功不写审计、不写查看/进度。 | 导出先审计后交付属 P1 |
+| H05（P0 部分） | 通过（自动化 + 组件 + 门槛真实浏览器） | Web `CourseAnalyticsView.spec.ts`（33 文件 262 项全通过）覆盖源标签、批次选择器、归档/恢复/基线/明细、错误分类；H5 `MobileProgressTab.spec.ts` 等（18 文件 122 项全通过）覆盖归档本人快照、基线标注、确实缺快照的 `200601` 提示且无旧占位文案；后端真实 HTTP 覆盖快照接口与 Mobile 归档读取；完整浏览器归档—恢复—再归档—权限复核见下方门槛记录。 | 无（P1 趋势/关注/导出与 H06 属后续阶段） |
+| G10 / 门槛 | 通过（2026-12-27） | 将演示账号扩充至 45 个（40 名虚构学生）并为 C1/C4 补齐 6 章 22 个知识点与 12 项任务及分配/进度样本，C4 生成 `UPGRADE_BASELINE`；`CourseDemoTeachingDataPostgresTest` 验证数据计数、二次启动新增 0 与不覆盖真实同名账号/课程；隔离库打包 JAR 两次启动、生产启用演示拒绝、真实浏览器 H01–H05 全部通过，见下方门槛记录。 | 无（门禁当时未运行原生 App/小程序；P1 尚未开始，后于 P1 阶段完成） |
+
+> 说明：P0→P1 硬门槛已通过并记录于下节，P1 可按计划开始实施与验收。
+
+**本轮三端检查（2026-12-27，`issue-81-analytics-snapshots-export`，P0）**
+
+| 范围 | 命令与结果 |
+| --- | --- |
+| 后端 | `.\backend\mvnw.cmd -f backend/pom.xml test package`（真实 PostgreSQL 17 + Redis 7）退出 0：`learnloop-common` 4 项、`learnloop-framework` 11 项、`learnloop-system` 175 项、`learnloop-admin` 171 项，合计 361 项全部通过，失败/错误/跳过均为 0；`CourseAnalyticsPostgresTest` 10 项、`WebCourseAnalyticsControllerTest` 2 项、`FlywayMigrationPostgresTest` 与 `MigrationResourcesTest` 通过。 |
+| Web | 在 `web/` 执行 `pnpm lint`（0 错误，9 条既有 `one-component-per-file` 告警）、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（33 文件 262 项）、`pnpm build-only` 全部退出 0。 |
+| Mobile H5 | 在 `mobile/` 依次执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（18 文件 122 项）全部退出 0；仅验收 H5，未运行原生 App 或小程序。 |
+
+#### P0→P1 硬门槛记录（2026-12-27）
+
+**状态：PASS（允许进入 P1）。** 基线为 `issue-81-analytics-snapshots-export` 上的 P0 提交 `b880cf4` 加本次演示教学数据扩充。使用独立 PostgreSQL 数据库 `learnloop_gate_20261227`、Redis 隔离库 15、打包 JAR `backend/learnloop-admin/target/learnloop-admin-1.0.0-SNAPSHOT.jar`（`dev` profile 且启用演示数据）、Web `5173` 与 Mobile H5 `9000` 真实代理，Playwright 无头 Chromium 驱动真实浏览器。演示密码由运行期临时生成并仅存于临时目录，不打印、不提交，联调后清理。
+
+| 检查 | 结果 | 证据 |
+| --- | --- | --- |
+| G10 数据计数与幂等 | 通过 | `CourseDemoTeachingDataPostgresTest`（真实 PG）：C1 为 35 名启用且在课学生、39 条学生成员、6 章 22 个知识点（28 节点）、12 项任务（11 必做/1 选做）、初始 463 条任务分配；C4 为 7 条学生成员（5 名计入）、28 节点、12 项任务与 1 条 `UPGRADE_BASELINE` 快照（47 条明细）；二次执行新增 0。`DemoDataBootstrapServiceTest`、`CourseDemoDataBootstrapServiceTest` 验证不覆盖同名真实账号/课程；`ProductionIsolationTest` 验证新增教学数据启动器仅存在于 `dev`/`test`。 |
+| G10 开发 JAR 两次启动 | 通过 | 空隔离库第一次启动：创建 45 个账号（`sys_user` 45，学生档案 40、教师档案 4）、4 门课程、教学数据 1776 行（`knowledge_point` 56、前置边 8、`course_task` 24、任务知识点 46、分配 547、进度 451、进度事件 317），生成 C4 基线快照 1 条/47 明细。同库第二次启动：账号新增 0、课程新增 0、教学数据新增 0、基线新增 0；逐表计数与第一次完全一致。 |
+| G10 生产启用演示拒绝 | 通过 | 使用 `prod` profile、合法生产配置与 `LEARNLOOP_DEMO_ENABLED=true` 启动 JAR，进程在建连/监听前退出（退出码 1），日志报 `Production environment validation failed: learnloop.demo.enabled must be false in prod`，未加载任何演示数据。 |
+| H01 建课与发码入课 | 通过（真实浏览器） | T10001 在 Web 创建「操作系统 · 门槛联调班 / 联调 2024 级 1 班」→ 筹备中手动开启 → 成员页生成 8 位邀请码，关闭再打开后明文不再显示且状态为“生效中”；未入课学生 `2023001004` 在 H5 使用小写邀请码预览课程/教学班并确认加入，详情与课程列表均出现该课程。 |
+| H02 同名课切换与移出 | 通过（真实浏览器） | 同时属于 C1/C2 的学生 `2023001101` 在 H5 列表同时看到「数据库原理·软件1班」与「数据库原理·软件2班」；进入 C2 仅显示软件2班、进入 C1 仅显示软件1班。教师在 C1 成员页移除该生后，H5 直访 C1 返回 `无法访问该课程（403）`，C2 仍可进入并在列表中保留，C1 软件1班不再出现。 |
+| H03 知识点目录 | 通过（真实浏览器） | Web C1 知识点页显示 `6 章 · 22 点`，搜索“范式”命中并展示路径；H5 学生进入 C1 知识点页显示 `共 6 章 · 22 个知识点`，搜索“范式”显示命中数、路径、前置知识点及“仅作学习建议，不锁定顺序”说明。 |
+| H04 发布—完成—撤销 | 通过（真实浏览器） | T10001 在 Web 新建任务草稿并关联知识点「关系模型」，发布预览确认「数据库原理·软件1班」与 35 名学生，确认发布后生成 35 条分配；学生 `2023001001` 在 H5 标记完成、经二次确认撤销完成，记录页显示“已完成”与“已撤销”记录。 |
+| H05 四视图—冻结—恢复—再归档—权限复核 | 通过（真实浏览器） | 见下方详细记录；教师四视图覆盖概览、任务、学生、知识点，归档读取冻结快照，基线课 C4 正确标注“升级时补建”，恢复转实时后反映最新改名/改标题，再归档新增批次并保留旧批次，移出成员后旧课访问一律 `403`。 |
+
+**H05 真实浏览器详细过程**
+
+1. **实时四视图**：T10001 打开 C1 学情，来源为实时统计；概览显示活跃学生 35、已发布任务 13（含 H04 新发布任务）、必做完成率正常；任务视图显示 H04 新任务；学生视图按学号 `2023001001` 搜到学生甲并打开个人明细抽屉；知识点视图展示 28 个节点（含“数据库系统概述”）。打开归档课 C4 学情，显示“升级时补建 · 采集于 …”、批次 `#1`、原课程归档时间与“不代表原始归档时点数据”说明，概览活跃学生 5。
+2. **学生只看本人**：`2023001001` 在 H5 C1 进度页显示实时来源、必做完成率 `50.0%`（已完成 6 项，含 H04 新增未完成任务后为 6/12），页面声明仅本人任务执行进度，未出现其他学生姓名、学号或有效学生总数。
+3. **归档冻结与只读**：T10001 在 Web 课程设置页归档 C1；Web 学情显示归档冻结说明、批次 `#1` 与活跃学生 35/任务 13；H5 学生进度页显示归档批次 `#1` 与 `50.0%`，任务详情显示归档只读提示且不存在“标记为已完成”“撤销完成”按钮。随后直接在隔离库把学生 6 姓名改为“归档后改名甲”、把 H04 任务标题改为“门槛联调任务（归档后改名）”：归档批次 `#1` 的教师任务视图与学生视图仍显示旧标题“门槛联调任务（发布—完成—撤销）”与旧姓名“演示学生甲”，不泄露改名后内容。
+4. **恢复实时与再归档**：Web 恢复 C1 后，学情立刻回到实时来源并显示改名后的新姓名与新任务标题；Web 再次归档后默认读取新批次 `#2`，批次选择器同时保留 `#1`/`#2`，切到 `#1` 仍显示旧冻结标题与旧姓名，切回 `#2` 显示新标题/新姓名。
+5. **当前权限复核**：H5 学生 `2023001001` 先读取 C1 归档批次 `#2`；由于归档课程学生名单只读，教师先恢复 C1 为进行中，再在成员页移除 `2023001001`，H5 点击“刷新”即进入 `无法访问该课程（403）`；随后教师重新归档生成批次 `#3`，选择器保留 `#1/#2/#3`，被移除学生访问 C1 仍为 `403`。`2023001101` 在 H02 移出后同样访问 C1 返回 `403`，C2 进度与课程详情保持可用。移动端 `/me` 不提供任意旧批次选择，旧批次仅教师端按 `snapshotId` 显式读取。
+
+**本轮未运行项**：未运行原生 App/小程序（按约定仅验收 H5）；未开始 P1 趋势、待关注与受控导出（F09–F11、H06）及 V022 导出权限。临时后端/前端进程、隔离库、隔离 Redis 与临时凭据在门槛记录后清理。
+
+### M2.4 T11 P1 阶段证据（#81）
+
+2026-12-27 在 `issue-81-analytics-snapshots-export`（基于 `main @ 4ae275a`）完成 T11 P1：V022 导出权限、北京时间趋势、教师固定规则待关注线索、教师二次确认后的受控四表导出，以及 Web/H5 界面与真实浏览器 H06 验证。提交：`96208b1`（backend）、`5386d89`（web）、`79959f0`（mobile）；文档随本提交同步。P0→P1 硬门槛此前已通过，未跳过。
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| F09 趋势 | 通过（自动化 + 组件 + 真实浏览器） | 规则单测 [AnalyticsTrendRulesTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/analytics/AnalyticsTrendRulesTest.java) 覆盖北京时间跨日/闰日/区间补零/7-14-30 与自定义 366 天边界、参数互斥与非法 `400`；真实 PG/HTTP `CourseAnalyticsPostgresTest.f09TrendUsesBeijingNaturalDaysCurrentCompletionAndIsolatesOverview` 验证同一完成跨日撤销后次日重做只计新日期、只取当前完成而非事件累加、含必做与选做但不含历史/撤回/退出学生、学生仅本人、快照以 `asOf` 为锚，切换区间不改变概览/任务/学生统计；Web `CourseAnalyticsView.spec.ts` 与 H5 `MobileAnalyticsTrendPanel.spec.ts`/`MobileProgressTab.spec.ts`/`mobileAnalytics.spec.ts` 覆盖 7/14/30/自定义、零完成日、范围切换只发趋势请求且不改概览、取消/丢弃迟到响应、H5 独立 store 状态。真实浏览器 H06 见下。 |
+| F10 待关注 | 通过（自动化 + 组件 + 真实浏览器） | 规则单测 [AnalyticsAttentionRulesTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/analytics/AnalyticsAttentionRulesTest.java) 覆盖 1/2/3 项逾期、分母 4/5、恰 60% 不触发与低于 60%、原始整数跨乘、恰 7 天与隔 1 秒、最近查看为空/7 天内、已完成排除、多规则并存与学号稳定排序；真实 PG/HTTP `CourseAnalyticsPostgresTest.f10AttentionEvaluatesFourRulesAtBoundariesFrozenSnapshotsAndWritesNothing` 验证实时/归档快照来源与当前权限、只读无提醒/教学事件/安全审计写入、无 Mobile 接口；Web `CourseAnalyticsView.spec.ts` 验证只在选择线索子页签时请求、规则/依据/相关任务渲染且无评价或预测措辞。真实浏览器 H06 逐条追溯见下。 |
+| F11 受控导出 | 通过（API + 文件 + 组件 + 真实浏览器局部） | [AnalyticsExportWorkbookTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/analytics/AnalyticsExportWorkbookTest.java) 与 [SpreadsheetTextSafetyTest](../../backend/learnloop-system/src/test/java/cn/learnloop/system/course/service/analytics/SpreadsheetTextSafetyTest.java) 覆盖四表内容、`0020231001` 前导零往返、`=`/`+`/`-`/`@`/制表/回车/换行中和、无公式/外链/宏、文本 `@` 格式、数值列保持数值；真实 PG/HTTP `CourseAnalyticsPostgresTest.f11ExportRequiresStrictBodyAndPermissionsExportsSafeWorkbookAndAuditsBeforeResponse` 与 `f11ExportUsesSnapshotAfterArchiveLiveAfterRestoreAndDeliversNoFileOnFailure` 覆盖严格请求体/未知字段/确认缺失 `400`、双权限组合、独立管理员/非成员/跨课 `403` 与审计、归档取快照/恢复取实时/显式旧批次、先独立 `REQUIRES_NEW` 审计后 XLSX 头与字节、生成失败 `500` 与审计失败 `503` 均无文件头/字节且无残留审计、审计白名单不含表格内容。`WebCourseAnalyticsControllerTest` 核验控制器权限注解/无文件失败响应。Web `CourseAnalyticsView.spec.ts` 覆盖权限显隐、取消不发请求、二次确认下载、失败不下载、防重复、403 禁止与快照批次传参。 |
+| F11 真实浏览器（H06） | 通过（真实浏览器；失败路径为前端收到服务端 503 契约响应模拟） | 见下方 H06 实测：真实导出生成 `course-analytics-1-live.xlsx`，四表与页面/接口一致，前导零学号保留，独立审计恰 1 条且仅计数元数据；失败提示时无下载。后端真实审计失败无文件由上述 PG 故障注入测试覆盖。 |
+| G01 / 迁移 V022 | 通过 | [V022__seed_course_analytics_export_permission.sql](../../sql/migrations/V022__seed_course_analytics_export_permission.sql) 仅新增 `course:analytics:export` 并只授予 `teacher`（`ON CONFLICT DO NOTHING`），不授 `admin`/`student` 或通配符；`FlywayMigrationPostgresTest` 验证空库 22 次、`V001 → V022` 21 次、`V006 → V022` 16 次、`V012 → V022` 10 次、`V015 → V022` 7 次、`V017 → V022` 5 次、重复启动 0 次与精确权限 `admin`=14、`teacher`=40（含 `course:analytics:export`）、`student`=14；`MigrationResourcesTest` 与 JAR 核对 `V001–V022` 完整存在。 |
+| G02 / G07 导出隔离与审计 | 通过 | PG/HTTP 导出测试验证缺 `export` 或 `query`、非成员、独立管理员、跨课快照/批次均拒绝且不泄露内容，跨课/越权记 `COURSE_ACCESS_DENIED`；导出成功仅一条独立审计、失败不留成功审计、审计详情无任何表格内容；趋势/待关注只读不写审计。 |
+| H06 | 通过（真实浏览器，Web + H5） | 真实浏览器过程见下；失败反馈在浏览器中以服务端 `503` 审计失败契约响应拦截验证（无下载、弹窗保留错误）；后端真实故障注入无文件为自动化测试。 |
+| 三端检查 | 通过 | 后端 `test package` 通过（含真实 PG/Redis 集成 0 skipped）；Web `lint` / `format:check` / `type-check` / `test:unit`（34 文件 272 项）/ `build-only` 通过；Mobile 仅 H5：`build:h5` / `type-check` / `lint` / `test:run`（19 文件 133 项）通过。 |
+
+#### H06 真实浏览器过程（2026-12-27）
+
+使用独立 PostgreSQL 数据库、隔离 Redis DB、打包 JAR（`dev` profile 且启用演示数据，运行期随机演示密码仅存临时目录、不打印/不提交）、Web `5173` 与 Mobile H5 `9000` 真实代理，Playwright 无头 Chromium 驱动；验证后停止临时进程并删除临时数据库、Redis 数据与临时目录。
+
+- **教师趋势范围切换**：T10001 打开 C1 学情，默认 14 天 `2026-12-14 至 2026-12-27`、合计 105 人次；切换 `近 7 天` 后显示 `2026-12-21 至 2026-12-27`、50 人次、7 个日期点，网络仅发出 1 次 `/analytics/trend?range=7`，未重拉 `/analytics` 概览等接口，概览活跃学生/必做完成率卡片文本不变；切换 `近 30 天` 显示 `2026-11-28 至 2026-12-27`（30 日期点）且概览仍不变；自定义 `2026-12-20` 至 `2026-12-26` 显示闭区间 7 天且仅趋势请求，概览不变。
+- **待关注线索追溯**：切到“学生分析”时未发 `/analytics/attention` 请求，选择“待关注线索”后才加载，共 26 名命中学生；首行至少包含“存在逾期必做任务”“多项任务逾期”，页面同时存在 `LOW_DUE_COMPLETION`（已截止必做任务完成率偏低）与 `LONG_UNVIEWED_REQUIRED`（长期未查看待完成必做任务）规则块，各展示可核对数值/时间依据与相关任务明细表行，并声明只读/不做评价或预测、不写提醒或修改学生数据。
+- **导出确认与取消**：概览页显示导出按钮，打开弹窗展示课程“数据库原理”、教学班“软件1班”、实时来源、四张工作表名称与完整数据范围提示；点击“取消”后无 `/analytics/export` 请求、无下载。
+- **确认导出与核对**：再次打开并确认，浏览器下载 `course-analytics-1-live.xlsx`；解析工作簿恰为 `课程概览 / 学生学习进度 / 教学任务分析 / 知识点分析` 四张表，概览表含“数据库原理”、实时来源、学生数 35 与必做完成分子/分母（251/370），学生学习进度表含原样文本 `0020231001`（前导零保留），工作簿无公式标签或外部链接；审计查询恰 1 条 `COURSE_ANALYTICS_EXPORTED`，详情仅 `courseId/courseNo/action/source/metricVersion/scope` 与各表行数，无任何学生/任务正文。概览页完成率与导出文件数据同源于当前实时数据集。
+- **失败反馈**：拦截下一次导出请求并按服务端审计失败契约返回 HTTP `503` JSON“导出审计写入失败，未导出文件”，弹窗保留并展示错误及“本次未触发浏览器下载”，下载计数不变；未生成文件。
+- **H5 个人趋势**：学生 `2023001001` 在 H5 课程 C1「进度」页查看默认 14 天（合计 2 人次）并切换近 7 天（合计 1 人次），网络仅发出 `/analytics/me/trend?range=7`、无 `/analytics/me` 概览重拉，上方必做概要与到期信息保持不变；页面不含其他学生学号、待关注或导出入口。
+
+### T11 P1 双轴代码复审与修正（2026-12-27 后续）
+
+对 `4ae275a..HEAD`（`b880cf4`、`e8e726d`、`96208b1`、`5386d89`、`79959f0`、`4e692ad`）完成 Standards 与 Spec 双轴复审后，在不改变已记录契约与 P0/P1 结果的前提下修正并补齐回归测试：
+
+- **归档交接后可读**：`CourseAnalyticsPostgresTest.t11ArchivedSnapshotTrendExportRemainReadableByHandoverRecipient` 覆盖原负责人被禁用、管理员异常交接已归档课程后，新负责人读取快照列表、概览、任务、趋势与导出（归档来源、批次、冻结任务、审计操作者为新负责人），验证交接不破坏归档只读与审计边界。
+- **损坏快照 fail-closed**：`CourseAnalyticsPostgresTest.t11CorruptedSnapshotFailsClosedWith503AcrossReadsTrendMobileAndExport` 在隔离测试内暂时移除不可变触发器写入合法 JSON 但缺少必需字段的快照内容，验证概览、教师趋势、Mobile `/me`、`/me/trend` 与导出均返回 `503` JSON，导出无文件头/字节且不新增导出审计；测试结束恢复触发器。后端查询与反序列化异常统一映射 `503`（快照 JSON 内容损坏不降级为实时值，也不逃逸为 `500`）。
+- **Web 批次列表失败不伪装为空/实时**：`CourseAnalyticsView.spec.ts` 覆盖 `/analytics/snapshots` 首次 `503` 时显示“批次列表加载失败”与重试、归档来源仍读归档元数据、不显示批次选择器且不提供实时兜底；重试成功后恢复选择器。快照列表失败或归档且无默认批次时不再按“无默认批次”回退 `LIVE`。
+- **H5 趋势缓存与来源联动**：`mobileAnalytics.spec.ts` 验证趋势缓存按“课程 + 规范化查询”区分，切换范围互不覆盖，课程级清理同时清除该课全部查询缓存；`MobileAnalyticsTrendPanel.spec.ts` 覆盖页面保持挂载且概览来源由 `LIVE` 变为 `ARCHIVE` 时按当前范围重拉趋势并展示归档来源；`MobileProgressTab.spec.ts` 验证范围结果与概览不受影响。
+- **导出范围收敛**：知识点工作表移除未要求的 `节点类型`/`状态`/`涉及学生数` 列，仅保留契约规定的知识点完整路径、关联必做/选做任务数与去重任务完成率；实时导出回退文件名带 `-live.xlsx`。删除未使用的 mapper SQL、趋势 UTC 窗口辅助与重复审计插入代码，学生明细目标不存在拒绝事件改记 `STUDENT_ANALYTICS` 资源类型。
+- **复审后完整检查**：后端 `test package`（含真实 PG/Redis，`learnloop-admin` 181 项、0 skipped，其中 `CourseAnalyticsPostgresTest` 16 项）通过；Web `lint` / `format:check` / `type-check` / `test:unit`（34 文件 273 项）/ `build-only` 通过；Mobile 仅 H5：`build:h5` / `type-check` / `lint` / `test:run`（19 文件 134 项）通过。未重新运行原生 App/小程序（按约定仅验收 H5），未新增独立真实浏览器截图；既有 H06 浏览器证据仍对应原 P1 前端行为，复审修正部分由上述组件/集成测试覆盖。
+
+**P1 未运行项与边界**：按约定未运行原生 App 或小程序（仅 H5）；H06 的浏览器失败路径使用服务端 `503` 契约响应模拟，真实审计失败/生成失败的无文件与无审计残留由后端真实 PG 条件注入测试证明；未重新执行 M1 全量回归之外的独立人工真机测试。
 
 ### 历史记录
 

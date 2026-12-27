@@ -1,5 +1,5 @@
 // @vitest-environment node
-import type { MobileCourseAnalytics } from '@/api/courseAnalytics'
+import type { MobileCourseAnalytics, MobileCourseAnalyticsTrend } from '@/api/courseAnalytics'
 import { createSSRApp, effectScope, nextTick, ssrContextKey, unref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createPinia, setActivePinia } from 'pinia'
@@ -14,10 +14,12 @@ vi.mock('@/api/courseAnalytics', async (importOriginal) => {
   return {
     ...actual,
     fetchMobileCourseAnalyticsApi: vi.fn(),
+    fetchMobileCourseAnalyticsTrendApi: vi.fn(),
   }
 })
 
 const mockedFetch = vi.mocked(analyticsApi.fetchMobileCourseAnalyticsApi)
+const mockedTrendFetch = vi.mocked(analyticsApi.fetchMobileCourseAnalyticsTrendApi)
 
 function makeAnalytics(overrides: Partial<MobileCourseAnalytics> = {}): MobileCourseAnalytics {
   return {
@@ -62,6 +64,29 @@ function makeAnalytics(overrides: Partial<MobileCourseAnalytics> = {}): MobileCo
         totalCount: 2,
         percent: 50,
       },
+    ],
+    ...overrides,
+  }
+}
+
+function makeTrend(overrides: Partial<MobileCourseAnalyticsTrend> = {}): MobileCourseAnalyticsTrend {
+  return {
+    meta: {
+      source: 'LIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: null,
+    },
+    courseId: '101',
+    mode: 'RANGE',
+    presetDays: 14,
+    from: '2026-12-16',
+    to: '2026-12-18',
+    totalCompletedCount: 2,
+    items: [
+      { date: '2026-12-16', completedCount: 0 },
+      { date: '2026-12-17', completedCount: 2 },
+      { date: '2026-12-18', completedCount: 0 },
     ],
     ...overrides,
   }
@@ -167,7 +192,7 @@ describe('mobileProgressTab', () => {
     expect(html).not.toContain('NaN')
   })
 
-  it('renders dedicated archived batch-unavailable state with no live values', async () => {
+  it('renders dedicated batch-unavailable state with no live values or placeholder', async () => {
     mockedFetch.mockRejectedValueOnce(createHttpError({
       type: 'business',
       statusCode: 200,
@@ -181,9 +206,64 @@ describe('mobileProgressTab', () => {
 
     const html = await renderWithStore(pinia)
 
-    expect(html).toContain('归档学情快照尚未接入')
+    expect(html).toContain('统计批次暂不可用')
+    expect(html).toContain('不包含本人记录')
+    expect(html).not.toContain('归档学情快照尚未接入')
     expect(html).not.toContain('60.0%')
     expect(html).not.toContain('实时统计 LIVE')
+  })
+
+  it('renders archived own snapshot and upgrade baseline labels without live wording', async () => {
+    mockedFetch.mockResolvedValueOnce(makeAnalytics({
+      meta: {
+        source: 'UPGRADE_BASELINE',
+        asOf: '2026-12-28T01:00:00Z',
+        metricVersion: 'M2.4-v1',
+        snapshotId: '900',
+        archivedAt: '2026-12-27T16:00:00Z',
+        capturedAt: '2026-12-28T01:00:00Z',
+        sequenceNo: 1,
+      },
+      courseStatus: 'ARCHIVED',
+    }))
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useMobileAnalyticsStore()
+    await store.loadAnalytics('101')
+
+    const baselineHtml = await renderWithStore(pinia)
+
+    expect(baselineHtml).toContain('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
+    expect(baselineHtml).toContain('批次 #1')
+    expect(baselineHtml).toContain('原课程归档时间：2026-12-28 00:00（北京时间）')
+    expect(baselineHtml).toContain('不代表原始归档时点数据')
+    expect(baselineHtml).toContain('60.0%')
+    expect(baselineHtml).not.toContain('当前为实时计算，非归档冻结快照')
+    expect(baselineHtml).not.toContain('归档学情快照尚未接入')
+
+    mockedFetch.mockResolvedValueOnce(makeAnalytics({
+      meta: {
+        source: 'ARCHIVE',
+        asOf: '2026-12-28T16:00:00Z',
+        metricVersion: 'M2.4-v1',
+        snapshotId: '901',
+        archivedAt: '2026-12-28T16:00:00Z',
+        capturedAt: '2026-12-28T16:00:00Z',
+        sequenceNo: 2,
+      },
+      courseStatus: 'ARCHIVED',
+    }))
+    const archivePinia = createPinia()
+    setActivePinia(archivePinia)
+    const archiveStore = useMobileAnalyticsStore()
+    await archiveStore.loadAnalytics('101')
+
+    const archiveHtml = await renderWithStore(archivePinia)
+
+    expect(archiveHtml).toContain('归档快照 ARCHIVE')
+    expect(archiveHtml).toContain('归档统计时点：2026-12-29 00:00（北京时间）')
+    expect(archiveHtml).toContain('归档冻结快照：按归档时点课程事实只读展示')
+    expect(archiveHtml).not.toContain('当前为实时计算，非归档冻结快照')
   })
 
   it('emits forbidden on 403, clears course cache and refreshes on visibility restore', async () => {
@@ -208,6 +288,47 @@ describe('mobileProgressTab', () => {
     await nextTick()
     expect(unref(page.errorType)).toBeNull()
     expect(unref(page.analytics)?.courseId).toBe('101')
+  })
+
+  it('renders personal trend and range changes keep overview metrics without reloading overview', async () => {
+    mockedFetch.mockResolvedValueOnce(makeAnalytics())
+    mockedTrendFetch.mockResolvedValueOnce(makeTrend())
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useMobileAnalyticsStore()
+    await store.loadAnalytics('101')
+    await store.loadTrend('101', { range: 14 })
+
+    const html = await renderWithStore(pinia)
+    expect(html).toContain('本人完成趋势（北京时间自然日）')
+    expect(html).toContain('2026-12-16 至 2026-12-18（北京时间）')
+    expect(html).toContain('12-16：0')
+    expect(html).toContain('60.0%')
+    expect(html).toContain('3 / 5')
+    expect(html).not.toContain('待关注')
+
+    mockedTrendFetch.mockResolvedValueOnce(makeTrend({
+      presetDays: 7,
+      from: '2026-12-23',
+      to: '2026-12-29',
+      totalCompletedCount: 5,
+      items: [
+        { date: '2026-12-23', completedCount: 0 },
+        { date: '2026-12-29', completedCount: 5 },
+      ],
+    }))
+    await store.loadTrend('101', { range: 7 })
+    expect(mockedFetch).toHaveBeenCalledTimes(1)
+
+    expect(store.getTrend('101', { range: 14 })?.presetDays).toBe(14)
+    expect(store.getTrend('101', { range: 7 })?.presetDays).toBe(7)
+    expect(store.getTrend('101', { range: 7 })?.totalCompletedCount).toBe(5)
+
+    const rerenderedHtml = await renderWithStore(pinia)
+    expect(rerenderedHtml).toContain('2026-12-16 至 2026-12-18（北京时间）')
+    expect(rerenderedHtml).toContain('60.0%')
+    expect(rerenderedHtml).toContain('3 / 5')
+    expect(rerenderedHtml).toContain('B+树索引')
   })
 
   it('supports retry after 503 and navigates upcoming deadline tasks to task detail', async () => {

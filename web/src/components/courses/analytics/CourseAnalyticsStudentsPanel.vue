@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Search } from 'lucide-vue-next'
+import { ListChecks, Search, Users } from 'lucide-vue-next'
 import AnalyticsRatioBar from '@/components/courses/analytics/AnalyticsRatioBar.vue'
+import CourseAnalyticsAttentionPanel from '@/components/courses/analytics/CourseAnalyticsAttentionPanel.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -14,11 +15,16 @@ import {
   type CourseAnalyticsStudentScope,
 } from '@/types/courseAnalytics'
 
+type StudentAnalyticsViewMode = 'list' | 'attention'
+
 const props = defineProps<{
   data: CourseAnalyticsStudentPage | null
   loading: boolean
   scope: CourseAnalyticsStudentScope
   keyword: string
+  courseId: string
+  snapshotId: string | null
+  viewMode: StudentAnalyticsViewMode
 }>()
 
 const emit = defineEmits<{
@@ -27,6 +33,8 @@ const emit = defineEmits<{
   search: []
   page: [pageNo: number]
   select: [userId: string]
+  'update:viewMode': [value: StudentAnalyticsViewMode]
+  forbidden: [message: string]
 }>()
 
 const pageSize = computed(() => props.data?.pageSize ?? 20)
@@ -54,11 +62,62 @@ function goPage(next: number) {
 function openDetail(userId: string) {
   emit('select', userId)
 }
+
+function onViewModeChange(mode: StudentAnalyticsViewMode) {
+  if (props.viewMode === mode) return
+  emit('update:viewMode', mode)
+}
 </script>
 
 <template>
   <div class="flex flex-col gap-3" data-testid="analytics-students-panel">
-    <Card>
+    <nav
+      aria-label="学生分析子视图"
+      class="flex w-fit items-center gap-1 rounded-lg border border-border bg-muted/30 p-1"
+      role="tablist"
+    >
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="viewMode === 'list'"
+        data-testid="analytics-students-mode-list"
+        class="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors"
+        :class="
+          viewMode === 'list'
+            ? 'bg-background text-foreground shadow-sm'
+            : 'text-muted-foreground hover:text-foreground'
+        "
+        @click="onViewModeChange('list')"
+      >
+        <Users class="size-3.5" />
+        <span>学生名单</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="viewMode === 'attention'"
+        data-testid="analytics-students-mode-attention"
+        class="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors"
+        :class="
+          viewMode === 'attention'
+            ? 'bg-background text-foreground shadow-sm'
+            : 'text-muted-foreground hover:text-foreground'
+        "
+        @click="onViewModeChange('attention')"
+      >
+        <ListChecks class="size-3.5" />
+        <span>待关注线索</span>
+      </button>
+    </nav>
+
+    <CourseAnalyticsAttentionPanel
+      v-if="viewMode === 'attention'"
+      :course-id="courseId"
+      :snapshot-id="snapshotId"
+      @forbidden="emit('forbidden', $event)"
+    />
+
+    <Card v-else>
       <CardHeader class="pb-2">
         <CardTitle class="text-base">学生分析</CardTitle>
         <CardDescription class="text-xs">

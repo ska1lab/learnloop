@@ -680,7 +680,7 @@ class CourseInvitationPostgresTest {
         int c1 = courseDemoDataBootstrapService.seedDemoCourses();
         int c2 = courseDemoDataBootstrapService.seedDemoCourses();
 
-        assertEquals(10, u1);
+        assertEquals(45, u1);
         assertEquals(0, u2);
         assertEquals(4, c1);
         assertEquals(0, c2);

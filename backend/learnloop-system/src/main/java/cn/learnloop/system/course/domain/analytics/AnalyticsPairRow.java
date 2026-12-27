@@ -26,9 +26,15 @@ public class AnalyticsPairRow {
 
     private LocalDateTime publishedAt;
 
+    private LocalDateTime assignedAt;
+
     private Boolean requiredForStudent;
 
     private Boolean completed;
 
     private LocalDateTime completedAt;
+
+    private LocalDateTime firstViewedAt;
+
+    private LocalDateTime lastViewedAt;
 }

@@ -1,14 +1,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { AlertCircle, BarChart3, Loader2, RefreshCw, ShieldAlert, ShieldX } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  BarChart3,
+  Download,
+  Loader2,
+  RefreshCw,
+  ShieldAlert,
+  ShieldX,
+} from 'lucide-vue-next'
 import {
   fetchCourseAnalyticsKnowledgePointsApi,
   fetchCourseAnalyticsOverviewApi,
+  fetchCourseAnalyticsSnapshotsApi,
   fetchCourseAnalyticsStudentsApi,
   fetchCourseAnalyticsTasksApi,
 } from '@/api/courseAnalytics'
 import AnalyticsMetaBar from '@/components/courses/analytics/AnalyticsMetaBar.vue'
+import AnalyticsSnapshotSelector from '@/components/courses/analytics/AnalyticsSnapshotSelector.vue'
+import CourseAnalyticsExportDialog from '@/components/courses/analytics/CourseAnalyticsExportDialog.vue'
 import CourseAnalyticsKnowledgePanel from '@/components/courses/analytics/CourseAnalyticsKnowledgePanel.vue'
 import CourseAnalyticsOverviewPanel from '@/components/courses/analytics/CourseAnalyticsOverviewPanel.vue'
 import CourseAnalyticsStudentDetailSheet from '@/components/courses/analytics/CourseAnalyticsStudentDetailSheet.vue'
@@ -19,15 +30,22 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { COURSE_STATUS_NOT_ALLOWED_CODE } from '@/types/course'
 import {
+  analyticsSourceLabel,
   COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE,
+  COURSE_ANALYTICS_EXPORT_PERMISSION,
+  COURSE_ANALYTICS_SOURCE_ARCHIVE,
+  COURSE_ANALYTICS_SOURCE_LIVE,
+  COURSE_ANALYTICS_SOURCE_UPGRADE_BASELINE,
   type AnalyticsMeta,
   type CourseAnalyticsKnowledgeList,
   type CourseAnalyticsOverview,
+  type CourseAnalyticsSnapshotItem,
   type CourseAnalyticsStudentPage,
   type CourseAnalyticsStudentScope,
   type CourseAnalyticsTaskPage,
 } from '@/types/courseAnalytics'
 import type { CourseTaskRequirement } from '@/types/courseTask'
+import { usePermission } from '@/composables/usePermission'
 import { useCourseContextStore } from '@/stores/courseContext'
 import { isApiError } from '@/utils/request'
 
@@ -37,6 +55,7 @@ type AnalyticsErrorKind =
 
 const route = useRoute()
 const courseContext = useCourseContextStore()
+const { hasPermission } = usePermission()
 
 const courseId = computed(() => String(route.params.courseId ?? ''))
 const pageSize = 20
@@ -58,6 +77,12 @@ const taskPage = ref<CourseAnalyticsTaskPage | null>(null)
 const studentPage = ref<CourseAnalyticsStudentPage | null>(null)
 const knowledge = ref<CourseAnalyticsKnowledgeList | null>(null)
 
+const snapshots = ref<CourseAnalyticsSnapshotItem[]>([])
+const defaultSnapshotId = ref<string | null>(null)
+const snapshotSelection = ref<string | null>(null)
+const snapshotListLoaded = ref(false)
+const snapshotLoadError = ref('')
+
 const taskRequirement = ref<CourseTaskRequirement | ''>('')
 const taskKeyword = ref('')
 const taskPageNo = ref(1)
@@ -67,9 +92,29 @@ const studentKeyword = ref('')
 const studentPageNo = ref(1)
 
 const selectedUserId = ref<string | null>(null)
+const studentViewMode = ref<'list' | 'attention'>('list')
+const exportDialogOpen = ref(false)
 
 let loadSeq = 0
 let abortController: AbortController | null = null
+let snapshotSeq = 0
+let snapshotAbortController: AbortController | null = null
+
+const effectiveSnapshotId = computed(() => snapshotSelection.value ?? defaultSnapshotId.value)
+
+const canExport = computed(
+  () =>
+    hasPermission(COURSE_ANALYTICS_EXPORT_PERMISSION) && hasPermission('course:analytics:query'),
+)
+
+const headerSourceLabel = computed(() => {
+  const source = activeMeta.value?.source
+  if (!source) return ''
+  if (source === COURSE_ANALYTICS_SOURCE_LIVE) return '实时统计 LIVE'
+  if (source === COURSE_ANALYTICS_SOURCE_ARCHIVE) return '归档冻结 ARCHIVE'
+  if (source === COURSE_ANALYTICS_SOURCE_UPGRADE_BASELINE) return '升级时补建'
+  return analyticsSourceLabel(source)
+})
 
 const activeMeta = computed<AnalyticsMeta | null>(() => {
   switch (activeTab.value) {
@@ -84,6 +129,12 @@ const activeMeta = computed<AnalyticsMeta | null>(() => {
     default:
       return null
   }
+})
+
+const allowLiveSnapshot = computed(() => {
+  if (!snapshotListLoaded.value || defaultSnapshotId.value !== null) return false
+  if (snapshots.value.length > 0) return true
+  return activeMeta.value?.source === COURSE_ANALYTICS_SOURCE_LIVE
 })
 
 const hasActiveData = computed(() => {
@@ -118,6 +169,56 @@ function resetResult() {
   clearData()
 }
 
+function resetSnapshots() {
+  snapshotAbortController?.abort()
+  snapshotAbortController = null
+  snapshotSeq += 1
+  snapshots.value = []
+  defaultSnapshotId.value = null
+  snapshotSelection.value = null
+  snapshotListLoaded.value = false
+  snapshotLoadError.value = ''
+}
+
+async function loadSnapshots() {
+  const cid = courseId.value
+  if (!cid) return
+  snapshotAbortController?.abort()
+  const controller = new AbortController()
+  snapshotAbortController = controller
+  const seq = ++snapshotSeq
+  snapshotLoadError.value = ''
+  try {
+    const res = await fetchCourseAnalyticsSnapshotsApi(cid, controller.signal)
+    if (seq !== snapshotSeq || courseId.value !== cid) return
+    snapshots.value = res.items
+    defaultSnapshotId.value = res.defaultSnapshotId
+    if (snapshotSelection.value && !res.items.some((item) => item.id === snapshotSelection.value)) {
+      snapshotSelection.value = null
+    }
+    snapshotListLoaded.value = true
+    snapshotLoadError.value = ''
+  } catch (err) {
+    if (seq !== snapshotSeq || courseId.value !== cid) return
+    if (isApiError(err) && err.kind === 'canceled') return
+    snapshotListLoaded.value = false
+    if (isApiError(err) && err.kind === 'forbidden') {
+      const message = err.message || '无权访问该课程的学情统计'
+      courseContext.markForbidden(message)
+      return
+    }
+    const kind = classifyError(err)
+    snapshotLoadError.value =
+      kind === 'service_unavailable'
+        ? '学情批次列表加载失败（503），无法确认或切换统计批次，请稍后重试。'
+        : '学情批次列表加载失败，无法确认或切换统计批次，请稍后重试。'
+  } finally {
+    if (seq === snapshotSeq && snapshotAbortController === controller) {
+      snapshotAbortController = null
+    }
+  }
+}
+
 function classifyError(err: unknown): AnalyticsErrorKind {
   if (!isApiError(err)) return 'other'
   if (isApiError(err) && err.businessCode === COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE) {
@@ -140,16 +241,24 @@ async function loadActive() {
   const controller = new AbortController()
   abortController = controller
   const seq = ++loadSeq
+  const snapshotId = effectiveSnapshotId.value
   loading.value = true
   errorKind.value = null
   errorMessage.value = ''
   clearData()
 
-  const isStale = () => seq !== loadSeq || courseId.value !== cid || activeTab.value !== tab
+  const isStale = () =>
+    seq !== loadSeq ||
+    courseId.value !== cid ||
+    activeTab.value !== tab ||
+    effectiveSnapshotId.value !== snapshotId
 
   try {
     if (tab === 'overview') {
-      const res = await fetchCourseAnalyticsOverviewApi(cid, controller.signal)
+      const res = await fetchCourseAnalyticsOverviewApi(cid, {
+        snapshotId,
+        signal: controller.signal,
+      })
       if (isStale()) return
       overview.value = res
     } else if (tab === 'tasks') {
@@ -161,7 +270,7 @@ async function loadActive() {
           requirement: taskRequirement.value,
           keyword: taskKeyword.value,
         },
-        controller.signal,
+        { snapshotId, signal: controller.signal },
       )
       if (isStale()) return
       taskPage.value = res
@@ -174,12 +283,15 @@ async function loadActive() {
           scope: studentScope.value,
           keyword: studentKeyword.value,
         },
-        controller.signal,
+        { snapshotId, signal: controller.signal },
       )
       if (isStale()) return
       studentPage.value = res
     } else {
-      const res = await fetchCourseAnalyticsKnowledgePointsApi(cid, controller.signal)
+      const res = await fetchCourseAnalyticsKnowledgePointsApi(cid, {
+        snapshotId,
+        signal: controller.signal,
+      })
       if (isStale()) return
       knowledge.value = res
     }
@@ -195,7 +307,8 @@ async function loadActive() {
     const kind = classifyError(err)
     errorKind.value = kind
     if (kind === 'batch_unavailable') {
-      errorMessage.value = '该课程统计批次暂不可用：归档学情快照尚未接入，不展示实时值。'
+      errorMessage.value =
+        '该统计批次暂不可用：课程暂无可用归档快照或指定批次不存在，不展示实时值、零值或伪造快照。'
     } else if (kind === 'course_status') {
       errorMessage.value =
         err instanceof Error && err.message ? err.message : '当前课程状态不提供学情统计。'
@@ -222,8 +335,31 @@ function switchTab(tab: AnalyticsTab) {
   void loadActive()
 }
 
+async function refreshAll() {
+  await loadSnapshots()
+  await loadActive()
+}
+
 function refresh() {
+  void refreshAll()
+}
+
+function onSnapshotChange(value: string | null) {
+  if (value === null) {
+    if (defaultSnapshotId.value === null && snapshotSelection.value === null) return
+    snapshotSelection.value = null
+  } else {
+    if (value === effectiveSnapshotId.value) return
+    snapshotSelection.value = value
+  }
+  selectedUserId.value = null
+  exportDialogOpen.value = false
   void loadActive()
+}
+
+async function initialize() {
+  await loadSnapshots()
+  await loadActive()
 }
 
 function onTaskRequirementUpdate(value: CourseTaskRequirement | '') {
@@ -275,11 +411,27 @@ function onDetailForbidden(message: string) {
   courseContext.markForbidden(message || '无权查看该学生明细')
 }
 
+function openExportDialog() {
+  if (!canExport.value || !overview.value) return
+  exportDialogOpen.value = true
+}
+
+function onAnalyticsForbidden(message: string) {
+  courseContext.markForbidden(message || '无权查看该课程的学情统计')
+}
+
+function onExportForbidden(message: string) {
+  courseContext.markForbidden(message || '无权导出该课程学情数据')
+}
+
 watch(
   courseId,
   (nextCid, prevCid) => {
     resetResult()
+    resetSnapshots()
     selectedUserId.value = null
+    exportDialogOpen.value = false
+    studentViewMode.value = 'list'
     if (nextCid === prevCid) return
     taskRequirement.value = ''
     taskKeyword.value = ''
@@ -288,7 +440,7 @@ watch(
     studentKeyword.value = ''
     studentPageNo.value = 1
     if (!nextCid) return
-    void loadActive()
+    void initialize()
   },
   { immediate: true },
 )
@@ -297,6 +449,9 @@ onBeforeUnmount(() => {
   abortController?.abort()
   abortController = null
   loadSeq += 1
+  snapshotAbortController?.abort()
+  snapshotAbortController = null
+  snapshotSeq += 1
 })
 </script>
 
@@ -307,16 +462,35 @@ onBeforeUnmount(() => {
         <h2 class="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
           <BarChart3 class="size-5 text-primary" />
           <span>学情分析</span>
-          <Badge variant="outline" class="text-[10px]">LIVE 实时</Badge>
+          <Badge
+            v-if="activeMeta"
+            variant="outline"
+            class="text-[10px]"
+            data-testid="analytics-header-source"
+          >
+            {{ headerSourceLabel }}
+          </Badge>
         </h2>
         <p class="mt-1 text-xs text-muted-foreground">
           仅统计账号启用且成员有效的当前学生与已发布任务；退出、移除、禁用及历史补学单独展示，不计入当前比例。
         </p>
       </div>
-      <Button type="button" variant="outline" size="sm" :disabled="loading" @click="refresh">
-        <RefreshCw :class="loading ? 'animate-spin' : ''" />
-        <span>刷新</span>
-      </Button>
+      <div class="flex items-center gap-2">
+        <Button
+          v-if="activeTab === 'overview' && overview && canExport"
+          type="button"
+          size="sm"
+          data-testid="analytics-export-open"
+          @click="openExportDialog"
+        >
+          <Download class="size-3.5" />
+          <span>导出 Excel</span>
+        </Button>
+        <Button type="button" variant="outline" size="sm" :disabled="loading" @click="refresh">
+          <RefreshCw :class="loading ? 'animate-spin' : ''" />
+          <span>刷新</span>
+        </Button>
+      </div>
     </div>
 
     <nav
@@ -345,10 +519,9 @@ onBeforeUnmount(() => {
 
     <Alert v-if="errorKind === 'batch_unavailable'" data-testid="analytics-batch-unavailable">
       <ShieldX />
-      <AlertTitle>归档学情快照尚未接入</AlertTitle>
+      <AlertTitle>统计批次暂不可用</AlertTitle>
       <AlertDescription>
-        该课程已归档。归档学情快照、存量补建与冻结视图将在后续版本（M2.4
-        T11）接入，当前不展示实时值、零值或伪造快照。
+        {{ errorMessage }}
       </AlertDescription>
     </Alert>
 
@@ -388,7 +561,27 @@ onBeforeUnmount(() => {
       </AlertDescription>
     </Alert>
 
-    <AnalyticsMetaBar v-if="activeMeta && !errorKind" :meta="activeMeta" />
+    <div v-if="!errorKind" class="flex flex-col gap-2">
+      <AnalyticsMetaBar v-if="activeMeta" :meta="activeMeta" />
+      <Alert v-if="snapshotLoadError" variant="destructive" data-testid="analytics-snapshot-error">
+        <AlertCircle />
+        <AlertTitle>批次列表加载失败</AlertTitle>
+        <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
+          <span>{{ snapshotLoadError }}</span>
+          <Button type="button" variant="outline" size="sm" class="h-7 text-xs" @click="refresh">
+            <RefreshCw class="size-3" />
+            重试
+          </Button>
+        </AlertDescription>
+      </Alert>
+      <AnalyticsSnapshotSelector
+        v-if="!snapshotLoadError && (allowLiveSnapshot || snapshots.length > 0)"
+        :snapshots="snapshots"
+        :model-value="effectiveSnapshotId"
+        :allow-live="allowLiveSnapshot"
+        @update:model-value="onSnapshotChange"
+      />
+    </div>
 
     <div
       v-if="loading && !hasActiveData && !errorKind"
@@ -414,6 +607,9 @@ onBeforeUnmount(() => {
       <CourseAnalyticsOverviewPanel
         v-if="activeTab === 'overview' && overview"
         :overview="overview"
+        :course-id="courseId"
+        :snapshot-id="effectiveSnapshotId"
+        @forbidden="onAnalyticsForbidden"
       />
 
       <CourseAnalyticsTasksPanel
@@ -434,11 +630,16 @@ onBeforeUnmount(() => {
         :loading="loading"
         :scope="studentScope"
         :keyword="studentKeyword"
+        :course-id="courseId"
+        :snapshot-id="effectiveSnapshotId"
+        :view-mode="studentViewMode"
         @update:scope="onStudentScopeUpdate"
         @update:keyword="onStudentKeywordUpdate"
+        @update:view-mode="studentViewMode = $event"
         @search="onStudentSearch"
         @page="onStudentPage"
         @select="openStudentDetail"
+        @forbidden="onAnalyticsForbidden"
       />
 
       <CourseAnalyticsKnowledgePanel
@@ -450,8 +651,18 @@ onBeforeUnmount(() => {
     <CourseAnalyticsStudentDetailSheet
       :course-id="courseId"
       :user-id="selectedUserId"
+      :snapshot-id="effectiveSnapshotId"
       @close="closeStudentDetail"
       @forbidden="onDetailForbidden"
+    />
+
+    <CourseAnalyticsExportDialog
+      :open="exportDialogOpen"
+      :course-id="courseId"
+      :snapshot-id="effectiveSnapshotId"
+      :overview="overview"
+      @update:open="exportDialogOpen = $event"
+      @forbidden="onExportForbidden"
     />
   </div>
 </template>

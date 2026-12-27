@@ -3,23 +3,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import {
+  exportCourseAnalyticsApi,
+  fetchCourseAnalyticsAttentionApi,
   fetchCourseAnalyticsKnowledgePointsApi,
   fetchCourseAnalyticsOverviewApi,
+  fetchCourseAnalyticsSnapshotsApi,
   fetchCourseAnalyticsStudentDetailApi,
   fetchCourseAnalyticsStudentsApi,
   fetchCourseAnalyticsTasksApi,
+  fetchCourseAnalyticsTrendApi,
 } from '@/api/courseAnalytics'
 import { ROUTE_NAMES } from '@/config/pages'
+import { useAuthStore } from '@/stores/auth'
 import { useCourseContextStore } from '@/stores/courseContext'
 import type {
   AnalyticsDeadline,
   AnalyticsMeta,
   AnalyticsRatio,
+  CourseAnalyticsAttention,
   CourseAnalyticsKnowledgeList,
   CourseAnalyticsOverview,
+  CourseAnalyticsSnapshotList,
   CourseAnalyticsStudentDetail,
   CourseAnalyticsStudentPage,
   CourseAnalyticsTaskPage,
+  CourseAnalyticsTrend,
 } from '@/types/courseAnalytics'
 import { ApiError } from '@/utils/request'
 import CourseAnalyticsView from '@/views/courses/CourseAnalyticsView.vue'
@@ -30,6 +38,10 @@ vi.mock('@/api/courseAnalytics', () => ({
   fetchCourseAnalyticsStudentsApi: vi.fn(),
   fetchCourseAnalyticsStudentDetailApi: vi.fn(),
   fetchCourseAnalyticsKnowledgePointsApi: vi.fn(),
+  fetchCourseAnalyticsSnapshotsApi: vi.fn(),
+  fetchCourseAnalyticsTrendApi: vi.fn(),
+  fetchCourseAnalyticsAttentionApi: vi.fn(),
+  exportCourseAnalyticsApi: vi.fn(),
 }))
 
 const meta: AnalyticsMeta = {
@@ -37,6 +49,10 @@ const meta: AnalyticsMeta = {
   asOf: '2026-12-28T16:00:00Z',
   metricVersion: 'M2.4-v1',
   snapshotId: null,
+}
+
+function emptySnapshots(): CourseAnalyticsSnapshotList {
+  return { courseId: '10', defaultSnapshotId: null, items: [] }
 }
 
 function ratio(numerator: number, denominator: number, percent: number | null): AnalyticsRatio {
@@ -76,6 +92,100 @@ function makeOverview(overrides: Partial<CourseAnalyticsOverview> = {}): CourseA
       noDueCompleted: 1,
     },
     lowCompletionTasks: [],
+    ...overrides,
+  }
+}
+
+function makeTrend(overrides: Partial<CourseAnalyticsTrend> = {}): CourseAnalyticsTrend {
+  return {
+    meta,
+    courseId: '10',
+    mode: 'RANGE',
+    presetDays: 14,
+    from: '2026-12-16',
+    to: '2026-12-18',
+    totalCompletedCount: 2,
+    items: [
+      { date: '2026-12-16', completedCount: 0 },
+      { date: '2026-12-17', completedCount: 2 },
+      { date: '2026-12-18', completedCount: 0 },
+    ],
+    ...overrides,
+  }
+}
+
+function makeAttention(
+  overrides: Partial<CourseAnalyticsAttention> = {},
+): CourseAnalyticsAttention {
+  return {
+    meta,
+    courseId: '10',
+    ruleVersion: 'M2.4-attention-v1',
+    activeStudentCount: 3,
+    items: [
+      {
+        userId: '201',
+        username: 'S2026001',
+        realName: '王同学',
+        className: '软件1班',
+        rules: [
+          {
+            code: 'OVERDUE_REQUIRED',
+            label: '存在逾期未完成必做',
+            overdueRequiredCount: 2,
+            relatedTasks: [
+              {
+                taskId: '100',
+                title: '必做阅读',
+                taskType: 'STUDY',
+                priority: 'IMPORTANT',
+                dueAt: '2026-12-27T15:59:00Z',
+                overdue: true,
+                assignedAt: '2026-12-20T01:00:00Z',
+                lastViewedAt: '2026-12-25T01:00:00Z',
+              },
+            ],
+          },
+          {
+            code: 'LOW_DUE_COMPLETION',
+            label: '已截止必做完成率偏低',
+            dueRequiredDenominator: 5,
+            dueCompletedCount: 2,
+            dueCompletion: ratio(2, 5, 40),
+            relatedTasks: [
+              {
+                taskId: '101',
+                title: '已截止未完成必做',
+                taskType: 'PRACTICE',
+                priority: 'URGENT',
+                dueAt: '2026-12-26T15:59:00Z',
+                overdue: true,
+                assignedAt: '2026-12-20T01:00:00Z',
+                lastViewedAt: null,
+              },
+            ],
+          },
+          {
+            code: 'LONG_UNVIEWED_REQUIRED',
+            label: '长期未查看待完成必做',
+            joinedAt: '2026-12-01T00:00:00Z',
+            sevenDaysBeforeAsOf: '2026-12-21T16:00:00Z',
+            relatedTasks: [
+              {
+                taskId: '102',
+                title: '待完成任务',
+                taskType: 'REVIEW',
+                priority: 'NORMAL',
+                dueAt: null,
+                overdue: false,
+                assignedAt: '2026-12-10T00:00:00Z',
+                lastViewedAt: null,
+              },
+            ],
+          },
+        ],
+      },
+    ],
     ...overrides,
   }
 }
@@ -243,12 +353,24 @@ async function flushAsync() {
   }
 }
 
+function setInputValue(input: HTMLInputElement, value: string) {
+  input.value = value
+  input.dispatchEvent(new Event('input'))
+}
+
 describe('CourseAnalyticsView', () => {
   let app: App | null = null
   let container: HTMLDivElement
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue(emptySnapshots())
+    vi.mocked(fetchCourseAnalyticsTrendApi).mockResolvedValue(makeTrend())
+    vi.mocked(fetchCourseAnalyticsAttentionApi).mockResolvedValue(makeAttention({ items: [] }))
+    vi.mocked(exportCourseAnalyticsApi).mockResolvedValue({
+      blob: new Blob(['xlsx']),
+      fileName: 'course-analytics-10.xlsx',
+    })
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -260,9 +382,64 @@ describe('CourseAnalyticsView', () => {
     document.body.innerHTML = ''
   })
 
-  async function mountAnalytics(courseId = '10') {
+  function unmountApp() {
+    if (app) {
+      app.unmount()
+      app = null
+    }
+  }
+
+  function stubDownload() {
+    const createUrl = vi.fn((_blob: Blob) => 'blob:export')
+    const revokeUrl = vi.fn()
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createUrl,
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeUrl,
+    })
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    return {
+      createUrl,
+      revokeUrl,
+      anchorClick,
+      restore() {
+        anchorClick.mockRestore()
+        Object.defineProperty(URL, 'createObjectURL', {
+          configurable: true,
+          writable: true,
+          value: originalCreate,
+        })
+        Object.defineProperty(URL, 'revokeObjectURL', {
+          configurable: true,
+          writable: true,
+          value: originalRevoke,
+        })
+      },
+    }
+  }
+
+  async function mountAnalytics(courseId = '10', permissions?: string[]) {
     const pinia = createPinia()
     setActivePinia(pinia)
+    if (permissions) {
+      useAuthStore().setSession('tok', {
+        id: '2',
+        username: 'T10002',
+        realName: '张老师',
+        displayName: '张老师',
+        role: 'teacher',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions,
+      })
+    }
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -288,7 +465,10 @@ describe('CourseAnalyticsView', () => {
 
     await mountAnalytics()
 
-    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith('10', expect.any(AbortSignal))
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
     const metaBar = container.querySelector('[data-testid="analytics-meta-bar"]')
     expect(metaBar?.textContent).toContain('实时统计 LIVE')
     expect(metaBar?.textContent).toContain('2026-12-29 00:00（北京时间）')
@@ -390,7 +570,7 @@ describe('CourseAnalyticsView', () => {
     expect(fetchCourseAnalyticsTasksApi).toHaveBeenCalledWith(
       '10',
       { pageNo: 1, pageSize: 20, requirement: '', keyword: '' },
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
     const requiredRow = container.querySelector('[data-testid="analytics-task-row-100"]')
     expect(requiredRow?.textContent).toContain('必做阅读')
@@ -415,7 +595,7 @@ describe('CourseAnalyticsView', () => {
     expect(fetchCourseAnalyticsTasksApi).toHaveBeenLastCalledWith(
       '10',
       { pageNo: 1, pageSize: 20, requirement: 'REQUIRED', keyword: '' },
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
   })
 
@@ -448,7 +628,7 @@ describe('CourseAnalyticsView', () => {
     expect(fetchCourseAnalyticsStudentDetailApi).toHaveBeenCalledWith(
       '10',
       '201',
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
     const sheet = document.body.querySelector('[data-testid="analytics-student-detail-sheet"]')
     expect(sheet?.textContent).toContain('计入当前统计')
@@ -490,7 +670,7 @@ describe('CourseAnalyticsView', () => {
     expect(fetchCourseAnalyticsStudentsApi).toHaveBeenLastCalledWith(
       '10',
       { pageNo: 1, pageSize: 20, scope: 'HISTORICAL', keyword: '' },
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
     const row203 = container.querySelector('[data-testid="analytics-student-row-203"]')
     expect(row203?.textContent).toContain('未计入当前统计')
@@ -582,7 +762,7 @@ describe('CourseAnalyticsView', () => {
 
     expect(fetchCourseAnalyticsKnowledgePointsApi).toHaveBeenCalledWith(
       '10',
-      expect.any(AbortSignal),
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
     )
     expect(
       container.querySelector('[data-testid="analytics-knowledge-row-1"]')?.textContent,
@@ -633,9 +813,13 @@ describe('CourseAnalyticsView', () => {
     await mountAnalytics()
 
     const archived = container.querySelector('[data-testid="analytics-batch-unavailable"]')
-    expect(archived?.textContent).toContain('归档学情快照尚未接入')
+    expect(archived?.textContent).toContain('统计批次暂不可用')
+    expect(archived?.textContent).toContain('课程暂无可用归档快照或指定批次不存在')
+    expect(archived?.textContent).not.toContain('尚未接入')
     expect(container.querySelector('[data-testid="analytics-overview-panel"]')).toBeNull()
     expect(container.querySelector('[data-testid="analytics-meta-bar"]')).toBeNull()
+    expect(container.querySelector('[data-testid="analytics-snapshot-selector"]')).toBeNull()
+    expect(container.querySelector('[data-testid="analytics-snapshot-error"]')).toBeNull()
 
     app?.unmount()
     app = null
@@ -696,5 +880,818 @@ describe('CourseAnalyticsView', () => {
     expect(ctx.errorKind).toBe('forbidden')
     expect(ctx.forbiddenMessage).toContain('没有该操作权限')
     expect(container.querySelector('[data-testid="analytics-overview-panel"]')).toBeNull()
+  })
+
+  it('loads archived default snapshot, labels baseline truthfully and passes selected batch to detail', async () => {
+    const archiveMeta: AnalyticsMeta = {
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+      archivedAt: '2026-12-28T16:00:00Z',
+      capturedAt: '2026-12-28T16:00:00Z',
+      sequenceNo: 2,
+    }
+    const baselineMeta: AnalyticsMeta = {
+      source: 'UPGRADE_BASELINE',
+      asOf: '2026-12-28T01:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '900',
+      archivedAt: '2026-12-27T16:00:00Z',
+      capturedAt: '2026-12-28T01:00:00Z',
+      sequenceNo: 1,
+    }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue({
+      courseId: '10',
+      defaultSnapshotId: '901',
+      items: [
+        {
+          id: '901',
+          sequenceNo: 2,
+          source: 'ARCHIVE',
+          archivedAt: '2026-12-28T16:00:00Z',
+          capturedAt: '2026-12-28T16:00:00Z',
+          actorUserId: '7',
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: true,
+        },
+        {
+          id: '900',
+          sequenceNo: 1,
+          source: 'UPGRADE_BASELINE',
+          archivedAt: '2026-12-27T16:00:00Z',
+          capturedAt: '2026-12-28T01:00:00Z',
+          actorUserId: null,
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: false,
+        },
+      ],
+    })
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta }),
+    )
+
+    await mountAnalytics()
+
+    expect(fetchCourseAnalyticsSnapshotsApi).toHaveBeenCalledWith('10', expect.any(AbortSignal))
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: '901', signal: expect.any(AbortSignal) }),
+    )
+    const metaBar = container.querySelector('[data-testid="analytics-meta-bar"]')
+    expect(metaBar?.textContent).toContain('归档快照 ARCHIVE')
+    expect(metaBar?.textContent).toContain('批次 #2')
+    expect(metaBar?.textContent).toContain('归档统计时点：2026-12-29 00:00（北京时间）')
+    expect(metaBar?.textContent).toContain('归档冻结快照')
+    expect(metaBar?.textContent).not.toContain('实时计算')
+    expect(
+      container.querySelector('[data-testid="analytics-header-source"]')?.textContent,
+    ).toContain('归档冻结 ARCHIVE')
+
+    const selector = container.querySelector(
+      '[data-testid="analytics-snapshot-selector"]',
+    ) as HTMLSelectElement
+    expect(selector).not.toBeNull()
+    expect(selector.value).toBe('901')
+    expect(selector.textContent).toContain('批次 #2 · 归档快照 ARCHIVE · 归档于 2026-12-29 00:00')
+    expect(selector.textContent).toContain(
+      '批次 #1 · 升级时补建 · 采集于 2026-12-28 09:00（北京时间）',
+    )
+
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: baselineMeta }),
+    )
+    selector.value = '900'
+    selector.dispatchEvent(new Event('change'))
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenLastCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: '900', signal: expect.any(AbortSignal) }),
+    )
+    const baselineBar = container.querySelector('[data-testid="analytics-meta-bar"]')
+    expect(baselineBar?.textContent).toContain('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
+    expect(baselineBar?.textContent).toContain('原课程归档时间：2026-12-28 00:00（北京时间）')
+    expect(baselineBar?.textContent).toContain('不代表原始归档时点数据')
+    expect(
+      container.querySelector('[data-testid="analytics-header-source"]')?.textContent,
+    ).toContain('升级时补建')
+
+    vi.mocked(fetchCourseAnalyticsStudentsApi).mockResolvedValue(
+      makeStudentPage({ meta: baselineMeta }),
+    )
+    vi.mocked(fetchCourseAnalyticsStudentDetailApi).mockResolvedValue(
+      makeStudentDetail({ meta: baselineMeta }),
+    )
+    ;(
+      container.querySelector('[data-testid="analytics-tab-students"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(fetchCourseAnalyticsStudentsApi).toHaveBeenLastCalledWith(
+      '10',
+      { pageNo: 1, pageSize: 20, scope: 'CURRENT', keyword: '' },
+      expect.objectContaining({ snapshotId: '900' }),
+    )
+    ;(
+      container.querySelector('[data-testid="analytics-student-detail-201"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(fetchCourseAnalyticsStudentDetailApi).toHaveBeenLastCalledWith(
+      '10',
+      '201',
+      expect.objectContaining({ snapshotId: '900' }),
+    )
+    const sheet = document.body.querySelector('[data-testid="analytics-student-detail-sheet"]')
+    expect(sheet?.textContent).toContain('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
+  })
+
+  it('reports snapshot list failure with retry and does not offer LIVE as fallback', async () => {
+    const archiveMeta: AnalyticsMeta = {
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+      archivedAt: '2026-12-28T16:00:00Z',
+      capturedAt: '2026-12-28T16:00:00Z',
+      sequenceNo: 1,
+    }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi)
+      .mockRejectedValueOnce(
+        new ApiError({
+          kind: 'service_unavailable',
+          code: 503,
+          httpStatus: 503,
+          businessCode: 503,
+          message: '服务暂不可用',
+        }),
+      )
+      .mockResolvedValueOnce({
+        courseId: '10',
+        defaultSnapshotId: '901',
+        items: [
+          {
+            id: '901',
+            sequenceNo: 1,
+            source: 'ARCHIVE',
+            archivedAt: '2026-12-28T16:00:00Z',
+            capturedAt: '2026-12-28T16:00:00Z',
+            actorUserId: '7',
+            metricVersion: 'M2.4-v1',
+            defaultSnapshot: true,
+          },
+        ],
+      })
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta, courseStatus: 'ARCHIVED' }),
+    )
+
+    await mountAnalytics()
+
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
+    const alert = container.querySelector('[data-testid="analytics-snapshot-error"]')
+    expect(alert?.textContent).toContain('批次列表加载失败')
+    expect(alert?.textContent).toContain('503')
+    expect(container.querySelector('[data-testid="analytics-snapshot-selector"]')).toBeNull()
+    expect(container.querySelector('[data-testid="analytics-meta-bar"]')?.textContent).toContain(
+      '归档快照 ARCHIVE',
+    )
+
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta, courseStatus: 'ARCHIVED' }),
+    )
+    ;(alert?.querySelector('button') as HTMLButtonElement).click()
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsSnapshotsApi).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[data-testid="analytics-snapshot-error"]')).toBeNull()
+    const selector = container.querySelector(
+      '[data-testid="analytics-snapshot-selector"]',
+    ) as HTMLSelectElement
+    expect(selector).not.toBeNull()
+    expect(selector.value).toBe('901')
+    expect(selector.textContent).not.toContain('实时统计 LIVE')
+  })
+
+  it('defaults restored course to LIVE while keeping archived batches selectable', async () => {
+    const archiveMeta: AnalyticsMeta = {
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+      archivedAt: '2026-12-28T16:00:00Z',
+      capturedAt: '2026-12-28T16:00:00Z',
+      sequenceNo: 1,
+    }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue({
+      courseId: '10',
+      defaultSnapshotId: null,
+      items: [
+        {
+          id: '901',
+          sequenceNo: 1,
+          source: 'ARCHIVE',
+          archivedAt: '2026-12-28T16:00:00Z',
+          capturedAt: '2026-12-28T16:00:00Z',
+          actorUserId: '7',
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: false,
+        },
+      ],
+    })
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
+
+    await mountAnalytics()
+
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
+    const selector = container.querySelector(
+      '[data-testid="analytics-snapshot-selector"]',
+    ) as HTMLSelectElement
+    expect(selector.value).toBe('')
+    expect(selector.textContent).toContain('实时统计 LIVE（默认）')
+    expect(selector.textContent).toContain('批次 #1 · 归档快照 ARCHIVE')
+    expect(container.querySelector('[data-testid="analytics-meta-bar"]')?.textContent).toContain(
+      '当前为实时计算，非归档冻结快照',
+    )
+
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta }),
+    )
+    selector.value = '901'
+    selector.dispatchEvent(new Event('change'))
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenLastCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: '901', signal: expect.any(AbortSignal) }),
+    )
+    expect(container.querySelector('[data-testid="analytics-meta-bar"]')?.textContent).toContain(
+      '归档冻结快照：按归档时点课程事实只读展示',
+    )
+  })
+
+  it('switches trend range and custom dates independently without reloading overview stats', async () => {
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
+    vi.mocked(fetchCourseAnalyticsTrendApi)
+      .mockResolvedValueOnce(makeTrend())
+      .mockResolvedValueOnce(
+        makeTrend({
+          presetDays: 7,
+          from: '2026-12-23',
+          to: '2026-12-29',
+          totalCompletedCount: 5,
+          items: [
+            { date: '2026-12-23', completedCount: 0 },
+            { date: '2026-12-29', completedCount: 5 },
+          ],
+        }),
+      )
+
+    await mountAnalytics()
+
+    expect(fetchCourseAnalyticsTrendApi).toHaveBeenNthCalledWith(
+      1,
+      '10',
+      { range: 14 },
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledTimes(1)
+    expect(
+      container.querySelector('[data-testid="analytics-trend-summary"]')?.textContent,
+    ).toContain('2026-12-16 至 2026-12-18')
+
+    ;(
+      container.querySelector('[data-testid="analytics-trend-range-7"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsTrendApi).toHaveBeenNthCalledWith(
+      2,
+      '10',
+      { range: 7 },
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledTimes(1)
+    expect(fetchCourseAnalyticsTasksApi).not.toHaveBeenCalled()
+    expect(fetchCourseAnalyticsStudentsApi).not.toHaveBeenCalled()
+    expect(fetchCourseAnalyticsKnowledgePointsApi).not.toHaveBeenCalled()
+    expect(
+      container.querySelector('[data-testid="analytics-trend-summary"]')?.textContent,
+    ).toContain('2026-12-23 至 2026-12-29')
+    expect(
+      container.querySelector('[data-testid="analytics-trend-day-2026-12-23"]')?.textContent,
+    ).toContain('0')
+
+    ;(
+      container.querySelector('[data-testid="analytics-trend-range-custom"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    const apply = container.querySelector(
+      '[data-testid="analytics-trend-apply"]',
+    ) as HTMLButtonElement
+    apply.click()
+    await flushAsync()
+    expect(
+      container.querySelector('[data-testid="analytics-trend-custom-error"]')?.textContent,
+    ).toContain('请选择完整的自定义起止日期')
+    expect(fetchCourseAnalyticsTrendApi).toHaveBeenCalledTimes(2)
+
+    const fromInput = container.querySelector(
+      '[data-testid="analytics-trend-from"]',
+    ) as HTMLInputElement
+    const toInput = container.querySelector(
+      '[data-testid="analytics-trend-to"]',
+    ) as HTMLInputElement
+    setInputValue(fromInput, '2026-12-30')
+    setInputValue(toInput, '2026-12-29')
+    apply.click()
+    await flushAsync()
+    expect(
+      container.querySelector('[data-testid="analytics-trend-custom-error"]')?.textContent,
+    ).toContain('起始日期不能晚于结束日期')
+    expect(fetchCourseAnalyticsTrendApi).toHaveBeenCalledTimes(2)
+
+    setInputValue(fromInput, '2024-01-01')
+    setInputValue(toInput, '2025-12-31')
+    apply.click()
+    await flushAsync()
+    expect(
+      container.querySelector('[data-testid="analytics-trend-custom-error"]')?.textContent,
+    ).toContain('自定义日期范围最多 366 天')
+    expect(fetchCourseAnalyticsTrendApi).toHaveBeenCalledTimes(2)
+
+    vi.mocked(fetchCourseAnalyticsTrendApi).mockResolvedValueOnce(
+      makeTrend({
+        mode: 'CUSTOM',
+        presetDays: null,
+        from: '2026-12-24',
+        to: '2026-12-29',
+        totalCompletedCount: 4,
+        items: [{ date: '2026-12-24', completedCount: 4 }],
+      }),
+    )
+    setInputValue(fromInput, '2026-12-24')
+    setInputValue(toInput, '2026-12-29')
+    apply.click()
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsTrendApi).toHaveBeenNthCalledWith(
+      3,
+      '10',
+      { from: '2026-12-24', to: '2026-12-29' },
+      expect.objectContaining({ snapshotId: null, signal: expect.any(AbortSignal) }),
+    )
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledTimes(1)
+    expect(
+      container.querySelector('[data-testid="analytics-trend-panel"] [data-trend-mode="CUSTOM"]'),
+    ).not.toBeNull()
+  })
+
+  it('aborts and discards stale trend responses when range changes quickly', async () => {
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
+    let resolve14!: (value: CourseAnalyticsTrend) => void
+    let resolve7!: (value: CourseAnalyticsTrend) => void
+    vi.mocked(fetchCourseAnalyticsTrendApi)
+      .mockImplementationOnce(
+        () =>
+          new Promise<CourseAnalyticsTrend>((resolve) => {
+            resolve14 = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<CourseAnalyticsTrend>((resolve) => {
+            resolve7 = resolve
+          }),
+      )
+
+    await mountAnalytics()
+
+    ;(
+      container.querySelector('[data-testid="analytics-trend-range-7"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(vi.mocked(fetchCourseAnalyticsTrendApi).mock.calls[0]?.[2]?.signal?.aborted).toBe(true)
+
+    resolve7(
+      makeTrend({
+        presetDays: 7,
+        from: '2026-12-23',
+        to: '2026-12-29',
+        totalCompletedCount: 7,
+        items: [{ date: '2026-12-23', completedCount: 7 }],
+      }),
+    )
+    await flushAsync()
+    resolve14(
+      makeTrend({
+        presetDays: 14,
+        from: '2026-12-16',
+        to: '2026-12-29',
+        totalCompletedCount: 99,
+        items: [{ date: '2026-12-16', completedCount: 99 }],
+      }),
+    )
+    await flushAsync()
+
+    const summary = container.querySelector('[data-testid="analytics-trend-summary"]')?.textContent
+    expect(summary).toContain('2026-12-23 至 2026-12-29')
+    expect(summary).toContain('7')
+    expect(summary).not.toContain('99')
+  })
+
+  it('loads attention clues only on demand and binds them to the selected snapshot', async () => {
+    const archiveMeta: AnalyticsMeta = {
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+      archivedAt: '2026-12-28T16:00:00Z',
+      capturedAt: '2026-12-28T16:00:00Z',
+      sequenceNo: 2,
+    }
+    const baselineMeta: AnalyticsMeta = {
+      source: 'UPGRADE_BASELINE',
+      asOf: '2026-12-28T01:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '900',
+      archivedAt: '2026-12-27T16:00:00Z',
+      capturedAt: '2026-12-28T01:00:00Z',
+      sequenceNo: 1,
+    }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue({
+      courseId: '10',
+      defaultSnapshotId: '901',
+      items: [
+        {
+          id: '901',
+          sequenceNo: 2,
+          source: 'ARCHIVE',
+          archivedAt: '2026-12-28T16:00:00Z',
+          capturedAt: '2026-12-28T16:00:00Z',
+          actorUserId: '7',
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: true,
+        },
+        {
+          id: '900',
+          sequenceNo: 1,
+          source: 'UPGRADE_BASELINE',
+          archivedAt: '2026-12-27T16:00:00Z',
+          capturedAt: '2026-12-28T01:00:00Z',
+          actorUserId: null,
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: false,
+        },
+      ],
+    })
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta }),
+    )
+    vi.mocked(fetchCourseAnalyticsStudentsApi).mockResolvedValue(
+      makeStudentPage({ meta: archiveMeta }),
+    )
+    vi.mocked(fetchCourseAnalyticsAttentionApi).mockResolvedValue(
+      makeAttention({ meta: archiveMeta }),
+    )
+
+    await mountAnalytics()
+
+    expect(fetchCourseAnalyticsTrendApi).toHaveBeenCalledWith(
+      '10',
+      { range: 14 },
+      expect.objectContaining({ snapshotId: '901' }),
+    )
+    ;(
+      container.querySelector('[data-testid="analytics-tab-students"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(fetchCourseAnalyticsAttentionApi).not.toHaveBeenCalled()
+
+    ;(
+      container.querySelector(
+        '[data-testid="analytics-students-mode-attention"]',
+      ) as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsAttentionApi).toHaveBeenLastCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: '901', signal: expect.any(AbortSignal) }),
+    )
+    const panel = container.querySelector('[data-testid="analytics-attention-panel"]')
+    expect(panel?.textContent).toContain('王同学')
+    expect(panel?.textContent).toContain('存在逾期未完成必做')
+    expect(panel?.textContent).toContain('已截止必做完成率偏低')
+    expect(panel?.textContent).toContain('2/5')
+    expect(panel?.textContent).toContain('40.0%')
+    expect(panel?.textContent).toContain('长期未查看待完成必做')
+    expect(panel?.textContent).toContain('必做阅读')
+    expect(panel?.textContent).toContain('未查看')
+    expect(panel?.textContent).toContain('逾期未完成')
+    expect(panel?.textContent).not.toContain('风险')
+    expect(panel?.textContent).not.toContain('掌握度')
+    expect(container.querySelector('[data-testid="analytics-students-table"]')).toBeNull()
+
+    ;(
+      container.querySelector('[data-testid="analytics-students-mode-list"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(container.querySelector('[data-testid="analytics-students-table"]')).not.toBeNull()
+
+    ;(
+      container.querySelector(
+        '[data-testid="analytics-students-mode-attention"]',
+      ) as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    vi.mocked(fetchCourseAnalyticsStudentsApi).mockResolvedValue(
+      makeStudentPage({ meta: baselineMeta }),
+    )
+    vi.mocked(fetchCourseAnalyticsAttentionApi).mockResolvedValue(
+      makeAttention({ meta: baselineMeta }),
+    )
+    const selector = container.querySelector(
+      '[data-testid="analytics-snapshot-selector"]',
+    ) as HTMLSelectElement
+    selector.value = '900'
+    selector.dispatchEvent(new Event('change'))
+    await flushAsync()
+
+    expect(fetchCourseAnalyticsStudentsApi).toHaveBeenLastCalledWith(
+      '10',
+      { pageNo: 1, pageSize: 20, scope: 'CURRENT', keyword: '' },
+      expect.objectContaining({ snapshotId: '900' }),
+    )
+    expect(fetchCourseAnalyticsAttentionApi).toHaveBeenLastCalledWith(
+      '10',
+      expect.objectContaining({ snapshotId: '900', signal: expect.any(AbortSignal) }),
+    )
+    expect(container.querySelector('[data-testid="analytics-attention-panel"]')).not.toBeNull()
+  })
+
+  it('shows export entry only when both query and export permissions exist', async () => {
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
+
+    await mountAnalytics('10', ['course:analytics:query'])
+    expect(container.querySelector('[data-testid="analytics-export-open"]')).toBeNull()
+    unmountApp()
+
+    await mountAnalytics('10', ['course:analytics:export'])
+    expect(container.querySelector('[data-testid="analytics-export-open"]')).toBeNull()
+    unmountApp()
+
+    await mountAnalytics('10', ['course:analytics:query', 'course:analytics:export'])
+    expect(container.querySelector('[data-testid="analytics-export-open"]')).not.toBeNull()
+  })
+
+  it('requires second confirmation before export and downloads the file only after success', async () => {
+    const download = stubDownload()
+    try {
+      vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
+      vi.mocked(exportCourseAnalyticsApi).mockResolvedValue({
+        blob: new Blob(['xlsx']),
+        fileName: '',
+      })
+
+      await mountAnalytics('10', ['course:analytics:query', 'course:analytics:export'])
+
+      const openButton = container.querySelector(
+        '[data-testid="analytics-export-open"]',
+      ) as HTMLButtonElement
+      openButton.click()
+      await flushAsync()
+
+      const dialog = container.querySelector('[data-testid="analytics-export-dialog"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain('数据库原理')
+      expect(dialog?.textContent).toContain('软件1班')
+      expect(dialog?.textContent).toContain('实时统计 LIVE')
+      expect(dialog?.textContent).toContain('课程概览')
+      expect(dialog?.textContent).toContain('学生学习进度')
+      expect(dialog?.textContent).toContain('教学任务分析')
+      expect(dialog?.textContent).toContain('知识点分析')
+      expect(dialog?.textContent).toContain(
+        '含学生学号姓名和任务执行统计，不含笔记、错题、问答或完整行为日志',
+      )
+      expect(exportCourseAnalyticsApi).not.toHaveBeenCalled()
+      expect(download.createUrl).not.toHaveBeenCalled()
+      expect(download.anchorClick).not.toHaveBeenCalled()
+
+      ;(
+        container.querySelector('[data-testid="analytics-export-cancel"]') as HTMLButtonElement
+      ).click()
+      await flushAsync()
+      expect(container.querySelector('[data-testid="analytics-export-dialog"]')).toBeNull()
+      expect(exportCourseAnalyticsApi).not.toHaveBeenCalled()
+
+      openButton.click()
+      await flushAsync()
+      ;(
+        container.querySelector('[data-testid="analytics-export-confirm"]') as HTMLButtonElement
+      ).click()
+      await flushAsync()
+
+      expect(exportCourseAnalyticsApi).toHaveBeenCalledTimes(1)
+      expect(exportCourseAnalyticsApi).toHaveBeenCalledWith('10', null, expect.any(AbortSignal))
+      expect(download.createUrl).toHaveBeenCalledTimes(1)
+      expect(download.revokeUrl).toHaveBeenCalledTimes(1)
+      expect(download.anchorClick).toHaveBeenCalledTimes(1)
+      const anchor = download.anchorClick.mock.instances[0] as unknown as HTMLAnchorElement
+      expect(anchor.download).toBe('course-analytics-10-live.xlsx')
+      expect(anchor.getAttribute('href')).toBe('blob:export')
+      expect(container.querySelector('[data-testid="analytics-export-dialog"]')).toBeNull()
+    } finally {
+      download.restore()
+    }
+  })
+
+  it('shows export failures without download, stays open for retry and prevents duplicate submits', async () => {
+    const download = stubDownload()
+    try {
+      vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
+      let resolveExport!: (value: { blob: Blob; fileName: string | null }) => void
+      vi.mocked(exportCourseAnalyticsApi)
+        .mockRejectedValueOnce(
+          new ApiError({
+            kind: 'service_unavailable',
+            code: 503,
+            httpStatus: 503,
+            businessCode: 503,
+            message: '导出审计写入失败，未导出文件',
+          }),
+        )
+        .mockRejectedValueOnce(
+          new ApiError({
+            kind: 'forbidden',
+            code: 403,
+            httpStatus: 403,
+            businessCode: 403,
+            message: '没有该操作权限',
+          }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveExport = resolve
+            }),
+        )
+
+      const { ctx } = await mountAnalytics('10', [
+        'course:analytics:query',
+        'course:analytics:export',
+      ])
+      ;(
+        container.querySelector('[data-testid="analytics-export-open"]') as HTMLButtonElement
+      ).click()
+      await flushAsync()
+
+      const confirmButton = () =>
+        container.querySelector('[data-testid="analytics-export-confirm"]') as HTMLButtonElement
+
+      confirmButton().click()
+      await flushAsync()
+      expect(
+        container.querySelector('[data-testid="analytics-export-error"]')?.textContent,
+      ).toContain('导出审计写入失败，未导出文件')
+      expect(container.querySelector('[data-testid="analytics-export-dialog"]')).not.toBeNull()
+      expect(download.createUrl).not.toHaveBeenCalled()
+      expect(download.anchorClick).not.toHaveBeenCalled()
+
+      confirmButton().click()
+      await flushAsync()
+      expect(
+        container.querySelector('[data-testid="analytics-export-error"]')?.textContent,
+      ).toContain('没有该操作权限')
+      expect(ctx.errorKind).toBe('forbidden')
+      expect(container.querySelector('[data-testid="analytics-export-dialog"]')).not.toBeNull()
+      expect(download.createUrl).not.toHaveBeenCalled()
+
+      confirmButton().click()
+      confirmButton().click()
+      await flushAsync()
+      expect(exportCourseAnalyticsApi).toHaveBeenCalledTimes(3)
+      expect(confirmButton().disabled).toBe(true)
+      resolveExport({
+        blob: new Blob(['xlsx']),
+        fileName: 'course-analytics-10.xlsx',
+      })
+      await flushAsync()
+      expect(download.createUrl).toHaveBeenCalledTimes(1)
+      expect(download.anchorClick).toHaveBeenCalledTimes(1)
+      expect(container.querySelector('[data-testid="analytics-export-dialog"]')).toBeNull()
+    } finally {
+      download.restore()
+    }
+  })
+
+  it('exports the selected archived or baseline snapshot shown in the confirmation dialog', async () => {
+    const download = stubDownload()
+    try {
+      const archiveMeta: AnalyticsMeta = {
+        source: 'ARCHIVE',
+        asOf: '2026-12-28T16:00:00Z',
+        metricVersion: 'M2.4-v1',
+        snapshotId: '901',
+        archivedAt: '2026-12-28T16:00:00Z',
+        capturedAt: '2026-12-28T16:00:00Z',
+        sequenceNo: 2,
+      }
+      const baselineMeta: AnalyticsMeta = {
+        source: 'UPGRADE_BASELINE',
+        asOf: '2026-12-28T01:00:00Z',
+        metricVersion: 'M2.4-v1',
+        snapshotId: '900',
+        archivedAt: '2026-12-27T16:00:00Z',
+        capturedAt: '2026-12-28T01:00:00Z',
+        sequenceNo: 1,
+      }
+      vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue({
+        courseId: '10',
+        defaultSnapshotId: '901',
+        items: [
+          {
+            id: '901',
+            sequenceNo: 2,
+            source: 'ARCHIVE',
+            archivedAt: '2026-12-28T16:00:00Z',
+            capturedAt: '2026-12-28T16:00:00Z',
+            actorUserId: '7',
+            metricVersion: 'M2.4-v1',
+            defaultSnapshot: true,
+          },
+          {
+            id: '900',
+            sequenceNo: 1,
+            source: 'UPGRADE_BASELINE',
+            archivedAt: '2026-12-27T16:00:00Z',
+            capturedAt: '2026-12-28T01:00:00Z',
+            actorUserId: null,
+            metricVersion: 'M2.4-v1',
+            defaultSnapshot: false,
+          },
+        ],
+      })
+      vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+        makeOverview({ meta: archiveMeta }),
+      )
+
+      await mountAnalytics('10', ['course:analytics:query', 'course:analytics:export'])
+      ;(
+        container.querySelector('[data-testid="analytics-export-open"]') as HTMLButtonElement
+      ).click()
+      await flushAsync()
+
+      const archiveDialog = container.querySelector('[data-testid="analytics-export-dialog"]')
+      expect(archiveDialog?.textContent).toContain('归档冻结快照 ARCHIVE')
+      expect(archiveDialog?.textContent).toContain('批次 #2')
+      expect(archiveDialog?.textContent).toContain('归档于 2026-12-29 00:00（北京时间）')
+      ;(
+        container.querySelector('[data-testid="analytics-export-confirm"]') as HTMLButtonElement
+      ).click()
+      await flushAsync()
+      expect(exportCourseAnalyticsApi).toHaveBeenLastCalledWith(
+        '10',
+        '901',
+        expect.any(AbortSignal),
+      )
+      expect(download.anchorClick).toHaveBeenCalledTimes(1)
+
+      vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+        makeOverview({ meta: baselineMeta }),
+      )
+      const selector = container.querySelector(
+        '[data-testid="analytics-snapshot-selector"]',
+      ) as HTMLSelectElement
+      selector.value = '900'
+      selector.dispatchEvent(new Event('change'))
+      await flushAsync()
+      ;(
+        container.querySelector('[data-testid="analytics-export-open"]') as HTMLButtonElement
+      ).click()
+      await flushAsync()
+
+      const baselineDialog = container.querySelector('[data-testid="analytics-export-dialog"]')
+      expect(baselineDialog?.textContent).toContain('升级时补建基线')
+      expect(baselineDialog?.textContent).toContain('批次 #1')
+      expect(baselineDialog?.textContent).toContain('采集于 2026-12-28 09:00（北京时间）')
+      ;(
+        container.querySelector('[data-testid="analytics-export-confirm"]') as HTMLButtonElement
+      ).click()
+      await flushAsync()
+      expect(exportCourseAnalyticsApi).toHaveBeenLastCalledWith(
+        '10',
+        '900',
+        expect.any(AbortSignal),
+      )
+      expect(download.anchorClick).toHaveBeenCalledTimes(2)
+    } finally {
+      download.restore()
+    }
   })
 })

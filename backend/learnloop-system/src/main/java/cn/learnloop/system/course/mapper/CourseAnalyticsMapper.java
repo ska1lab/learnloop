@@ -7,7 +7,6 @@ import cn.learnloop.system.course.domain.analytics.AnalyticsTaskRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
-import java.util.Collection;
 import java.util.List;
 
 /**
@@ -18,33 +17,18 @@ import java.util.List;
 @Mapper
 public interface CourseAnalyticsMapper {
 
-    long countCurrentStudents(@Param("courseId") Long courseId,
-                              @Param("keywordPattern") String keywordPattern);
+    List<AnalyticsStudentRow> selectAllCurrentStudents(@Param("courseId") Long courseId,
+                                                       @Param("keywordPattern") String keywordPattern);
 
-    List<AnalyticsStudentRow> selectCurrentStudents(@Param("courseId") Long courseId,
-                                                    @Param("keywordPattern") String keywordPattern,
-                                                    @Param("offset") long offset,
-                                                    @Param("limit") int limit);
-
-    long countHistoricalStudents(@Param("courseId") Long courseId,
-                                 @Param("keywordPattern") String keywordPattern);
-
-    List<AnalyticsStudentRow> selectHistoricalStudents(@Param("courseId") Long courseId,
-                                                       @Param("keywordPattern") String keywordPattern,
-                                                       @Param("offset") long offset,
-                                                       @Param("limit") int limit);
-
-    AnalyticsStudentRow selectStudentMember(@Param("courseId") Long courseId,
-                                            @Param("userId") Long userId);
+    List<AnalyticsStudentRow> selectAllHistoricalStudents(@Param("courseId") Long courseId,
+                                                          @Param("keywordPattern") String keywordPattern);
 
     List<AnalyticsPairRow> selectCurrentPairs(@Param("courseId") Long courseId,
                                               @Param("studentId") Long studentId);
 
-    List<AnalyticsPairRow> selectRecordedPairsForStudent(@Param("courseId") Long courseId,
-                                                         @Param("studentId") Long studentId);
+    List<AnalyticsPairRow> selectAllRecordedPairs(@Param("courseId") Long courseId);
 
-    List<AnalyticsRecordedCountRow> selectRecordedCounts(@Param("courseId") Long courseId,
-                                                         @Param("studentIds") Collection<Long> studentIds);
+    List<AnalyticsRecordedCountRow> selectAllRecordedCounts(@Param("courseId") Long courseId);
 
     List<AnalyticsTaskRow> selectPublishedTasks(@Param("courseId") Long courseId,
                                                 @Param("requirement") String requirement,

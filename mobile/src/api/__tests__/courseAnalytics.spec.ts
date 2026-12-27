@@ -2,9 +2,11 @@
 import {
   buildMobileDeadlineItems,
   fetchMobileCourseAnalyticsApi,
+  fetchMobileCourseAnalyticsTrendApi,
   formatMobileAnalyticsPercent,
   formatMobileAnalyticsPercentValue,
   formatMobileAnalyticsRatioCount,
+  formatMobileAnalyticsSourceLabel,
   mobileAnalyticsPercentWidth,
   mobileAnalyticsPercentWidthValue,
 } from '@/api/courseAnalytics'
@@ -33,6 +35,26 @@ describe('mobile course analytics api', () => {
     expect(JSON.stringify(mockedHttp.mock.calls[0])).not.toContain('studentId')
   })
 
+  it('requests the own trend endpoint with range or custom dates and no studentId or snapshotId', async () => {
+    await fetchMobileCourseAnalyticsTrendApi('101', { range: 7 })
+    expect(mockedHttp).toHaveBeenLastCalledWith({
+      url: '/api/mobile/courses/101/analytics/me/trend',
+      method: 'GET',
+      query: { range: 7 },
+      hideErrorToast: true,
+    })
+    expect(JSON.stringify(mockedHttp.mock.calls[0])).not.toContain('studentId')
+    expect(JSON.stringify(mockedHttp.mock.calls[0])).not.toContain('snapshotId')
+
+    await fetchMobileCourseAnalyticsTrendApi('101', { from: '2026-12-01', to: '2026-12-07' })
+    expect(mockedHttp).toHaveBeenLastCalledWith({
+      url: '/api/mobile/courses/101/analytics/me/trend',
+      method: 'GET',
+      query: { from: '2026-12-01', to: '2026-12-07' },
+      hideErrorToast: true,
+    })
+  })
+
   it('formats ratios with 暂无数据 for null or missing percent', () => {
     expect(formatMobileAnalyticsPercent({ numerator: 3, denominator: 5, percent: 60 })).toBe('60.0%')
     expect(formatMobileAnalyticsPercent({ numerator: 1, denominator: 3, percent: 33.3 })).toBe('33.3%')
@@ -47,6 +69,30 @@ describe('mobile course analytics api', () => {
     expect(formatMobileAnalyticsPercentValue(null)).toBe('暂无数据')
     expect(mobileAnalyticsPercentWidthValue(null)).toBe(0)
     expect(mobileAnalyticsPercentWidthValue(120)).toBe(100)
+  })
+
+  it('labels live, archive and upgrade baseline metadata truthfully', () => {
+    expect(formatMobileAnalyticsSourceLabel({
+      source: 'LIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: null,
+    })).toBe('实时统计 LIVE')
+    expect(formatMobileAnalyticsSourceLabel({
+      source: 'ARCHIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '901',
+    })).toBe('归档快照 ARCHIVE')
+    expect(formatMobileAnalyticsSourceLabel({
+      source: 'UPGRADE_BASELINE',
+      asOf: '2026-12-28T01:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: '900',
+      archivedAt: '2026-12-27T16:00:00Z',
+      capturedAt: '2026-12-28T01:00:00Z',
+      sequenceNo: 1,
+    })).toBe('升级时补建 · 采集于 2026-12-28 09:00（北京时间）')
   })
 
   it('builds personal deadline items without exposing class-level ranking', () => {

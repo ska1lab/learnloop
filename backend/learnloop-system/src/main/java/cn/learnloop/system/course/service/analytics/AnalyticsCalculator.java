@@ -317,18 +317,16 @@ public final class AnalyticsCalculator {
     }
 
     /**
-     * H5 本人关联知识点进度：仅已发布必做任务对，按任务去重；无必做对的知识点不展示。
+     * 从快照/已计算知识点项还原 H5 本人关联知识点进度（仅 POINT 且本人必做对分母大于 0）。
      */
-    public static List<MobileCourseAnalyticsVO.KnowledgeProgress> buildMobileKnowledgePoints(
-            List<KnowledgePoint> points,
-            List<CourseTaskKnowledgePoint> links,
-            List<AnalyticsTaskRow> publishedTasks,
-            List<AnalyticsPairRow> ownCurrentPairs) {
-        List<CourseAnalyticsKnowledgeListVO.Item> teacherItems = buildKnowledgeItems(
-                points, links, publishedTasks, ownCurrentPairs);
+    public static List<MobileCourseAnalyticsVO.KnowledgeProgress> buildMobileKnowledgePointsFromItems(
+            List<CourseAnalyticsKnowledgeListVO.Item> items) {
         List<MobileCourseAnalyticsVO.KnowledgeProgress> result = new ArrayList<>();
-        for (CourseAnalyticsKnowledgeListVO.Item item : teacherItems) {
-            if (!KnowledgeNodeType.POINT.name().equals(item.getNodeType())) {
+        if (items == null) {
+            return result;
+        }
+        for (CourseAnalyticsKnowledgeListVO.Item item : items) {
+            if (item == null || !KnowledgeNodeType.POINT.name().equals(item.getNodeType())) {
                 continue;
             }
             AnalyticsRatioVO ratio = item.getRequiredCompletion();
@@ -346,6 +344,18 @@ public final class AnalyticsCalculator {
             result.add(progress);
         }
         return result;
+    }
+
+    /**
+     * H5 本人关联知识点进度：仅已发布必做任务对，按任务去重；无必做对的知识点不展示。
+     */
+    public static List<MobileCourseAnalyticsVO.KnowledgeProgress> buildMobileKnowledgePoints(
+            List<KnowledgePoint> points,
+            List<CourseTaskKnowledgePoint> links,
+            List<AnalyticsTaskRow> publishedTasks,
+            List<AnalyticsPairRow> ownCurrentPairs) {
+        return buildMobileKnowledgePointsFromItems(
+                buildKnowledgeItems(points, links, publishedTasks, ownCurrentPairs));
     }
 
     public static String formatUtc(LocalDateTime dateTime) {

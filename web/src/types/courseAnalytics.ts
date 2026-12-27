@@ -3,11 +3,62 @@ import type { CourseTaskPriority, CourseTaskRequirement, CourseTaskType } from '
 export const COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE = 200601
 export const COURSE_ANALYTICS_METRIC_VERSION = 'M2.4-v1'
 
+export const COURSE_ANALYTICS_SOURCE_LIVE = 'LIVE'
+export const COURSE_ANALYTICS_SOURCE_ARCHIVE = 'ARCHIVE'
+export const COURSE_ANALYTICS_SOURCE_UPGRADE_BASELINE = 'UPGRADE_BASELINE'
+
+export const COURSE_ANALYTICS_TREND_RANGE_OPTIONS = [7, 14, 30] as const
+export type CourseAnalyticsTrendPreset = (typeof COURSE_ANALYTICS_TREND_RANGE_OPTIONS)[number]
+export type CourseAnalyticsTrendRange = CourseAnalyticsTrendPreset | 'custom'
+
+export const COURSE_ANALYTICS_EXPORT_PERMISSION = 'course:analytics:export'
+export const COURSE_ANALYTICS_EXPORT_SHEETS = [
+  '课程概览',
+  '学生学习进度',
+  '教学任务分析',
+  '知识点分析',
+] as const
+export const COURSE_ANALYTICS_EXPORT_WARNING =
+  '含学生学号姓名和任务执行统计，不含笔记、错题、问答或完整行为日志'
+
+export const ATTENTION_RULE_OVERDUE_REQUIRED = 'OVERDUE_REQUIRED'
+export const ATTENTION_RULE_MULTIPLE_OVERDUE_REQUIRED = 'MULTIPLE_OVERDUE_REQUIRED'
+export const ATTENTION_RULE_LOW_DUE_COMPLETION = 'LOW_DUE_COMPLETION'
+export const ATTENTION_RULE_LONG_UNVIEWED_REQUIRED = 'LONG_UNVIEWED_REQUIRED'
+
 export interface AnalyticsMeta {
   source: string
   asOf: string
   metricVersion: string
   snapshotId: string | null
+  archivedAt?: string | null
+  capturedAt?: string | null
+  sequenceNo?: number | null
+}
+
+export interface CourseAnalyticsSnapshotItem {
+  id: string
+  sequenceNo: number
+  source: string
+  archivedAt: string | null
+  capturedAt: string | null
+  actorUserId: string | null
+  metricVersion: string
+  defaultSnapshot: boolean
+}
+
+export interface CourseAnalyticsSnapshotList {
+  courseId: string
+  defaultSnapshotId: string | null
+  items: CourseAnalyticsSnapshotItem[]
+}
+
+export function analyticsSourceLabel(source: string | null | undefined): string {
+  if (!source) return '—'
+  if (source === COURSE_ANALYTICS_SOURCE_LIVE) return '实时统计 LIVE'
+  if (source === COURSE_ANALYTICS_SOURCE_ARCHIVE) return '归档快照 ARCHIVE'
+  if (source === COURSE_ANALYTICS_SOURCE_UPGRADE_BASELINE) return '升级时补建'
+  return source
 }
 
 export interface AnalyticsRatio {
@@ -237,4 +288,64 @@ export function formatAnalyticsRatioPercent(ratio: AnalyticsRatio | null | undef
 export function formatAnalyticsCount(value: number | null | undefined): string {
   if (value === null || value === undefined) return '—'
   return String(value)
+}
+
+export interface AnalyticsTrendDay {
+  date: string
+  completedCount: number
+}
+
+export interface CourseAnalyticsTrend {
+  meta: AnalyticsMeta
+  courseId: string
+  mode: 'RANGE' | 'CUSTOM'
+  presetDays: number | null
+  from: string
+  to: string
+  totalCompletedCount: number
+  items: AnalyticsTrendDay[]
+}
+
+export interface AnalyticsAttentionRelatedTask {
+  taskId: string
+  title: string | null
+  taskType: CourseTaskType | null
+  priority: CourseTaskPriority | null
+  dueAt: string | null
+  overdue: boolean
+  assignedAt: string | null
+  lastViewedAt: string | null
+}
+
+export interface AnalyticsAttentionRule {
+  code: string
+  label: string
+  overdueRequiredCount?: number | null
+  dueRequiredDenominator?: number | null
+  dueCompletedCount?: number | null
+  dueCompletion?: AnalyticsRatio | null
+  joinedAt?: string | null
+  sevenDaysBeforeAsOf?: string | null
+  relatedTasks: AnalyticsAttentionRelatedTask[]
+}
+
+export interface AnalyticsAttentionItem {
+  userId: string
+  username: string | null
+  realName: string | null
+  className: string | null
+  rules: AnalyticsAttentionRule[]
+}
+
+export interface CourseAnalyticsAttention {
+  meta: AnalyticsMeta
+  courseId: string
+  ruleVersion: string
+  activeStudentCount: number
+  items: AnalyticsAttentionItem[]
+}
+
+export interface CourseAnalyticsExportFile {
+  blob: Blob
+  fileName: string | null
 }

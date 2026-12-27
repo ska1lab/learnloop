@@ -1,6 +1,7 @@
 package cn.learnloop.system.course.service.analytics;
 
 import cn.learnloop.framework.security.LoginUser;
+import cn.learnloop.system.course.domain.analytics.AnalyticsTrendVO;
 import cn.learnloop.system.course.domain.analytics.MobileCourseAnalyticsVO;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 
@@ -13,4 +14,12 @@ public interface IMobileCourseAnalyticsService {
                                            Long courseId,
                                            HttpRequestMeta meta,
                                            String requestPath);
+
+    AnalyticsTrendVO getMyTrend(LoginUser actor,
+                                Long courseId,
+                                String range,
+                                String from,
+                                String to,
+                                HttpRequestMeta meta,
+                                String requestPath);
 }
