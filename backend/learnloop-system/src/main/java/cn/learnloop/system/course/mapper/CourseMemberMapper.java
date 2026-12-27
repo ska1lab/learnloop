@@ -8,6 +8,8 @@ import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.List;
+
 /**
  * 课程成员表 Mapper。
  */
@@ -36,6 +38,15 @@ public interface CourseMemberMapper extends BaseMapper<CourseMember> {
             """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     CourseMember selectMemberForUpdate(@Param("courseId") Long courseId, @Param("userId") Long userId);
+
+    @Select("""
+            SELECT course_id, user_id, member_role, member_status, joined_at, ended_at, join_source
+            FROM course_member
+            WHERE course_id = #{courseId} AND member_role = 'STUDENT'
+            ORDER BY user_id ASC
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    List<CourseMember> selectStudentsByCourseId(@Param("courseId") Long courseId);
 
     @Select("""
             SELECT COUNT(*)

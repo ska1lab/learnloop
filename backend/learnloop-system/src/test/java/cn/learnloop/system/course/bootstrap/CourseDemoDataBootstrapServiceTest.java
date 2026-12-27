@@ -123,4 +123,74 @@ class CourseDemoDataBootstrapServiceTest {
         assertTrue(members.containsKey(c1.getId() + ":" + t10004Id), "T10004 must collaborate on C1");
         assertFalse(members.containsKey(c1.getId() + ":" + nonMemberId), "2023001004 must remain non-member");
     }
+
+    @Test
+    void doesNotOverwriteRealCourseWithSameCourseNo() {
+        Map<String, SysUser> users = new HashMap<>();
+        long uid = 1L;
+        for (String name : new String[]{
+                "T10001", "T10002", "T10003", "T10004",
+                "2023001001", "2023001002", "2023001003", "0020231001"
+        }) {
+            SysUser u = new SysUser();
+            u.setId(uid++);
+            u.setUsername(name);
+            u.setCreator("demo-seed");
+            u.setUserType(name.startsWith("T") ? "teacher" : "student");
+            users.put(name.toLowerCase(), u);
+        }
+        when(sysUserMapper.selectByNormalizedUsername(any())).thenAnswer(inv -> {
+            String key = inv.getArgument(0);
+            return users.get(key.toLowerCase());
+        });
+
+        Course realCourse = new Course();
+        realCourse.setId(500L);
+        realCourse.setCourseNo("LL-DEMO-C1");
+        realCourse.setName("真实课程不得覆盖");
+        realCourse.setStatus("ONGOING");
+        realCourse.setCreator("registrar");
+        Map<String, Course> coursesByNo = new HashMap<>();
+        coursesByNo.put("LL-DEMO-C1", realCourse);
+        Map<String, CourseMember> members = new HashMap<>();
+        AtomicLong courseSeq = new AtomicLong(100);
+        doAnswer(inv -> {
+            Course c = inv.getArgument(0);
+            c.setId(courseSeq.getAndIncrement());
+            coursesByNo.put(c.getCourseNo(), c);
+            return 1;
+        }).when(courseMapper).insertCourse(any(Course.class));
+        when(courseMemberMapper.selectMember(any(), any())).thenAnswer(inv -> {
+            Long cid = inv.getArgument(0);
+            Long userId = inv.getArgument(1);
+            return members.get(cid + ":" + userId);
+        });
+        doAnswer(inv -> {
+            CourseMember m = inv.getArgument(0);
+            members.put(m.getCourseId() + ":" + m.getUserId(), m);
+            return 1;
+        }).when(courseMemberMapper).insertMember(any(CourseMember.class));
+        when(courseMemberEventMapper.insertEvent(any())).thenReturn(1);
+
+        CourseDemoDataBootstrapService service = new CourseDemoDataBootstrapService(
+                sysUserMapper,
+                courseMapper,
+                courseMemberMapper,
+                courseMemberEventMapper,
+                Clock.fixed(Instant.parse("2026-09-10T08:00:00Z"), ZoneOffset.UTC)
+        ) {
+            @Override
+            protected Course findExistingCourseByNo(String courseNo) {
+                return coursesByNo.get(courseNo);
+            }
+        };
+
+        int created = service.seedDemoCourses();
+
+        assertEquals(3, created);
+        assertEquals("真实课程不得覆盖", coursesByNo.get("LL-DEMO-C1").getName());
+        assertEquals("registrar", coursesByNo.get("LL-DEMO-C1").getCreator());
+        assertTrue(members.values().stream().noneMatch(m -> Long.valueOf(500L).equals(m.getCourseId())),
+                "Real course must not receive demo members or events");
+    }
 }

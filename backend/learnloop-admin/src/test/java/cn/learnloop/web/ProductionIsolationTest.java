@@ -276,26 +276,32 @@ class ProductionIsolationTest {
                 .withBean(DemoDataBootstrapService.class, () -> mock(DemoDataBootstrapService.class))
                 .withBean(cn.learnloop.system.course.service.bootstrap.CourseDemoDataBootstrapService.class,
                         () -> mock(cn.learnloop.system.course.service.bootstrap.CourseDemoDataBootstrapService.class))
+                .withBean(cn.learnloop.system.course.service.bootstrap.CourseDemoTeachingDataBootstrapService.class,
+                        () -> mock(cn.learnloop.system.course.service.bootstrap.CourseDemoTeachingDataBootstrapService.class))
                 .withPropertyValues("learnloop.demo.enabled=true");
 
         runner.withPropertyValues("spring.profiles.active=prod").run(ctx -> {
             assertFalse(ctx.containsBean("demoDataBootstrapRunner"));
             assertFalse(ctx.containsBean("courseDemoDataBootstrapRunner"));
+            assertFalse(ctx.containsBean("courseDemoTeachingDataBootstrapRunner"));
         });
 
         runner.withPropertyValues("spring.profiles.active=prod,dev").run(ctx -> {
             assertFalse(ctx.containsBean("demoDataBootstrapRunner"));
             assertFalse(ctx.containsBean("courseDemoDataBootstrapRunner"));
+            assertFalse(ctx.containsBean("courseDemoTeachingDataBootstrapRunner"));
         });
 
         runner.withPropertyValues("spring.profiles.active=dev").run(ctx -> {
             assertTrue(ctx.containsBean("demoDataBootstrapRunner"));
             assertTrue(ctx.containsBean("courseDemoDataBootstrapRunner"));
+            assertTrue(ctx.containsBean("courseDemoTeachingDataBootstrapRunner"));
         });
 
         runner.withPropertyValues("spring.profiles.active=test").run(ctx -> {
             assertTrue(ctx.containsBean("demoDataBootstrapRunner"));
             assertTrue(ctx.containsBean("courseDemoDataBootstrapRunner"));
+            assertTrue(ctx.containsBean("courseDemoTeachingDataBootstrapRunner"));
         });
     }
 

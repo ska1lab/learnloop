@@ -17,6 +17,7 @@ import cn.learnloop.system.course.mapper.CourseMemberMapper;
 import cn.learnloop.system.system.domain.entity.SysUser;
 import cn.learnloop.system.system.domain.enums.UserType;
 import cn.learnloop.system.system.mapper.SysUserMapper;
+import cn.learnloop.system.system.service.bootstrap.DemoDataAccounts;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -81,7 +82,7 @@ public class CourseDemoDataBootstrapService {
                 "关系模型、SQL、事务与索引基础（演示课程 C1）。",
                 "掌握关系数据库建模、规范化与并发控制。",
                 CourseCoverKey.DEFAULT, start, end,
-                t1, CourseStatus.ONGOING.name(), nowUtc.minusDays(25), null,
+                t1, CourseStatus.ONGOING.name(), nowUtc.minusDays(32), null,
                 List.of(t4),
                 nonNullList(s1, s2, sLeadingZero, s3Disabled),
                 nowUtc
@@ -123,6 +124,10 @@ public class CourseDemoDataBootstrapService {
                 nowUtc
         );
 
+        reconcileC1Members(nowUtc);
+        reconcileC2SharedMember();
+        reconcileC4Members(nowUtc);
+
         log.info("Demo course initialization completed (createdCourses={}).", created);
         return created;
     }
@@ -158,7 +163,11 @@ public class CourseDemoDataBootstrapService {
                              List<SysUser> collaborators,
                              List<SysUser> students,
                              LocalDateTime nowUtc) {
-        if (findExistingCourseByNo(courseNo) != null) {
+        Course existing = findExistingCourseByNo(courseNo);
+        if (existing != null) {
+            if (!DemoDataAccounts.DEMO_CREATOR.equals(existing.getCreator())) {
+                log.warn("Skipping demo course seeding for non-demo course number {}", courseNo);
+            }
             return 0;
         }
         String opId = UUID.randomUUID().toString();
@@ -189,22 +198,180 @@ public class CourseDemoDataBootstrapService {
         ensureMember(course.getId(), owner.getId(), owner.getId(),
                 CourseMemberRole.TEACHER, CourseMemberJoinSource.COURSE_CREATE,
                 CourseMemberEventType.COURSE_OWNER_INIT, CourseMemberEventSource.COURSE_CREATE,
-                opId, nowUtc);
+                opId, openedAt != null ? openedAt : nowUtc);
 
         for (SysUser collab : collaborators) {
             ensureMember(course.getId(), collab.getId(), owner.getId(),
                     CourseMemberRole.TEACHER, CourseMemberJoinSource.TEACHER_ADD,
                     CourseMemberEventType.TEACHER_ADDED, CourseMemberEventSource.TEACHER_MANAGE,
-                    UUID.randomUUID().toString(), nowUtc);
+                    UUID.randomUUID().toString(), openedAt != null ? openedAt : nowUtc);
         }
 
         for (SysUser student : students) {
             ensureMember(course.getId(), student.getId(), owner.getId(),
                     CourseMemberRole.STUDENT, CourseMemberJoinSource.STUDENT_SINGLE_ADD,
                     CourseMemberEventType.STUDENT_ADDED, CourseMemberEventSource.STUDENT_SINGLE_ADD,
-                    UUID.randomUUID().toString(), nowUtc);
+                    UUID.randomUUID().toString(), openedAt != null ? openedAt : nowUtc);
         }
         return 1;
+    }
+
+    private void reconcileC1Members(LocalDateTime nowUtc) {
+        Course c1 = findDemoCourseByNo(DEMO_C1_NO);
+        if (c1 == null) {
+            return;
+        }
+        SysUser owner = findUser("T10001", UserType.TEACHER);
+        if (owner == null) {
+            return;
+        }
+        LocalDateTime baseJoinAt = c1.getOpenedAt() != null ? c1.getOpenedAt() : nowUtc.minusDays(32);
+        for (DemoDataAccounts.StudentAccount account : DemoDataAccounts.c1ExtraStudentAccounts()) {
+            SysUser student = findUser(account.username(), UserType.STUDENT);
+            if (student == null) {
+                continue;
+            }
+            switch (account.username()) {
+                case "2023001190" -> ensureRejoinedMember(c1, student, owner, nowUtc);
+                case "2023001191" -> ensureLeftMember(c1, student, owner, baseJoinAt, nowUtc.minusDays(12));
+                case "2023001192" -> ensureMember(c1.getId(), student.getId(), owner.getId(),
+                        CourseMemberRole.STUDENT, CourseMemberJoinSource.STUDENT_SINGLE_ADD,
+                        CourseMemberEventType.STUDENT_ADDED, CourseMemberEventSource.STUDENT_SINGLE_ADD,
+                        UUID.randomUUID().toString(), nowUtc.minusDays(2));
+                default -> ensureMember(c1.getId(), student.getId(), owner.getId(),
+                        CourseMemberRole.STUDENT, CourseMemberJoinSource.STUDENT_SINGLE_ADD,
+                        CourseMemberEventType.STUDENT_ADDED, CourseMemberEventSource.STUDENT_SINGLE_ADD,
+                        UUID.randomUUID().toString(), baseJoinAt);
+            }
+        }
+    }
+
+    private void reconcileC2SharedMember() {
+        Course c2 = findDemoCourseByNo(DEMO_C2_NO);
+        SysUser owner = findUser("T10003", UserType.TEACHER);
+        SysUser shared = findUser("2023001101", UserType.STUDENT);
+        if (c2 == null || owner == null || shared == null) {
+            return;
+        }
+        LocalDateTime joinAt = c2.getOpenedAt() != null ? c2.getOpenedAt() : c2.getCreateTime();
+        ensureMember(c2.getId(), shared.getId(), owner.getId(),
+                CourseMemberRole.STUDENT, CourseMemberJoinSource.STUDENT_SINGLE_ADD,
+                CourseMemberEventType.STUDENT_ADDED, CourseMemberEventSource.STUDENT_SINGLE_ADD,
+                UUID.randomUUID().toString(), joinAt);
+    }
+
+    private void reconcileC4Members(LocalDateTime nowUtc) {
+        Course c4 = findDemoCourseByNo(DEMO_C4_NO);
+        SysUser owner = findUser("T10001", UserType.TEACHER);
+        if (c4 == null || owner == null) {
+            return;
+        }
+        LocalDateTime joinAt = c4.getOpenedAt() != null ? c4.getOpenedAt() : nowUtc.minusDays(200);
+        LocalDateTime archivedAt = c4.getArchivedAt() != null ? c4.getArchivedAt() : nowUtc.minusDays(50);
+        for (String username : List.of(
+                "0020231001", "2023001101", "2023001102", "2023001190", "2023001003")) {
+            SysUser student = findUser(username, UserType.STUDENT);
+            if (student == null) {
+                continue;
+            }
+            ensureMember(c4.getId(), student.getId(), owner.getId(),
+                    CourseMemberRole.STUDENT, CourseMemberJoinSource.STUDENT_SINGLE_ADD,
+                    CourseMemberEventType.STUDENT_ADDED, CourseMemberEventSource.STUDENT_SINGLE_ADD,
+                    UUID.randomUUID().toString(), joinAt);
+        }
+        SysUser leftStudent = findUser("2023001191", UserType.STUDENT);
+        if (leftStudent != null) {
+            ensureLeftMember(c4, leftStudent, owner, joinAt, archivedAt.minusDays(5));
+        }
+    }
+
+    private Course findDemoCourseByNo(String courseNo) {
+        Course course = findExistingCourseByNo(courseNo);
+        if (course == null) {
+            return null;
+        }
+        if (!DemoDataAccounts.DEMO_CREATOR.equals(course.getCreator())) {
+            log.warn("Skipping demo course data for non-demo course number {}", courseNo);
+            return null;
+        }
+        return course;
+    }
+
+    private void ensureRejoinedMember(Course course,
+                                      SysUser student,
+                                      SysUser owner,
+                                      LocalDateTime nowUtc) {
+        if (courseMemberMapper.selectMember(course.getId(), student.getId()) != null) {
+            return;
+        }
+        LocalDateTime firstJoin = nowUtc.minusDays(32);
+        LocalDateTime leftAt = nowUtc.minusDays(18);
+        LocalDateTime rejoinAt = nowUtc.minusDays(10);
+        CourseMember member = new CourseMember();
+        member.setCourseId(course.getId());
+        member.setUserId(student.getId());
+        member.setMemberRole(CourseMemberRole.STUDENT.name());
+        member.setMemberStatus(CourseMemberStatus.ACTIVE.name());
+        member.setJoinedAt(rejoinAt);
+        member.setJoinSource(CourseMemberJoinSource.STUDENT_SINGLE_ADD.name());
+        courseMemberMapper.insertMember(member);
+
+        insertMemberEvent(course.getId(), student.getId(), owner.getId(), null,
+                CourseMemberEventType.STUDENT_ADDED.name(), CourseMemberStatus.ACTIVE.name(),
+                CourseMemberEventSource.STUDENT_SINGLE_ADD.name(), firstJoin);
+        insertMemberEvent(course.getId(), student.getId(), student.getId(),
+                CourseMemberStatus.ACTIVE.name(), CourseMemberEventType.STUDENT_LEFT.name(),
+                CourseMemberStatus.LEFT.name(), CourseMemberEventSource.SELF_LEAVE.name(), leftAt);
+        insertMemberEvent(course.getId(), student.getId(), owner.getId(),
+                CourseMemberStatus.LEFT.name(), CourseMemberEventType.STUDENT_RESTORED.name(),
+                CourseMemberStatus.ACTIVE.name(), CourseMemberEventSource.STUDENT_SINGLE_ADD.name(), rejoinAt);
+    }
+
+    private void ensureLeftMember(Course course,
+                                  SysUser student,
+                                  SysUser owner,
+                                  LocalDateTime joinedAt,
+                                  LocalDateTime endedAt) {
+        if (courseMemberMapper.selectMember(course.getId(), student.getId()) != null) {
+            return;
+        }
+        CourseMember member = new CourseMember();
+        member.setCourseId(course.getId());
+        member.setUserId(student.getId());
+        member.setMemberRole(CourseMemberRole.STUDENT.name());
+        member.setMemberStatus(CourseMemberStatus.LEFT.name());
+        member.setJoinedAt(joinedAt);
+        member.setEndedAt(endedAt);
+        member.setJoinSource(CourseMemberJoinSource.STUDENT_SINGLE_ADD.name());
+        courseMemberMapper.insertMember(member);
+
+        insertMemberEvent(course.getId(), student.getId(), owner.getId(), null,
+                CourseMemberEventType.STUDENT_ADDED.name(), CourseMemberStatus.ACTIVE.name(),
+                CourseMemberEventSource.STUDENT_SINGLE_ADD.name(), joinedAt);
+        insertMemberEvent(course.getId(), student.getId(), student.getId(),
+                CourseMemberStatus.ACTIVE.name(), CourseMemberEventType.STUDENT_LEFT.name(),
+                CourseMemberStatus.LEFT.name(), CourseMemberEventSource.SELF_LEAVE.name(), endedAt);
+    }
+
+    private void insertMemberEvent(Long courseId,
+                                   Long userId,
+                                   Long actorUserId,
+                                   String beforeStatus,
+                                   String eventType,
+                                   String afterStatus,
+                                   String source,
+                                   LocalDateTime occurredAt) {
+        CourseMemberEvent event = new CourseMemberEvent();
+        event.setCourseId(courseId);
+        event.setUserId(userId);
+        event.setActorUserId(actorUserId);
+        event.setOperationId(UUID.randomUUID().toString());
+        event.setEventType(eventType);
+        event.setBeforeStatus(beforeStatus);
+        event.setAfterStatus(afterStatus);
+        event.setSource(source);
+        event.setOccurredAt(occurredAt);
+        courseMemberEventMapper.insertEvent(event);
     }
 
     private void ensureMember(Long courseId,
@@ -228,17 +395,8 @@ public class CourseDemoDataBootstrapService {
         member.setJoinSource(joinSource.name());
         courseMemberMapper.insertMember(member);
 
-        CourseMemberEvent event = new CourseMemberEvent();
-        event.setCourseId(courseId);
-        event.setUserId(userId);
-        event.setActorUserId(actorUserId);
-        event.setOperationId(operationId);
-        event.setEventType(eventType.name());
-        event.setBeforeStatus(null);
-        event.setAfterStatus(CourseMemberStatus.ACTIVE.name());
-        event.setSource(eventSource.name());
-        event.setOccurredAt(nowUtc);
-        courseMemberEventMapper.insertEvent(event);
+        insertMemberEvent(courseId, userId, actorUserId, null, eventType.name(),
+                CourseMemberStatus.ACTIVE.name(), eventSource.name(), nowUtc);
     }
 
     private static List<SysUser> nonNullList(SysUser... items) {

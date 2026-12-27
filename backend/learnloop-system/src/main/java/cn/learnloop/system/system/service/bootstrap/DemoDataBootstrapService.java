@@ -56,27 +56,31 @@ public class DemoDataBootstrapService {
         SysRole teacherRole = requireRole(RoleCode.TEACHER.getCode());
         SysRole studentRole = requireRole(RoleCode.STUDENT.getCode());
 
+        String passwordHash = passwordEncoder.encode(rawPassword);
         int created = 0;
         created += createIfAbsent("demo_admin", "演示管理员", UserType.ADMIN, UserStatus.ENABLED,
-                List.of(adminRole), null, null, null, null, rawPassword);
+                List.of(adminRole), null, null, null, null, passwordHash);
         created += createIfAbsent("T10001", "演示教师甲", UserType.TEACHER, UserStatus.ENABLED,
-                List.of(teacherRole), null, null, null, "副教授", rawPassword);
+                List.of(teacherRole), null, null, null, "副教授", passwordHash);
         created += createIfAbsent("T10002", "演示兼管教师", UserType.TEACHER, UserStatus.ENABLED,
-                List.of(teacherRole, adminRole), null, null, null, "教授", rawPassword);
+                List.of(teacherRole, adminRole), null, null, null, "教授", passwordHash);
         created += createIfAbsent("T10003", "演示教师乙", UserType.TEACHER, UserStatus.ENABLED,
-                List.of(teacherRole), null, null, null, "讲师", rawPassword);
+                List.of(teacherRole), null, null, null, "讲师", passwordHash);
         created += createIfAbsent("T10004", "演示协作教师", UserType.TEACHER, UserStatus.ENABLED,
-                List.of(teacherRole), null, null, null, "讲师", rawPassword);
-        created += createIfAbsent("2023001001", "演示学生甲", UserType.STUDENT, UserStatus.ENABLED,
-                List.of(studentRole), "软件工程", "2023", "一班", null, rawPassword);
-        created += createIfAbsent("2023001002", "演示学生乙", UserType.STUDENT, UserStatus.ENABLED,
-                List.of(studentRole), "软件工程", "2023", "一班", null, rawPassword);
-        created += createIfAbsent("2023001003", "演示禁用学生", UserType.STUDENT, UserStatus.DISABLED,
-                List.of(studentRole), "软件工程", "2023", "二班", null, rawPassword);
-        created += createIfAbsent("0020231001", "演示前导零学生", UserType.STUDENT, UserStatus.ENABLED,
-                List.of(studentRole), "软件工程", "2023", "一班", null, rawPassword);
-        created += createIfAbsent("2023001004", "演示未入课学生", UserType.STUDENT, UserStatus.ENABLED,
-                List.of(studentRole), "计算机科学", "2023", "三班", null, rawPassword);
+                List.of(teacherRole), null, null, null, "讲师", passwordHash);
+        for (DemoDataAccounts.StudentAccount account : DemoDataAccounts.STUDENTS) {
+            created += createIfAbsent(
+                    account.username(),
+                    account.realName(),
+                    UserType.STUDENT,
+                    account.enabled() ? UserStatus.ENABLED : UserStatus.DISABLED,
+                    List.of(studentRole),
+                    account.major(),
+                    account.grade(),
+                    account.className(),
+                    null,
+                    passwordHash);
+        }
 
         log.info("Demo data initialization completed (created={}).", created);
         return created;
@@ -99,14 +103,14 @@ public class DemoDataBootstrapService {
                                String grade,
                                String className,
                                String professionalTitle,
-                               String rawPassword) {
+                               String passwordHash) {
         if (sysUserMapper.selectByNormalizedUsername(username) != null) {
             return 0;
         }
 
         SysUser user = new SysUser();
         user.setUsername(username);
-        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user.setPasswordHash(passwordHash);
         user.setRealName(realName);
         user.setUserType(userType.getCode());
         user.setCollege("计算机学院");

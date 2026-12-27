@@ -76,7 +76,7 @@ class DemoDataBootstrapServiceTest {
     }
 
     @Test
-    void seedsSevenDemoAccountsIdempotently() {
+    void seedsExpandedDemoAccountsIdempotently() {
         properties.setEnabled(true);
         properties.setPassword("Demo-Only-Passphrase-2026!");
 
@@ -102,7 +102,7 @@ class DemoDataBootstrapServiceTest {
         int firstRun = service.seedDemoUsers();
         int secondRun = service.seedDemoUsers();
 
-        assertEquals(10, firstRun);
+        assertEquals(45, firstRun);
         assertEquals(0, secondRun);
         assertEquals("DISABLED", stored.get("2023001003").getStatus());
         assertEquals("ENABLED", stored.get("demo_admin").getStatus());
@@ -110,6 +110,52 @@ class DemoDataBootstrapServiceTest {
         assertEquals("teacher", stored.get("t10004").getUserType());
         assertEquals("ENABLED", stored.get("0020231001").getStatus());
         assertEquals("ENABLED", stored.get("2023001004").getStatus());
+        assertEquals("ENABLED", stored.get("2023001101").getStatus());
+        assertEquals("ENABLED", stored.get("0020231101").getStatus());
+        assertEquals("DISABLED", stored.get("2023001198").getStatus());
+        assertEquals(40, DemoDataAccounts.STUDENTS.size());
+    }
+
+    @Test
+    void leavesRealAccountWithSameUsernameUntouched() {
+        properties.setEnabled(true);
+        properties.setPassword("Demo-Only-Passphrase-2026!");
+
+        when(sysRoleMapper.selectByRoleCode("admin")).thenReturn(role(1L, "admin"));
+        when(sysRoleMapper.selectByRoleCode("teacher")).thenReturn(role(2L, "teacher"));
+        when(sysRoleMapper.selectByRoleCode("student")).thenReturn(role(3L, "student"));
+
+        SysUser realAccount = new SysUser();
+        realAccount.setId(999L);
+        realAccount.setUsername("2023001101");
+        realAccount.setRealName("真实同号学生");
+        realAccount.setUserType("student");
+        realAccount.setStatus("DISABLED");
+        realAccount.setCreator("registrar");
+        Map<String, SysUser> stored = new HashMap<>();
+        stored.put("2023001101", realAccount);
+        AtomicLong seq = new AtomicLong(1);
+        when(sysUserMapper.selectByNormalizedUsername(any())).thenAnswer(inv -> {
+            String key = inv.getArgument(0);
+            return stored.get(key.toLowerCase());
+        });
+        doAnswer(inv -> {
+            SysUser user = inv.getArgument(0);
+            user.setId(seq.getAndIncrement());
+            stored.put(user.getUsername().toLowerCase(), user);
+            return 1;
+        }).when(sysUserMapper).insert(any(SysUser.class));
+        when(sysStudentProfileMapper.insert(any(SysStudentProfile.class))).thenReturn(1);
+        when(sysTeacherProfileMapper.insert(any(SysTeacherProfile.class))).thenReturn(1);
+
+        int created = service.seedDemoUsers();
+
+        assertEquals(44, created);
+        SysUser preserved = stored.get("2023001101");
+        assertEquals(999L, preserved.getId());
+        assertEquals("真实同号学生", preserved.getRealName());
+        assertEquals("DISABLED", preserved.getStatus());
+        assertEquals("registrar", preserved.getCreator());
     }
 
     private SysRole role(Long id, String code) {
