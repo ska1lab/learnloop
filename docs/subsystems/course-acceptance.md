@@ -550,10 +550,10 @@ M2.2–M2.4 的 C、D、E、F 组以及 G05、H03–H06 均未运行。移动端
 
 | 类别 | 发现与说明 | 风险评估 |
 | --- | --- | --- |
-| 文档漂移（低） | [README.md](../../README.md) 顶部状态（第 11–16、22、42 行）仍描述 M1 完成与 `V001–V006`（文末第 246 行已更新至 M2） | 无功能影响，建议合并后或 M3 前顺手同步 |
-| 文档漂移（低） | [course-loop.md](course-loop.md) 仍保留 `源码位置与当前实现（M2.1）` 标题与 `后续待补充`；[course-interaction.md](course-interaction.md) 第 45 行仍写“关联任务占位提示”，实际 `KnowledgePointDetailPanel.vue` 已渲染 `detail.linkedTasks` | 无功能影响 |
-| 标识待更新（低） | `CourseServiceImpl.java:168` 仍返回 `TeachingOverviewVO.Capabilities(true, false)`（`analyticsReady=false`），与 `course-api.md`/`course-interaction.md` 描述一致但滞后于 M2.4 学情已落地事实 | 低风险，可在后续小修统一为 `true` 并同步文档 |
-| 测试覆盖补充项（低） | `CourseTaskServiceImpl.java:686` 通过 `auditLogService.recordInCurrentTx(AuditEventType.COURSE_TASK_WITHDRAWN, ...)` 保证撤回与审计同事务回滚，但未单独编写 PG 触发器故障注入用例（其他关键写路径均有触发器回滚验证） | 低风险，可在需要时补单测 |
+| 文档漂移（已修复） | [README.md](../../README.md) 顶部状态（第 11–16、22、42 行）已同步至 M1/M2 完成与 `V001–V022`，并指向 [docs/subsystems/README.md](README.md) 作为单一事实来源 | 已在 `#82` 后复盘清理中修复 |
+| 文档漂移（已修复） | [course-loop.md](course-loop.md) 已更新为 `源码位置与当前实现（M2.1–M2.4）` 与 `后续里程碑`；[course-interaction.md](course-interaction.md) 第 45 行已改为“已关联的教学任务列表”（与 `KnowledgePointDetailPanel.vue` 一致） | 已在 `#82` 后复盘清理中修复 |
+| 标识待更新（已修复） | `CourseServiceImpl.java:168` 已更新为 `TeachingOverviewVO.Capabilities(true, true)`（`analyticsReady=true`），同步更新 `course-api.md`、`course-tasks.md`、`course-interaction.md` 及后端/Web 对应断言 | 已在 `#82` 后复盘清理中修复 |
+| 测试覆盖补充项（已修复） | 已在 `CourseTaskTrackingPostgresTest.withdrawRollsBackWhenAuditInsertFails` 补充 `COURSE_TASK_WITHDRAWN` 的 PG 触发器审计故障注入回滚验证 | 已在 `#82` 后复盘清理中修复 |
 | 验收边界（已知） | Mobile 原生 App 与微信小程序按约定未构建/未验收（仅验收 H5）；H06 浏览器导出失败提示为契约 `503` 模拟（后端真实故障注入无文件/无审计残留已由 `CourseAnalyticsPostgresTest` 覆盖） | 符合本项目冻结边界 |
 
 **结论与建议**：M2 全部 57 项验收场景（A01–H06）、受影响 M1 回归、三端全量构建与测试、空库/增量迁移/双启幂等与生产隔离均已验证通过，未发现阻塞性业务或安全缺陷。**建议维护者审阅并提交本轮 `#82` 验收文档后，关闭父 Issue `#70`，正式进入 M3（课程级 RAG 问答与引用追溯）。**

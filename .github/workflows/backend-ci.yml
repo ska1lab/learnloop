@@ -65,6 +65,106 @@ jobs:
           grep -q 'NoLoggingImpl' backend/learnloop-admin/src/main/resources/application-prod.yaml
           echo "OK: preview auth removed and application-prod.yaml guardrails passed"
 
+      - name: Forbid hardcoded AI API keys and unscoped pgvector queries
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          KEY_PATTERNS = [
+              re.compile(r'(?<![A-Za-z0-9_-])sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}'),
+              re.compile(r'(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}'),
+          ]
+          YAML_API_KEY = re.compile(r'^\s*api[-_]?key\s*:\s*(.+?)\s*$', re.IGNORECASE)
+          VECTOR_OP = re.compile(r'<=>|<->|<#>|<\+>')
+          XML_COMMENT = re.compile(r'<!--.*?-->', re.DOTALL)
+          XML_BLOCK = re.compile(r'<(select|sql)\b[^>]*>.*?</\1>', re.DOTALL | re.IGNORECASE)
+          JAVA_BLOCK_COMMENT = re.compile(r'/\*.*?\*/', re.DOTALL)
+          JAVA_LINE_COMMENT = re.compile(r'//[^\n]*')
+          JAVA_STRING = re.compile(r'"""(.*?)"""|"(?:\\.|[^"\\])*"', re.DOTALL)
+
+          SKIP_DIRS = {'target', 'node_modules', 'dist', '__tests__', '.git'}
+          SCAN_EXTS = {'.java', '.xml', '.sql', '.yaml', '.yml', '.properties', '.ts', '.tsx', '.js', '.vue'}
+
+          errors = []
+
+          for root_dir in ('backend', 'sql', 'web/src', 'mobile/src'):
+              if not os.path.isdir(root_dir):
+                  continue
+              for dirpath, dirnames, filenames in os.walk(root_dir):
+                  dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+                  for fname in filenames:
+                      if fname.endswith(('Test.java', '.spec.ts', '.test.ts')):
+                          continue
+                      ext = os.path.splitext(fname)[1].lower()
+                      if ext not in SCAN_EXTS:
+                          continue
+                      fpath = os.path.join(dirpath, fname)
+                      with open(fpath, 'r', encoding='utf-8', errors='ignore') as f:
+                          text = f.read()
+                      for pat in KEY_PATTERNS:
+                          if pat.search(text):
+                              errors.append(f"Hardcoded AI API key literal detected in {fpath}")
+
+          yaml_dir = os.path.join('backend', 'learnloop-admin', 'src', 'main', 'resources')
+          if os.path.isdir(yaml_dir):
+              for fname in sorted(os.listdir(yaml_dir)):
+                  if not (fname.startswith('application') and fname.endswith(('.yaml', '.yml'))):
+                      continue
+                  fpath = os.path.join(yaml_dir, fname)
+                  with open(fpath, 'r', encoding='utf-8') as f:
+                      for lineno, line in enumerate(f, 1):
+                          stripped = line.split('#', 1)[0]
+                          m = YAML_API_KEY.match(stripped)
+                          if m:
+                              val = m.group(1).strip().strip('"\'')
+                              if val and not val.startswith('${'):
+                                  errors.append(f"Literal api-key value in {fpath}:{lineno} (use env placeholder ${{...}})")
+
+          vector_queries = 0
+          mapper_dir = os.path.join('backend', 'learnloop-system', 'src', 'main', 'resources')
+          if os.path.isdir(mapper_dir):
+              for dirpath, dirnames, filenames in os.walk(mapper_dir):
+                  dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+                  for fname in filenames:
+                      if not fname.endswith('.xml'):
+                          continue
+                      fpath = os.path.join(dirpath, fname)
+                      with open(fpath, 'r', encoding='utf-8') as f:
+                          cleaned = XML_COMMENT.sub('', f.read())
+                      for m in XML_BLOCK.finditer(cleaned):
+                          block = m.group(0)
+                          if VECTOR_OP.search(block):
+                              vector_queries += 1
+                              if 'course_id' not in block.lower():
+                                  errors.append(f"Unscoped pgvector SQL block without course_id in {fpath}")
+
+          for java_root in (
+              os.path.join('backend', 'learnloop-system', 'src', 'main', 'java'),
+              os.path.join('backend', 'learnloop-admin', 'src', 'main', 'java'),
+          ):
+              if not os.path.isdir(java_root):
+                  continue
+              for dirpath, dirnames, filenames in os.walk(java_root):
+                  dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+                  for fname in filenames:
+                      if not fname.endswith('.java'):
+                          continue
+                      fpath = os.path.join(dirpath, fname)
+                      with open(fpath, 'r', encoding='utf-8') as f:
+                          cleaned = JAVA_LINE_COMMENT.sub('', JAVA_BLOCK_COMMENT.sub('', f.read()))
+                      has_vec_str = any(VECTOR_OP.search(sm.group(0)) for sm in JAVA_STRING.finditer(cleaned))
+                      if has_vec_str:
+                          vector_queries += 1
+                          if 'course_id' not in cleaned.lower():
+                              errors.append(f"Unscoped pgvector query string without course_id in {fpath}")
+
+          if errors:
+              for err in errors:
+                  print(f"::error::{err}")
+              sys.exit(1)
+          print(f"OK: no hardcoded AI API keys and all pgvector queries (found={vector_queries}) are scoped by course_id")
+          PY
+
   build-and-test:
     name: Build, test & smoke check (JDK 21)
     needs: guardrails
@@ -124,15 +224,68 @@ jobs:
       - name: Compile, test, and package backend
         run: ./backend/mvnw -f backend/pom.xml -B test package
 
+      - name: Verify real PostgreSQL integration tests ran with zero skips
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+
+          reports = sorted(glob.glob("backend/**/target/surefire-reports/TEST-*.xml", recursive=True))
+          if not reports:
+              print("::error::No Surefire XML reports found")
+              sys.exit(1)
+
+          total = failures = errors = skipped = 0
+          pg_classes = 0
+          pg_tests = 0
+          bad_pg = []
+
+          for path in reports:
+              root = ET.parse(path).getroot()
+              t = int(root.attrib.get("tests", 0))
+              f = int(root.attrib.get("failures", 0))
+              e = int(root.attrib.get("errors", 0))
+              s = int(root.attrib.get("skipped", 0))
+              name = root.attrib.get("name", path)
+              total += t
+              failures += f
+              errors += e
+              skipped += s
+              if name.endswith("PostgresTest"):
+                  pg_classes += 1
+                  pg_tests += t
+                  if t <= 0 or s > 0:
+                      bad_pg.append((name, t, s))
+
+          print(f"Surefire summary: total={total} failures={failures} errors={errors} skipped={skipped} postgres_classes={pg_classes} postgres_tests={pg_tests}")
+          if total <= 0 or failures > 0 or errors > 0 or skipped > 0:
+              print("::error::Surefire checks failed (empty run, failures, errors, or skipped tests detected)")
+              sys.exit(1)
+          if pg_classes < 30 or bad_pg:
+              print(f"::error::PostgreSQL integration test check failed: pg_classes={pg_classes}, bad_pg={bad_pg}")
+              sys.exit(1)
+          PY
+
       - name: Verify Flyway migrations are packaged from single source
         run: |
           set -euo pipefail
           JAR=$(ls backend/learnloop-admin/target/learnloop-admin-*.jar | grep -v '\.original$' | head -n 1)
-          jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V001__create_user_and_profile_tables.sql$'
-          jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V003__seed_rbac.sql$'
-          jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V011__create_course_invitation_table.sql$'
-          jar tf "$JAR" | grep -q '^BOOT-INF/classes/db/migration/V012__seed_course_invitation_permissions.sql$'
-          echo "OK: Flyway SQL migrations packaged in $JAR"
+          ls sql/migrations/V*.sql >/dev/null
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          find sql/migrations -maxdepth 1 -type f -name 'V*.sql' -printf '%f\n' | sort > "$TMP_DIR/src.list"
+          jar tf "$JAR" | sed -n 's|^BOOT-INF/classes/db/migration/\(V.*\.sql\)$|\1|p' | sort > "$TMP_DIR/jar.list"
+          diff -u "$TMP_DIR/src.list" "$TMP_DIR/jar.list"
+          COUNT=0
+          while IFS= read -r name; do
+            SRC_HASH=$(sha256sum "sql/migrations/$name" | awk '{print $1}')
+            JAR_HASH=$(unzip -p "$JAR" "BOOT-INF/classes/db/migration/$name" | sha256sum | awk '{print $1}')
+            if [ "$SRC_HASH" != "$JAR_HASH" ]; then
+              echo "::error::Flyway migration hash mismatch for $name (src=$SRC_HASH, jar=$JAR_HASH)"
+              exit 1
+            fi
+            COUNT=$((COUNT + 1))
+          done < "$TMP_DIR/src.list"
+          echo "OK: all $COUNT Flyway SQL migrations packaged in $JAR match sql/migrations/ byte-for-byte"
 
       - name: Smoke test packaged server
         env:

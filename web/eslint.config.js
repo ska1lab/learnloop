@@ -57,6 +57,14 @@ export default [
   },
 
   {
+    name: 'learnloop-web/tests',
+    files: ['src/**/__tests__/**/*.{js,mjs,cjs,ts,tsx,mts,cts,vue}'],
+    rules: {
+      'vue/one-component-per-file': 'off',
+    },
+  },
+
+  {
     name: 'learnloop-web/config-files',
     files: ['*.config.{js,mjs,cjs,ts,mts,cts}'],
     languageOptions: {

@@ -106,17 +106,17 @@
 - 计划调整后向教师反馈学习进展须遵守课程权限和**最小必要原则**，不得默认向教师开放学生的全部私人学习记录（如个人笔记等）。
 - 计划调整日志需保存触发依据、变更前后内容与操作时间，支撑可解释性与论文测试。
 
-## 源码位置与当前实现（M2.1）
+## 源码位置与当前实现（M2.1–M2.4）
 
-- 迁移脚本：[V007__create_course_core_tables.sql](../../sql/migrations/V007__create_course_core_tables.sql)、[V008__seed_course_base_permissions.sql](../../sql/migrations/V008__seed_course_base_permissions.sql)
+- 迁移脚本：[V007–V022](course-database.md)（课程核心、成员、邀请码、知识点、教学任务、个人进度、归档快照及导出权限）。
 - 错误码：[CourseErrorCodeConstants.java](../../backend/learnloop-common/src/main/java/cn/learnloop/common/exception/enums/CourseErrorCodeConstants.java)
-- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/course/`（`domain/{entity,bo,vo,enums}`、`mapper`、`service/access/CourseAccessService.java`、`service/lifecycle/CourseServiceImpl.java`、`CourseRules.java`、`CourseDeletableChecker.java`、`CourseArchiveHook.java`）
-- XML SQL：[CourseMapper.xml](../../backend/learnloop-system/src/main/resources/mapper/course/CourseMapper.xml)
-- 控制器：[WebCourseController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseController.java)、[WebTeachingOverviewController.java](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebTeachingOverviewController.java)
-- Web 页面与状态：`web/src/types/course.ts`、`web/src/api/courses.ts`、`web/src/stores/courseContext.ts`、`web/src/components/courses/`、`web/src/views/DashboardView.vue`、`web/src/views/CoursesView.vue`、`web/src/views/courses/`
+- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/course/`（课程生命周期、成员与邀请码、知识点树与导入、教学任务与个人进度、实时学情、归档快照、趋势、待关注线索与受控导出）
+- XML SQL：`backend/learnloop-system/src/main/resources/mapper/course/`
+- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（完整清单见[接口与权限](course-api.md)）
+- 前端实现：Web `web/src/views/courses/`、`web/src/components/courses/`、`web/src/stores/courseContext.ts`；Mobile H5 `mobile/src/pages/course/`、`mobile/src/components/Mobile*.vue`、`mobile/src/store/`
+- 阶段验收与全量回归证据：[验收矩阵（#71–#82）](course-acceptance.md)
 
-- [成员与入课](course-members.md)记录团队、学生与 H5 入口，[迁移](course-database.md)和[邀请码保护](course-security.md#邀请码保护)记录后续脚本、源码及部署配置。
+## 后续里程碑
 
-## 后续待补充
-
-- M2.4 落地后补充实际 Flyway 脚本、实现与测试路径；按[编号场景](course-acceptance.md)登记结果、证据及未运行原因。M2.3 T07–T09 的实现与阶段证据见[验收矩阵](course-acceptance.md#m23-汇总证据)。
+- 课程资料、模型配置与课程级 RAG 问答见 [rag-pipeline.md](rag-pipeline.md)（M3）。
+- 师生专用 Agent 与人工确认工作流见 [agent-workflow.md](agent-workflow.md)。

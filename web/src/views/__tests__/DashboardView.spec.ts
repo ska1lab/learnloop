@@ -82,7 +82,7 @@ const sampleOverview: TeachingOverview = {
       date: '2026-12-31',
     },
   ],
-  capabilities: { tasksReady: true, analyticsReady: false },
+  capabilities: { tasksReady: true, analyticsReady: true },
 }
 
 async function flushAsync() {

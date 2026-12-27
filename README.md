@@ -8,17 +8,14 @@
 - **教师与管理员端（`web/`）**：Vue 3 + Vite + TypeScript + `shadcn-vue`（工程化脚手架已搭建，对应后端 `/api/web/**`）。
 - **统一后端（`backend/`）**：经典 RuoYi 四模块工程化底座（Spring Boot `4.1.2` + JDK `21` + PostgreSQL/`pgvector`）。
 
-> **当前阶段**：三端已完成工程化底座及 **M1 用户认证与权限管理全部 24 个子任务（#30–#53）** 并通过最终验收（`main @ 95727e0`），**准备进入 M2 课程业务**；课程/RAG/Agent 业务尚未开发。
-> - **后端**：已实现 Flyway 版本化迁移（`sql/migrations/V001–V006`）、平台管理员环境变量初始化、不透明双令牌认证、跨端隔离、强制改密（Redis 受限凭据）、原子轮换与重用检测、并发会话上限淘汰、Redis Lua 原子限流、故障回源/503 降级、定时审计补偿（`sys_audit_outbox`）、留存清理（`DataRetentionScheduler`）、M1.2/M1.3 全部用户/角色/批量开户/受控头像/在线会话/安全审计查询接口，以及 **#53 生产环境隔离**（`application-prod.yaml`、`ProductionEnvironmentGuard` fail-fast、Swagger/Knife4j `404` 拦截、HTTPS 强制与 `Secure` Cookie、全环境禁响应堆栈与 `LogSanitizer` 日志脱敏）。
-> - **Web 端与学生端**：已接入真实登录、强制改密/取消、内存态访问令牌、HttpOnly Refresh Cookie 自动续期、跨标签页协调、冷启动恢复（H5）、退出确认失败处理、双端个人资料/头像/改密/设备管理及 Web 用户/角色/会话/审计管理；已彻底移除预览登录、角色模拟、历史本地会话恢复与 `VITE_ENABLE_DEV_AUTH`。
-> - **待开发**：课程、任务、作业、评价、RAG、Agent 与学习计划（M2+）。
+> **当前阶段**：各里程碑进度与迁移版本的单一事实来源见 [docs/subsystems/README.md](docs/subsystems/README.md)。当前已完成 **M1（用户认证与权限管理）** 与 **M2（课程管理、成员、知识点、任务、实时学情、归档快照、趋势、待关注线索与受控导出）**，迁移范围 `sql/migrations/V001–V022`；已移除全部预览认证与 `VITE_ENABLE_DEV_AUTH` 并完成生产环境隔离，**准备进入 M3（课程级 RAG 问答与引用追溯）**。
 
 ## 技术栈
 
 | 端 / 组件 | 选型 |
 | --- | --- |
 | JDK / 后端框架 | JDK `21 LTS` + Spring Boot `4.1.2`（经典 RuoYi 四模块） |
-| ORM / 数据库 / 向量库 | MyBatis-Plus `3.5.18.1` + PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 启用扩展，Flyway 管理 `sql/migrations/V001–V005`） |
+| ORM / 数据库 / 向量库 | MyBatis-Plus `3.5.18.1` + PostgreSQL + `pgvector`（`sql/00_init_extensions.sql` 启用扩展，Flyway 管理 `sql/migrations/V001–V022`） |
 | 缓存 / 认证 | Redis + Redisson `4.8.0` + Spring Security（Opaque 双令牌、跨端隔离、原子轮换与重用检测，默认 fail-closed） |
 | API 文档 | Springdoc OpenAPI `3.2.0` + Knife4j `4.5.0` |
 | AI / RAG（预留） | 官方 `org.springframework.ai` + `pgvector` |
@@ -36,7 +33,7 @@ learnloop/
 ├── GLOSSARY.md               # 领域术语表
 ├── sql/
 │   ├── 00_init_extensions.sql  # 启用 pgvector 扩展与审计字段约定
-│   └── migrations/             # Flyway 版本化迁移脚本（V001–V005）
+│   └── migrations/             # Flyway 版本化迁移脚本（见 docs/subsystems/README.md）
 ├── docs/
 │   ├── code-standards.md     # 编码规范、提交规范与验收清单
 │   ├── adr/                  # 架构决策记录（ADR）
@@ -56,8 +53,8 @@ learnloop/
 │   ├── pom.xml               # 父 POM：统一依赖版本与构建插件
 │   ├── learnloop-common/     # CommonResult / ServiceException / ErrorCode / Page* / BaseEntity
 │   ├── learnloop-framework/  # Web / Swagger / MyBatis-Plus / Redis / Security / 全局异常 / @ss
-│   ├── learnloop-system/     # system（M1.1 认证/会话/审计/初始化）及 infra / course / ai 预留分层
-│   └── learnloop-admin/      # LearnLoopApplication / HealthController / Web & Mobile AuthController
+│   ├── learnloop-system/     # system（M1 认证/会话/审计/初始化）、infra（头像）、course（M2 课程/成员/知识点/任务/学情/导出）及 ai 预留分层
+│   └── learnloop-admin/      # LearnLoopApplication / HealthController / Web & Mobile 控制器
 ├── web/                      # 教师与管理员端脚手架（Vue 3 + Vite + TypeScript + shadcn-vue）
 └── mobile/                   # 学生端脚手架（unibest / uni-app + Vue 3 + UnoCSS + WotUI）
 ```

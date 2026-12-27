@@ -752,7 +752,7 @@ class CourseTaskTrackingPostgresTest {
         assertEquals(String.valueOf(overviewCourse), arrangements.get(2).path("courseId").asText());
         assertEquals("2026-12-31", arrangements.get(2).path("date").asText());
         assertTrue(overview.path("capabilities").path("tasksReady").asBoolean());
-        assertFalse(overview.path("capabilities").path("analyticsReady").asBoolean());
+        assertTrue(overview.path("capabilities").path("analyticsReady").asBoolean());
 
         JsonNode otherOverview = ok(get(otherToken, WEB_ORIGIN, "/api/web/teaching-overview"));
         assertEquals(0, otherOverview.path("pendingDraftTaskCount").asInt());
@@ -979,6 +979,74 @@ class CourseTaskTrackingPostgresTest {
                 }
             }
             Thread.sleep(25);
+        }
+    }
+
+    /**
+     * 撤回写审计与任务状态更新同事务：审计插入失败时，任务状态、版本、变更事件与审计记录整笔回滚。
+     */
+    @Test
+    void withdrawRollsBackWhenAuditInsertFails() throws Exception {
+        insertUser("T79499", "撤回回滚教师", "teacher", "ENABLED");
+        long studentId = insertUser("2023079499", "撤回回滚学生", "student", "ENABLED");
+        String teacherToken = loginWeb("T79499");
+        long courseId = createOpenCourse(teacherToken, "撤回审计回滚课", "回滚1班");
+        addStudent(teacherToken, courseId, studentId, "2023079499");
+        long kpId = createPoint(teacherToken, courseId, "撤回回滚知识点");
+        long taskId = createAndPublish(teacherToken, courseId, kpId, "待撤回回滚任务", "说明",
+                "REQUIRED", "NORMAL", 15, "2026-12-29T15:59:00Z");
+
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate("""
+                    CREATE OR REPLACE FUNCTION fail_task_withdraw_audit() RETURNS trigger AS $$
+                    BEGIN
+                        IF NEW.event_type = 'COURSE_TASK_WITHDRAWN' THEN
+                            RAISE EXCEPTION 'simulated withdraw audit failure';
+                        END IF;
+                        RETURN NEW;
+                    END;
+                    $$ LANGUAGE plpgsql;
+                    DROP TRIGGER IF EXISTS trg_fail_task_withdraw_audit ON sys_audit_log;
+                    CREATE TRIGGER trg_fail_task_withdraw_audit
+                        BEFORE INSERT ON sys_audit_log
+                        FOR EACH ROW EXECUTE FUNCTION fail_task_withdraw_audit();
+                    """);
+        }
+        try {
+            HttpResponse<String> failedResp = send("POST", teacherToken, WEB_ORIGIN,
+                    "/api/web/courses/" + courseId + "/tasks/" + taskId + "/withdraw",
+                    "{\"version\":2,\"reason\":\"审计故障回滚校验\"}", null);
+            assertTrue(failedResp.statusCode() >= 500
+                    || objectMapper.readTree(failedResp.body()).path("code").asInt() != 0,
+                    failedResp.body());
+            try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                 Statement stmt = conn.createStatement()) {
+                assertEquals("PUBLISHED", queryString(stmt, "SELECT status FROM course_task WHERE id = " + taskId));
+                assertEquals(2, queryInt(stmt, "SELECT version FROM course_task WHERE id = " + taskId));
+                assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_task WHERE id = " + taskId + " AND withdrawn_at IS NULL"));
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task_event WHERE task_id = " + taskId + " AND event_type = 'WITHDRAWN'"));
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_TASK_WITHDRAWN' AND detail->>'taskId' = '" + taskId + "'"));
+            }
+        } finally {
+            try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                 Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("DROP TRIGGER IF EXISTS trg_fail_task_withdraw_audit ON sys_audit_log");
+                stmt.executeUpdate("DROP FUNCTION IF EXISTS fail_task_withdraw_audit()");
+            }
+        }
+
+        JsonNode withdrawn = ok(postJson(teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskId + "/withdraw",
+                "{\"version\":2,\"reason\":\"审计故障回滚校验\"}"));
+        assertEquals("WITHDRAWN", withdrawn.path("status").asText());
+        assertEquals(3, withdrawn.path("version").asInt());
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            assertEquals("WITHDRAWN", queryString(stmt, "SELECT status FROM course_task WHERE id = " + taskId));
+            assertEquals(3, queryInt(stmt, "SELECT version FROM course_task WHERE id = " + taskId));
+            assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM course_task_event WHERE task_id = " + taskId + " AND event_type = 'WITHDRAWN'"));
+            assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_TASK_WITHDRAWN' AND detail->>'taskId' = '" + taskId + "'"));
         }
     }
 

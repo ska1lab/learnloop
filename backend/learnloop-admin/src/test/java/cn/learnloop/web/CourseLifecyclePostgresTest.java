@@ -512,7 +512,7 @@ class CourseLifecyclePostgresTest {
         assertEquals(String.valueOf(c1Id), arrangement.path("courseId").asString());
         assertEquals("2026-09-01", arrangement.path("date").asString());
         assertTrue(overview.path("capabilities").path("tasksReady").asBoolean());
-        assertFalse(overview.path("capabilities").path("analyticsReady").asBoolean());
+        assertTrue(overview.path("capabilities").path("analyticsReady").asBoolean());
         assertEquals(3, overview.path("recentCourses").size());
         assertEquals("ONGOING", overview.path("recentCourses").get(0).path("status").asString());
     }

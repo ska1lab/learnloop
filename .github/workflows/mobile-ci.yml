@@ -1,0 +1,82 @@
+name: Mobile H5 CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-ci.yml"
+      - ".editorconfig"
+  pull_request:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-ci.yml"
+      - ".editorconfig"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build H5, type-check, lint & test (Node 24)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: mobile/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build H5 (generates types, pages.json & manifest.json)
+        run: pnpm build:h5
+
+      - name: Type-check
+        run: pnpm type-check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Run unit tests
+        run: pnpm test:run
+
+      - name: Forbid preview auth in mobile sources and env config
+        run: |
+          if grep -rnIiE 'VITE_ENABLE_DEV_AUTH' src/ env/; then
+            echo "::error::VITE_ENABLE_DEV_AUTH must not exist in mobile sources or env config"
+            exit 1
+          fi
+          if grep -rnIiE --exclude-dir='__tests__' 'dev-mobile-|isDevPreviewSession|isDevAuthEnabled|student_demo|learnloop2025' src/; then
+            echo "::error::Preview auth code must not remain in mobile/src"
+            exit 1
+          fi
+          echo "OK: mobile sources contain no preview auth"
+
+      - name: Scan H5 bundle for preview auth artifacts
+        run: |
+          if grep -rnIiE 'VITE_ENABLE_DEV_AUTH|dev-mobile-|student_demo|learnloop2025|本地开发预览模式' dist/build/h5/; then
+            echo "::error::H5 bundle contains preview auth artifacts"
+            exit 1
+          fi
+          echo "OK: mobile/dist/build/h5 contains no preview auth artifacts"

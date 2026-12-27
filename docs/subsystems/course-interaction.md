@@ -22,7 +22,7 @@
 | 独立管理员 | 用户、在线会话、安全审计等授权入口，以及待异常交接课程数量 |
 | 兼任管理员的教师 | 教师工作台下方增加授权范围内的系统管理快捷入口 |
 
-正式工作台移除技术栈说明和开发联调信息。保留后端健康检查接口。普通教师首页已接入真实 `GET /api/web/teaching-overview`：展示进行中课程数、待发布草稿数、未来 7 天内近期截止任务数与本人授课课程，并在“近期教学安排”列出窗口内任务到期（含课程名、任务标题、北京时间截止、优先级/要求/类型徽章，可跳转教学任务）及课程开课/结课日期（`COURSE_START`/`COURSE_END`）；支持加载、空态（明确暂无安排）、失败重试（`503` 不显示伪造零值），切换课程或刷新时先清空旧值避免残留。`analyticsReady` 仍为 `false`，不展示 M2.4 学情虚构数据。
+正式工作台移除技术栈说明和开发联调信息。保留后端健康检查接口。普通教师首页已接入真实 `GET /api/web/teaching-overview`：展示进行中课程数、待发布草稿数、未来 7 天内近期截止任务数与本人授课课程，并在“近期教学安排”列出窗口内任务到期（含课程名、任务标题、北京时间截止、优先级/要求/类型徽章，可跳转教学任务）及课程开课/结课日期（`COURSE_START`/`COURSE_END`）；支持加载、空态（明确暂无安排）、失败重试（`503` 不显示伪造零值），切换课程或刷新时先清空旧值避免残留。M2.4 学情已落地，`analyticsReady` 为 `true`。
 
 ### 课程列表与设置
 
@@ -42,7 +42,7 @@
 
 ### 知识点管理
 
-已实现 [CourseKnowledgeView.vue](../../web/src/views/courses/CourseKnowledgeView.vue) 与 [KnowledgePointImportDialog.vue](../../web/src/components/courses/KnowledgePointImportDialog.vue)：左侧为可搜索、展开和折叠的目录树，支持原生拖拽及上移/下移/移动弹窗操作，并可切换是否显示停用节点（显示停用计数）。工具栏提供受 `course:knowledge:import` 与可写状态控制的“导入 Excel”弹窗，依次支持下载 6 列标准模板、上传 `.xlsx`（5 MiB / 500 行）、树预览（`EXISTING`/`CREATE`/`SKIP` 徽章及冲突/跳过明细）与确认整批导入，更换文件或遇 `200803` 自动废弃旧预览并强制重做预览。右侧展示所选节点详情、完整路径、前置/后继知识点与关联任务占位提示。窄屏（`< lg`）下目录与详情单栏切换，详情顶部提供返回目录按钮。新增或编辑打开右侧 Sheet，前置知识点支持按名称与完整路径搜索多选。
+已实现 [CourseKnowledgeView.vue](../../web/src/views/courses/CourseKnowledgeView.vue) 与 [KnowledgePointImportDialog.vue](../../web/src/components/courses/KnowledgePointImportDialog.vue)：左侧为可搜索、展开和折叠的目录树，支持原生拖拽及上移/下移/移动弹窗操作，并可切换是否显示停用节点（显示停用计数）。工具栏提供受 `course:knowledge:import` 与可写状态控制的“导入 Excel”弹窗，依次支持下载 6 列标准模板、上传 `.xlsx`（5 MiB / 500 行）、树预览（`EXISTING`/`CREATE`/`SKIP` 徽章及冲突/跳过明细）与确认整批导入，更换文件或遇 `200803` 自动废弃旧预览并强制重做预览。右侧展示所选节点详情、完整路径、前置/后继知识点与已关联的教学任务列表。窄屏（`< lg`）下目录与详情单栏切换，详情顶部提供返回目录按钮。新增或编辑打开右侧 Sheet，前置知识点支持按名称与完整路径搜索多选。
 
 Mobile H5 课程详情页「知识点」页签已接入 [MobileKnowledgeTab.vue](../../mobile/src/components/MobileKnowledgeTab.vue) 与独立详情页 [knowledge-detail.vue](../../mobile/src/pages/course/knowledge-detail.vue)：支持展开/折叠目录、按名称搜索（搜索态自动展开祖先并在节点下展示完整路径以区分同名知识点）、查阅属性及同课 `ACTIVE` 前置/后继关系并自由跳转（不锁定学习顺序），归档课程只读；详情页已接入“关联任务”卡片，展示已向本人开放的关联任务、范围/状态/优先级标签与北京时间截止时间并跳转任务详情，返回时刷新本人进度；未接入的资料与问答仅保留纯文本说明，不提供假入口或虚构数量。
 

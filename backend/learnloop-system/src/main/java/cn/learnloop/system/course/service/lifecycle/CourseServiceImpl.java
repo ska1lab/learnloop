@@ -165,7 +165,7 @@ public class CourseServiceImpl implements ICourseService {
         vo.setUpcomingDueTaskCount(Math.toIntExact(upcomingDueTaskCount));
         vo.setRecentCourses(recentCards);
         vo.setUpcomingArrangements(arrangements);
-        vo.setCapabilities(new TeachingOverviewVO.Capabilities(true, false));
+        vo.setCapabilities(new TeachingOverviewVO.Capabilities(true, true));
         return vo;
     }
 

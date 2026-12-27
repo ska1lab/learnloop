@@ -16,7 +16,7 @@
 | 方法与路径 | 操作权限 | 输入与可观察结果 |
 | --- | --- | --- |
 | `GET /api/web/courses` | `course:course:list` | 本人授课分页，按关键词、学年学期、身份、状态筛选。返回卡片字段、本人身份及可用操作。 |
-| `GET /api/web/teaching-overview` | `course:course:overview` | 本人工作台，汇总在授课程、真实待发布草稿数 `pendingDraftTaskCount`、未来 7 天内近期截止任务数 `upcomingDueTaskCount`、近期安排 `upcomingArrangements` 与 `recentCourses`（`capabilities.tasksReady=true`、`analyticsReady=false`）。`upcomingArrangements` 为 `TASK_DUE`（附 `courseId/courseName/className/courseStatus/taskId/title/taskType/priority/requirement/dueAt`）或 `COURSE_START`/`COURSE_END`（附课程信息与北京日期 `date`），时间升序最多 20 条；仅含授权课程，失败返回 `503`。 |
+| `GET /api/web/teaching-overview` | `course:course:overview` | 本人工作台，汇总在授课程、真实待发布草稿数 `pendingDraftTaskCount`、未来 7 天内近期截止任务数 `upcomingDueTaskCount`、近期安排 `upcomingArrangements` 与 `recentCourses`（`capabilities.tasksReady=true`、`analyticsReady=true`）。`upcomingArrangements` 为 `TASK_DUE`（附 `courseId/courseName/className/courseStatus/taskId/title/taskType/priority/requirement/dueAt`）或 `COURSE_START`/`COURSE_END`（附课程信息与北京日期 `date`），时间升序最多 20 条；仅含授权课程，失败返回 `503`。 |
 | `POST /api/web/courses` | `course:course:create` | 按[基本信息](course-loop.md#课程基本信息)建筹备课程，创建者成为负责人。 |
 | `GET W` | `course:course:query` | 基本信息、负责人、状态、版本与可用操作。 |
 | `PATCH W` | `course:course:update` | 负责人编辑基本信息，不能更换编号、状态或负责人。 |
