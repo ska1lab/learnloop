@@ -10,6 +10,7 @@ import {
   mobileAnalyticsPercentWidthValue,
 } from '@/api/courseAnalytics'
 import { formatTaskPriority, formatTaskType } from '@/api/courseTasks'
+import MobileAnalyticsTrendPanel from '@/components/MobileAnalyticsTrendPanel.vue'
 import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 
@@ -86,6 +87,10 @@ async function load() {
 
 function retry() {
   void load()
+}
+
+function onTrendForbidden(message: string) {
+  emit('forbidden', message || '无权访问该课程或您已不再是该课程成员')
 }
 
 function openTask(taskId: string) {
@@ -261,6 +266,9 @@ onBeforeUnmount(() => {
           按本人有效必做任务人次计算，不平均个人百分比；未完成包含尚未到期、已逾期未完成与无截止未完成。
         </view>
       </view>
+
+      <!-- 本人完成趋势独立区块：范围切换不改动上方统计 -->
+      <MobileAnalyticsTrendPanel :course-id="courseId" @forbidden="onTrendForbidden" />
 
       <!-- 已截止必做进度 -->
       <view class="ll-card p-4" data-testid="progress-deadlines">

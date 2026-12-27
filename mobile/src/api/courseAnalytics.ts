@@ -131,3 +131,47 @@ export function buildMobileDeadlineItems(deadlines: MobileAnalyticsDeadline): Mo
     { key: 'dueCompleted', label: '已截止完成率', ratio: deadlines.dueCompleted },
   ]
 }
+
+export const MOBILE_ANALYTICS_TREND_RANGE_OPTIONS = [7, 14, 30] as const
+export type MobileAnalyticsTrendPreset = (typeof MOBILE_ANALYTICS_TREND_RANGE_OPTIONS)[number]
+
+export interface MobileAnalyticsTrendDay {
+  date: string
+  completedCount: number
+}
+
+export interface MobileCourseAnalyticsTrend {
+  meta: MobileAnalyticsMeta
+  courseId: string
+  mode: 'RANGE' | 'CUSTOM'
+  presetDays: number | null
+  from: string
+  to: string
+  totalCompletedCount: number
+  items: MobileAnalyticsTrendDay[]
+}
+
+export interface MobileAnalyticsTrendQuery {
+  range?: MobileAnalyticsTrendPreset | ''
+  from?: string
+  to?: string
+}
+
+export function fetchMobileCourseAnalyticsTrendApi(
+  courseId: string,
+  query: MobileAnalyticsTrendQuery = {},
+): Promise<MobileCourseAnalyticsTrend> {
+  const params: Record<string, string | number> = {}
+  if (query.range !== undefined && query.range !== '')
+    params.range = query.range
+  if (query.from?.trim())
+    params.from = query.from.trim()
+  if (query.to?.trim())
+    params.to = query.to.trim()
+  return http<MobileCourseAnalyticsTrend>({
+    url: `/api/mobile/courses/${encodeURIComponent(courseId)}/analytics/me/trend`,
+    method: 'GET',
+    query: Object.keys(params).length > 0 ? params : undefined,
+    hideErrorToast: true,
+  })
+}

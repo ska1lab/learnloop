@@ -1,7 +1,15 @@
-import type { MobileCourseAnalytics } from '@/api/courseAnalytics'
+import type {
+  MobileAnalyticsTrendQuery,
+  MobileCourseAnalytics,
+  MobileCourseAnalyticsTrend,
+} from '@/api/courseAnalytics'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE, fetchMobileCourseAnalyticsApi } from '@/api/courseAnalytics'
+import {
+  COURSE_ANALYTICS_BATCH_UNAVAILABLE_CODE,
+  fetchMobileCourseAnalyticsApi,
+  fetchMobileCourseAnalyticsTrendApi,
+} from '@/api/courseAnalytics'
 import { isMobileApiError } from '@/http/tools/enum'
 
 export type MobileAnalyticsErrorType
@@ -34,7 +42,13 @@ export const useMobileAnalyticsStore = defineStore('mobileAnalytics', () => {
   const loading = ref(false)
   const error = ref('')
   const errorType = ref<MobileAnalyticsErrorType>(null)
+  const trendCache = ref<Record<string, MobileCourseAnalyticsTrend>>({})
+  const trendCourseId = ref('')
+  const trendLoading = ref(false)
+  const trendError = ref('')
+  const trendErrorType = ref<MobileAnalyticsErrorType>(null)
   let seq = 0
+  let trendSeq = 0
 
   function getAnalytics(courseId: string): MobileCourseAnalytics | null {
     const id = courseId.trim()
@@ -43,10 +57,31 @@ export const useMobileAnalyticsStore = defineStore('mobileAnalytics', () => {
     return cache.value[id] ?? null
   }
 
+  function getTrend(courseId: string): MobileCourseAnalyticsTrend | null {
+    const id = courseId.trim()
+    if (!id)
+      return null
+    return trendCache.value[id] ?? null
+  }
+
+  function deleteTrendCache(courseId: string) {
+    const next = { ...trendCache.value }
+    delete next[courseId]
+    trendCache.value = next
+  }
+
   function removeCachedCourse(courseId: string) {
     const next = { ...cache.value }
     delete next[courseId]
     cache.value = next
+    deleteTrendCache(courseId)
+    if (trendCourseId.value === courseId) {
+      trendSeq += 1
+      trendCourseId.value = ''
+      trendLoading.value = false
+      trendError.value = ''
+      trendErrorType.value = null
+    }
   }
 
   function clearCache(expectedCourseId?: string) {
@@ -70,6 +105,12 @@ export const useMobileAnalyticsStore = defineStore('mobileAnalytics', () => {
     loading.value = false
     error.value = ''
     errorType.value = null
+    trendSeq += 1
+    trendCache.value = {}
+    trendCourseId.value = ''
+    trendLoading.value = false
+    trendError.value = ''
+    trendErrorType.value = null
   }
 
   async function loadAnalytics(courseId: string): Promise<MobileCourseAnalytics | null> {
@@ -126,14 +167,86 @@ export const useMobileAnalyticsStore = defineStore('mobileAnalytics', () => {
     }
   }
 
+  function invalidateTrendRequest(courseId: string) {
+    const normalized = courseId.trim()
+    if (!normalized || trendCourseId.value !== normalized)
+      return
+    trendSeq += 1
+    trendLoading.value = false
+  }
+
+  async function loadTrend(
+    courseId: string,
+    query: MobileAnalyticsTrendQuery = { range: 14 },
+  ): Promise<MobileCourseAnalyticsTrend | null> {
+    const normalized = courseId.trim()
+    const requestSeq = ++trendSeq
+    if (trendCourseId.value !== normalized)
+      trendCourseId.value = normalized
+    trendError.value = ''
+    trendErrorType.value = null
+
+    if (!normalized) {
+      trendLoading.value = false
+      trendErrorType.value = 'other'
+      trendError.value = '无效的课程标识'
+      return null
+    }
+
+    trendLoading.value = true
+    try {
+      const res = await fetchMobileCourseAnalyticsTrendApi(normalized, query)
+      if (requestSeq !== trendSeq || trendCourseId.value !== normalized)
+        return null
+      trendCache.value = { ...trendCache.value, [normalized]: res }
+      return res
+    }
+    catch (err) {
+      if (requestSeq !== trendSeq || trendCourseId.value !== normalized)
+        return null
+      if (isForbiddenError(err)) {
+        deleteTrendCache(normalized)
+        trendErrorType.value = 'forbidden'
+        trendError.value = errorMessage(err, '无权访问该课程或您已不再是该课程成员')
+      }
+      else if (isBatchUnavailableError(err)) {
+        deleteTrendCache(normalized)
+        trendErrorType.value = 'batch_unavailable'
+        trendError.value = '该课程趋势统计批次暂不可用：暂无归档快照或不包含本人记录，不展示实时值。'
+      }
+      else if (isServiceUnavailableError(err)) {
+        trendErrorType.value = 'service_unavailable'
+        trendError.value = errorMessage(err, '趋势服务暂不可用，请稍后重试')
+      }
+      else {
+        trendErrorType.value = 'other'
+        trendError.value = errorMessage(err, '加载本人完成趋势失败，请稍后重试')
+      }
+      return null
+    }
+    finally {
+      if (requestSeq === trendSeq && trendCourseId.value === normalized) {
+        trendLoading.value = false
+      }
+    }
+  }
+
   return {
     cache,
     activeCourseId,
     loading,
     error,
     errorType,
+    trendCache,
+    trendCourseId,
+    trendLoading,
+    trendError,
+    trendErrorType,
     getAnalytics,
     loadAnalytics,
+    getTrend,
+    loadTrend,
+    invalidateTrendRequest,
     clearCache,
   }
 })

@@ -2,6 +2,7 @@
 import {
   buildMobileDeadlineItems,
   fetchMobileCourseAnalyticsApi,
+  fetchMobileCourseAnalyticsTrendApi,
   formatMobileAnalyticsPercent,
   formatMobileAnalyticsPercentValue,
   formatMobileAnalyticsRatioCount,
@@ -32,6 +33,26 @@ describe('mobile course analytics api', () => {
       hideErrorToast: true,
     })
     expect(JSON.stringify(mockedHttp.mock.calls[0])).not.toContain('studentId')
+  })
+
+  it('requests the own trend endpoint with range or custom dates and no studentId or snapshotId', async () => {
+    await fetchMobileCourseAnalyticsTrendApi('101', { range: 7 })
+    expect(mockedHttp).toHaveBeenLastCalledWith({
+      url: '/api/mobile/courses/101/analytics/me/trend',
+      method: 'GET',
+      query: { range: 7 },
+      hideErrorToast: true,
+    })
+    expect(JSON.stringify(mockedHttp.mock.calls[0])).not.toContain('studentId')
+    expect(JSON.stringify(mockedHttp.mock.calls[0])).not.toContain('snapshotId')
+
+    await fetchMobileCourseAnalyticsTrendApi('101', { from: '2026-12-01', to: '2026-12-07' })
+    expect(mockedHttp).toHaveBeenLastCalledWith({
+      url: '/api/mobile/courses/101/analytics/me/trend',
+      method: 'GET',
+      query: { from: '2026-12-01', to: '2026-12-07' },
+      hideErrorToast: true,
+    })
   })
 
   it('formats ratios with 暂无数据 for null or missing percent', () => {

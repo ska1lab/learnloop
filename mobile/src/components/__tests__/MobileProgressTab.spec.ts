@@ -1,5 +1,5 @@
 // @vitest-environment node
-import type { MobileCourseAnalytics } from '@/api/courseAnalytics'
+import type { MobileCourseAnalytics, MobileCourseAnalyticsTrend } from '@/api/courseAnalytics'
 import { createSSRApp, effectScope, nextTick, ssrContextKey, unref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createPinia, setActivePinia } from 'pinia'
@@ -14,10 +14,12 @@ vi.mock('@/api/courseAnalytics', async (importOriginal) => {
   return {
     ...actual,
     fetchMobileCourseAnalyticsApi: vi.fn(),
+    fetchMobileCourseAnalyticsTrendApi: vi.fn(),
   }
 })
 
 const mockedFetch = vi.mocked(analyticsApi.fetchMobileCourseAnalyticsApi)
+const mockedTrendFetch = vi.mocked(analyticsApi.fetchMobileCourseAnalyticsTrendApi)
 
 function makeAnalytics(overrides: Partial<MobileCourseAnalytics> = {}): MobileCourseAnalytics {
   return {
@@ -62,6 +64,29 @@ function makeAnalytics(overrides: Partial<MobileCourseAnalytics> = {}): MobileCo
         totalCount: 2,
         percent: 50,
       },
+    ],
+    ...overrides,
+  }
+}
+
+function makeTrend(overrides: Partial<MobileCourseAnalyticsTrend> = {}): MobileCourseAnalyticsTrend {
+  return {
+    meta: {
+      source: 'LIVE',
+      asOf: '2026-12-28T16:00:00Z',
+      metricVersion: 'M2.4-v1',
+      snapshotId: null,
+    },
+    courseId: '101',
+    mode: 'RANGE',
+    presetDays: 14,
+    from: '2026-12-16',
+    to: '2026-12-18',
+    totalCompletedCount: 2,
+    items: [
+      { date: '2026-12-16', completedCount: 0 },
+      { date: '2026-12-17', completedCount: 2 },
+      { date: '2026-12-18', completedCount: 0 },
     ],
     ...overrides,
   }
@@ -263,6 +288,44 @@ describe('mobileProgressTab', () => {
     await nextTick()
     expect(unref(page.errorType)).toBeNull()
     expect(unref(page.analytics)?.courseId).toBe('101')
+  })
+
+  it('renders personal trend and range changes keep overview metrics without reloading overview', async () => {
+    mockedFetch.mockResolvedValueOnce(makeAnalytics())
+    mockedTrendFetch.mockResolvedValueOnce(makeTrend())
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useMobileAnalyticsStore()
+    await store.loadAnalytics('101')
+    await store.loadTrend('101', { range: 14 })
+
+    const html = await renderWithStore(pinia)
+    expect(html).toContain('本人完成趋势（北京时间自然日）')
+    expect(html).toContain('2026-12-16 至 2026-12-18（北京时间）')
+    expect(html).toContain('12-16：0')
+    expect(html).toContain('60.0%')
+    expect(html).toContain('3 / 5')
+    expect(html).not.toContain('待关注')
+
+    mockedTrendFetch.mockResolvedValueOnce(makeTrend({
+      presetDays: 7,
+      from: '2026-12-23',
+      to: '2026-12-29',
+      totalCompletedCount: 5,
+      items: [
+        { date: '2026-12-23', completedCount: 0 },
+        { date: '2026-12-29', completedCount: 5 },
+      ],
+    }))
+    await store.loadTrend('101', { range: 7 })
+    expect(mockedFetch).toHaveBeenCalledTimes(1)
+
+    const switchedHtml = await renderWithStore(pinia)
+    expect(switchedHtml).toContain('2026-12-23 至 2026-12-29（北京时间）')
+    expect(switchedHtml).toContain('12-23：0')
+    expect(switchedHtml).toContain('60.0%')
+    expect(switchedHtml).toContain('3 / 5')
+    expect(switchedHtml).toContain('B+树索引')
   })
 
   it('supports retry after 503 and navigates upcoming deadline tasks to task detail', async () => {
