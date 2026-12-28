@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Loader2, Search } from 'lucide-vue-next'
 import { runQaRetrievalTestApi } from '@/api/qa'
 import QaScopePicker from '@/components/qa/QaScopePicker.vue'
@@ -10,6 +10,7 @@ import type { MaterialListItem } from '@/types/material'
 import type { KnowledgeTreeNode } from '@/types/courseKnowledge'
 import type { QaRetrievalTestResult, QaScope } from '@/types/qa'
 import { describeQaError, validateQaQuestion, validateQaScope } from '@/utils/qa'
+import { isApiError } from '@/utils/request'
 
 const props = defineProps<{
   courseId: string
@@ -24,6 +25,26 @@ const error = ref('')
 const result = ref<QaRetrievalTestResult | null>(null)
 
 const scopeError = computed(() => validateQaScope(scope.value))
+const emit = defineEmits<{ forbidden: [message?: string] }>()
+let runSeq = 0
+let unmounted = false
+
+watch(
+  () => props.courseId,
+  () => {
+    runSeq += 1
+    question.value = ''
+    scope.value = { type: 'ALL_COURSE' }
+    result.value = null
+    error.value = ''
+    loading.value = false
+  },
+)
+
+onBeforeUnmount(() => {
+  unmounted = true
+  runSeq += 1
+})
 
 async function run() {
   if (loading.value) return
@@ -36,18 +57,27 @@ async function run() {
     error.value = scopeError.value
     return
   }
+  const seq = ++runSeq
+  const targetCourse = props.courseId
   loading.value = true
   error.value = ''
   try {
-    result.value = await runQaRetrievalTestApi(props.courseId, {
+    const res = await runQaRetrievalTestApi(targetCourse, {
       question: question.value.trim(),
       scope: scope.value,
     })
+    if (unmounted || seq !== runSeq || props.courseId !== targetCourse) return
+    result.value = res
   } catch (err) {
+    if (unmounted || seq !== runSeq || props.courseId !== targetCourse) return
     result.value = null
+    if (isApiError(err) && err.kind === 'forbidden') {
+      emit('forbidden', err.message)
+      return
+    }
     error.value = describeQaError(err, '检索诊断失败')
   } finally {
-    loading.value = false
+    if (seq === runSeq) loading.value = false
   }
 }
 

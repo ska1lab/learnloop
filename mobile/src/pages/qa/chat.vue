@@ -246,8 +246,12 @@ async function stopTurn(turn: MobileQaTurn) {
     return
   clearPoll()
   const updated = await qaStore.stopTurn(courseId.value, turn.id)
-  if (updated && isActiveMobileQaTurn(updated))
+  if (updated && isActiveMobileQaTurn(updated)) {
     schedulePoll(updated, 1)
+  }
+  else if (!updated && isActiveMobileQaTurn(turn) && !qaStore.forbidden) {
+    schedulePoll(turn, 1)
+  }
 }
 
 async function retryLastTurn() {

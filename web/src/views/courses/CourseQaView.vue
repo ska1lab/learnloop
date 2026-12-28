@@ -505,6 +505,10 @@ async function renameConversation(item: QaConversationSummary) {
     if (activeConversation.value?.id === item.id) activeConversation.value = updated
     void loadConversations(false)
   } catch (err) {
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
     actionError.value = describeQaError(err, '重命名会话失败')
   }
 }
@@ -886,6 +890,7 @@ onBeforeUnmount(() => {
             :course-id="courseId"
             :materials="materialOptions"
             :knowledge-points="knowledgeOptions"
+            @forbidden="handleForbidden"
           />
 
           <p

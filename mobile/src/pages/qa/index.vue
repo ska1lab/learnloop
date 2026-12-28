@@ -3,6 +3,7 @@ import type { MobileCourseCard } from '@/api/courses'
 import type { MobileQaConversationSummary, MobileQaMaterialOption, MobileQaScope } from '@/api/qa'
 import { onShow } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
+
 import { fetchMobileCoursesApi } from '@/api/courses'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { fetchMobileQaMaterialOptionsApi } from '@/api/qaOptions'
@@ -34,7 +35,16 @@ const pendingDeleteId = ref('')
 let coursesLoaded = false
 
 const selectedCourse = computed(() => courses.value.find(item => item.id === selectedCourseId.value) ?? null)
-const canDelete = computed(() => Boolean(pendingDeleteId.value))
+const optionsLoadingFor = ref('')
+let optionsSeq = 0
+
+function clearScopeOptions() {
+  optionsSeq += 1
+  materialOptions.value = []
+  knowledgeOptions.value = []
+  optionsError.value = ''
+  optionsLoading.value = false
+}
 
 function readStoredCourse(): string {
   try {
@@ -87,6 +97,7 @@ async function selectCourse(courseId: string) {
   selectedCourseId.value = courseId
   pendingDeleteId.value = ''
   scopeSheetOpen.value = false
+  clearScopeOptions()
   if (!courseId) {
     qaStore.reset()
     return
@@ -116,14 +127,19 @@ async function openScopeSheet() {
   pendingDeleteId.value = ''
   optionsError.value = ''
   scopeSheetOpen.value = true
-  if (materialOptions.value.length > 0 || knowledgeOptions.value.length > 0)
+  const targetCourse = selectedCourseId.value
+  if (optionsLoadingFor.value === targetCourse && (materialOptions.value.length > 0 || knowledgeOptions.value.length > 0))
     return
+  const seq = ++optionsSeq
+  optionsLoadingFor.value = targetCourse
   optionsLoading.value = true
   try {
     const [materials, tree] = await Promise.all([
-      fetchMobileQaMaterialOptionsApi(selectedCourseId.value),
-      fetchMobileKnowledgeTreeApi(selectedCourseId.value),
+      fetchMobileQaMaterialOptionsApi(targetCourse),
+      fetchMobileKnowledgeTreeApi(targetCourse),
     ])
+    if (seq !== optionsSeq || selectedCourseId.value !== targetCourse)
+      return
     materialOptions.value = materials
     const points: Array<{ id: string, name: string, fullPath: string }> = []
     const walk = (nodes: Array<{ id: string, nodeType: string, name: string, fullPath: string, children: any[] }>) => {
@@ -138,10 +154,15 @@ async function openScopeSheet() {
     knowledgeOptions.value = points
   }
   catch (err) {
+    if (seq !== optionsSeq || selectedCourseId.value !== targetCourse)
+      return
+    materialOptions.value = []
+    knowledgeOptions.value = []
     optionsError.value = describeMobileQaError(err, '加载提问范围选项失败')
   }
   finally {
-    optionsLoading.value = false
+    if (seq === optionsSeq)
+      optionsLoading.value = false
   }
 }
 
@@ -348,7 +369,6 @@ onShow(() => {
                 v-if="pendingDeleteId !== item.id"
                 class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#b43e32]"
                 :data-testid="`qa-delete-conversation-${item.id}`"
-                :disabled="!canDelete"
                 @click="askDelete(item)"
               >
                 删除会话

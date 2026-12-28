@@ -177,7 +177,9 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       })
       if (seq !== listSeq || courseId.value !== targetCourse)
         return null
-      conversations.value = res.list
+      conversations.value = pageNo.value > 1
+        ? [...conversations.value, ...res.list.filter(item => !conversations.value.some(existing => existing.id === item.id))]
+        : res.list
       total.value = res.total
       return res.list
     }
@@ -190,8 +192,13 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       }
       if (isMobileApiError(err) && err.type === 'canceled')
         return null
-      conversations.value = []
-      total.value = 0
+      if (pageNo.value > 1) {
+        pageNo.value -= 1
+      }
+      else {
+        conversations.value = []
+        total.value = 0
+      }
       listError.value = describeMobileQaError(err, '加载问答历史失败')
       return null
     }
