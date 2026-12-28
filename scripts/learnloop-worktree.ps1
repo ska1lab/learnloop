@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][ValidateRange(1,2147483647)][int]$Issue,
-    [ValidateSet('Check','Create','Verify')][string]$Action = 'Check',
+    [ValidateSet('Check','Create','Prepare','Verify')][string]$Action = 'Check',
     [ValidateRange(1,5)][int]$Slot,
     [ValidatePattern('^[a-fA-F0-9]{40}$')][string]$PlanHead,
     [switch]$VerifyM2Acceptance
@@ -65,8 +65,15 @@ function Assert-M2Acceptance($Base) {
     }
 }
 
+function Test-MainMerge($Pr, $Base) {
+    if ($Pr.state -ne 'MERGED' -or $Pr.baseRefName -cne 'main' -or !$Pr.mergeCommit -or
+        $Pr.mergeCommit.oid -notmatch '^[0-9a-f]{40}$') { return $false }
+    git merge-base --is-ancestor $Pr.mergeCommit.oid $Base
+    return $LASTEXITCODE -eq 0
+}
+
 function Assert-Merged([int]$Number, $Base) {
-    $dep = Get-GitHubJson issue view $Number --repo $repo --json 'state,stateReason,closedByPullRequestsReferences'
+    $dep = Get-GitHubJson issue view $Number --repo $repo --json 'state,stateReason,closedByPullRequestsReferences,comments'
     if ($dep.state -ne 'CLOSED' -or $dep.stateReason -ne 'COMPLETED') { throw "Blocked by #$Number (not completed)." }
     if ($VerifyM2Acceptance -and $Number -eq 70 -and @($dep.closedByPullRequestsReferences).Count -eq 0) {
         Assert-M2Acceptance $Base
@@ -75,16 +82,33 @@ function Assert-Merged([int]$Number, $Base) {
     foreach ($ref in $dep.closedByPullRequestsReferences) {
         if ($ref.url -ne "https://github.com/$repo/pull/$($ref.number)") { continue }
         $pr = Get-GitHubJson pr view $ref.number --repo $repo --json 'state,baseRefName,mergeCommit'
-        if ($pr.state -eq 'MERGED' -and $pr.baseRefName -eq 'main' -and $pr.mergeCommit -and $pr.mergeCommit.oid -match '^[0-9a-f]{40}$') {
-            git merge-base --is-ancestor $pr.mergeCommit.oid $Base
-            if ($LASTEXITCODE -eq 0) { return }
+        if (Test-MainMerge $pr $Base) { return }
+    }
+    # A "Refs" PR does not populate closing references. Use one explicit maintainer
+    # record to locate the PR and independently check its identity and ancestry.
+    if ($Number -ne 70 -and @($dep.closedByPullRequestsReferences).Count -eq 0) {
+        $records = @(foreach ($comment in $dep.comments) {
+            if ($comment.authorAssociation -in 'OWNER','MEMBER','COLLABORATOR' -and
+                $comment.body -match '^\s*Merged via PR #([1-9][0-9]{0,8}) \(merge commit ([0-9a-f]{7,40})\)(?:\.|\s|$)') {
+                [pscustomobject]@{ Pull = [int]$Matches[1]; Prefix = $Matches[2] }
+            }
+        })
+        if ($records.Count -eq 1) {
+            $record = $records[0]
+            $pr = Get-GitHubJson pr view $record.Pull --repo $repo --json 'url,isCrossRepository,headRefName,state,baseRefName,mergeCommit'
+            if ($pr.url -eq "https://github.com/$repo/pull/$($record.Pull)" -and $pr.isCrossRepository -eq $false -and
+                $pr.headRefName -cmatch "^issue-$Number(-|$)" -and (Test-MainMerge $pr $Base) -and
+                $pr.mergeCommit.oid -like "$($record.Prefix)*") {
+                Write-Verbose "Verified #$Number via PR #$($record.Pull) at $($pr.mergeCommit.oid)."
+                return
+            }
         }
     }
     throw "No linked merge into the checked main baseline for #$Number. Review manually."
 }
 
 if ($Action -eq 'Create' -and !$Slot) { throw 'Create requires an allocated -Slot (1..5).' }
-if ($Action -eq 'Verify' -and !$PlanHead) { throw 'Verify requires the full approved -PlanHead.' }
+if ($Action -in 'Prepare','Verify' -and !$PlanHead) { throw "$Action requires the full approved -PlanHead." }
 $root = (Resolve-Path (Git-Read rev-parse --show-toplevel)).Path
 if ($root -ne (Get-Location).Path) { throw 'Run from the worktree root.' }
 $origin = Git-Read remote get-url origin
@@ -105,25 +129,48 @@ $branch = Git-Read branch --show-current
 $trees = @(Git-Read worktree list --porcelain)
 $issuePattern = "^branch refs/heads/issue-$Issue(-|$)"
 $target = Join-Path (Split-Path $root -Parent) "learnloop-$Issue"
-if ($Action -eq 'Verify') {
-    if ($branch -notmatch "^issue-$Issue(-|$)" -or $headSha -ne $PlanHead) { throw 'Wrong issue branch or stale plan HEAD.' }
+$detached = $Action -eq 'Prepare' -and !$branch
+if ($Action -in 'Prepare','Verify') {
+    if ((!$detached -and $branch -notmatch "^issue-$Issue(-|$)") -or $headSha -ne $PlanHead) { throw 'Wrong issue branch or stale plan HEAD.' }
     if (Git-Read status --porcelain) { throw 'Working tree changed. Reconcile before implementation.' }
-    git merge-base --is-ancestor $base HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Current main is not an ancestor. Reconcile and re-plan.' }
+    if ($detached) {
+        $dirs = @(Git-Read rev-parse --path-format=absolute --git-dir --git-common-dir)
+        if ($dirs.Count -ne 2 -or $dirs[0] -eq $dirs[1]) { throw 'Prepare requires a linked worktree for detached HEAD.' }
+        if ($headSha -ne $base) { throw 'Detached HEAD must match latest main. Recreate from the current base.' }
+    } else {
+        git merge-base --is-ancestor $base HEAD
+        if ($LASTEXITCODE -ne 0) { throw 'Current main is not an ancestor. Reconcile and re-plan.' }
+    }
 }
-if ($Action -eq 'Create') {
+if ($Action -eq 'Create' -or $detached) {
     $created = $false
     if (@($ticket.assignees).Count -or @($ticket.closedByPullRequestsReferences).Count) { throw 'Existing assignment or linked PR; review manually.' }
-    if ((Git-Read status --porcelain) -or ($trees -match $issuePattern) -or (Test-Path -LiteralPath $target)) {
+    if ((Git-Read status --porcelain) -or ($trees -match $issuePattern) -or
+        ($Action -eq 'Create' -and (Test-Path -LiteralPath $target))) {
         throw 'Dirty coordinator, existing issue worktree or occupied path.'
     }
     $branches = @(Git-Read for-each-ref '--format=%(refname:short)' refs/heads)
     if (($branches -match "^issue-$Issue(-|$)") -or (Git-Read ls-remote --heads origin "refs/heads/issue-$Issue" "refs/heads/issue-$Issue-*")) {
         throw 'Existing issue branch. Do not overwrite.'
     }
-    if (($trees -match "^branch refs/heads/issue-\d+-slot-$Slot$") -or @($trees -match '^branch refs/heads/issue-\d+').Count -ge 5) {
+    if (($Action -eq 'Create' -and ($trees -match "^branch refs/heads/issue-\d+-slot-$Slot$")) -or
+        @($trees -match '^branch refs/heads/issue-\d+').Count -ge 5) {
         throw 'Slot busy or local issue worktree limit reached.'
     }
+}
+if ($detached) {
+    $newBranch = "issue-$Issue"
+    if ($PSCmdlet.ShouldProcess($root, "Create $newBranch at detached HEAD $headSha")) {
+        if ((Git-Read branch --show-current) -or (Git-Read rev-parse HEAD) -ne $PlanHead -or (Git-Read status --porcelain)) {
+            throw 'Worktree changed during preparation. Re-check the plan.'
+        }
+        git switch -c $newBranch
+        if ($LASTEXITCODE -ne 0) { throw 'Branch creation failed. Inspect the current worktree.' }
+        $branch = Git-Read branch --show-current
+        $trees = @(Git-Read worktree list --porcelain)
+    }
+}
+if ($Action -eq 'Create') {
     $newBranch = "issue-$Issue-slot-$Slot"
     if ($PSCmdlet.ShouldProcess($target, "Create $newBranch at $base")) {
         git worktree add -b $newBranch $target $base
@@ -137,7 +184,11 @@ if ($Action -eq 'Create') {
     Assignees = @($ticket.assignees | ForEach-Object { $_.login }) -join ','
     LinkedPRs = @($ticket.closedByPullRequestsReferences | ForEach-Object { $_.number }) -join ','
     ExistingTrees = ($trees -match $issuePattern) -join ','
-    Next = 'Check discussion, file ownership, environment allocation and human approval separately.'
+    Next = switch ($Action) {
+        'Prepare' { 'Verify with the original PlanHead before any implementation.' }
+        'Verify'  { 'Proceed only within the scope authorized for this session.' }
+        default   { 'Check discussion, file ownership, environment allocation and session authorization separately.' }
+    }
 }
 if ($Action -eq 'Create') {
     [pscustomobject]@{
