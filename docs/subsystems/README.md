@@ -23,7 +23,24 @@
 | 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | E03 课程资料、私有原件、隐藏内容检测与授权下载后端（V025/V026）与 E04 独立文档解析组件已实现；Web/H5 页面与索引/检索/问答待实现 |
 | M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | 模型接入 E02（#96：V023–V024、凭据保护、受控出口、动态注册表、管理接口与审计）、资料管理 E03（#97：V025–V026、私有原件、隐藏内容、配额幂等与留存维护）与解析组件 E04（#98）已实现；索引、检索与问答仍为设计基线 |
 | M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | E02、E03 阶段自动化证据（含真实 PostgreSQL 零跳过）与 E04 解析层 C01–C05/H24 自动化证据已登记；其余场景与真实模型/浏览器/离线评测未运行 |
-| 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | 设计基线（待实现） |
+| M4 师生智能体、人工确认与动态学习闭环 | [agent-delivery.md](agent-delivery.md) | 324 项决策已冻结，[父规格 #113](https://github.com/ska1lab/learnloop/issues/113) 与 15 个子 Issue 已登记，业务待实现 |
+| M4 Web 与学生 H5 交互 | [agent-interaction.md](agent-interaction.md) | 页面与跨端交互已冻结，待实现 |
+| M4 运行额度与管理 | [agent-governance.md](agent-governance.md) | 计量、批量反馈与管理端已冻结，待实现及实测 |
+| M4 论文实验与指标 | [agent-evaluation.md](agent-evaluation.md) | 160 个基础样本的实验设计已冻结，未运行 |
+| M4 交付验收 | [agent-acceptance.md](agent-acceptance.md) | 75 项验收矩阵已冻结，未运行 |
+| 师生 Agent 与人工确认工作流 | [agent-workflow.md](agent-workflow.md) | M4 角色、执行与人工确认边界已确认，待实现 |
+| M4 智能体草案与人工确认 | [agent-confirmation.md](agent-confirmation.md) | 草案生命周期、采纳规则、版本冲突和确认事务已确认，待实现 |
+| M4 智能体权限、隐私与安全 | [agent-security.md](agent-security.md) | 逐次授权、数据用途、自动建议、共享撤销与留存规则已确认，待实现 |
+| M4 后端工程、数据模型与 API | [agent-engineering.md](agent-engineering.md) | 模块、持久化、事务、接口与迁移依赖已确认，待实现 |
+| M4 智能体执行与恢复 | [agent-execution.md](agent-execution.md) | 规划、工具请求、执行预算与恢复规则已确认，待实现及真实模型验证 |
+| M4 师生助手工具 | [agent-tools.md](agent-tools.md) | 工具清单、授权、结果与业务依据已确认，待实现及联调 |
+| M4 Spring AI 与课程检索 | [agent-rag.md](agent-rag.md) | 模型调用、受控检索、结果依据与模型切换规则已确认，待实现及联调 |
+| M4 助手会话与记忆 | [agent-memory.md](agent-memory.md) | 连续追问、历史上下文、显式偏好及会话删除规则已确认，待实现 |
+| M4 教师助手 | [agent-teacher.md](agent-teacher.md) | 教师业务流程与结果受众已确认，待实现 |
+| M4 学生助手 | [agent-student.md](agent-student.md) | 学习辅助、私人内容使用与计划进展共享范围已确认，待实现 |
+| M4 作业与教师评价 | [agent-assignments.md](agent-assignments.md) | 提交、订正、批改与任务进度规则已确认，待实现 |
+| M4 课程笔记与错题本 | [agent-learning-records.md](agent-learning-records.md) | 私人学习记录、版本与复习规则已确认，待实现 |
+| M4 动态学习计划 | [agent-study-plan.md](agent-study-plan.md) | 排程、调整与对照实验方案已确认，待实现，初始参数待校准 |
 | 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 全部接口（#39–#46）与 `101001`/`101002`/`101003` 错误码已实现 |
 
 ## 维护规则
