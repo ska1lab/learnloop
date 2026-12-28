@@ -1,0 +1,180 @@
+[
+  {
+    "question_id": "T-Q1",
+    "run_id": "RUN-T-Q1",
+    "status": "COMPLETED",
+    "business_result": "ANSWERED",
+    "retrieval": {
+      "candidates": [
+        {
+          "rank": 1,
+          "material_id": "TEST-M2",
+          "version": "v1",
+          "text": "sigma tau upsilon phi chi"
+        },
+        {
+          "rank": 2,
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "Zeta eta theta iota kappa."
+        },
+        {
+          "rank": 3,
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "alpha beta gamma delta epsilon."
+        }
+      ],
+      "final_evidence": [
+        {
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "alpha beta gamma delta epsilon."
+        }
+      ]
+    },
+    "answer": {
+      "text": "Alpha beta gamma delta and zeta eta theta iota.",
+      "is_substantive": true,
+      "discloses_evidence_gap": false
+    },
+    "citations": [
+      {
+        "citation_id": "1",
+        "structural_valid": true,
+        "location_verified": true,
+        "fabricated": false
+      },
+      {
+        "citation_id": "2",
+        "structural_valid": true,
+        "location_verified": true,
+        "fabricated": false
+      }
+    ]
+  },
+  {
+    "question_id": "T-Q2",
+    "run_id": "RUN-T-Q2",
+    "status": "COMPLETED",
+    "business_result": "ANSWERED",
+    "retrieval": {
+      "candidates": [
+        {
+          "rank": 1,
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "no match here"
+        },
+        {
+          "rank": 2,
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "no match here"
+        },
+        {
+          "rank": 3,
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "no match here"
+        },
+        {
+          "rank": 4,
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "no match here"
+        },
+        {
+          "rank": 5,
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "no match here"
+        },
+        {
+          "rank": 6,
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "lambda mu nu xi omicron"
+        }
+      ],
+      "final_evidence": [
+        {
+          "material_id": "TEST-M1",
+          "version": "v1",
+          "text": "lambda mu nu xi omicron"
+        }
+      ]
+    },
+    "answer": {
+      "text": "Lambda mu nu xi.",
+      "is_substantive": true,
+      "discloses_evidence_gap": false
+    },
+    "citations": [
+      {
+        "citation_id": "1",
+        "structural_valid": true,
+        "location_verified": true,
+        "fabricated": false
+      },
+      {
+        "citation_id": "2",
+        "structural_valid": false,
+        "location_verified": false,
+        "fabricated": true
+      }
+    ]
+  },
+  {
+    "question_id": "T-Q3",
+    "run_id": "RUN-T-Q3",
+    "status": "COMPLETED",
+    "business_result": "INSUFFICIENT_EVIDENCE",
+    "retrieval": {
+      "candidates": [],
+      "final_evidence": []
+    },
+    "answer": {
+      "text": "No enough evidence.",
+      "is_substantive": false,
+      "discloses_evidence_gap": false
+    },
+    "citations": []
+  },
+  {
+    "question_id": "T-Q4",
+    "run_id": "RUN-T-Q4",
+    "status": "COMPLETED",
+    "business_result": "PARTIALLY_ANSWERED",
+    "retrieval": {
+      "candidates": [
+        {
+          "rank": 1,
+          "material_id": "TEST-M2",
+          "version": "v1",
+          "text": "Psi omega alpha beta."
+        }
+      ],
+      "final_evidence": [
+        {
+          "material_id": "TEST-M2",
+          "version": "v1",
+          "text": "Psi omega alpha beta."
+        }
+      ]
+    },
+    "answer": {
+      "text": "Alpha beta only; the rest is not covered.",
+      "is_substantive": true,
+      "discloses_evidence_gap": true
+    },
+    "citations": [
+      {
+        "citation_id": "1",
+        "structural_valid": true,
+        "location_verified": true,
+        "fabricated": false
+      }
+    ]
+  }
+]

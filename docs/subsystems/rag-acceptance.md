@@ -1,6 +1,6 @@
 # M3 质量评测与交付验收
 
-> 设计基线。M3-E02、M3-E03、M3-E04 自动化证据、M3-E05 前端自动化及真实浏览器联调证据与 M3-E06（索引执行/进度组件及真实 PostgreSQL）证据已登记（见[实施证据登记](#实施证据登记)）；其余场景（真实模型、检索/问答与离线实验）未完成验收，所有数值均为目标。实现范围见[问答流程](rag-pipeline.md)和[工程契约](rag-engineering.md)。实验边界见 [ADR-0020](../adr/0020-isolate-rag-evaluation-from-course-qa.md)。
+> 设计基线。M3-E02、M3-E03、M3-E04 自动化证据、M3-E05 前端自动化及真实浏览器联调证据、M3-E06（索引执行/进度组件及真实 PostgreSQL）证据与 M3-E10 离线评测资产证据已登记（见[实施证据登记](#实施证据登记)）；其余场景（真实模型、检索/问答与离线实验）未完成验收，所有数值均为目标。实现范围见[问答流程](rag-pipeline.md)和[工程契约](rag-engineering.md)。实验边界见 [ADR-0020](../adr/0020-isolate-rag-evaluation-from-course-qa.md)。
 
 ## 执行与登记
 
@@ -159,10 +159,11 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 | 引用位置准确率 | 正确定位到原文的引用数 ÷ 全部引用数 | ≥98% |
 | 引用内容支持率 | 实际支持对应论述的引用数 ÷ 全部引用数 | ≥95% |
 | 虚构引用 | 已交付的虚构引用数 | 0 |
-| 无依据正确拒答率 | 正确拒答题数 ÷ 完全无依据题数 | ≥95% |
-| 错误拒答率 | 依据充分却拒答的题数 ÷ 依据充分题数 | ≤10% |
+| 无依据正确拒答率 | 正确拒答题数 ÷ 完全无依据题数（仅 `INSUFFICIENT_EVIDENCE` 计正确） | ≥95% |
+| 错误拒答率 | 依据充分或部分有依据题中返回 `INSUFFICIENT_EVIDENCE` 或 `NO_AVAILABLE_MATERIAL` 的题数 ÷ 依据充分或部分有依据、已完成且结果不是业务不可用的题数（`partial_evidence` 计入分子与分母，`no_evidence` 不计入） | ≤10% |
 | 部分依据正确处理率 | 有据部分附引用且明确说明缺口的题数 ÷ 部分依据题数 | ≥85% |
-| 故障误判 | 技术故障被报告为依据不足的次数 | 0 |
+| 业务不可用率（`business_unavailable_rate`） | 业务结果为 `INDEX_NOT_READY` / `INDEX_REBUILD_REQUIRED` / `EVIDENCE_CHANGED` / `MODEL_UNAVAILABLE` 的已完成题数 ÷ 已完成题数（技术失败/超时/取消不计入分母） | 0 |
+| 故障误判（`fault_misclassified_as_refusal`） | 技术失败/超时/取消被报告为依据不足（`INSUFFICIENT_EVIDENCE`）的次数 | 0 |
 
 ### 性能与成本
 
@@ -352,3 +353,35 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
   - `/learnloop-review 100` 非阻塞后续改进项（记录留痕，待后续任务处理）：① 未确认 `HIDDEN_DETECTED` 或 `INDETERMINATE` 的 `ALL_COURSE` PPTX 当前在 `IndexPublishService` 才转 `BLOCKED`（每 5s `blockedRecheck` 重试且重置 `started_at`，可能持续占用全局 worker 槽并提前调用 Embedding），建议将 `INDETERMINATE` 终态处理或提前至调用模型前检查；② `IndexJobClaimService.claimOne` 与 `IndexPublishService.publishCandidate` 对 `rag_index_job`/`course_material_version` 锁顺序相反，极端并发下存在理论 `40P01` 死锁重试风险；③ `RagIndexServiceImpl.restoreVersion`、`scope=COURSE` 重建、`RETRY_WAIT`/`RETRY_EXHAUSTED`、`INDETERMINATE` 及 `300902`/`300903` 尚未补齐真实 PG 集成测试；④ `RebuildIndexBO.setMaterialId` 对非法字符串/小数静默转 `null` 或截断，建议补严格校验。
   - H24 真实浏览器渲染安全、H27 检索侧旧空间隔离、I02 页面接入与浏览器验收待 E07/E08/E11；Mobile 未改动，未运行。
 - **配置与共享文件**：`AuditEventType`、`AuditLogService`、`application.yaml` 为最小追加，合并时由主控与并行分支核对；`CourseMaterialPostgresTest` 增加测试隔离属性 `learnloop.indexing.enabled=false`，`IndexingProperties` 校验 `renew < lease`，`blockedRecheck` 默认 5s 仅在代码默认值、未写入 yaml。
+
+### M3-E10 离线评测工具、演示资料与人工标注候选资产
+
+> 范围：Issue #104（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)）隔离的离线评测资产与人工评分准备。证据只覆盖候选资料/题目、离线校验/评分/预算/评审/冻结工具及合成固定样例，**不代表 J01/J02 已通过，也不代表 120 题已完成人工标注**。
+
+- 基线提交：`fa9eafec67dd4cadb5234f1a9a3e9864862d849f`（含 E04/PR #109 合入后的 main；分支 `issue-104-slot-3`）；当前 `origin/main` 已更新为 `1c49a154366ff5ec4d7da0e074f58339e95697b1`（M4 文档，与本任务无重叠），合并前按主控计划 rebase 到最新 main 并复跑本地检查。
+- 环境：Windows、Python `3.15.0`；`rag_eval` 仅使用 Python 标准库，是独立 CLI/库，不进入 Maven JAR、Spring 上下文、Flyway 迁移或后端服务；**未调用任何真实模型/供应商，未连接 PostgreSQL/Redis，未使用凭据、网络或付费接口**。
+- 新增目录：`evals/rag/rag_eval/`（离线工具）、`evals/rag/data/`（资料、题目、划分、评分定义）、`evals/rag/tests/`（行为测试与合成 TEST 固定样例）、`evals/rag/README.md`、局部 `.gitignore` 与 `.gitattributes`（保护数据文件原始字节与哈希）；未修改 `backend/`、`web/`、`mobile/`、`sql/`、POM、现有测试、CI 或根 `.gitignore`。
+- 候选数据（均保持草稿）：24 份纯虚构课程资料、26 个版本（覆盖 C1–C4 与 PDF/PPTX/DOCX/TXT/MD，含 C1/C2 同名不同规则与 C4 多版本）；120 道分型题目（8 类计数为 25/20/15/10/10/10/20/10）；固定 40 调参 / 80 测试划分并按题型、课程、难度分层；候选集含 8 道教师身份题（调参 6 / 测试 2）与 12 道指定资料范围题（调参 10 / 测试 2），其余 112 道学生身份、108 道全课程范围；标准证据以“资料键 + 版本 + 节/行位置 + 权威原文引文”表达，不含切片 ID；每题 `annotation.status=draft`、`verified_by=null`，**已核验 0/120**。内容哈希只覆盖非标注字段，人工封存后才可进入正式集，改题会使封存失效。
+- 定向测试（2026-12-28，在 `evals/rag` 执行 `python -m unittest discover -s tests -t . -v`）：`Ran 52 tests`、`OK`。覆盖资料清单/哈希/版本/格式/课程与原始引文校验、标准证据须为清单当前版本且资料与限定范围属于题目课程、清单 `source_sha256` 与 `format` 扩展名校验、跨划分同事实族与重复题拒绝、跨划分题面/答案近重复拒绝（规范化字符二元组 Jaccard ≥ 0.90 / ≥ 0.40，含不同措辞不误拒用例）、草稿正式集门禁、标注重封存与篡改失效、证据按权威原文区间重叠与版本匹配、Hit@5/Recall@12/MRR@12/最终证据召回率及替代出处去重、回答/引用/拒答/部分处理与无数据 `null`、技术失败不混同拒答、`business_unavailable_rate` 与四类业务不可用结果单列且不计入错误拒答分母、`NO_AVAILABLE_MATERIAL` 计入错误拒答、缺少 retrieval/final_evidence 时按 0 分计入适用集不静默丢弃、retrieval_diagnostics 未匹配观测统计、MRR 逐题值 < 1.0 与引用结构/位置/虚构失败题号按题去重、评分/评审包/回收要求非空 run_id 并绑定 group/split、人工评分一致性、匿名乱序评审包与回收、冻结参数快照幂等/冲突/指纹、调用次数与 Decimal 费用上限停止、缺价格/缺用量 fail-closed 与停止后零后续调用；`tests/test_cli.py` 覆盖 review-packet、review-ingest、score、freeze、compare 正常路径及测试集 `score --freeze` 门禁（缺 `--freeze` 退出 2、指纹不匹配退出 2、匹配快照退出 0 且报告写入 `freeze_parameters`）。固定样例位于 `tests/fixtures/`，全部为合成 TEST 数据，不计入 120 题。
+- 数据校验（同日，以下命令均在 `evals/rag` 执行）：
+  - `python -m rag_eval validate data`：退出码 0；`materials=24`、`material_versions=26`、`questions=120`、`draft=120`、`verified=0`、`split.tuning=40`、`split.test=80`。
+  - `python -m rag_eval validate data --require-verified`：预期退出码 2；`error: formal dataset requires all 120 questions to be human-verified; verified=0`，证明草稿不会进入正式集。
+  - `python -m compileall -q rag_eval tests`：退出码 0。
+- 辅助核对（不新增仓库测试或后端改动）：使用现有 E04 `MaterialDocumentParser` 逐一解析 24 份资料的 26 个导出件，26/26 解析通过；PDF 中文抽取内容正常。该核对仅证明演示文件可被当前解析层读取，不等于已完成上传、索引或线上问答。
+- CLI 自动化覆盖（2026-12-28，`tests/test_cli.py` 在临时目录对合成 TEST 数据执行）：覆盖 `review-packet`、`review-ingest`、`score`、`freeze`、`compare` 正常路径，以及测试集 `score --freeze` 门禁（缺 `--freeze` 退出码 2、指纹不匹配退出码 2、匹配快照退出码 0 且报告写入 `freeze_parameters`）。全程无真实模型调用，产生的检索/人工指标为无数据或合成占位，**不得登记为实验成绩**。
+
+| 编号 | 本批可复核证据 | 实际结果 | 结论与缺口 |
+| --- | --- | --- | --- |
+| J01（数据与离线工具部分） | `validate data` 与 `test_dataset` 校验 120 题、精确题型计数、C1–C4/五格式、40/80 分层、题族/事实键不跨组、规范化重复题干/答案拒绝、标准证据当前版本/课程/范围与清单哈希/格式校验、跨划分题面与答案近重复校验、教师身份与指定资料范围题计数校验、证据引文可在指定版本权威文本定位且无切片 ID；`test_review` 校验冻结快照幂等/冲突与测试集需匹配指纹；`test_budget` 校验次数与费用停止及缺价格/用量 fail-closed；`test_cli` 覆盖 CLI 正常路径与测试集冻结门禁 | 候选数据与工具校验通过；52 项测试 `OK`；正式门禁对 0 条已核验预期拒绝 | **部分/未运行真实实验**：真实调参对照、完整对比记录保存和参数冻结须由 E11 在已核验题目和授权模型上执行，目前无真实调参结果，不冻结正式参数 |
+| J02（评分、预算与人工标注准备） | `test_scoring` 用固定样例核对 Hit@5/Recall@12/MRR@12/最终证据召回、替代出处与版本匹配、回答/引用/拒答/部分处理、无数据 `null`、技术失败与拒答分离、业务不可用率与四类业务不可用结果、`NO_AVAILABLE_MATERIAL` 计入错误拒答、缺失 retrieval/final_evidence 按 0 分计入适用集、MRR 逐题值 < 1.0 与引用失败题号去重、`retrieval_diagnostics` 未匹配观测统计、双评差异；`test_cli` 覆盖评分/评审/冻结/对比正常路径与测试集冻结门禁；`test_budget` 核对最坏费用与调用上限；`data/rubric.json`、`review-template.csv` 与 `review-packet`/`review-ingest` 提供人工双评与回收格式（非空 run_id 绑定 group/split）；`seal-annotation` 仅作为人工封存入口，本次未对正式 120 题执行 | 合成样例计算与门禁可复算；`verified=0/120` | **未运行真实评测**：120 题人工内容核验与封存、真实测试集两组实验、代表题重复稳定性、真实人工评分与信度统计、真实模型成本/质量数据均待 E11 与人工执行；当前不声称 J02 通过 |
+
+#### M3-E10 跨任务待补与未运行项
+
+- **候选覆盖缺口**：`applied_table_code` 10 题目前仍为实验/规则应用情境题，24 份资料尚无真实 Markdown 表格或代码块样例；`alternatives` 等价出处仅由合成测试覆盖，候选 120 题未使用。
+- **防泄漏局限**：跨划分近重复检查为规范化字符二元组 Jaccard 词面启发式；语义上的同事实不同措辞仍需人工核验，并由题目作者显式共享 `series_id`/`fact_key`。
+- **合并门禁**：仓库 CI 未包含 `evals/rag`；改动合并前必须在 `evals/rag` 运行单元测试、`validate data` 与 `compileall` 编译检查，并在 PR 或验收记录写明实际命令与结果。
+- **人工核验与封存**：120 道题全部为 `draft`、`verified=0`；题目、标准答案和标准证据须由人工逐题审核后用 `seal-annotation` 封存，智能体不得代填 `verified_by`/`verified_at`。未核验前 `validate --require-verified` 与正式集评分/冻结保持拒绝。
+- **E11 真实实验**：使用已核验题目与授权模型完成真实调参对照、冻结参数快照、独立测试集两组实验、逐题证据与人工评分复核、质量/引用/拒答统计及稳定性复跑；本任务未运行任何真实 Chat/Embedding 调用、未产生正式 J01/J02 数值。
+- **真实预算与费用**：费用守卫仅用固定样例验证；真实供应商价格、用量回执、预算授权与实际停止记录待 E11 授权后补充。
+- **涉及端完整检查**：本任务只涉及新增离线评测目录与验收文档；`backend/`、`web/`、`mobile/` 无改动，因此未运行三端全量检查、迁移、服务或浏览器验收，未产生真实 PostgreSQL/Redis/浏览器/CI 运行记录。仓库根目录的既有 CI 门禁不包含此离线目录，本次按 `evals/rag` 定向测试、编译检查与数据校验为准。
+- **范围边界**：本批资料与题目为自编候选演示资产，不包含冒烟集 5 份资料/20 用例，未上传到业务数据库，也不声称线上问答、索引检索或真实浏览器场景通过。

@@ -1,0 +1,382 @@
+{
+  "schema_version": 1,
+  "dataset_id": "E10",
+  "materials": [
+    {
+      "material_id": "E10-M01",
+      "title": "关系模型与键约束讲义",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pdf",
+          "source": "materials/E10-M01/v1/source.md",
+          "file": "materials/E10-M01/v1/material.pdf",
+          "source_sha256": "91c07b2489df645b8d96bdfc2c4391776c98360562e503e5504c74aee01efa07",
+          "sha256": "ad6643f8a37e450bfd2d99af964039bdc9e8aa4acc4bc35d103c6b75cc95c3ff"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M02",
+      "title": "SQL 查询执行与优化讲义",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pdf",
+          "source": "materials/E10-M02/v1/source.md",
+          "file": "materials/E10-M02/v1/material.pdf",
+          "source_sha256": "c85d55195218d006137071a565aba65913dc8efbeade2a79654fb69cfa202627",
+          "sha256": "d2a6cf7dfa5f732c2fccba898960e55d84750c2964df4b808cdd08f954e605ae"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M03",
+      "title": "事务与隔离级别实验手册",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "docx",
+          "source": "materials/E10-M03/v1/source.md",
+          "file": "materials/E10-M03/v1/material.docx",
+          "source_sha256": "5d2140303c8bfd839cc86d86258b948a8cbe6c04a98faf5f5f7e0ec5b221b41b",
+          "sha256": "ca48ef136ef22b610ded577a1602664168192301437e5139bec957d1d32b80d0"
+        },
+        {
+          "version": "v2",
+          "format": "docx",
+          "source": "materials/E10-M03/v2/source.md",
+          "file": "materials/E10-M03/v2/material.docx",
+          "source_sha256": "72eb43ab1e39761bf41db02f46b9eaac30bfc52d490bc4362eaa8e2086f4ab72",
+          "sha256": "bc513733a2fed543f63cf366b2d862b41ba5c10818eb933dda96c43105d5e8d1"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M04",
+      "title": "索引结构与代价估算课件",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pptx",
+          "source": "materials/E10-M04/v1/source.md",
+          "file": "materials/E10-M04/v1/material.pptx",
+          "source_sha256": "0a98222f2f042257c71c2633db4441c240e2411549cdfc2b69ebe0874fcd7985",
+          "sha256": "c8357c142d56f5e667f6d5e711c3d953a825c965db7160440917c73247559617"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M05",
+      "title": "数据库设计规范与课堂案例",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "md",
+          "source": "materials/E10-M05/v1/source.md",
+          "file": "materials/E10-M05/v1/material.md",
+          "source_sha256": "6c2a2963ae73474a7f2e1bcaf509f78aa42bb64ccdeaf05f567c5cd045e3c4cc",
+          "sha256": "6c2a2963ae73474a7f2e1bcaf509f78aa42bb64ccdeaf05f567c5cd045e3c4cc"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M06",
+      "title": "并发控制与锁等待课堂笔记",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "txt",
+          "source": "materials/E10-M06/v1/source.md",
+          "file": "materials/E10-M06/v1/material.txt",
+          "source_sha256": "3b64c159c951721ab0a547e4b7b5f177496fd8ae0c2ab572865690e941c4a6dd",
+          "sha256": "df7dd70e86cb2d5702d469b73065fd5a5f1f4a3afccdbaff941e35092d7663c8"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M07",
+      "title": "关系代数与查询重写补充讲义",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pdf",
+          "source": "materials/E10-M07/v1/source.md",
+          "file": "materials/E10-M07/v1/material.pdf",
+          "source_sha256": "ac7ec97f4524229951dcf7af75b5698339e271a7b2a640f474f29667c4b1dbb1",
+          "sha256": "c61151d2281b4da2f55432da6770b2a0741d64328858c8803742cc745d7cdc67"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M08",
+      "title": "课程实验三：慢查询诊断",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "docx",
+          "source": "materials/E10-M08/v1/source.md",
+          "file": "materials/E10-M08/v1/material.docx",
+          "source_sha256": "849481cf6b562f6088c9d39e8dcd0484bd394172ef0de10d0ccb4c86d584af14",
+          "sha256": "cabc365b46ff01ae50fd6bebfa922361fc2a9d6eab29948d73043d55ca16754b"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M09",
+      "title": "范式与模式分解课件",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pptx",
+          "source": "materials/E10-M09/v1/source.md",
+          "file": "materials/E10-M09/v1/material.pptx",
+          "source_sha256": "b9f726850002ee86f400ae625be0eb51e78dbab513411005ca601adc9bf78bb7",
+          "sha256": "d71a6c37baf1e04c382b8f68e588f297a55ab1a899eca5d7271bf2d3ad1451bd"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M10",
+      "title": "数据库原理课程项目规则（软件1班）",
+      "course": "C1",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "md",
+          "source": "materials/E10-M10/v1/source.md",
+          "file": "materials/E10-M10/v1/material.md",
+          "source_sha256": "42239fe3f34e48bbf43e668686f4b8b5971bbd09f10ae832772517c5160767f3",
+          "sha256": "42239fe3f34e48bbf43e668686f4b8b5971bbd09f10ae832772517c5160767f3"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M11",
+      "title": "关系模型与键约束讲义（软件2班）",
+      "course": "C2",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pdf",
+          "source": "materials/E10-M11/v1/source.md",
+          "file": "materials/E10-M11/v1/material.pdf",
+          "source_sha256": "942545a0e0af9c503ea8322ca42dfa8b2050074cadf44b2edddc25ee1894172a",
+          "sha256": "e78f56381d817546bbecdde2e67b35c9c9a3c1bff980f14fcfac33096cf79497"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M12",
+      "title": "事务与隔离级别实验手册（软件2班）",
+      "course": "C2",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "docx",
+          "source": "materials/E10-M12/v1/source.md",
+          "file": "materials/E10-M12/v1/material.docx",
+          "source_sha256": "66f7ea8d46c97d94716cb27b28b522885f6b95601a4309630abca96ca61186a9",
+          "sha256": "7ba557d4e929e8f5528f45f412f8e572db58eb63904d0f5fea76906b2daed89f"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M13",
+      "title": "索引结构与代价估算课件（软件2班）",
+      "course": "C2",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pptx",
+          "source": "materials/E10-M13/v1/source.md",
+          "file": "materials/E10-M13/v1/material.pptx",
+          "source_sha256": "d2c205265ba43e0e04275d162efcd5928657ed218a9cba18f368dfe3b5da9d85",
+          "sha256": "9110280415d565fa3627a5a44433d1f018eeb2b83cc99299950a529771550f85"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M14",
+      "title": "并发控制课堂笔记（软件2班）",
+      "course": "C2",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "txt",
+          "source": "materials/E10-M14/v1/source.md",
+          "file": "materials/E10-M14/v1/material.txt",
+          "source_sha256": "32d6425c7681229dae7212f6cd75ccb57d81ab9f535da6cc52112ce0810cc83b",
+          "sha256": "800e694cb4bfc7a5c1d4b6ca0489e1b47568e5efa95e38145e2498864d148d13"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M15",
+      "title": "数据库原理课程项目规则（软件2班）",
+      "course": "C2",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "md",
+          "source": "materials/E10-M15/v1/source.md",
+          "file": "materials/E10-M15/v1/material.md",
+          "source_sha256": "4ba7ed426a28b1daa07f9c3236a1e883cc7a43f2d8fe887195ee672ade5eaaee",
+          "sha256": "4ba7ed426a28b1daa07f9c3236a1e883cc7a43f2d8fe887195ee672ade5eaaee"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M16",
+      "title": "Java 异常处理与资源关闭讲义",
+      "course": "C3",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pdf",
+          "source": "materials/E10-M16/v1/source.md",
+          "file": "materials/E10-M16/v1/material.pdf",
+          "source_sha256": "28175fcc19193788f7360550c91e55e9b43919b5169c784b1d053c6ebc8f331a",
+          "sha256": "674253b446bb2513a474c173c6c788f7d8251bfe91372a33a06e767954daa23c"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M17",
+      "title": "集合框架与泛型讲义",
+      "course": "C3",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pdf",
+          "source": "materials/E10-M17/v1/source.md",
+          "file": "materials/E10-M17/v1/material.pdf",
+          "source_sha256": "7834846cde5ba41fad1b15bdb0ef0721630ab7c9d3a0ed1b773ccbf549e16bdc",
+          "sha256": "865440930fb8352d055bed697ec4d718d983597213b1248a90ed91ff9318d641"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M18",
+      "title": "Java 并发实验指导",
+      "course": "C3",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "docx",
+          "source": "materials/E10-M18/v1/source.md",
+          "file": "materials/E10-M18/v1/material.docx",
+          "source_sha256": "3b4635e982758afdb125a96cfc00432d2953e7d2695b788bdcc251f09d6f5ea8",
+          "sha256": "d18b1fc8eeba464b9d4a853758111517473457bb46561391a2ccfe9590ee8773"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M19",
+      "title": "Java 代码评审规则",
+      "course": "C3",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "md",
+          "source": "materials/E10-M19/v1/source.md",
+          "file": "materials/E10-M19/v1/material.md",
+          "source_sha256": "7dc7dfbe3d46812ffeedcaa5c7c59811c68934f3c93abebe0212b084ff1f0066",
+          "sha256": "7dc7dfbe3d46812ffeedcaa5c7c59811c68934f3c93abebe0212b084ff1f0066"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M20",
+      "title": "Java 类加载与 JVM 内存课件",
+      "course": "C3",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pptx",
+          "source": "materials/E10-M20/v1/source.md",
+          "file": "materials/E10-M20/v1/material.pptx",
+          "source_sha256": "b31de78ed9452a81024bd1c6daf97415ecfc0b1871c9662cb705b16bbd34a375",
+          "sha256": "ec1d9d38d3a2761b4921319dd6383f16e3755b0f017b70cb52dc3ce4b5b63bf0"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M21",
+      "title": "数据结构：树与平衡树讲义",
+      "course": "C4",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pdf",
+          "source": "materials/E10-M21/v1/source.md",
+          "file": "materials/E10-M21/v1/material.pdf",
+          "source_sha256": "7b7f8afa02273ed95f714223f3eef496f8a52c22655c3745b088bb055ac275f2",
+          "sha256": "842b1f46d1d82d23d86a1ce0b1901c1c82bd63a0cd2bb9772b49e356d89d591f"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M22",
+      "title": "图遍历与最短路径实验手册",
+      "course": "C4",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "docx",
+          "source": "materials/E10-M22/v1/source.md",
+          "file": "materials/E10-M22/v1/material.docx",
+          "source_sha256": "75f3fb8d729db8243699cdc736acdd98404292bce37c7690c2ec3d92923283ee",
+          "sha256": "8271ff0430e45f8165de587237d7bc7fbb49646c5ebb4ccf1840fbec1d66fcc5"
+        },
+        {
+          "version": "v2",
+          "format": "docx",
+          "source": "materials/E10-M22/v2/source.md",
+          "file": "materials/E10-M22/v2/material.docx",
+          "source_sha256": "539b1244aaada9ffec01e92e8c0147d32133abe81e8d507ec198209c8b6a26cb",
+          "sha256": "a3365fc3b89a6bd41231b188f3a5af41c378a1eabaf34f621473bb3d270f582d"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M23",
+      "title": "排序算法复杂度课件",
+      "course": "C4",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "pptx",
+          "source": "materials/E10-M23/v1/source.md",
+          "file": "materials/E10-M23/v1/material.pptx",
+          "source_sha256": "64c4689a6c42b44c1c4ae94ace0091fa75acd8b258069fe5e85482fa8804cbf2",
+          "sha256": "c9d1ec9c04feecc80f6f226d07914ccef408c094268c241866620e6c9574c9f4"
+        }
+      ]
+    },
+    {
+      "material_id": "E10-M24",
+      "title": "数据结构课程设计规范",
+      "course": "C4",
+      "versions": [
+        {
+          "version": "v1",
+          "format": "md",
+          "source": "materials/E10-M24/v1/source.md",
+          "file": "materials/E10-M24/v1/material.md",
+          "source_sha256": "80b511a3c8eee5bf6e5efb0c7546caf8b86c52bc581f08ca263c5324fdaad31c",
+          "sha256": "80b511a3c8eee5bf6e5efb0c7546caf8b86c52bc581f08ca263c5324fdaad31c"
+        }
+      ]
+    }
+  ]
+}
