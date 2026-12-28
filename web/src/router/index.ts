@@ -66,6 +66,12 @@ const routes: RouteRecordRaw[] = [
             meta: toRouteMeta(ROUTE_NAMES.courseMaterials),
           },
           {
+            path: APP_PAGES[ROUTE_NAMES.courseQa].path,
+            name: ROUTE_NAMES.courseQa,
+            component: () => import('@/views/courses/CourseQaView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseQa),
+          },
+          {
             path: APP_PAGES[ROUTE_NAMES.courseTasks].path,
             name: ROUTE_NAMES.courseTasks,
             component: () => import('@/views/courses/CourseTasksView.vue'),
@@ -122,16 +128,10 @@ const routes: RouteRecordRaw[] = [
         meta: toRouteMeta(ROUTE_NAMES.materials),
       },
       {
-        path: APP_PAGES[ROUTE_NAMES.ragSandbox].path,
-        name: ROUTE_NAMES.ragSandbox,
-        component: () => import('@/views/PlaceholderView.vue'),
-        meta: toRouteMeta(ROUTE_NAMES.ragSandbox),
-      },
-      {
-        path: APP_PAGES[ROUTE_NAMES.citations].path,
-        name: ROUTE_NAMES.citations,
-        component: () => import('@/views/PlaceholderView.vue'),
-        meta: toRouteMeta(ROUTE_NAMES.citations),
+        path: APP_PAGES[ROUTE_NAMES.qa].path,
+        name: ROUTE_NAMES.qa,
+        component: () => import('@/views/GlobalQaView.vue'),
+        meta: toRouteMeta(ROUTE_NAMES.qa),
       },
       {
         path: APP_PAGES[ROUTE_NAMES.agentTeacher].path,

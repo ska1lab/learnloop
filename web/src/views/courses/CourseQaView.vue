@@ -1,0 +1,902 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  MessageCircleQuestion,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-vue-next'
+import { fetchKnowledgeTreeApi } from '@/api/courseKnowledge'
+import { fetchMaterialsApi } from '@/api/materials'
+import {
+  cancelQaTurnApi,
+  createQaConversationApi,
+  deleteQaConversationApi,
+  fetchQaConversationApi,
+  fetchQaTurnApi,
+  listQaConversationsApi,
+  renameQaConversationApi,
+  submitQaTurnApi,
+} from '@/api/qa'
+import QaCitationDrawer from '@/components/qa/QaCitationDrawer.vue'
+import QaRetrievalDiagnosticPanel from '@/components/qa/QaRetrievalDiagnosticPanel.vue'
+import QaScopePicker from '@/components/qa/QaScopePicker.vue'
+import QaTurnCard from '@/components/qa/QaTurnCard.vue'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { usePermission } from '@/composables/usePermission'
+import { useCourseContextStore } from '@/stores/courseContext'
+import { flattenKnowledgeTree, type KnowledgeTreeNode } from '@/types/courseKnowledge'
+import type { MaterialListItem } from '@/types/material'
+import type { QaCitationVO, QaConversationSummary, QaScope, QaTurnVO } from '@/types/qa'
+import { formatDateTime } from '@/utils/date'
+import {
+  buildQaCopyText,
+  createQaIdempotencyKey,
+  describeQaError,
+  isActiveQaTurn,
+  normalizeQaScope,
+  qaPollDelayMs,
+  qaScopeLabel,
+  validateQaQuestion,
+  validateQaScope,
+} from '@/utils/qa'
+import { isApiError } from '@/utils/request'
+
+const route = useRoute()
+const courseContext = useCourseContextStore()
+const { hasPermission } = usePermission()
+
+const courseId = computed(() => String(route.params.courseId ?? ''))
+const course = computed(() => courseContext.currentCourse)
+const canAsk = computed(() => hasPermission('course:qa:ask'))
+const canDelete = computed(() => hasPermission('course:qa:delete'))
+const canCancel = computed(() => hasPermission('course:qa:cancel'))
+const canDiagnose = computed(() => hasPermission('course:rag:test'))
+
+const conversations = ref<QaConversationSummary[]>([])
+const listLoading = ref(false)
+const listError = ref('')
+const keyword = ref('')
+const pageNo = ref(1)
+const pageSize = 20
+const total = ref(0)
+
+const materials = ref<MaterialListItem[]>([])
+const knowledgePoints = ref<KnowledgeTreeNode[]>([])
+const optionsLoading = ref(false)
+
+const activeConversation = ref<QaConversationSummary | null>(null)
+const turns = ref<QaTurnVO[]>([])
+const activeLoading = ref(false)
+const activeError = ref('')
+const forbidden = ref(false)
+const forbiddenMessage = ref('')
+const actionError = ref('')
+const notice = ref('')
+const question = ref('')
+const pendingScope = ref<QaScope>({ type: 'ALL_COURSE' })
+const submitting = ref(false)
+const busyTurnId = ref('')
+const selectedCitation = ref<{ turn: QaTurnVO; citation: QaCitationVO } | null>(null)
+
+let listSeq = 0
+let activeSeq = 0
+let optionSeq = 0
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollSeq = 0
+let activeAbort: AbortController | null = null
+let unmounted = false
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const materialNames = computed(() =>
+  Object.fromEntries(materials.value.map((item) => [item.id, item.name])),
+)
+const materialOptions = computed(() =>
+  materials.value.filter(
+    (item) => !item.deleted && item.currentVersion && item.currentVersion.indexStatus === 'READY',
+  ),
+)
+const knowledgeOptions = computed(() =>
+  knowledgePoints.value.filter((node) => node.nodeType === 'POINT' && node.status === 'ACTIVE'),
+)
+const canSubmit = computed(() => {
+  if (submitting.value || forbidden.value || !canAsk.value) return false
+  if (validateQaQuestion(question.value)) return false
+  if (!activeConversation.value && validateQaScope(pendingScope.value)) return false
+  return true
+})
+const activeTurn = computed(() => turns.value.find((turn) => isActiveQaTurn(turn)) ?? null)
+const lastTurn = computed(() => turns.value[turns.value.length - 1] ?? null)
+
+const createKeyState = ref<{ fingerprint: string; key: string } | null>(null)
+const turnKeyState = ref<{ fingerprint: string; key: string } | null>(null)
+
+function conversationScope(item: QaConversationSummary): QaScope {
+  if (item.scopeType === 'MATERIALS') {
+    return { type: 'MATERIALS', materialIds: item.materialIds }
+  }
+  if (item.scopeType === 'KNOWLEDGE_POINT') {
+    return { type: 'KNOWLEDGE_POINT', knowledgePointId: item.scopeKnowledgePointId ?? '' }
+  }
+  return { type: 'ALL_COURSE' }
+}
+
+function historyScopeLabel(item: QaConversationSummary): string {
+  return qaScopeLabel(conversationScope(item), materialNames.value)
+}
+
+function clearPoll() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+  pollSeq += 1
+}
+
+function abortActive() {
+  if (activeAbort) {
+    activeAbort.abort()
+    activeAbort = null
+  }
+  activeSeq += 1
+}
+
+function handleForbidden(message?: string) {
+  forbidden.value = true
+  forbiddenMessage.value = message || '无权访问该课程问答，或已不再是该课程成员（403）'
+  clearPoll()
+  abortActive()
+  conversations.value = []
+  activeConversation.value = null
+  turns.value = []
+  selectedCitation.value = null
+  listLoading.value = false
+  activeLoading.value = false
+}
+
+function replaceTurn(updated: QaTurnVO) {
+  const index = turns.value.findIndex((item) => item.id === updated.id)
+  if (index >= 0) {
+    turns.value.splice(index, 1, updated)
+  } else {
+    turns.value.push(updated)
+  }
+  if (selectedCitation.value?.turn.id === updated.id) {
+    const citation =
+      updated.citations.find((c) => c.number === selectedCitation.value?.citation.number) ?? null
+    if (!citation || citation.masked || updated.protectedContent) {
+      selectedCitation.value = null
+    }
+  }
+}
+
+function schedulePoll(turn: QaTurnVO, attempt = 0) {
+  if (
+    turn.executionStatus === 'PENDING' ||
+    turn.executionStatus === 'RETRIEVING' ||
+    turn.executionStatus === 'GENERATING' ||
+    turn.executionStatus === 'VALIDATING'
+  ) {
+    clearPoll()
+    const seq = pollSeq
+    const targetCourse = courseId.value
+    const targetConversation = activeConversation.value?.id
+    if (!targetConversation) return
+    pollTimer = setTimeout(async () => {
+      pollTimer = null
+      if (
+        unmounted ||
+        seq !== pollSeq ||
+        courseId.value !== targetCourse ||
+        activeConversation.value?.id !== targetConversation
+      )
+        return
+      try {
+        const updated = await fetchQaTurnApi(targetCourse, targetConversation, turn.id)
+        if (
+          unmounted ||
+          seq !== pollSeq ||
+          courseId.value !== targetCourse ||
+          activeConversation.value?.id !== targetConversation
+        )
+          return
+        replaceTurn(updated)
+        if (isActiveQaTurn(updated)) {
+          schedulePoll(updated, attempt + 1)
+        } else {
+          void loadConversations(false)
+        }
+      } catch (err) {
+        if (seq !== pollSeq) return
+        if (isApiError(err) && err.kind === 'canceled') return
+        if (isApiError(err) && err.kind === 'forbidden') {
+          handleForbidden(err.message)
+          return
+        }
+        activeError.value = describeQaError(err, '刷新问答状态失败，请稍后重试')
+      }
+    }, qaPollDelayMs(attempt))
+  }
+}
+
+async function loadConversations(showLoading = true) {
+  if (!courseId.value || forbidden.value) return
+  const seq = ++listSeq
+  if (showLoading) listLoading.value = true
+  listError.value = ''
+  try {
+    const res = await listQaConversationsApi(courseId.value, {
+      keyword: keyword.value.trim() || undefined,
+      pageNo: pageNo.value,
+      pageSize,
+    })
+    if (seq !== listSeq) return
+    conversations.value = res.list
+    total.value = res.total
+  } catch (err) {
+    if (seq !== listSeq) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    listError.value = describeQaError(err, '加载问答历史失败')
+  } finally {
+    if (seq === listSeq) listLoading.value = false
+  }
+}
+
+function searchHistory() {
+  pageNo.value = 1
+  void loadConversations()
+}
+
+function prevHistoryPage() {
+  if (pageNo.value <= 1) return
+  pageNo.value -= 1
+  void loadConversations()
+}
+
+function nextHistoryPage() {
+  if (pageNo.value >= totalPages.value) return
+  pageNo.value += 1
+  void loadConversations()
+}
+
+async function loadOptions() {
+  if (!courseId.value || forbidden.value) return
+  const seq = ++optionSeq
+  optionsLoading.value = true
+  try {
+    const [materialRes, tree] = await Promise.all([
+      fetchMaterialsApi(courseId.value, { view: 'all', pageNo: 1, pageSize: 100 }),
+      fetchKnowledgeTreeApi(courseId.value, { includeArchived: true }),
+    ])
+    if (seq !== optionSeq) return
+    materials.value = materialRes.list
+    knowledgePoints.value = flattenKnowledgeTree(tree.nodes)
+  } catch (err) {
+    if (seq !== optionSeq) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+    }
+  } finally {
+    if (seq === optionSeq) optionsLoading.value = false
+  }
+}
+
+async function openConversation(item: QaConversationSummary) {
+  if (activeLoading.value && activeConversation.value?.id === item.id) return
+  clearPoll()
+  abortActive()
+  const seq = activeSeq
+  const targetCourse = courseId.value
+  const controller = new AbortController()
+  activeAbort = controller
+  activeConversation.value = item
+  turns.value = []
+  selectedCitation.value = null
+  activeError.value = ''
+  actionError.value = ''
+  notice.value = ''
+  activeLoading.value = true
+  try {
+    const detail = await fetchQaConversationApi(targetCourse, item.id, controller.signal)
+    if (seq !== activeSeq) return
+    activeConversation.value = detail.conversation
+    turns.value = detail.turns
+    pendingScope.value =
+      detail.conversation.scopeType === 'MATERIALS'
+        ? { type: 'MATERIALS', materialIds: detail.conversation.materialIds }
+        : detail.conversation.scopeType === 'KNOWLEDGE_POINT'
+          ? {
+              type: 'KNOWLEDGE_POINT',
+              knowledgePointId: detail.conversation.scopeKnowledgePointId ?? '',
+            }
+          : { type: 'ALL_COURSE' }
+    const running = detail.turns.find((turn) => isActiveQaTurn(turn))
+    if (running) schedulePoll(running)
+  } catch (err) {
+    if (seq !== activeSeq) return
+    if (isApiError(err) && err.kind === 'canceled') return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    activeError.value = describeQaError(err, '加载会话内容失败')
+  } finally {
+    if (seq === activeSeq) {
+      activeLoading.value = false
+      if (activeAbort === controller) activeAbort = null
+    }
+  }
+}
+
+function startNewConversation() {
+  clearPoll()
+  abortActive()
+  activeConversation.value = null
+  turns.value = []
+  selectedCitation.value = null
+  activeError.value = ''
+  actionError.value = ''
+  notice.value = ''
+  pendingScope.value = { type: 'ALL_COURSE' }
+  question.value = ''
+  createKeyState.value = null
+}
+
+async function submitQuestion() {
+  if (!canSubmit.value) return
+  const validation = validateQaQuestion(question.value)
+  if (validation) {
+    actionError.value = validation
+    return
+  }
+  if (!activeConversation.value) {
+    const scopeError = validateQaScope(pendingScope.value)
+    if (scopeError) {
+      actionError.value = scopeError
+      return
+    }
+  }
+  const targetCourse = courseId.value
+  const trimmed = question.value.trim()
+  submitting.value = true
+  actionError.value = ''
+  notice.value = ''
+  selectedCitation.value = null
+  try {
+    if (!activeConversation.value) {
+      const scope = normalizeQaScope(pendingScope.value)
+      const fingerprint = JSON.stringify({ scope, question: trimmed })
+      const key =
+        createKeyState.value?.fingerprint === fingerprint
+          ? createKeyState.value.key
+          : createQaIdempotencyKey('qa-create')
+      createKeyState.value = { fingerprint, key }
+      const started = await createQaConversationApi(targetCourse, { question: trimmed, scope }, key)
+      if (unmounted || courseId.value !== targetCourse) return
+      createKeyState.value = null
+      activeConversation.value = started.conversation
+      turns.value = [started.turn]
+      question.value = ''
+      turnKeyState.value = null
+      notice.value = '已创建会话并提交问题'
+      void loadConversations(false)
+      if (isActiveQaTurn(started.turn)) schedulePoll(started.turn)
+    } else {
+      const conversationId = activeConversation.value.id
+      const fingerprint = `${conversationId}:${trimmed}`
+      const key =
+        turnKeyState.value?.fingerprint === fingerprint
+          ? turnKeyState.value.key
+          : createQaIdempotencyKey('qa-turn')
+      turnKeyState.value = { fingerprint, key }
+      const created = await submitQaTurnApi(targetCourse, conversationId, trimmed, key)
+      if (
+        unmounted ||
+        courseId.value !== targetCourse ||
+        activeConversation.value?.id !== conversationId
+      )
+        return
+      turnKeyState.value = null
+      replaceTurn(created)
+      question.value = ''
+      notice.value = '已提交追问'
+      void loadConversations(false)
+      if (isActiveQaTurn(created)) schedulePoll(created)
+    }
+  } catch (err) {
+    if (unmounted || courseId.value !== targetCourse) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    actionError.value = describeQaError(err, '提交问题失败')
+  } finally {
+    if (!unmounted) submitting.value = false
+  }
+}
+
+async function stopTurn(turn: QaTurnVO) {
+  if (!activeConversation.value || !canCancel.value || busyTurnId.value) return
+  clearPoll()
+  busyTurnId.value = turn.id
+  actionError.value = ''
+  try {
+    const updated = await cancelQaTurnApi(courseId.value, activeConversation.value.id, turn.id)
+    if (unmounted) return
+    replaceTurn(updated)
+    notice.value = '已请求停止当前问答'
+  } catch (err) {
+    if (unmounted) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    actionError.value = describeQaError(err, '停止问答失败')
+    if (isActiveQaTurn(turn)) schedulePoll(turn, 1)
+  } finally {
+    busyTurnId.value = ''
+  }
+}
+
+async function retryLastTurn() {
+  const target = lastTurn.value
+  if (!target || !activeConversation.value || submitting.value) return
+  question.value = target.question
+  await submitQuestion()
+}
+
+async function removeConversation(item: QaConversationSummary) {
+  if (!canDelete.value) return
+  const confirmed =
+    typeof window === 'undefined' || typeof window.confirm !== 'function'
+      ? true
+      : window.confirm(`确认删除会话「${item.title}」？删除后该会话问答将不可继续查看。`)
+  if (!confirmed) return
+  actionError.value = ''
+  try {
+    await deleteQaConversationApi(courseId.value, item.id)
+    if (unmounted) return
+    if (
+      activeConversation.value?.id === item.id ||
+      turns.value.some((turn) => turn.conversationId === item.id)
+    ) {
+      clearPoll()
+      abortActive()
+      activeConversation.value = null
+      turns.value = []
+      selectedCitation.value = null
+    }
+    notice.value = '会话已删除'
+    void loadConversations(false)
+  } catch (err) {
+    if (unmounted) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    actionError.value = describeQaError(err, '删除会话失败')
+  }
+}
+
+async function renameConversation(item: QaConversationSummary) {
+  const title =
+    typeof window === 'undefined' || typeof window.prompt !== 'function'
+      ? item.title
+      : window.prompt('输入新的会话标题（1–50 字）', item.title)
+  if (!title || !title.trim() || title.trim() === item.title) return
+  if (title.trim().length > 50) {
+    actionError.value = '会话标题不能超过 50 个字符'
+    return
+  }
+  try {
+    const updated = await renameQaConversationApi(courseId.value, item.id, title.trim())
+    if (activeConversation.value?.id === item.id) activeConversation.value = updated
+    void loadConversations(false)
+  } catch (err) {
+    actionError.value = describeQaError(err, '重命名会话失败')
+  }
+}
+
+async function copyTurn(turn: QaTurnVO, withSources: boolean) {
+  actionError.value = ''
+  try {
+    // 复制前重新拉取轮次，按当前权限复核是否仍可查看正文。
+    const latest = await fetchQaTurnApi(courseId.value, turn.conversationId, turn.id)
+    replaceTurn(latest)
+    if (latest.protectedContent || !latest.answerText) {
+      actionError.value = latest.protectedContent
+        ? '当前回答受保护，无法复制'
+        : '当前回答没有可复制的内容'
+      return
+    }
+    const text = buildQaCopyText(latest, withSources)
+    if (!text) {
+      actionError.value = '当前回答没有可复制的内容'
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    }
+    notice.value = '已复制到剪贴板'
+  } catch (err) {
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    actionError.value = describeQaError(err, '复制失败，请重试')
+  }
+}
+
+async function refreshActive() {
+  if (activeConversation.value) {
+    await openConversation(activeConversation.value)
+  } else {
+    await loadConversations()
+  }
+}
+
+watch(
+  courseId,
+  () => {
+    unmounted = false
+    forbidden.value = false
+    forbiddenMessage.value = ''
+    activeConversation.value = null
+    turns.value = []
+    conversations.value = []
+    materials.value = []
+    knowledgePoints.value = []
+    selectedCitation.value = null
+    pendingScope.value = { type: 'ALL_COURSE' }
+    question.value = ''
+    keyword.value = ''
+    pageNo.value = 1
+    actionError.value = ''
+    notice.value = ''
+    createKeyState.value = null
+    turnKeyState.value = null
+    clearPoll()
+    abortActive()
+    if (!courseId.value) return
+    void loadConversations()
+    if (canAsk.value || canDiagnose.value) void loadOptions()
+  },
+  { immediate: true },
+)
+
+watch(question, () => {
+  createKeyState.value = null
+  turnKeyState.value = null
+})
+
+onBeforeUnmount(() => {
+  unmounted = true
+  clearPoll()
+  abortActive()
+})
+</script>
+
+<template>
+  <div class="flex flex-col gap-4" data-testid="course-qa-view">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h1 class="flex items-center gap-2 text-xl font-semibold tracking-tight text-foreground">
+          <MessageCircleQuestion class="size-5 text-primary" />
+          <span>课程问答</span>
+        </h1>
+        <p class="mt-1 text-sm text-muted-foreground">
+          基于当前课程资料授权检索与引用追溯；会话内固定提问范围，历史引用按当前权限实时展示。
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="qa-refresh-btn"
+          @click="refreshActive"
+        >
+          <RefreshCw />
+          <span>刷新</span>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          :disabled="submitting"
+          data-testid="qa-new-btn"
+          @click="startNewConversation"
+        >
+          <Plus />
+          <span>新建会话</span>
+        </Button>
+      </div>
+    </div>
+
+    <Alert v-if="forbidden" variant="destructive" data-testid="qa-forbidden-alert">
+      <ShieldAlert />
+      <AlertTitle>无权访问课程问答（403）</AlertTitle>
+      <AlertDescription
+        >{{ forbiddenMessage }}；受限数据已清空，当前登录会话保持有效。</AlertDescription
+      >
+    </Alert>
+
+    <template v-else>
+      <Alert v-if="actionError" variant="destructive" data-testid="qa-action-error">
+        <AlertCircle />
+        <AlertTitle>操作失败</AlertTitle>
+        <AlertDescription>{{ actionError }}</AlertDescription>
+      </Alert>
+      <Alert
+        v-if="notice"
+        class="border-emerald-500/40 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200"
+        data-testid="qa-notice"
+      >
+        <CheckCircle2 />
+        <AlertTitle>提示</AlertTitle>
+        <AlertDescription>{{ notice }}</AlertDescription>
+      </Alert>
+
+      <div class="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <aside
+          class="flex flex-col gap-3 rounded-xl border border-border bg-card p-3"
+          data-testid="qa-history-panel"
+        >
+          <div class="flex items-center gap-2">
+            <Input
+              v-model="keyword"
+              placeholder="搜索历史会话..."
+              maxlength="100"
+              class="h-8 text-xs"
+              data-testid="qa-history-search"
+              @keyup.enter="searchHistory"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="h-8"
+              data-testid="qa-history-search-btn"
+              @click="searchHistory"
+            >
+              <Search />
+            </Button>
+          </div>
+          <p v-if="listError" class="text-xs text-destructive" data-testid="qa-history-error">
+            {{ listError }}
+            <button type="button" class="ml-1 underline" @click="loadConversations()">重试</button>
+          </p>
+          <p v-if="listLoading && conversations.length === 0" class="text-xs text-muted-foreground">
+            正在加载历史会话…
+          </p>
+          <p
+            v-else-if="conversations.length === 0 && !listError"
+            class="text-xs text-muted-foreground"
+            data-testid="qa-history-empty"
+          >
+            暂无历史会话
+          </p>
+          <ul v-else class="flex flex-col gap-1.5">
+            <li
+              v-for="item in conversations"
+              :key="item.id"
+              :data-testid="`qa-history-item-${item.id}`"
+            >
+              <div
+                class="flex flex-col gap-1 rounded-lg border p-2.5"
+                :class="
+                  activeConversation?.id === item.id
+                    ? 'border-primary bg-primary/5'
+                    : 'border-border'
+                "
+              >
+                <button
+                  type="button"
+                  class="text-left text-xs font-medium text-foreground"
+                  data-testid="qa-history-open"
+                  @click="openConversation(item)"
+                >
+                  {{ item.title }}
+                </button>
+                <div class="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+                  <Badge variant="outline" class="h-4 px-1 text-[10px]">{{
+                    historyScopeLabel(item)
+                  }}</Badge>
+                  <span>{{ item.turnCount }} 轮</span>
+                  <span v-if="item.lastTurnAt">{{ formatDateTime(item.lastTurnAt) }}</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    class="text-[11px] text-primary underline"
+                    data-testid="qa-history-rename"
+                    @click="renameConversation(item)"
+                  >
+                    重命名
+                  </button>
+                  <button
+                    v-if="canDelete"
+                    type="button"
+                    class="text-[11px] text-destructive underline"
+                    :data-testid="`qa-history-delete-${item.id}`"
+                    @click="removeConversation(item)"
+                  >
+                    <Trash2 class="inline size-3" /> 删除
+                  </button>
+                </div>
+              </div>
+            </li>
+          </ul>
+          <div
+            v-if="total > pageSize"
+            class="flex items-center justify-between text-[11px] text-muted-foreground"
+          >
+            <button
+              type="button"
+              class="underline disabled:opacity-50"
+              :disabled="pageNo <= 1"
+              @click="prevHistoryPage"
+            >
+              上一页
+            </button>
+            <span>{{ pageNo }} / {{ totalPages }}</span>
+            <button
+              type="button"
+              class="underline disabled:opacity-50"
+              :disabled="pageNo >= totalPages"
+              @click="nextHistoryPage"
+            >
+              下一页
+            </button>
+          </div>
+        </aside>
+
+        <main class="flex min-w-0 flex-col gap-4">
+          <section
+            class="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
+            data-testid="qa-composer"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold text-foreground">
+                {{ activeConversation ? activeConversation.title : '新建课程问答会话' }}
+              </h2>
+              <Badge v-if="activeConversation" variant="outline" data-testid="qa-active-scope">
+                {{ qaScopeLabel(conversationScope(activeConversation), materialNames) }}
+              </Badge>
+            </div>
+
+            <QaScopePicker
+              v-if="!activeConversation"
+              v-model="pendingScope"
+              :materials="materialOptions"
+              :knowledge-points="knowledgeOptions"
+              :disabled="submitting || optionsLoading"
+            />
+            <p v-else class="text-xs text-muted-foreground" data-testid="qa-scope-fixed-hint">
+              当前会话的提问范围已固定；如需更换范围请新建会话。追问将复用会话前文并重新校验当前权限。
+            </p>
+
+            <label class="flex flex-col gap-1 text-xs text-muted-foreground">
+              <span>问题（最多 2000 字）</span>
+              <textarea
+                v-model="question"
+                rows="3"
+                maxlength="2000"
+                class="rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                placeholder="输入你想问的课程问题..."
+                data-testid="qa-question-input"
+                @keydown.ctrl.enter.prevent="submitQuestion"
+              />
+            </label>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                :disabled="!canSubmit"
+                data-testid="qa-send-btn"
+                @click="submitQuestion"
+              >
+                <Loader2 v-if="submitting" class="size-3.5 animate-spin" />
+                <span>{{
+                  submitting ? '提交中…' : activeConversation ? '发送追问' : '开始提问'
+                }}</span>
+              </Button>
+              <span
+                v-if="activeTurn && activeTurn.id"
+                class="text-xs text-muted-foreground"
+                data-testid="qa-active-turn-hint"
+              >
+                当前轮次处理中…
+              </span>
+              <span
+                v-if="!canAsk"
+                class="text-xs text-muted-foreground"
+                data-testid="qa-no-ask-permission"
+              >
+                当前账号没有提问权限（只读查看）
+              </span>
+            </div>
+          </section>
+
+          <Alert v-if="activeError" variant="destructive" data-testid="qa-active-error">
+            <AlertCircle />
+            <AlertTitle>加载会话失败</AlertTitle>
+            <AlertDescription class="flex items-center justify-between gap-2">
+              <span>{{ activeError }}</span>
+              <Button type="button" variant="outline" size="sm" @click="refreshActive">重试</Button>
+            </AlertDescription>
+          </Alert>
+
+          <div
+            v-if="activeLoading && turns.length === 0"
+            class="rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground"
+            data-testid="qa-turn-loading"
+          >
+            正在加载会话与历史轮次…
+          </div>
+
+          <div
+            v-else-if="turns.length === 0"
+            class="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground"
+            data-testid="qa-turn-empty"
+          >
+            <template v-if="activeConversation">该会话暂无问答记录。</template>
+            <template v-else>选择提问范围并输入问题，开始可追溯的课程问答。</template>
+          </div>
+
+          <div v-else class="flex flex-col gap-3" data-testid="qa-turn-list">
+            <QaTurnCard
+              v-for="(turn, index) in turns"
+              :key="turn.id"
+              :turn="turn"
+              :can-retry="canAsk && index === turns.length - 1 && !isActiveQaTurn(turn)"
+              :can-stop="canCancel"
+              :busy="busyTurnId === turn.id || submitting"
+              @citation="selectedCitation = { turn, citation: $event }"
+              @copy="copyTurn(turn, $event)"
+              @retry="retryLastTurn"
+              @stop="stopTurn(turn)"
+            />
+          </div>
+
+          <QaCitationDrawer
+            v-if="selectedCitation"
+            :open="Boolean(selectedCitation)"
+            :course-id="courseId"
+            :conversation-id="selectedCitation.turn.conversationId"
+            :turn-id="selectedCitation.turn.id"
+            :citation="selectedCitation.citation"
+            @close="selectedCitation = null"
+          />
+
+          <QaRetrievalDiagnosticPanel
+            v-if="canDiagnose"
+            :course-id="courseId"
+            :materials="materialOptions"
+            :knowledge-points="knowledgeOptions"
+          />
+
+          <p
+            v-if="course?.status === 'ARCHIVED'"
+            class="text-xs text-muted-foreground"
+            data-testid="qa-archived-hint"
+          >
+            课程已归档：仍可进行只读复习问答与查看历史，不可修改课程教学内容。
+          </p>
+        </main>
+      </div>
+    </template>
+  </div>
+</template>

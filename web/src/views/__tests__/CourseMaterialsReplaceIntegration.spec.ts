@@ -44,6 +44,9 @@ vi.mock('@/components/materials/MaterialDetailSheet.vue', () => ({
 vi.mock('@/components/materials/MaterialEditSheet.vue', () => ({
   default: { name: 'MaterialEditSheetStub', render: () => null },
 }))
+vi.mock('@/components/rag/IndexProgressPanel.vue', () => ({
+  default: { name: 'IndexProgressPanelStub', render: () => null },
+}))
 
 const ALL_PERMISSIONS = [
   'course:material:list',

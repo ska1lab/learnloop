@@ -30,6 +30,7 @@ import MaterialDetailSheet from '@/components/materials/MaterialDetailSheet.vue'
 import MaterialEditSheet from '@/components/materials/MaterialEditSheet.vue'
 import MaterialReplaceSheet from '@/components/materials/MaterialReplaceSheet.vue'
 import MaterialUploadSheet from '@/components/materials/MaterialUploadSheet.vue'
+import IndexProgressPanel from '@/components/rag/IndexProgressPanel.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -735,6 +736,8 @@ onBeforeUnmount(() => {
     </Alert>
 
     <template v-else>
+      <IndexProgressPanel :course-id="courseId" />
+
       <!-- 配额条 -->
       <section class="rounded-xl border border-border bg-card p-4" data-testid="material-quota-bar">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1200,9 +1203,8 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <p class="text-xs text-muted-foreground" data-testid="materials-later-hint">
-        说明：索引执行、候选版本发布/激活与 PPTX/DOCX
-        结构化内容预览将在后续任务接入；本页仅展示后端已返回的状态，不提供重试或激活入口。
+      <p class="text-xs text-muted-foreground" data-testid="materials-index-hint">
+        说明：上方“课程索引进度”支持查看索引进度、按需重试任务或重建；资料详情中可查看当前版本的结构化内容预览。
       </p>
     </template>
 

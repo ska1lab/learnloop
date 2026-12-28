@@ -70,7 +70,7 @@ describe('CourseWorkspaceLayout navigation tabs', () => {
     document.body.innerHTML = ''
   })
 
-  it('shows seven workspace tabs with 教学资料 between 知识点 and 教学任务 and activates it by route', async () => {
+  it('shows eight workspace tabs with 教学资料 and 课程问答 between 知识点 and 教学任务 and activates it by route', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const router = createRouter({
@@ -80,6 +80,11 @@ describe('CourseWorkspaceLayout navigation tabs', () => {
         {
           path: '/courses/:courseId/materials',
           name: ROUTE_NAMES.courseMaterials,
+          component: { render: () => null },
+        },
+        {
+          path: '/courses/:courseId/qa',
+          name: ROUTE_NAMES.courseQa,
           component: { render: () => null },
         },
         ...[
@@ -113,6 +118,7 @@ describe('CourseWorkspaceLayout navigation tabs', () => {
       '成员管理',
       '知识点',
       '教学资料',
+      '课程问答',
       '教学任务',
       '学情分析',
       '课程设置',
@@ -122,6 +128,7 @@ describe('CourseWorkspaceLayout navigation tabs', () => {
       `workspace-tab-${ROUTE_NAMES.courseMembers}`,
       `workspace-tab-${ROUTE_NAMES.courseKnowledge}`,
       `workspace-tab-${ROUTE_NAMES.courseMaterials}`,
+      `workspace-tab-${ROUTE_NAMES.courseQa}`,
       `workspace-tab-${ROUTE_NAMES.courseTasks}`,
       `workspace-tab-${ROUTE_NAMES.courseAnalytics}`,
       `workspace-tab-${ROUTE_NAMES.courseSettings}`,

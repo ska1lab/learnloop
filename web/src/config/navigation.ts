@@ -10,8 +10,8 @@ import {
   FileText,
   LayoutDashboard,
   ListChecks,
+  MessageCircleQuestion,
   MonitorSmartphone,
-  Quote,
   ShieldCheck,
   Users,
 } from 'lucide-vue-next'
@@ -109,8 +109,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: '课程资源与答疑',
     items: [
       createNavItem(ROUTE_NAMES.materials, FileText),
-      createNavItem(ROUTE_NAMES.ragSandbox, FileSearch),
-      createNavItem(ROUTE_NAMES.citations, Quote),
+      createNavItem(ROUTE_NAMES.qa, MessageCircleQuestion),
     ],
   },
   {
@@ -141,10 +140,11 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
     true,
   ),
   createShortcut(
-    ROUTE_NAMES.ragSandbox,
-    '知识库与 RAG',
-    '课程级 pgvector 向量检索、原文引用与拒答验证。',
+    ROUTE_NAMES.qa,
+    '课程问答与 RAG',
+    '按课程完成试问、追问、引用原文定位与教师检索诊断。',
     FileSearch,
+    true,
   ),
   createShortcut(
     ROUTE_NAMES.agentApprovals,
