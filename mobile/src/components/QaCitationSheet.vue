@@ -4,8 +4,15 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { fetchMobileQaCitationApi } from '@/api/qa'
 import { isMobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
-import { describeMobileQaError } from '@/utils/qaFormat'
-import { mobileQaIdentity } from '@/utils/qaStorage'
+import {
+  describeMobileQaError,
+  isForbiddenMobileQaError,
+} from '@/utils/qaFormat'
+import {
+  mobileQaAuthKey,
+  mobileQaPermissionsKey,
+  mobileQaPermissionsLost,
+} from '@/utils/qaStorage'
 
 const props = withDefaults(
   defineProps<{
@@ -23,8 +30,9 @@ const emit = defineEmits<{ close: [], forbidden: [message?: string], restricted:
 
 const authStore = useAuthStore()
 const authIdentityKey = computed(() =>
-  `${authStore.loginEpoch}:${mobileQaIdentity(authStore.user)}:${authStore.accessToken ? 'in' : 'out'}`,
+  mobileQaAuthKey(authStore.user, authStore.loginEpoch, Boolean(authStore.accessToken)),
 )
+const permissionsKey = computed(() => mobileQaPermissionsKey(authStore.user))
 const detail = ref<MobileQaCitationDetail | null>(null)
 const loading = ref(false)
 const error = ref('')
@@ -69,6 +77,7 @@ async function load(expand?: MobileQaExpandDirection) {
     if (
       currentSeq !== seq
       || authStamp !== authIdentityKey.value
+      || props.citation?.id !== citationId
       || targetCourse !== props.courseId
       || targetConversation !== props.conversationId
       || targetTurn !== props.turnId
@@ -78,17 +87,23 @@ async function load(expand?: MobileQaExpandDirection) {
     detail.value = res
   }
   catch (err) {
-    if (currentSeq !== seq || authStamp !== authIdentityKey.value)
+    if (
+      currentSeq !== seq
+      || authStamp !== authIdentityKey.value
+      || props.citation?.id !== citationId
+      || targetCourse !== props.courseId
+      || targetConversation !== props.conversationId
+      || targetTurn !== props.turnId
+    ) {
       return
-    if (isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)) {
+    }
+    if (isForbiddenMobileQaError(err)) {
       detail.value = null
-      loading.value = false
       emit('forbidden', describeMobileQaError(err))
       return
     }
     if (isMobileApiError(err) && err.code === 300408) {
       detail.value = null
-      loading.value = false
       emit('restricted')
       return
     }
@@ -144,6 +159,11 @@ watch(
   },
   { flush: 'sync' },
 )
+
+watch(permissionsKey, (nextKey, previousKey) => {
+  if (mobileQaPermissionsLost(previousKey, nextKey))
+    invalidateForAuthChange()
+}, { flush: 'sync' })
 
 watch(
   () => [props.open, props.citation?.id, props.courseId, props.conversationId, props.turnId] as const,

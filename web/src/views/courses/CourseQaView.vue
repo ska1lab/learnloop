@@ -62,6 +62,8 @@ const authIdentityKey = computed(
   () =>
     `${authStore.loginEpoch}:${authStore.user?.id ?? authStore.user?.username ?? ''}:${authStore.isAuthenticated ? 'in' : 'out'}`,
 )
+const permissionsKey = computed(() => [...(authStore.user?.permissions ?? [])].sort().join(','))
+let lastPermissionsKey = permissionsKey.value
 const courseId = computed(() => String(route.params.courseId ?? ''))
 const course = computed(() => courseContext.currentCourse)
 const canList = computed(() => hasPermission('course:qa:list'))
@@ -304,6 +306,21 @@ function startRestrictionRevalidation() {
         activeConversation.value?.id !== targetConversation
       )
         return
+      if (
+        !detail.conversation?.id ||
+        detail.conversation.id !== targetConversation ||
+        !Array.isArray(detail.turns) ||
+        detail.turns.some(
+          (turn) =>
+            !turn.id ||
+            (turn.courseId && turn.courseId !== targetCourse) ||
+            (turn.conversationId && turn.conversationId !== targetConversation),
+        )
+      ) {
+        failClosedTurns()
+        activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
+        return
+      }
       const serverIds = new Set(detail.turns.map((turn) => turn.id))
       const merged = detail.turns.map((turn) => {
         const permanent = permanentById.get(turn.id)
@@ -603,6 +620,22 @@ async function openConversation(item: QaConversationSummary) {
       courseId.value !== targetCourse
     )
       return
+    if (
+      !detail.conversation?.id ||
+      detail.conversation.id !== item.id ||
+      !Array.isArray(detail.turns) ||
+      detail.turns.some(
+        (turn) =>
+          !turn.id ||
+          (turn.courseId && turn.courseId !== targetCourse) ||
+          (turn.conversationId && turn.conversationId !== item.id),
+      )
+    ) {
+      activeConversation.value = null
+      turns.value = []
+      activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
+      return
+    }
     historyGuardId.value = ''
     activeConversation.value = detail.conversation
     turns.value = detail.turns
@@ -698,6 +731,15 @@ async function submitQuestion() {
         authStamp !== authIdentityKey.value
       )
         return
+      if (
+        !started.conversation?.id ||
+        !started.turn?.id ||
+        started.turn.conversationId !== started.conversation.id ||
+        started.turn.courseId !== targetCourse
+      ) {
+        actionError.value = '服务端返回的会话数据与当前课程不一致'
+        return
+      }
       createKeyState.value = null
       activeConversation.value = started.conversation
       turns.value = [started.turn]
@@ -724,6 +766,14 @@ async function submitQuestion() {
         activeConversation.value?.id !== conversationId
       )
         return
+      if (
+        !created.id ||
+        created.conversationId !== conversationId ||
+        created.courseId !== targetCourse
+      ) {
+        actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
+        return
+      }
       turnKeyState.value = null
       replaceTurn(created)
       question.value = ''
@@ -769,11 +819,7 @@ async function stopTurn(turn: QaTurnVO) {
     )
       return
     turnRevision += 1
-    const safe = preserveQaProtection(
-      turns.value.find((item) => item.id === updated.id),
-      updated,
-    )
-    replaceTurn(safe)
+    replaceTurn(updated)
     notice.value = '已请求停止当前问答'
   } catch (err) {
     if (
@@ -890,14 +936,16 @@ async function copyTurn(turn: QaTurnVO, withSources: boolean) {
       activeConversation.value?.id !== targetConversationId
     )
       return
-    replaceTurn(latest)
-    if (latest.protectedContent || !latest.answerText) {
-      actionError.value = latest.protectedContent
+    const existing = turns.value.find((item) => item.id === latest.id)
+    const safe = preserveQaProtection(existing, latest)
+    replaceTurn(safe)
+    if (safe.protectedContent || !safe.answerText) {
+      actionError.value = safe.protectedContent
         ? '当前回答受保护，无法复制'
         : '当前回答没有可复制的内容'
       return
     }
-    const text = buildQaCopyText(latest, withSources)
+    const text = buildQaCopyText(safe, withSources)
     if (!text) {
       actionError.value = '当前回答没有可复制的内容'
       return
@@ -981,6 +1029,27 @@ function resetLocalForIdentityChange() {
 watch(
   authIdentityKey,
   () => {
+    lastPermissionsKey = permissionsKey.value
+    resetLocalForIdentityChange()
+    if (!courseId.value || !authStore.isAuthenticated) return
+    void loadConversations()
+    if (canAsk.value || canDiagnose.value) void loadOptions()
+  },
+  { flush: 'sync' },
+)
+
+watch(
+  permissionsKey,
+  (nextKey) => {
+    if (nextKey === lastPermissionsKey) return
+    const previousKey = lastPermissionsKey
+    lastPermissionsKey = nextKey
+    const next = new Set(nextKey.split(',').filter(Boolean))
+    const lost = previousKey
+      .split(',')
+      .filter(Boolean)
+      .some((item) => !next.has(item))
+    if (!lost) return
     resetLocalForIdentityChange()
     if (!courseId.value || !authStore.isAuthenticated) return
     void loadConversations()

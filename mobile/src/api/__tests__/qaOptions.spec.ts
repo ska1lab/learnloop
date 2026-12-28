@@ -69,9 +69,18 @@ describe('fetchMobileQaMaterialOptionsApi', () => {
     expect(result).toHaveLength(100)
   })
 
-  it('propagates a page 403 error without loading later pages', async () => {
-    mockedHttp.mockRejectedValueOnce(new Error('403 forbidden'))
-    await expect(fetchMobileQaMaterialOptionsApi('10')).rejects.toThrow('403 forbidden')
-    expect(mockedHttp).toHaveBeenCalledTimes(1)
+  it('propagates a later page 403 error without loading further pages', async () => {
+    mockedHttp.mockImplementation(async (options) => {
+      const pageNo = Number((options.query as { pageNo?: number } | undefined)?.pageNo ?? 1)
+      if (pageNo === 1) {
+        return {
+          list: Array.from({ length: 100 }, (_, index) => material(index + 1)),
+          total: 500,
+        } as never
+      }
+      throw new Error('403 forbidden on page 2')
+    })
+    await expect(fetchMobileQaMaterialOptionsApi('10')).rejects.toThrow('403 forbidden on page 2')
+    expect(mockedHttp).toHaveBeenCalledTimes(2)
   })
 })

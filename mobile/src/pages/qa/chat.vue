@@ -16,7 +16,11 @@ import {
   validateMobileQaQuestion,
   validateMobileQaScope,
 } from '@/utils/qaFormat'
-import { mobileQaIdentity } from '@/utils/qaStorage'
+import {
+  mobileQaAuthKey,
+  mobileQaPermissionsKey,
+  mobileQaPermissionsLost,
+} from '@/utils/qaStorage'
 
 definePage({
   style: {
@@ -37,8 +41,9 @@ const canPreviewMaterial = computed(() =>
   (authStore.user?.permissions ?? []).includes('course:material:query'),
 )
 const authIdentityKey = computed(() =>
-  `${authStore.loginEpoch}:${mobileQaIdentity(authStore.user)}:${authStore.accessToken ? 'in' : 'out'}`,
+  mobileQaAuthKey(authStore.user, authStore.loginEpoch, Boolean(authStore.accessToken)),
 )
+const permissionsKey = computed(() => mobileQaPermissionsKey(authStore.user))
 
 const courseId = ref('')
 const conversationId = ref('')
@@ -331,7 +336,9 @@ async function sendQuestion() {
       || conversationId.value !== ''
       || qaStore.courseId !== targetCourse
       || !created?.id
+      || !turn.id
       || created.id !== turn.conversationId
+      || turn.courseId !== targetCourse
     ) {
       return
     }
@@ -557,6 +564,11 @@ watch(authIdentityKey, (nextKey, previousKey) => {
   if (nextKey === previousKey)
     return
   resetForIdentityChange()
+}, { flush: 'sync' })
+
+watch(permissionsKey, (nextKey, previousKey) => {
+  if (mobileQaPermissionsLost(previousKey, nextKey))
+    resetForIdentityChange()
 }, { flush: 'sync' })
 
 // #ifdef H5

@@ -66,6 +66,10 @@ export function isActiveMobileQaTurn(turn: Pick<MobileQaTurn, 'executionStatus'>
   return ACTIVE_STATUSES.has(turn.executionStatus)
 }
 
+export function isForbiddenMobileQaError(error: unknown): boolean {
+  return isMobileApiError(error) && (error.statusCode === 403 || error.code === 403)
+}
+
 export function mobileQaPollDelayMs(attempt: number): number {
   return Math.min(1500 * Math.max(1, attempt), 5000)
 }

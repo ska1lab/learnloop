@@ -250,6 +250,55 @@ describe('mobile QaCitationSheet', () => {
     expect(container.querySelector('[data-testid="qa-citation-sheet"]')).toBeNull()
   })
 
+  it('closes on same-account permission loss and keeps detail when a permission is only added', async () => {
+    mockedFetchCitation.mockResolvedValueOnce(makeDetail())
+    const state = mountSheet()
+    await flushAsync()
+    expect(container.textContent).toContain('原文片段')
+    const auth = useAuthStore()
+    auth.user = {
+      ...auth.user!,
+      permissions: ['course:qa:query', 'course:material:query', 'course:qa:list'],
+    }
+    await flushAsync()
+    expect(closeHandler).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('原文片段')
+
+    auth.user = {
+      ...auth.user!,
+      permissions: ['course:qa:query'],
+    }
+    await flushAsync()
+    expect(closeHandler).toHaveBeenCalledTimes(1)
+    expect(state.open).toBe(false)
+    expect(document.body.style.overflow).toBe('auto')
+    expect(container.querySelector('[data-testid="qa-citation-sheet"]')).toBeNull()
+  })
+
+  it('ignores a stale citation error after the course/conversation target changed', async () => {
+    const oldPending = deferred<MobileQaCitationDetail>()
+    mockedFetchCitation
+      .mockReturnValueOnce(oldPending.promise)
+      .mockResolvedValueOnce(makeDetail({ materialName: '新课程课件' }))
+    const state = mountSheet()
+    await flushAsync()
+    state.courseId = '11'
+    state.conversationId = 'c2'
+    await flushAsync()
+    oldPending.reject(
+      createHttpError({
+        type: HttpErrorType.Business,
+        code: 300408,
+        statusCode: 200,
+        message: '旧目标引用受限',
+      }),
+    )
+    await flushAsync()
+    expect(restrictedHandler).not.toHaveBeenCalled()
+    expect(forbiddenHandler).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('新课程课件')
+  })
+
   it('gates current-version material preview by course:material:query and old-version rules', async () => {
     mockedFetchCitation.mockResolvedValueOnce(makeDetail())
     const state = mountSheet({ canPreviewMaterial: false })

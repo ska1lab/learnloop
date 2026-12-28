@@ -1,8 +1,10 @@
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { fetchCoursesApi } from '@/api/courses'
 import { ROUTE_NAMES } from '@/config/pages'
+import { useAuthStore } from '@/stores/auth'
 import type { CourseCard } from '@/types/course'
 import GlobalQaView from '@/views/GlobalQaView.vue'
 
@@ -59,12 +61,25 @@ function query(testId: string): HTMLElement | null {
 describe('GlobalQaView course pagination', () => {
   let app: App | null = null
   let container: HTMLDivElement
+  let pinia: ReturnType<typeof createPinia>
 
   beforeEach(() => {
     vi.clearAllMocks()
     document.body.innerHTML = ''
     container = document.createElement('div')
     document.body.appendChild(container)
+    pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore().setSession('token', {
+      id: 'T1',
+      username: 'T1',
+      displayName: '教师A',
+      realName: '教师A',
+      role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:query'],
+    })
   })
 
   afterEach(() => {
@@ -89,6 +104,7 @@ describe('GlobalQaView course pagination', () => {
     await router.push({ name: ROUTE_NAMES.courses })
     await router.isReady()
     app = createApp(GlobalQaView)
+    app.use(pinia)
     app.use(router)
     app.mount(container)
     await flushAsync()
@@ -135,5 +151,30 @@ describe('GlobalQaView course pagination', () => {
     expect(mockedFetchCourses.mock.calls[2]?.[0]).toEqual({ pageNo: 2, pageSize: 50 })
     expect(query('global-qa-course-51')).toBeTruthy()
     expect(query('global-qa-error')).toBeNull()
+  })
+
+  it('clears old courses and reloads on auth switch while ignoring the stale response', async () => {
+    const oldRequest = deferred<{ list: CourseCard[]; total: number }>()
+    const newRequest = deferred<{ list: CourseCard[]; total: number }>()
+    mockedFetchCourses
+      .mockReturnValueOnce(oldRequest.promise)
+      .mockReturnValueOnce(newRequest.promise)
+    await mount()
+    const auth = useAuthStore()
+    auth.setSession('token-b', {
+      ...auth.user!,
+      id: 'T2',
+      username: 'T2',
+      displayName: '教师B',
+    })
+    await flushAsync()
+    expect(mockedFetchCourses).toHaveBeenCalledTimes(2)
+    oldRequest.resolve({ list: [makeCourse('10')], total: 1 })
+    await flushAsync()
+    expect(query('global-qa-course-10')).toBeNull()
+    newRequest.resolve({ list: [makeCourse('20')], total: 1 })
+    await flushAsync()
+    expect(query('global-qa-course-20')).toBeTruthy()
+    expect(query('global-qa-course-10')).toBeNull()
   })
 })

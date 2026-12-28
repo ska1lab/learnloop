@@ -334,6 +334,58 @@ describe('useMobileQaStore', () => {
     expect(store.turns[0]?.citations[0]?.materialName).toBeUndefined()
   })
 
+  it('rejects mismatched course/conversation payloads and clears cache on permission loss', async () => {
+    const store = useMobileQaStore()
+    const { useAuthStore } = await import('@/store/auth')
+    const auth = useAuthStore()
+    auth.user = {
+      id: 's1',
+      username: 'S001',
+      displayName: '学生A',
+      role: 'student',
+      userType: 'student',
+      permissions: ['course:qa:list', 'course:qa:query', 'course:qa:ask'],
+    }
+    auth.accessToken = 'token-a'
+    await nextTick()
+    store.setCourse('10')
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turn: makeTurn({ courseId: '99' }),
+    })
+    expect(await store.createConversation('10', '问题', { type: 'ALL_COURSE' })).toBeNull()
+    expect(store.activeConversation).toBeNull()
+    expect(store.turns).toHaveLength(0)
+    expect(store.actionError).toContain('不一致')
+
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turn: makeTurn({ conversationId: 'other' }),
+    })
+    expect(await store.createConversation('10', '问题', { type: 'ALL_COURSE' })).toBeNull()
+    expect(store.activeConversation).toBeNull()
+
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation({ id: 'c2' }),
+      turns: [],
+    })
+    expect(await store.openConversation('10', 'c1')).toBe(false)
+    expect(store.activeConversation).toBeNull()
+    expect(store.turns).toHaveLength(0)
+    expect(store.activeError).toContain('不一致')
+
+    store.conversations = [makeConversation()]
+    auth.accessToken = 'token-renewed'
+    auth.user = { ...auth.user! }
+    await nextTick()
+    expect(store.courseId).toBe('10')
+    expect(store.conversations).toHaveLength(1)
+    auth.user = { ...auth.user!, permissions: ['course:qa:list'] }
+    await nextTick()
+    expect(store.courseId).toBe('')
+    expect(store.conversations).toHaveLength(0)
+  })
+
   it('keeps newer turns during revalidation, preserves PURGED and clears all course data on 403', async () => {
     mockedFetchConversation.mockResolvedValueOnce({
       conversation: makeConversation(),

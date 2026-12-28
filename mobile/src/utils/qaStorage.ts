@@ -8,6 +8,25 @@ export function mobileQaIdentity(user: { id?: string | null, username?: string |
   return user?.username?.trim() ?? ''
 }
 
+export function mobileQaAuthKey(
+  user: { id?: string | null, username?: string | null } | null | undefined,
+  loginEpoch: number,
+  hasToken: boolean,
+): string {
+  return `${loginEpoch}:${mobileQaIdentity(user)}:${hasToken ? 'in' : 'out'}`
+}
+
+export function mobileQaPermissionsKey(
+  user: { permissions?: string[] | null } | null | undefined,
+): string {
+  return [...(user?.permissions ?? [])].sort().join(',')
+}
+
+export function mobileQaPermissionsLost(previousKey: string, nextKey: string): boolean {
+  const next = new Set(nextKey.split(',').filter(Boolean))
+  return previousKey.split(',').filter(Boolean).some(permission => !next.has(permission))
+}
+
 export function mobileQaLastCourseKey(identity: string): string {
   const normalized = identity.trim()
   return normalized ? `${LAST_COURSE_PREFIX}${normalized}` : ''

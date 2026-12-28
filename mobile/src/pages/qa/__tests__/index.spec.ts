@@ -383,8 +383,12 @@ describe('qa hub page', () => {
       ...auth.user!,
       permissions: ['course:qa:list', 'course:qa:query', 'course:qa:ask'],
     })
-    mockedCourses.mockResolvedValue({ list: [makeCourse('1'), makeCourse('2')], total: 2 })
     await flushAsync()
+    // 真实权限收窄后旧课程/选课/历史缓存必须立即清空。
+    expect(query('qa-course-option-1')).toBeNull()
+    expect(useMobileQaStore().courseId).toBe('')
+    expect(useMobileQaStore().conversations).toHaveLength(0)
+    mockedCourses.mockResolvedValue({ list: [makeCourse('1'), makeCourse('2')], total: 2 })
     await showPage()
     ;(query('qa-course-option-2') as HTMLElement).click()
     await flushAsync()
@@ -396,6 +400,32 @@ describe('qa hub page', () => {
     expect(mockedKnowledgeTree).not.toHaveBeenCalled()
     expect(useMobileQaStore().forbidden).toBe(false)
     expect(query('qa-scope-sheet')).toBeTruthy()
+  })
+
+  it('clears loaded hub state when the same account loses permissions on renewal', async () => {
+    mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
+    mockedMaterials.mockResolvedValue([makeMaterial('m1')])
+    await mountPage()
+    ;(query('qa-new-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-scope-sheet')).toBeTruthy()
+    const auth = useAuthStore()
+    auth.accessToken = 'token-renewed'
+    // 仅替换 user 对象且权限不变：保留布局与缓存。
+    auth.user = { ...auth.user! }
+    await flushAsync()
+    expect(query('qa-scope-sheet')).toBeTruthy()
+    expect(useMobileQaStore().courseId).toBe('1')
+    // 同账号权限被移除：关闭范围弹层并清空课程/历史/选项。
+    auth.user = {
+      ...auth.user!,
+      permissions: auth.user!.permissions!.filter(permission => permission !== 'course:qa:delete'),
+    }
+    await flushAsync()
+    expect(query('qa-scope-sheet')).toBeNull()
+    expect(query('qa-course-option-1')).toBeNull()
+    expect(useMobileQaStore().courseId).toBe('')
+    expect(useMobileQaStore().conversations).toHaveLength(0)
   })
 
   it('handles an option 403 immediately while the other request is pending and stops later option writes', async () => {

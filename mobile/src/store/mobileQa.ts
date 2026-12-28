@@ -17,6 +17,7 @@ import {
   createMobileQaIdempotencyKey,
   describeMobileQaError,
   isActiveMobileQaTurn,
+  isForbiddenMobileQaError,
   normalizeMobileQaScope,
   validateMobileQaQuestion,
   validateMobileQaScope,
@@ -24,12 +25,11 @@ import {
 import {
   clearLegacyMobileQaLastCourse,
   clearMobileQaLastCourse,
+  mobileQaAuthKey,
   mobileQaIdentity,
+  mobileQaPermissionsKey,
+  mobileQaPermissionsLost,
 } from '@/utils/qaStorage'
-
-function isForbiddenError(error: unknown): boolean {
-  return isMobileApiError(error) && (error.statusCode === 403 || error.code === 403)
-}
 
 export const useMobileQaStore = defineStore('mobileQa', () => {
   const authStore = useAuthStore()
@@ -66,7 +66,11 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
   let turnKeyState: { fingerprint: string, key: string } | null = null
 
   function authKey(): string {
-    return `${authStore.loginEpoch}:${mobileQaIdentity(authStore.user)}:${authStore.accessToken ? 'in' : 'out'}`
+    return mobileQaAuthKey(authStore.user, authStore.loginEpoch, Boolean(authStore.accessToken))
+  }
+
+  function permissionsKey(): string {
+    return mobileQaPermissionsKey(authStore.user)
   }
 
   function isSameContext(stamp: string, targetCourse: string): boolean {
@@ -227,7 +231,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     catch (err) {
       if (seq !== listSeq || !isSameContext(stamp, targetCourse))
         return null
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
       }
@@ -273,6 +277,21 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       const detail = await fetchMobileQaConversationApi(targetCourse, conversationId)
       if (seq !== activeSeq || !isSameContext(stamp, targetCourse))
         return false
+      if (
+        !detail.conversation?.id
+        || detail.conversation.id !== conversationId
+        || !Array.isArray(detail.turns)
+        || detail.turns.some(turn =>
+          !turn.id
+          || (turn.courseId && turn.courseId !== targetCourse)
+          || (turn.conversationId && turn.conversationId !== conversationId),
+        )
+      ) {
+        activeConversation.value = null
+        turns.value = []
+        activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
+        return false
+      }
       activeConversation.value = detail.conversation
       turns.value = detail.turns
       pendingScope.value
@@ -288,7 +307,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         return false
       if (isMobileApiError(err) && err.type === 'canceled')
         return false
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return false
       }
@@ -327,8 +346,17 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       const key = createKeyState?.fingerprint === fingerprint ? createKeyState.key : createMobileQaIdempotencyKey('qa-create')
       createKeyState = { fingerprint, key }
       const started = await createMobileQaConversationApi(targetCourse, { question: trimmed, scope: normalized }, key)
-      if (seq !== submitSeq || !isSameContext(stamp, targetCourse) || !started.conversation?.id || started.conversation.id !== started.turn?.conversationId)
+      if (seq !== submitSeq || !isSameContext(stamp, targetCourse))
         return null
+      if (
+        !started.conversation?.id
+        || !started.turn?.id
+        || started.turn.conversationId !== started.conversation.id
+        || started.turn.courseId !== targetCourse
+      ) {
+        actionError.value = '服务端返回的会话数据与当前课程不一致'
+        return null
+      }
       createKeyState = null
       turnKeyState = null
       activeConversation.value = started.conversation
@@ -340,7 +368,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     catch (err) {
       if (seq !== submitSeq || !isSameContext(stamp, targetCourse))
         return null
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
       }
@@ -380,8 +408,15 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         seq !== submitSeq
         || !isSameContext(stamp, targetCourse)
         || activeConversation.value?.id !== conversation.id
-        || created.conversationId !== conversation.id
       ) {
+        return null
+      }
+      if (
+        !created.id
+        || created.conversationId !== conversation.id
+        || created.courseId !== targetCourse
+      ) {
+        actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
         return null
       }
       turnKeyState = null
@@ -397,7 +432,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       ) {
         return null
       }
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
       }
@@ -437,7 +472,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       ) {
         return null
       }
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
       }
@@ -470,7 +505,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     catch (err) {
       if (!isSameContext(stamp, targetCourse) || activeConversation.value?.id !== conversation.id)
         return null
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
       }
@@ -505,7 +540,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     catch (err) {
       if (courseId.value !== targetCourse || stamp !== authKey())
         return false
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return false
       }
@@ -543,6 +578,20 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         || !isSameContext(stamp, targetCourse)
         || activeConversation.value?.id !== conversationId
       ) {
+        return false
+      }
+      if (
+        !detail.conversation?.id
+        || detail.conversation.id !== conversationId
+        || !Array.isArray(detail.turns)
+        || detail.turns.some(turn =>
+          !turn.id
+          || (turn.courseId && turn.courseId !== targetCourse)
+          || (turn.conversationId && turn.conversationId !== conversationId),
+        )
+      ) {
+        failClosedTurns()
+        activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
         return false
       }
       const serverTurns = detail.turns
@@ -590,7 +639,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       ) {
         return false
       }
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return false
       }
@@ -629,7 +678,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     catch (err) {
       if (courseId.value !== targetCourse || stamp !== authKey())
         return false
-      if (isForbiddenError(err)) {
+      if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return false
       }
@@ -660,13 +709,24 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       () => authStore.loginEpoch,
       () => mobileQaIdentity(authStore.user),
       () => Boolean(authStore.accessToken),
+      permissionsKey,
     ],
-    ([nextEpoch, nextIdentity, nextAuthed], [prevEpoch, prevIdentity, prevAuthed]) => {
+    (
+      [nextEpoch, nextIdentity, nextAuthed, nextPermissions],
+      [prevEpoch, prevIdentity, prevAuthed, prevPermissions],
+    ) => {
       if (prevIdentity && (nextIdentity !== prevIdentity || (prevAuthed && !nextAuthed)))
         clearMobileQaLastCourse(prevIdentity)
-      // 同账号正常令牌续期只替换 user 对象和 token，不改变身份标量，保留问答缓存。
-      if (nextEpoch !== prevEpoch || nextIdentity !== prevIdentity || (prevAuthed && !nextAuthed))
+      // 同账号正常令牌续期只替换 user 对象和 token，不改变身份/权限标量，保留合法问答缓存；
+      // 真实权限收窄（丢失任意既有权限）则清空缓存。
+      if (
+        nextEpoch !== prevEpoch
+        || nextIdentity !== prevIdentity
+        || (prevAuthed && !nextAuthed)
+        || mobileQaPermissionsLost(prevPermissions, nextPermissions)
+      ) {
         reset()
+      }
     },
   )
 

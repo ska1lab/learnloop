@@ -8,14 +8,20 @@ import { fetchMobileCoursesApi } from '@/api/courses'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { fetchMobileQaMaterialOptionsApi } from '@/api/qaOptions'
 import QaScopeSheet from '@/components/QaScopeSheet.vue'
-import { isMobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
 import { useMobileQaStore } from '@/store/mobileQa'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
-import { describeMobileQaError, mobileQaScopeLabel } from '@/utils/qaFormat'
+import {
+  describeMobileQaError,
+  isForbiddenMobileQaError,
+  mobileQaScopeLabel,
+} from '@/utils/qaFormat'
 import {
   clearMobileQaLastCourse,
+  mobileQaAuthKey,
   mobileQaIdentity,
+  mobileQaPermissionsKey,
+  mobileQaPermissionsLost,
   readMobileQaLastCourse,
   writeMobileQaLastCourse,
 } from '@/utils/qaStorage'
@@ -40,7 +46,8 @@ const selectedCourseId = ref('')
 const coursesRetryMode = ref<'first' | 'more'>('first')
 let coursesSeq = 0
 const identityKey = () => mobileQaIdentity(authStore.user)
-const authStamp = () => `${authStore.loginEpoch}:${identityKey()}:${authStore.accessToken ? 'in' : 'out'}`
+const authStamp = () => mobileQaAuthKey(authStore.user, authStore.loginEpoch, Boolean(authStore.accessToken))
+const permissionsKey = computed(() => mobileQaPermissionsKey(authStore.user))
 const canList = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:list'))
 const canQuery = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:query'))
 const canAsk = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:ask'))
@@ -244,10 +251,6 @@ function handleForbiddenState() {
   }
 }
 
-function isForbiddenApiError(err: unknown): boolean {
-  return isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)
-}
-
 async function openScopeSheet() {
   if (!canAsk.value || !selectedCourseId.value || qaStore.forbidden)
     return
@@ -281,7 +284,7 @@ async function openScopeSheet() {
       ? fetchMobileQaMaterialOptionsApi(targetCourse, isCurrent).then(
           value => ({ status: 'fulfilled' as const, value }),
           (reason) => {
-            if (isForbiddenApiError(reason))
+            if (isForbiddenMobileQaError(reason))
               handleOptionForbidden(reason)
             return { status: 'rejected' as const, reason }
           },
@@ -291,7 +294,7 @@ async function openScopeSheet() {
       ? fetchMobileKnowledgeTreeApi(targetCourse).then(
           value => ({ status: 'fulfilled' as const, value }),
           (reason) => {
-            if (isForbiddenApiError(reason))
+            if (isForbiddenMobileQaError(reason))
               handleOptionForbidden(reason)
             return { status: 'rejected' as const, reason }
           },
@@ -323,7 +326,7 @@ async function openScopeSheet() {
       return
     materialOptions.value = []
     knowledgeOptions.value = []
-    if (isForbiddenApiError(err)) {
+    if (isForbiddenMobileQaError(err)) {
       scopeSheetOpen.value = false
       qaStore.handleForbidden(describeMobileQaError(err), targetCourse)
       return
@@ -439,7 +442,25 @@ watch(
   },
 )
 
-// 分别监听稳定身份标量；正常令牌续期替换 user 对象不会触发这里。
+function resetHubForAuthChange() {
+  coursesSeq += 1
+  optionsSeq += 1
+  selectedCourseId.value = ''
+  pendingDeleteId.value = ''
+  pendingRenameId.value = ''
+  renameTitle.value = ''
+  scopeSheetOpen.value = false
+  clearScopeOptions()
+  courses.value = []
+  coursesTotal.value = 0
+  coursesPage.value = 1
+  coursesError.value = ''
+  coursesLoading.value = false
+  coursesLoadingMore.value = false
+  coursesRetryMode.value = 'first'
+}
+
+// 分别监听稳定身份/权限标量；正常令牌续期替换 user 对象不会触发这里。
 watch(
   [() => authStore.loginEpoch, () => mobileQaIdentity(authStore.user)],
   ([nextEpoch, nextIdentity], [previousEpoch, previousIdentity]) => {
@@ -453,23 +474,14 @@ watch(
     }
     if (previousIdentity && (previousIdentity !== nextIdentity || logout))
       clearMobileQaLastCourse(previousIdentity)
-    coursesSeq += 1
-    optionsSeq += 1
-    selectedCourseId.value = ''
-    pendingDeleteId.value = ''
-    pendingRenameId.value = ''
-    renameTitle.value = ''
-    scopeSheetOpen.value = false
-    clearScopeOptions()
-    courses.value = []
-    coursesTotal.value = 0
-    coursesPage.value = 1
-    coursesError.value = ''
-    coursesLoading.value = false
-    coursesLoadingMore.value = false
-    coursesRetryMode.value = 'first'
+    resetHubForAuthChange()
   },
 )
+
+watch(permissionsKey, (nextKey, previousKey) => {
+  if (mobileQaPermissionsLost(previousKey, nextKey))
+    resetHubForAuthChange()
+})
 
 onShow(() => {
   void loadCourses('first')

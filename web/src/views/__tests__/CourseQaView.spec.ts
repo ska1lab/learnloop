@@ -729,6 +729,139 @@ describe('CourseQaView', () => {
     expect(query('qa-material-option-m-101')).toBeTruthy()
   })
 
+  it('skips auxiliary option requests when list permissions are missing even with ask permission', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: ['course:qa:list', 'course:qa:ask'],
+    })
+    mount()
+    await flushAsync()
+    expect(query('qa-new-btn')).toBeTruthy()
+    expect(query('qa-scope-picker')).toBeTruthy()
+    expect(query('qa-forbidden-alert')).toBeNull()
+    expect(mockedFetchMaterials).not.toHaveBeenCalled()
+    expect(mockedFetchTree).not.toHaveBeenCalled()
+  })
+
+  it('hides stop controls without cancel permission while retaining query actions', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: [
+        'course:course:query',
+        'course:material:list',
+        'course:knowledge:list',
+        'course:qa:list',
+        'course:qa:query',
+        'course:qa:ask',
+      ],
+    })
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation,
+      turns: [
+        makeTurn(),
+        makeTurn({
+          id: 't2',
+          conversationId: 'c1',
+          question: '进行中',
+          executionStatus: 'GENERATING',
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-stop-btn')).toBeNull()
+    expect(query('qa-copy-answer-btn')).toBeTruthy()
+  })
+
+  it('keeps update and delete controls independent from missing query permission', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: ['course:qa:list', 'course:qa:update', 'course:qa:delete'],
+    })
+    mount()
+    await flushAsync()
+    expect(query('qa-history-item-c1')).toBeTruthy()
+    expect(query('qa-history-open')).toBeNull()
+    expect(query('qa-history-rename')).toBeTruthy()
+    expect(query('qa-history-delete-c1')).toBeTruthy()
+    expect(query('qa-new-btn')).toBeNull()
+    expect(mockedFetchConversation).not.toHaveBeenCalled()
+  })
+
+  it('clears all loaded QA data when 300408 revalidation itself returns 403', async () => {
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [makeTurn()] })
+      .mockRejectedValueOnce(
+        new ApiError({
+          kind: 'forbidden',
+          code: 403,
+          httpStatus: 403,
+          businessCode: 403,
+          message: '无权访问该课程问答',
+        }),
+      )
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-forbidden-alert')).toBeTruthy()
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-history-item-c1')).toBeNull()
+    expect(query('qa-citation-drawer')).toBeNull()
+  })
+
+  it('drops a stale copy recheck response that returns during 300408 restriction', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    const copyTurnRequest = deferred<QaTurnVO>()
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [makeTurn()] })
+      .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
+    mockedFetchTurn.mockReturnValueOnce(copyTurnRequest.promise)
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-copy-answer-btn') as HTMLButtonElement).click()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-protected-banner')).toBeTruthy()
+    expect(query('qa-answer-body')).toBeNull()
+    copyTurnRequest.resolve(makeTurn())
+    await flushAsync()
+    expect(writeText).not.toHaveBeenCalled()
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-protected-banner')).toBeTruthy()
+  })
+
   it('hides query-dependent history actions and respects missing auxiliary permissions', async () => {
     const auth = useAuthStore()
     auth.setSession('token', {

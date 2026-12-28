@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertCircle,
@@ -15,9 +15,17 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ROUTE_NAMES } from '@/config/pages'
+import { useAuthStore } from '@/stores/auth'
 import { formatCourseRole, formatCourseSemester, type CourseCard } from '@/types/course'
 
 const router = useRouter()
+const authStore = useAuthStore()
+const authKey = computed(
+  () =>
+    `${authStore.loginEpoch}:${authStore.user?.id ?? authStore.user?.username ?? ''}:${
+      authStore.isAuthenticated ? 'in' : 'out'
+    }:${[...(authStore.user?.permissions ?? [])].sort().join(',')}`,
+)
 const courses = ref<CourseCard[]>([])
 const loading = ref(false)
 const loadingMore = ref(false)
@@ -35,6 +43,7 @@ async function loadCourses(mode: 'first' | 'more' = 'first') {
     return
   }
   const seq = ++loadSeq
+  const stamp = authKey.value
   const targetPage = loadMore ? pageNo.value + 1 : 1
   if (loadMore) {
     loadingMore.value = true
@@ -43,9 +52,10 @@ async function loadCourses(mode: 'first' | 'more' = 'first') {
     loadingMore.value = false
   }
   error.value = ''
+  const isCurrent = () => seq === loadSeq && stamp === authKey.value
   try {
     const res = await fetchCoursesApi({ pageNo: targetPage, pageSize: 50 })
-    if (seq !== loadSeq) return
+    if (!isCurrent()) return
     pageNo.value = targetPage
     total.value = res.total
     courses.value = loadMore
@@ -56,7 +66,7 @@ async function loadCourses(mode: 'first' | 'more' = 'first') {
       : res.list
     retryMode.value = 'first'
   } catch (err) {
-    if (seq !== loadSeq) return
+    if (!isCurrent()) return
     retryMode.value = loadMore ? 'more' : 'first'
     error.value = err instanceof Error && err.message ? err.message : '加载授课课程失败'
     if (!loadMore) {
@@ -79,8 +89,20 @@ function enterCourseQa(courseId: string) {
   router.push({ name: ROUTE_NAMES.courseQa, params: { courseId } })
 }
 
+watch(authKey, () => {
+  loadSeq += 1
+  courses.value = []
+  total.value = 0
+  pageNo.value = 1
+  error.value = ''
+  loading.value = false
+  loadingMore.value = false
+  retryMode.value = 'first'
+  if (authStore.isAuthenticated) void loadCourses('first')
+})
+
 onMounted(() => {
-  void loadCourses()
+  void loadCourses('first')
 })
 </script>
 

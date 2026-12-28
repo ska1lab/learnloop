@@ -665,6 +665,48 @@ describe('qa chat page', () => {
     expect(unref(page.turns).every((turn: MobileQaTurn) => turn.protectedContent)).toBe(true)
   })
 
+  it('rejects a create response for another course without enabling follow-up', async () => {
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation({ scopeType: 'ALL_COURSE' }),
+      turn: makeTurn({ courseId: '99' }),
+    })
+    const page = setupPage({ courseId: '10', scopeType: 'ALL_COURSE', fresh: '1' })
+    await flushAsync()
+    ;(page.question as { value: string }).value = '首问'
+    await nextTick()
+    await page.sendQuestion()
+    expect(unref(page.conversationId)).toBe('')
+    expect(unref(page.historyLoaded)).toBe(false)
+    expect(unref(page.turns)).toEqual([])
+    expect(useMobileQaStore().activeConversation).toBeNull()
+  })
+
+  it('clears the chat page when same-account permissions are revoked but keeps state on renewal', async () => {
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn()],
+    })
+    const page = setupPage()
+    await flushAsync()
+    expect(unref(page.turns)).toHaveLength(1)
+    const auth = useAuthStore()
+    auth.accessToken = 'token-renewed'
+    auth.user = { ...auth.user! }
+    await nextTick()
+    expect(unref(page.turns)).toHaveLength(1)
+    expect(unref(page.courseId)).toBe('10')
+
+    auth.user = {
+      ...auth.user!,
+      permissions: ['course:qa:list'],
+    }
+    await nextTick()
+    expect(unref(page.courseId)).toBe('')
+    expect(unref(page.conversationId)).toBe('')
+    expect(unref(page.turns)).toEqual([])
+    expect(useMobileQaStore().courseId).toBe('')
+  })
+
   it('polls with backoff, recovers from transient errors, stops on success/failure, and cleans up on hide with resume on show', async () => {
     vi.useFakeTimers()
     mockedConversation.mockResolvedValueOnce({
