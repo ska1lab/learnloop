@@ -1,0 +1,506 @@
+<script setup lang="ts">
+import type { MobileQaCitation, MobileQaScope, MobileQaScopeType, MobileQaTurn } from '@/api/qa'
+import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import QaCitationSheet from '@/components/QaCitationSheet.vue'
+import QaTurnCard from '@/components/QaTurnCard.vue'
+import { useMobileQaStore } from '@/store/mobileQa'
+import {
+  buildMobileQaCopyText,
+  describeMobileQaError,
+  isActiveMobileQaTurn,
+  mobileQaPollDelayMs,
+  mobileQaScopeLabel,
+  validateMobileQaQuestion,
+  validateMobileQaScope,
+} from '@/utils/qaFormat'
+
+definePage({
+  style: {
+    navigationBarTitleText: '课程问答',
+  },
+})
+
+const qaStore = useMobileQaStore()
+const route = useRoute()
+const routePath = route.path
+
+const courseId = ref('')
+const conversationId = ref('')
+const scope = ref<MobileQaScope>({ type: 'ALL_COURSE' })
+const scopeDisplayName = ref('')
+const question = ref('')
+const copyError = ref('')
+const selectedCitation = ref<{ turn: MobileQaTurn, citation: MobileQaCitation } | null>(null)
+const localActionError = ref('')
+
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollSeq = 0
+let pollAttempt = 0
+let visible = false
+let loadingRoute = false
+let restoredScrollY = 0
+
+const activeConversation = computed(() => {
+  const current = qaStore.activeConversation
+  if (!current || !current.id || !courseId.value || current.id !== conversationId.value)
+    return null
+  return current
+})
+const turns = computed(() => qaStore.turns)
+const lastTurn = computed(() => turns.value[turns.value.length - 1] ?? null)
+const canSubmit = computed(() => {
+  if (qaStore.submitting || qaStore.forbidden || !courseId.value)
+    return false
+  if (validateMobileQaQuestion(question.value))
+    return false
+  if (!activeConversation.value && validateMobileQaScope(scope.value))
+    return false
+  return true
+})
+const displayScopeLabel = computed(() => {
+  if (activeConversation.value) {
+    return mobileQaScopeLabel(
+      {
+        type: activeConversation.value.scopeType,
+        materialIds: activeConversation.value.materialIds,
+        knowledgePointId: activeConversation.value.scopeKnowledgePointId ?? undefined,
+      },
+      scopeDisplayName.value || undefined,
+    )
+  }
+  return mobileQaScopeLabel(scope.value, scopeDisplayName.value || undefined)
+})
+const activeTurn = computed(() => turns.value.find(turn => isActiveMobileQaTurn(turn)) ?? null)
+
+function readOption(value: unknown): string {
+  if (typeof value !== 'string')
+    return ''
+  try {
+    return decodeURIComponent(value).trim()
+  }
+  catch {
+    return value.trim()
+  }
+}
+
+function parseScope(options: Record<string, unknown>): MobileQaScope {
+  const type = readOption(options.scopeType) as MobileQaScopeType
+  if (type === 'MATERIALS') {
+    const ids = readOption(options.materialIds).split(',').map(item => item.trim()).filter(Boolean)
+    return { type: 'MATERIALS', materialIds: Array.from(new Set(ids)) }
+  }
+  if (type === 'KNOWLEDGE_POINT') {
+    return { type: 'KNOWLEDGE_POINT', knowledgePointId: readOption(options.knowledgePointId) }
+  }
+  return { type: 'ALL_COURSE' }
+}
+
+function clearPoll() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+  pollSeq += 1
+}
+
+function updateConversationQuery(nextConversationId: string) {
+  conversationId.value = nextConversationId
+  if (typeof window === 'undefined' || !window.history?.replaceState)
+    return
+  try {
+    const params = new URLSearchParams(window.location.search)
+    params.set('courseId', courseId.value)
+    params.set('conversationId', nextConversationId)
+    params.delete('fresh')
+    window.history.replaceState(null, '', `${routePath}?${params.toString()}`)
+  }
+  catch {
+    // 仅影响刷新恢复，不影响当前问答
+  }
+}
+
+function schedulePoll(turn: MobileQaTurn, attempt = 0) {
+  if (!isActiveMobileQaTurn(turn) || !courseId.value || !conversationId.value)
+    return
+  clearPoll()
+  const seq = pollSeq
+  const targetCourse = courseId.value
+  const targetConversation = conversationId.value
+  pollAttempt = attempt
+  pollTimer = setTimeout(async () => {
+    pollTimer = null
+    if (!visible || seq !== pollSeq || courseId.value !== targetCourse || conversationId.value !== targetConversation)
+      return
+    const updated = await qaStore.refreshTurn(targetCourse, targetConversation, turn.id)
+    if (!visible || seq !== pollSeq || courseId.value !== targetCourse || conversationId.value !== targetConversation)
+      return
+    if (qaStore.forbidden) {
+      clearPoll()
+      return
+    }
+    if (updated && isActiveMobileQaTurn(updated)) {
+      schedulePoll(updated, attempt + 1)
+    }
+  }, mobileQaPollDelayMs(attempt))
+}
+
+async function refresh() {
+  if (!courseId.value)
+    return
+  if (qaStore.forbidden && qaStore.forbiddenCourseId !== courseId.value) {
+    qaStore.clearForbidden()
+  }
+  if (conversationId.value) {
+    const loaded = await qaStore.openConversation(courseId.value, conversationId.value)
+    if (!loaded) {
+      clearPoll()
+      return
+    }
+    const running = qaStore.turns.find(turn => isActiveMobileQaTurn(turn))
+    if (running)
+      schedulePoll(running)
+    return
+  }
+  if (qaStore.courseId !== courseId.value || !qaStore.activeConversation) {
+    qaStore.setCourse(courseId.value)
+    qaStore.startNewConversation(scope.value)
+  }
+}
+
+function applyQuery(options: Record<string, unknown>): boolean {
+  const nextCourse = readOption(options.courseId)
+  const nextConversation = readOption(options.conversationId)
+  if (nextCourse === courseId.value && nextConversation === conversationId.value) {
+    if (nextCourse) {
+      scope.value = parseScope(options)
+      scopeDisplayName.value = readOption(options.materialName) || readOption(options.knowledgePointName)
+    }
+    return false
+  }
+  clearPoll()
+  conversationId.value = nextConversation
+  courseId.value = nextCourse
+  scope.value = parseScope(options)
+  scopeDisplayName.value = readOption(options.materialName) || readOption(options.knowledgePointName)
+  question.value = ''
+  localActionError.value = ''
+  copyError.value = ''
+  selectedCitation.value = null
+  if (!nextConversation && nextCourse) {
+    qaStore.setCourse(nextCourse)
+    qaStore.startNewConversation(scope.value)
+  }
+  return true
+}
+
+async function onRouteReady() {
+  if (loadingRoute || !courseId.value)
+    return
+  loadingRoute = true
+  try {
+    await refresh()
+  }
+  finally {
+    loadingRoute = false
+  }
+}
+
+async function sendQuestion() {
+  if (!canSubmit.value)
+    return
+  localActionError.value = ''
+  copyError.value = ''
+  const validation = validateMobileQaQuestion(question.value)
+  if (validation) {
+    localActionError.value = validation
+    return
+  }
+  const targetCourse = courseId.value
+  const targetConversation = conversationId.value
+  const targetQuestion = question.value.trim()
+  let turn: MobileQaTurn | null = null
+  if (!activeConversation.value) {
+    const scopeError = validateMobileQaScope(scope.value)
+    if (scopeError) {
+      localActionError.value = scopeError
+      return
+    }
+    turn = await qaStore.createConversation(targetCourse, targetQuestion, scope.value)
+    if (turn && qaStore.activeConversation?.id) {
+      updateConversationQuery(qaStore.activeConversation.id)
+    }
+  }
+  else {
+    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion)
+  }
+  if (turn && courseId.value === targetCourse && (conversationId.value === targetConversation || conversationId.value === (turn.conversationId || qaStore.activeConversation?.id))) {
+    question.value = ''
+    schedulePoll(turn)
+  }
+}
+
+async function stopTurn(turn: MobileQaTurn) {
+  if (!courseId.value)
+    return
+  clearPoll()
+  const updated = await qaStore.stopTurn(courseId.value, turn.id)
+  if (updated && isActiveMobileQaTurn(updated))
+    schedulePoll(updated, 1)
+}
+
+async function retryLastTurn() {
+  const target = lastTurn.value
+  if (!target || qaStore.submitting)
+    return
+  question.value = target.question
+  await sendQuestion()
+}
+
+async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
+  copyError.value = ''
+  if (!courseId.value || !conversationId.value)
+    return
+  const latest = await qaStore.refreshTurn(courseId.value, conversationId.value, turn.id)
+  if (!latest) {
+    copyError.value = qaStore.activeError || '复核当前回答失败，请重试'
+    return
+  }
+  if (latest.protectedContent || !latest.answerText) {
+    copyError.value = latest.protectedContent ? '当前回答受保护，无法复制' : '当前回答没有可复制的内容'
+    return
+  }
+  const text = buildMobileQaCopyText(latest, withSources)
+  if (!text) {
+    copyError.value = '当前回答没有可复制的内容'
+    return
+  }
+  try {
+    if (typeof uni.setClipboardData === 'function') {
+      await new Promise<void>((resolve, reject) => {
+        uni.setClipboardData({
+          data: text,
+          success: () => resolve(),
+          fail: err => reject(err),
+        })
+      })
+    }
+    else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    }
+    qaStore.notice = '已复制到剪贴板'
+  }
+  catch (err) {
+    copyError.value = describeMobileQaError(err, '复制失败，请重试')
+  }
+}
+
+function openCitation(turn: MobileQaTurn, citation: MobileQaCitation) {
+  restoredScrollY = typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0
+  selectedCitation.value = { turn, citation }
+}
+
+function closeCitation() {
+  selectedCitation.value = null
+  void nextTick(() => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo(0, restoredScrollY)
+    }
+    else if (typeof uni.pageScrollTo === 'function') {
+      uni.pageScrollTo({ scrollTop: restoredScrollY, duration: 0 })
+    }
+  })
+}
+
+function goHub() {
+  uni.switchTab({ url: '/pages/qa/index' })
+}
+
+function goBack() {
+  clearPoll()
+  uni.navigateBack({
+    fail() {
+      goHub()
+    },
+  })
+}
+// #ifdef H5
+watch(() => route.query, async (query) => {
+  if (!visible || route.path !== routePath)
+    return
+  if (applyQuery(query as Record<string, unknown>)) {
+    await onRouteReady()
+  }
+}, { flush: 'post' })
+// #endif
+
+onLoad((options) => {
+  applyQuery((options ?? {}) as Record<string, unknown>)
+})
+
+onShow(() => {
+  visible = true
+  // #ifdef H5
+  if (route.path === routePath) {
+    applyQuery(route.query as Record<string, unknown>)
+  }
+  // #endif
+  void onRouteReady()
+})
+
+onHide(() => {
+  visible = false
+  clearPoll()
+})
+
+onUnload(() => {
+  visible = false
+  clearPoll()
+  if (selectedCitation.value)
+    selectedCitation.value = null
+})
+
+defineExpose({
+  sendQuestion,
+  stopTurn,
+  retryLastTurn,
+  copyTurn,
+  openCitation,
+  closeCitation,
+  refresh,
+  qaStore,
+  courseId,
+  conversationId,
+  scope,
+  scopeDisplayName,
+  question,
+  turns,
+  activeConversation,
+  displayScopeLabel,
+  canSubmit,
+  activeTurn,
+  selectedCitation,
+  localActionError,
+  copyError,
+})
+</script>
+
+<template>
+  <view class="ll-page px-4 pb-10 pt-4" data-testid="qa-chat-page">
+    <view class="mb-3 flex items-center justify-between gap-2">
+      <button class="m-0 h-32px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" data-testid="qa-chat-back-btn" @click="goBack">
+        返回
+      </button>
+      <view class="min-w-0 flex-1 text-center text-15px text-[#17211f] font-600">
+        课程问答
+      </view>
+      <button class="m-0 h-32px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" data-testid="qa-chat-hub-btn" @click="goHub">
+        历史
+      </button>
+    </view>
+
+    <view v-if="qaStore.forbidden" class="ll-card p-5" data-testid="qa-chat-forbidden">
+      <view class="text-16px text-[#b43e32] font-600">
+        无法访问该课程问答（403）
+      </view>
+      <view class="mt-2 text-13px text-[#5a6663] leading-relaxed">
+        {{ qaStore.forbiddenMessage }}；本课程问答缓存已清空，登录会话保持有效，其他课程不受影响。
+      </view>
+      <button class="m-0 mt-4 h-40px w-full rounded-10px border-none bg-[#1f5e5b] text-13px text-white font-500" @click="goHub">
+        返回答疑首页
+      </button>
+    </view>
+
+    <template v-else>
+      <view class="ll-card mb-3 p-4" data-testid="qa-chat-scope">
+        <view class="text-11px text-[#5a6663]">
+          当前提问范围（会话内固定）
+        </view>
+        <view class="mt-1 text-13px text-[#17211f] font-600">
+          {{ displayScopeLabel }}
+        </view>
+        <view v-if="activeConversation" class="mt-1 text-11px text-[#5a6663]">
+          {{ activeConversation.title }} · 共 {{ activeConversation.turnCount }} 轮
+        </view>
+        <view v-else class="mt-1 text-11px text-[#5a6663]">
+          首次提问后将创建会话；后续追问沿用当前范围并重新校验权限。
+        </view>
+      </view>
+
+      <view v-if="qaStore.activeLoading && turns.length === 0" class="ll-card mb-3 p-5 text-center text-12px text-[#5a6663]" data-testid="qa-chat-loading">
+        正在加载会话与历史轮次…
+      </view>
+
+      <view v-else-if="qaStore.activeError" class="mb-3 rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-chat-error">
+        <view>{{ qaStore.activeError }}</view>
+        <button class="m-0 mt-2 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" @click="refresh">
+          重试
+        </button>
+      </view>
+
+      <view v-if="qaStore.actionError || localActionError || copyError" class="mb-3 rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-chat-action-error">
+        {{ localActionError || copyError || qaStore.actionError }}
+      </view>
+      <view v-if="qaStore.notice" class="mb-3 rounded-10px bg-[#e4eeeb] px-3 py-2.5 text-12px text-[#1f5e5b]" data-testid="qa-chat-notice">
+        {{ qaStore.notice }}
+      </view>
+
+      <view v-if="turns.length === 0" class="ll-card mb-3 px-4 py-8 text-center text-12px text-[#5a6663]" data-testid="qa-chat-empty">
+        输入问题开始可追溯的课程问答；无足够资料依据时会明确拒答。
+      </view>
+      <view v-else data-testid="qa-chat-turn-list">
+        <QaTurnCard
+          v-for="(turn, index) in turns"
+          :key="turn.id"
+          :turn="turn"
+          :can-retry="index === turns.length - 1 && !isActiveMobileQaTurn(turn)"
+          :can-stop="Boolean(activeTurn && activeTurn.id === turn.id)"
+          :busy="qaStore.busyTurnId === turn.id || qaStore.submitting"
+          @citation="openCitation(turn, $event)"
+          @copy="copyTurn(turn, $event)"
+          @retry="retryLastTurn"
+          @stop="stopTurn(turn)"
+        />
+      </view>
+
+      <view class="ll-card p-3">
+        <textarea
+          v-model="question"
+          class="h-76px w-full rounded-10px bg-[#f7f8f6] p-3 text-13px text-[#17211f]"
+          :maxlength="2000"
+          placeholder="输入你的课程问题（最多 2000 字）..."
+          data-testid="qa-chat-question-input"
+        />
+        <view class="mt-2 flex items-center gap-2">
+          <button
+            class="m-0 h-40px flex-1 rounded-10px border-none bg-[#1f5e5b] text-13px text-white font-500"
+            :disabled="!canSubmit"
+            data-testid="qa-chat-send-btn"
+            @click="sendQuestion"
+          >
+            {{ qaStore.submitting ? '提交中…' : activeConversation ? '发送追问' : '开始提问' }}
+          </button>
+          <button
+            v-if="activeTurn"
+            class="m-0 h-40px border border-[#cfd8d4] rounded-10px bg-white px-3 text-13px text-[#17211f]"
+            :disabled="qaStore.busyTurnId === activeTurn.id"
+            data-testid="qa-chat-stop-btn-bottom"
+            @click="stopTurn(activeTurn)"
+          >
+            停止
+          </button>
+        </view>
+      </view>
+
+      <QaCitationSheet
+        :open="Boolean(selectedCitation)"
+        :course-id="courseId"
+        :conversation-id="conversationId"
+        :turn-id="selectedCitation?.turn.id ?? ''"
+        :citation="selectedCitation?.citation ?? null"
+        @close="closeCitation"
+      />
+    </template>
+  </view>
+</template>

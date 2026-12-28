@@ -1,0 +1,168 @@
+<script setup lang="ts">
+import type { MobileQaCitation, MobileQaCitationDetail, MobileQaExpandDirection } from '@/api/qa'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { fetchMobileQaCitationApi } from '@/api/qa'
+import { describeMobileQaError } from '@/utils/qaFormat'
+
+const props = defineProps<{
+  open: boolean
+  courseId: string
+  conversationId: string
+  turnId: string
+  citation: MobileQaCitation | null
+}>()
+
+const emit = defineEmits<{ close: [] }>()
+
+const detail = ref<MobileQaCitationDetail | null>(null)
+const loading = ref(false)
+const error = ref('')
+let seq = 0
+let previousOverflow: string | null = null
+
+const title = computed(() => `[${props.citation?.number ?? detail.value?.number ?? ''}] 引用原文`)
+
+function lockScroll() {
+  if (typeof document === 'undefined' || !document.body || previousOverflow !== null)
+    return
+  previousOverflow = document.body.style.overflow
+  document.body.style.overflow = 'hidden'
+}
+
+function unlockScroll() {
+  if (typeof document === 'undefined' || !document.body || previousOverflow === null)
+    return
+  document.body.style.overflow = previousOverflow
+  previousOverflow = null
+}
+
+async function load(expand?: MobileQaExpandDirection) {
+  const citationId = props.citation?.id
+  if (!props.open || !citationId) {
+    detail.value = null
+    loading.value = false
+    error.value = ''
+    return
+  }
+  const currentSeq = ++seq
+  const targetCourse = props.courseId
+  const targetConversation = props.conversationId
+  const targetTurn = props.turnId
+  loading.value = true
+  error.value = ''
+  try {
+    const res = await fetchMobileQaCitationApi(targetCourse, targetConversation, targetTurn, citationId, expand)
+    if (currentSeq !== seq || targetCourse !== props.courseId || targetConversation !== props.conversationId || targetTurn !== props.turnId)
+      return
+    detail.value = res
+  }
+  catch (err) {
+    if (currentSeq !== seq)
+      return
+    detail.value = null
+    error.value = describeMobileQaError(err, '加载引用原文失败')
+  }
+  finally {
+    if (currentSeq === seq)
+      loading.value = false
+  }
+}
+
+function close() {
+  unlockScroll()
+  emit('close')
+}
+
+watch(
+  () => [props.open, props.citation?.id, props.courseId, props.conversationId, props.turnId] as const,
+  () => {
+    if (props.open && props.citation?.id)
+      lockScroll()
+    else unlockScroll()
+    void load()
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  seq += 1
+  unlockScroll()
+})
+</script>
+
+<template>
+  <view
+    v-if="open && citation"
+    class="fixed inset-0 z-50 flex flex-col justify-end bg-black/45"
+    data-testid="qa-citation-sheet"
+    @click.self="close"
+  >
+    <view class="max-h-75vh overflow-y-auto rounded-t-16px bg-white px-4 pb-6 pt-4" @touchmove.stop>
+      <view class="mb-3 flex items-center justify-between gap-2">
+        <view class="text-15px text-[#17211f] font-600">
+          {{ title }}
+        </view>
+        <button
+          class="m-0 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]"
+          data-testid="qa-citation-close"
+          @click="close"
+        >
+          关闭
+        </button>
+      </view>
+
+      <view v-if="loading" class="text-12px text-[#5a6663]" data-testid="qa-citation-loading">
+        正在按 citationId 读取原文…
+      </view>
+
+      <view v-else-if="error" class="rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-citation-error">
+        <view>{{ error }}</view>
+        <button class="m-0 mt-2 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" @click="load()">
+          重试
+        </button>
+      </view>
+
+      <template v-else-if="detail">
+        <view class="flex flex-wrap items-center gap-2">
+          <text class="text-14px text-[#17211f] font-600">{{ detail.materialName }}</text>
+          <text class="rounded-full bg-[#eef2f0] px-2 py-0.5 text-10px text-[#17211f]">v{{ detail.versionNo }}</text>
+          <text v-if="detail.oldVersion" class="rounded-full bg-[#fef3e2] px-2 py-0.5 text-10px text-[#9a5b13]" data-testid="qa-citation-old-version">历史版本</text>
+          <text v-else class="rounded-full bg-[#e4eeeb] px-2 py-0.5 text-10px text-[#1f5e5b]" data-testid="qa-citation-current-version">当前版本</text>
+        </view>
+        <view class="mt-2 text-11px text-[#5a6663]" data-testid="qa-citation-location">
+          原文位置：{{ detail.displayLocation }}
+        </view>
+        <view class="mt-2 whitespace-pre-wrap break-words rounded-10px bg-[#f7f8f6] p-3 text-13px text-[#17211f] leading-relaxed" data-testid="qa-citation-snippet">
+          {{ detail.snippet }}
+        </view>
+        <view class="mt-3 flex gap-2">
+          <button class="m-0 h-34px flex-1 border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#17211f]" :disabled="loading" data-testid="qa-citation-expand-prev" @click="load('PREV')">
+            上一片段
+          </button>
+          <button class="m-0 h-34px flex-1 border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#17211f]" :disabled="loading" data-testid="qa-citation-expand-next" @click="load('NEXT')">
+            下一片段
+          </button>
+        </view>
+        <view v-if="detail.previous" class="mt-3 border border-[#eef2f0] rounded-10px p-3" data-testid="qa-citation-previous">
+          <view class="mb-1 text-11px text-[#5a6663]">
+            上一片段 · {{ detail.previous.displayLocation }}
+          </view>
+          <view class="whitespace-pre-wrap break-words text-12px text-[#17211f] leading-relaxed">
+            {{ detail.previous.snippet }}
+          </view>
+        </view>
+        <view v-if="detail.next" class="mt-3 border border-[#eef2f0] rounded-10px p-3" data-testid="qa-citation-next">
+          <view class="mb-1 text-11px text-[#5a6663]">
+            下一片段 · {{ detail.next.displayLocation }}
+          </view>
+          <view class="whitespace-pre-wrap break-words text-12px text-[#17211f] leading-relaxed">
+            {{ detail.next.snippet }}
+          </view>
+        </view>
+        <view v-if="detail.oldVersion" class="mt-2 text-11px text-[#5a6663] leading-relaxed">
+          该引用指向历史版本，仅展示已保存片段与相邻片段，不提供原件下载。
+        </view>
+      </template>
+    </view>
+  </view>
+</template>

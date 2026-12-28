@@ -1,4 +1,16 @@
 <script setup lang="ts">
+import type { MobileCourseCard } from '@/api/courses'
+import type { MobileQaConversationSummary, MobileQaMaterialOption, MobileQaScope } from '@/api/qa'
+import { onShow } from '@dcloudio/uni-app'
+import { computed, ref } from 'vue'
+import { fetchMobileCoursesApi } from '@/api/courses'
+import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
+import { fetchMobileQaMaterialOptionsApi } from '@/api/qaOptions'
+import QaScopeSheet from '@/components/QaScopeSheet.vue'
+import { useMobileQaStore } from '@/store/mobileQa'
+import { formatBeijingDateTime } from '@/utils/beijingTime'
+import { describeMobileQaError, mobileQaScopeLabel } from '@/utils/qaFormat'
+
 definePage({
   style: {
     navigationStyle: 'custom',
@@ -6,60 +18,374 @@ definePage({
   },
 })
 
-const ragConstraints = [
-  '检索前校验用户是否为目标课程成员',
-  '按 course_id 与资料权限元数据过滤向量片段',
-  '每条回答必须附资料名称、片段内容与位置出处',
-  '证据不足或低于阈值时明确拒答，不编造内容',
-]
+const LAST_COURSE_KEY = 'learnloop-mobile-qa-course'
+const qaStore = useMobileQaStore()
+
+const courses = ref<MobileCourseCard[]>([])
+const coursesLoading = ref(false)
+const coursesError = ref('')
+const selectedCourseId = ref('')
+const optionsLoading = ref(false)
+const scopeSheetOpen = ref(false)
+const materialOptions = ref<MobileQaMaterialOption[]>([])
+const knowledgeOptions = ref<Array<{ id: string, name: string, fullPath: string }>>([])
+const optionsError = ref('')
+const pendingDeleteId = ref('')
+let coursesLoaded = false
+
+const selectedCourse = computed(() => courses.value.find(item => item.id === selectedCourseId.value) ?? null)
+const canDelete = computed(() => Boolean(pendingDeleteId.value))
+
+function readStoredCourse(): string {
+  try {
+    const value = uni.getStorageSync(LAST_COURSE_KEY)
+    return typeof value === 'string' ? value : ''
+  }
+  catch {
+    return ''
+  }
+}
+
+function rememberCourse(courseId: string) {
+  try {
+    uni.setStorageSync(LAST_COURSE_KEY, courseId)
+  }
+  catch {
+    // 本地偏好写入失败不影响问答
+  }
+}
+
+async function loadCourses() {
+  coursesLoading.value = true
+  coursesError.value = ''
+  try {
+    const res = await fetchMobileCoursesApi({ pageNo: 1, pageSize: 50 })
+    courses.value = res.list
+    const remembered = readStoredCourse()
+    const nextId = courses.value.some(item => item.id === remembered)
+      ? remembered
+      : selectedCourseId.value && courses.value.some(item => item.id === selectedCourseId.value)
+        ? selectedCourseId.value
+        : courses.value[0]?.id ?? ''
+    if (nextId !== selectedCourseId.value) {
+      await selectCourse(nextId)
+    }
+    else if (nextId) {
+      await qaStore.loadConversations(nextId)
+    }
+  }
+  catch (err) {
+    courses.value = []
+    coursesError.value = describeMobileQaError(err, '加载课程列表失败')
+  }
+  finally {
+    coursesLoading.value = false
+  }
+}
+
+async function selectCourse(courseId: string) {
+  selectedCourseId.value = courseId
+  pendingDeleteId.value = ''
+  scopeSheetOpen.value = false
+  if (!courseId) {
+    qaStore.reset()
+    return
+  }
+  rememberCourse(courseId)
+  qaStore.setCourse(courseId)
+  await qaStore.loadConversations(courseId)
+}
+
+async function searchConversations() {
+  if (!selectedCourseId.value)
+    return
+  qaStore.pageNo = 1
+  await qaStore.loadConversations(selectedCourseId.value)
+}
+
+async function loadMoreConversations() {
+  if (!selectedCourseId.value || qaStore.pageNo >= qaStore.totalPages)
+    return
+  qaStore.pageNo += 1
+  await qaStore.loadConversations(selectedCourseId.value)
+}
+
+async function openScopeSheet() {
+  if (!selectedCourseId.value || qaStore.forbidden)
+    return
+  pendingDeleteId.value = ''
+  optionsError.value = ''
+  scopeSheetOpen.value = true
+  if (materialOptions.value.length > 0 || knowledgeOptions.value.length > 0)
+    return
+  optionsLoading.value = true
+  try {
+    const [materials, tree] = await Promise.all([
+      fetchMobileQaMaterialOptionsApi(selectedCourseId.value),
+      fetchMobileKnowledgeTreeApi(selectedCourseId.value),
+    ])
+    materialOptions.value = materials
+    const points: Array<{ id: string, name: string, fullPath: string }> = []
+    const walk = (nodes: Array<{ id: string, nodeType: string, name: string, fullPath: string, children: any[] }>) => {
+      for (const node of nodes) {
+        if (node.nodeType === 'POINT')
+          points.push({ id: node.id, name: node.name, fullPath: node.fullPath })
+        if (node.children?.length)
+          walk(node.children)
+      }
+    }
+    walk(tree.nodes as any)
+    knowledgeOptions.value = points
+  }
+  catch (err) {
+    optionsError.value = describeMobileQaError(err, '加载提问范围选项失败')
+  }
+  finally {
+    optionsLoading.value = false
+  }
+}
+
+function buildChatUrl(params: Record<string, string>) {
+  const query = Object.entries(params)
+    .filter(([, value]) => value !== '')
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+    .join('&')
+  return `/pages/qa/chat?${query}`
+}
+
+function handleScopeConfirm(scope: MobileQaScope, materialName?: string, knowledgePointName?: string) {
+  if (!selectedCourseId.value)
+    return
+  scopeSheetOpen.value = false
+  const params: Record<string, string> = {
+    courseId: selectedCourseId.value,
+    scopeType: scope.type,
+    fresh: '1',
+  }
+  if (scope.type === 'MATERIALS') {
+    params.materialIds = (scope.materialIds ?? []).join(',')
+    if (materialName)
+      params.materialName = materialName
+  }
+  else if (scope.type === 'KNOWLEDGE_POINT') {
+    params.knowledgePointId = scope.knowledgePointId ?? ''
+    if (knowledgePointName)
+      params.knowledgePointName = knowledgePointName
+  }
+  uni.navigateTo({ url: buildChatUrl(params) })
+}
+
+function openConversation(item: MobileQaConversationSummary) {
+  if (!selectedCourseId.value)
+    return
+  uni.navigateTo({
+    url: buildChatUrl({
+      courseId: selectedCourseId.value,
+      conversationId: item.id,
+    }),
+  })
+}
+
+function askDelete(item: MobileQaConversationSummary) {
+  pendingDeleteId.value = item.id
+}
+
+async function confirmDelete(item: MobileQaConversationSummary) {
+  if (!selectedCourseId.value)
+    return
+  const ok = await qaStore.deleteConversation(selectedCourseId.value, item.id)
+  if (ok)
+    pendingDeleteId.value = ''
+}
+
+function scopeLabel(item: MobileQaConversationSummary): string {
+  return mobileQaScopeLabel({
+    type: item.scopeType,
+    materialIds: item.materialIds,
+    knowledgePointId: item.scopeKnowledgePointId ?? undefined,
+  })
+}
+
+onShow(() => {
+  if (!coursesLoaded) {
+    coursesLoaded = true
+    void loadCourses()
+  }
+  else if (selectedCourseId.value) {
+    void qaStore.loadConversations(selectedCourseId.value)
+  }
+})
 </script>
 
 <template>
-  <view class="ll-page px-4 pb-8 pt-12">
-    <view class="mb-5 flex items-center justify-between">
+  <view class="ll-page px-4 pb-10 pt-12" data-testid="qa-hub">
+    <view class="mb-4 flex items-center justify-between">
       <view class="text-22px text-[#17211f] font-600">
-        答疑
+        课程答疑
       </view>
-      <view class="ll-badge ll-badge-muted">
-        待开发占位
-      </view>
-    </view>
-
-    <view class="ll-card mb-4 p-5">
-      <view class="mb-3 h-10 w-10 center rounded-12px bg-[#e4eeeb] text-[#1f5e5b]">
-        <view class="i-carbon-chat text-20px" />
-      </view>
-      <view class="text-16px text-[#17211f] font-600">
-        课程级 RAG 答疑待接入
-      </view>
-      <view class="mt-1.5 text-13px text-[#5a6663] leading-relaxed">
-        后端 AI 与 pgvector 检索链路就绪后，学生可在此针对具体课程发起可追溯问答，并查看原文引用与拒答提示。
-      </view>
-    </view>
-
-    <view class="ll-card mb-4 p-4">
-      <view class="mb-2.5 text-14px text-[#17211f] font-600">
-        RAG 安全与引用规则
-      </view>
-      <view
-        v-for="rule in ragConstraints"
-        :key="rule"
-        class="flex items-start gap-2 border-b border-[#eef2f0] py-2.5 text-13px text-[#17211f] last:border-b-0"
+      <button
+        class="m-0 h-34px rounded-10px border-none bg-[#1f5e5b] px-3 text-12px text-white font-500"
+        :disabled="!selectedCourseId || qaStore.forbidden"
+        data-testid="qa-new-btn"
+        @click="openScopeSheet"
       >
-        <view class="i-carbon-checkmark-outline mt-0.5 shrink-0 text-16px text-[#1f5e5b]" />
-        <view class="leading-relaxed">
-          {{ rule }}
+        新提问
+      </button>
+    </view>
+
+    <!-- 课程选择 -->
+    <view class="ll-card mb-3 p-4" data-testid="qa-course-picker">
+      <view class="mb-2 text-13px text-[#17211f] font-600">
+        选择课程
+      </view>
+      <view v-if="coursesLoading" class="text-12px text-[#5a6663]" data-testid="qa-courses-loading">
+        正在加载课程…
+      </view>
+      <view v-else-if="coursesError" class="rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-courses-error">
+        <view>{{ coursesError }}</view>
+        <button class="m-0 mt-2 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" @click="loadCourses">
+          重试
+        </button>
+      </view>
+      <view v-else-if="courses.length === 0" class="text-12px text-[#5a6663]" data-testid="qa-courses-empty">
+        当前没有可访问的课程
+      </view>
+      <view v-else class="flex flex-wrap gap-2">
+        <view
+          v-for="course in courses"
+          :key="course.id"
+          class="border rounded-10px px-3 py-2 text-12px"
+          :class="selectedCourseId === course.id ? 'border-[#1f5e5b] bg-[#e4eeeb] text-[#1f5e5b] font-600' : 'border-[#dce5e2] bg-white text-[#17211f]'"
+          :data-testid="`qa-course-option-${course.id}`"
+          @click="selectCourse(course.id)"
+        >
+          {{ course.name }}
+          <text v-if="course.status === 'ARCHIVED'" class="ml-1 text-10px text-[#9a5b13]">已归档</text>
         </view>
       </view>
+      <view v-if="selectedCourse" class="mt-2 text-11px text-[#5a6663]">
+        {{ selectedCourse.className }} · 问答仅检索本课程资料
+      </view>
     </view>
 
-    <view class="ll-card p-4">
-      <view class="text-14px text-[#17211f] font-600">
-        StudentAgent 协同说明
+    <!-- 403 失权 -->
+    <view v-if="qaStore.forbidden" class="ll-card mb-3 p-5" data-testid="qa-hub-forbidden">
+      <view class="text-15px text-[#b43e32] font-600">
+        无法访问该课程问答（403）
       </view>
       <view class="mt-2 text-12px text-[#5a6663] leading-relaxed">
-        学生侧智能体（StudentAgent）的工具调用受课程权限约束；涉及学习计划调整等写入动作，必须经过学生确认或修改后才生效。
+        {{ qaStore.forbiddenMessage }}；本课程问答缓存已清空，其他课程不受影响。
       </view>
+      <button class="m-0 mt-3 h-36px rounded-10px border-none bg-[#1f5e5b] px-3 text-12px text-white" @click="selectCourse('')">
+        重新选择课程
+      </button>
+    </view>
+
+    <template v-else>
+      <!-- 搜索 -->
+      <view class="ll-card mb-3 flex items-center gap-2 p-3">
+        <input
+          v-model="qaStore.keyword"
+          class="h-36px min-w-0 flex-1 rounded-10px bg-[#f7f8f6] px-3 text-13px text-[#17211f]"
+          :maxlength="100"
+          placeholder="搜索历史会话..."
+          data-testid="qa-search-input"
+          @confirm="searchConversations"
+        >
+        <button class="m-0 h-36px border border-[#cfd8d4] rounded-10px bg-white px-3 text-12px text-[#17211f]" data-testid="qa-search-btn" @click="searchConversations">
+          搜索
+        </button>
+      </view>
+
+      <view v-if="qaStore.listError" class="mb-3 rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-history-error">
+        <view>{{ qaStore.listError }}</view>
+        <button class="m-0 mt-2 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" @click="searchConversations">
+          重试
+        </button>
+      </view>
+      <view v-if="qaStore.actionError" class="mb-3 rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-action-error">
+        {{ qaStore.actionError }}
+      </view>
+      <view v-if="qaStore.notice" class="mb-3 rounded-10px bg-[#e4eeeb] px-3 py-2.5 text-12px text-[#1f5e5b]" data-testid="qa-notice">
+        {{ qaStore.notice }}
+      </view>
+
+      <view class="ll-card p-4" data-testid="qa-recent-list">
+        <view class="mb-2 flex items-center justify-between">
+          <view class="text-14px text-[#17211f] font-600">
+            历史会话
+          </view>
+          <text class="text-11px text-[#5a6663]">共 {{ qaStore.total }} 条</text>
+        </view>
+        <view v-if="qaStore.listLoading && qaStore.conversations.length === 0" class="py-4 text-center text-12px text-[#5a6663]" data-testid="qa-history-loading">
+          正在加载历史会话…
+        </view>
+        <view v-else-if="qaStore.conversations.length === 0" class="py-4 text-center text-12px text-[#5a6663]" data-testid="qa-history-empty">
+          暂无历史会话，点击“新提问”开始课程问答。
+        </view>
+        <view v-else class="flex flex-col divide-y divide-[#eef2f0]">
+          <view
+            v-for="item in qaStore.conversations"
+            :key="item.id"
+            class="py-3"
+            :data-testid="`qa-conversation-item-${item.id}`"
+          >
+            <view class="flex items-start justify-between gap-2" @click="openConversation(item)">
+              <view class="min-w-0 flex-1">
+                <view class="text-14px text-[#17211f] font-500 leading-snug" :data-testid="`qa-history-item-${item.id}`">
+                  {{ item.title }}
+                </view>
+                <view class="mt-1 flex flex-wrap items-center gap-1.5 text-11px text-[#5a6663]">
+                  <text class="rounded-full bg-[#eef2f0] px-2 py-0.5">{{ scopeLabel(item) }}</text>
+                  <text>{{ item.turnCount }} 轮</text>
+                  <text v-if="item.lastTurnAt">{{ formatBeijingDateTime(item.lastTurnAt, '') }}</text>
+                </view>
+              </view>
+              <text class="shrink-0 text-12px text-[#1f5e5b]">进入 →</text>
+            </view>
+            <view class="mt-1.5 flex items-center gap-2">
+              <button
+                v-if="pendingDeleteId !== item.id"
+                class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#b43e32]"
+                :data-testid="`qa-delete-conversation-${item.id}`"
+                :disabled="!canDelete"
+                @click="askDelete(item)"
+              >
+                删除会话
+              </button>
+              <template v-else>
+                <text class="text-11px text-[#b43e32]">确认删除该会话？</text>
+                <button class="m-0 h-28px rounded-8px border-none bg-[#b43e32] px-2.5 text-11px text-white" :data-testid="`qa-delete-confirm-${item.id}`" @click="confirmDelete(item)">
+                  确认删除
+                </button>
+                <button class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#17211f]" data-testid="qa-delete-cancel" @click="pendingDeleteId = ''">
+                  取消
+                </button>
+              </template>
+            </view>
+          </view>
+        </view>
+        <button
+          v-if="qaStore.pageNo < qaStore.totalPages"
+          class="m-0 mt-3 h-34px w-full border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#17211f]"
+          data-testid="qa-load-more"
+          @click="loadMoreConversations"
+        >
+          加载更多
+        </button>
+      </view>
+    </template>
+
+    <QaScopeSheet
+      :open="scopeSheetOpen"
+      :materials="materialOptions"
+      :knowledge-points="knowledgeOptions"
+      :loading="optionsLoading"
+      @close="scopeSheetOpen = false"
+      @confirm="handleScopeConfirm"
+    />
+    <view v-if="optionsError" class="mt-2 text-12px text-[#b43e32]" data-testid="qa-scope-options-error">
+      {{ optionsError }}
     </view>
   </view>
 </template>

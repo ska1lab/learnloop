@@ -48,6 +48,15 @@ function goBack() {
   })
 }
 
+function askAboutKnowledge() {
+  const current = detail.value
+  if (!current || !courseId.value)
+    return
+  uni.navigateTo({
+    url: `/pages/qa/chat?courseId=${encodeURIComponent(courseId.value)}&scopeType=KNOWLEDGE_POINT&knowledgePointId=${encodeURIComponent(pointId.value)}&knowledgePointName=${encodeURIComponent(current.name)}&fresh=1`,
+  })
+}
+
 function openRelatedPoint(targetId: string) {
   if (!courseId.value || !targetId)
     return
@@ -180,6 +189,13 @@ useCoursePage('pointId', (course, point) => {
             预计时长：{{ detail.estimatedMinutes }} 分钟
           </view>
         </view>
+        <button
+          class="m-0 mt-3 h-38px w-full rounded-10px border-none bg-[#1f5e5b] text-13px text-white font-500"
+          data-testid="qa-knowledge-ask-btn"
+          @click="askAboutKnowledge"
+        >
+          针对本知识点提问
+        </button>
       </view>
 
       <!-- 说明与学习目标 -->
@@ -323,9 +339,9 @@ useCoursePage('pointId', (course, point) => {
         </view>
       </view>
 
-      <!-- 其他模块提示 -->
+      <!-- 问答入口提示 -->
       <view class="px-1 pt-1 text-center text-11px text-[#5a6663] leading-relaxed">
-        课程资料与智能问答将在后续模块开放。
+        可点击上方按钮针对本知识点提问，回答仅依据当前课程资料并附原文引用。
       </view>
     </template>
   </view>

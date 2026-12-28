@@ -538,6 +538,16 @@ function goBack() {
   })
 }
 
+function askAboutMaterial() {
+  const current = detail.value
+  if (!current || !courseId.value)
+    return
+  closePreview()
+  uni.navigateTo({
+    url: `/pages/qa/chat?courseId=${encodeURIComponent(courseId.value)}&scopeType=MATERIALS&materialIds=${encodeURIComponent(current.id)}&materialName=${encodeURIComponent(current.name)}&fresh=1`,
+  })
+}
+
 function goBackToCourseList() {
   closePreview()
   materialsStore.clearCourseCache(courseId.value)
@@ -757,6 +767,13 @@ onUnload(() => {
         <view class="mt-3 border-t border-[#eef2f0] pt-3 text-11px text-[#5a6663]" data-testid="material-detail-update-time">
           更新时间：{{ formatBeijingDateTime(detail.updateTime, '—') }}
         </view>
+        <button
+          class="m-0 mt-3 h-38px w-full rounded-10px border-none bg-[#1f5e5b] text-13px text-white font-500"
+          data-testid="qa-material-ask-btn"
+          @click="askAboutMaterial"
+        >
+          针对本资料提问
+        </button>
       </view>
 
       <view class="ll-card mb-3 p-4" data-testid="material-detail-knowledge-points">
