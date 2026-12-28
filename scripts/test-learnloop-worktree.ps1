@@ -25,17 +25,27 @@ function git {
         $global:LASTEXITCODE = 0
         return 'https://github.com/ska1lab/learnloop.git'
     }
+    if ($args[0] -eq 'merge-base' -and $args[2] -eq '203835fef51320ffad44173ab910b48442571304') {
+        # Substitute the fixture's acceptance commit, still checking real ancestry.
+        $args[2] = $fixture.archive
+    }
     & $gitExe @args
 }
 function gh {
     $global:LASTEXITCODE = 0
-    $n = [int]$args[2]
     if ($fixture.offline) { $global:LASTEXITCODE = 1; return }
+    if ($args[0] -eq 'api' -and $args[1] -eq 'repos/ska1lab/learnloop/issues/70/sub_issues?per_page=100') {
+        return ConvertTo-Json -InputObject $fixture.m2 -Compress
+    }
+    $n = [int]$args[2]
     if ($args[0] -eq 'pr') {
         $row = @{state=$fixture.prState;baseRefName='main';mergeCommit=@{oid=$fixture.sha}}
     } elseif ($n -eq 20 -or $n -eq 21) {
         $row = @{number=$n;state='OPEN';blockedBy=@{nodes=$fixture.nodes;totalCount=$fixture.count};body=$fixture.body
             subIssues=@{totalCount=$fixture.children};assignees=$fixture.owners;closedByPullRequestsReferences=@()}
+    } elseif ($n -eq 70) {
+        $row = @{state='CLOSED';stateReason='COMPLETED';closedByPullRequestsReferences=@()}
+        if ($fixture.open -eq 70) { $row.state = 'OPEN' }
     } elseif ($n -eq 10 -or $n -eq 11) {
         $row = @{state='CLOSED';stateReason='COMPLETED';closedByPullRequestsReferences=@(@{number=32;url='https://github.com/ska1lab/learnloop/pull/32'})}
         if ($n -eq $fixture.open) { $row.state = 'OPEN' }
@@ -85,7 +95,27 @@ try {
     git switch -q other
     git branch -f main $baseline
     Expect-Stop 'No linked merge' { & $entry -Issue 20 }
+    $fixture.body = 'Blocked by: #70'
+    Expect-Stop 'No linked merge' { & $entry -Issue 20 -VerifyM2Acceptance }
+    $fixture.archive = $fixture.sha
     $fixture.sha = $baseline
+    Expect-Stop 'M2 acceptance commit' { & $entry -Issue 20 -VerifyM2Acceptance }
+    $fixture.archive = $baseline
+    $fixture.m2 = @(71..82 | ForEach-Object {
+        @{number=$_;html_url="https://github.com/ska1lab/learnloop/issues/$_";state='closed';state_reason='completed'}
+    })
+    Expect-Stop 'No linked merge' { & $entry -Issue 20 }
+    $fixture.open = 70
+    Expect-Stop 'Blocked by #70' { & $entry -Issue 20 -VerifyM2Acceptance }
+    $fixture.open = 0
+    $fixture.m2[0].state_reason = 'not_planned'
+    Expect-Stop 'M2' { & $entry -Issue 20 -VerifyM2Acceptance }
+    $fixture.m2[0].state_reason = 'completed'
+    $result = & $entry -Issue 20 -VerifyM2Acceptance
+    Assert-True ($result.Dependencies -eq '10,70') 'verified M2 archive plus ordinary blocker'
+    $fixture.m2 = $fixture.m2[0..10]
+    Expect-Stop 'M2' { & $entry -Issue 20 -VerifyM2Acceptance }
+    $fixture.body = 'Blocked by: #10, #11'
     $check = & $entry -Issue 20
     Assert-True ($check.Dependencies -eq '10,11') 'combined blockers'
     Expect-Stop 'requires the full' { & $entry -Issue 20 -Action Verify }

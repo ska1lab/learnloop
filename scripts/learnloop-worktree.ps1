@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][ValidateRange(1,2147483647)][int]$Issue,
     [ValidateSet('Check','Create','Verify')][string]$Action = 'Check',
     [ValidateRange(1,5)][int]$Slot,
-    [ValidatePattern('^[a-fA-F0-9]{40}$')][string]$PlanHead
+    [ValidatePattern('^[a-fA-F0-9]{40}$')][string]$PlanHead,
+    [switch]$VerifyM2Acceptance
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -48,9 +49,29 @@ function Get-Blockers($Ticket) {
     }
 }
 
+function Assert-M2Acceptance($Base) {
+    # Parent #70 was closed after the #82 acceptance commit on main, without a closing PR.
+    $archive = '203835fef51320ffad44173ab910b48442571304'
+    git merge-base --is-ancestor $archive $Base
+    if ($LASTEXITCODE -ne 0) { throw 'M2 acceptance commit is absent from the checked main baseline.' }
+    # PowerShell 5.1 emits a single array object from ConvertFrom-Json.
+    $children = Get-GitHubJson api "repos/$repo/issues/70/sub_issues?per_page=100"
+    if (@($children).Count -ne 12) { throw 'Unexpected M2 child count.' }
+    foreach ($number in 71..82) {
+        $match = @($children | Where-Object { $_.html_url -eq "https://github.com/$repo/issues/$number" })
+        if ($match.Count -ne 1 -or $match[0].state -ne 'closed' -or $match[0].state_reason -ne 'completed') {
+            throw "M2 child #$number is missing or not completed."
+        }
+    }
+}
+
 function Assert-Merged([int]$Number, $Base) {
     $dep = Get-GitHubJson issue view $Number --repo $repo --json 'state,stateReason,closedByPullRequestsReferences'
     if ($dep.state -ne 'CLOSED' -or $dep.stateReason -ne 'COMPLETED') { throw "Blocked by #$Number (not completed)." }
+    if ($VerifyM2Acceptance -and $Number -eq 70 -and @($dep.closedByPullRequestsReferences).Count -eq 0) {
+        Assert-M2Acceptance $Base
+        return
+    }
     foreach ($ref in $dep.closedByPullRequestsReferences) {
         if ($ref.url -ne "https://github.com/$repo/pull/$($ref.number)") { continue }
         $pr = Get-GitHubJson pr view $ref.number --repo $repo --json 'state,baseRefName,mergeCommit'
