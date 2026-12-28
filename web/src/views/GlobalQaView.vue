@@ -24,16 +24,23 @@ const loadingMore = ref(false)
 const error = ref('')
 const total = ref(0)
 const pageNo = ref(1)
+const retryMode = ref<'first' | 'more'>('first')
 let loadSeq = 0
 
-async function loadCourses(loadMore = false) {
+async function loadCourses(mode: 'first' | 'more' = 'first') {
+  const loadMore = mode === 'more'
+  if (loadMore) {
+    if (loading.value || loadingMore.value || courses.value.length >= total.value) return
+  } else if (loading.value) {
+    return
+  }
   const seq = ++loadSeq
   const targetPage = loadMore ? pageNo.value + 1 : 1
   if (loadMore) {
-    if (loadingMore.value || courses.value.length >= total.value) return
     loadingMore.value = true
   } else {
     loading.value = true
+    loadingMore.value = false
   }
   error.value = ''
   try {
@@ -47,16 +54,25 @@ async function loadCourses(loadMore = false) {
           ...res.list.filter((item) => !courses.value.some((existing) => existing.id === item.id)),
         ]
       : res.list
+    retryMode.value = 'first'
   } catch (err) {
     if (seq !== loadSeq) return
+    retryMode.value = loadMore ? 'more' : 'first'
     error.value = err instanceof Error && err.message ? err.message : '加载授课课程失败'
-    if (!loadMore) courses.value = []
+    if (!loadMore) {
+      courses.value = []
+      total.value = 0
+    }
   } finally {
     if (seq === loadSeq) {
       loading.value = false
       loadingMore.value = false
     }
   }
+}
+
+function retryCourses() {
+  void loadCourses(retryMode.value)
 }
 
 function enterCourseQa(courseId: string) {
@@ -91,7 +107,9 @@ onMounted(() => {
       <AlertTitle>加载课程列表失败</AlertTitle>
       <AlertDescription class="flex items-center justify-between gap-2">
         <span>{{ error }}</span>
-        <Button variant="outline" size="sm" @click="loadCourses()">重试</Button>
+        <Button variant="outline" size="sm" data-testid="global-qa-retry" @click="retryCourses"
+          >重试</Button
+        >
       </AlertDescription>
     </Alert>
 
@@ -158,7 +176,7 @@ onMounted(() => {
           size="sm"
           :disabled="loadingMore"
           data-testid="global-qa-load-more"
-          @click="loadCourses(true)"
+          @click="loadCourses('more')"
         >
           {{ loadingMore ? '加载中…' : '加载更多课程' }}
         </Button>

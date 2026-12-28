@@ -13,6 +13,12 @@ import { useAuthStore } from '@/store/auth'
 import { useMobileQaStore } from '@/store/mobileQa'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 import { describeMobileQaError, mobileQaScopeLabel } from '@/utils/qaFormat'
+import {
+  clearMobileQaLastCourse,
+  mobileQaIdentity,
+  readMobileQaLastCourse,
+  writeMobileQaLastCourse,
+} from '@/utils/qaStorage'
 
 definePage({
   style: {
@@ -21,7 +27,6 @@ definePage({
   },
 })
 
-const LAST_COURSE_KEY = 'learnloop-mobile-qa-course'
 const qaStore = useMobileQaStore()
 const authStore = useAuthStore()
 
@@ -32,7 +37,10 @@ const coursesError = ref('')
 const coursesTotal = ref(0)
 const coursesPage = ref(1)
 const selectedCourseId = ref('')
+const coursesRetryMode = ref<'first' | 'more'>('first')
 let coursesSeq = 0
+const identityKey = () => mobileQaIdentity(authStore.user)
+const authStamp = () => `${authStore.loginEpoch}:${identityKey()}:${authStore.accessToken ? 'in' : 'out'}`
 const canList = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:list'))
 const canQuery = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:query'))
 const canAsk = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:ask'))
@@ -60,74 +68,94 @@ function clearScopeOptions() {
   optionsLoading.value = false
 }
 
-function readStoredCourse(): string {
-  try {
-    const value = uni.getStorageSync(LAST_COURSE_KEY)
-    return typeof value === 'string' ? value : ''
-  }
-  catch {
-    return ''
-  }
-}
-
 function rememberCourse(courseId: string) {
-  try {
-    uni.setStorageSync(LAST_COURSE_KEY, courseId)
-  }
-  catch {
-    // 本地偏好写入失败不影响问答
-  }
+  writeMobileQaLastCourse(identityKey(), courseId)
 }
 
-async function loadCourses(loadMore = false) {
+function appendCourses(list: MobileCourseCard[]) {
+  const existing = new Set(courses.value.map(item => item.id))
+  courses.value = [...courses.value, ...list.filter(item => !existing.has(item.id))]
+}
+
+async function loadCourses(mode: 'first' | 'more' = 'first') {
   if (!canList.value)
     return
-  const seq = ++coursesSeq
-  const identity = `${authStore.loginEpoch}:${authStore.user?.id ?? authStore.user?.username ?? ''}`
-  const targetPage = loadMore ? coursesPage.value + 1 : 1
+  const loadMore = mode === 'more'
   if (loadMore) {
-    if (coursesLoadingMore.value || courses.value.length >= coursesTotal.value)
+    if (
+      coursesLoading.value
+      || coursesLoadingMore.value
+      || courses.value.length >= coursesTotal.value
+    ) {
       return
+    }
+  }
+  else if (coursesLoading.value) {
+    return
+  }
+  const seq = ++coursesSeq
+  const stamp = authStamp()
+  const targetPage = loadMore ? coursesPage.value + 1 : 1
+  coursesError.value = ''
+  if (loadMore) {
     coursesLoadingMore.value = true
   }
   else {
     coursesLoading.value = true
+    coursesLoadingMore.value = false
   }
-  coursesError.value = ''
-  const isCurrent = () =>
-    seq === coursesSeq
-    && identity === `${authStore.loginEpoch}:${authStore.user?.id ?? authStore.user?.username ?? ''}`
+  const isCurrent = () => seq === coursesSeq && stamp === authStamp()
   try {
     const res = await fetchMobileCoursesApi({ pageNo: targetPage, pageSize: 50 })
     if (!isCurrent())
       return
     coursesPage.value = targetPage
     coursesTotal.value = res.total
-    courses.value = loadMore
-      ? [...courses.value, ...res.list.filter(item => !courses.value.some(existing => existing.id === item.id))]
-      : res.list
+    if (loadMore) {
+      appendCourses(res.list)
+    }
+    else {
+      courses.value = res.list
+    }
     if (qaStore.forbidden && qaStore.forbiddenCourseId) {
       courses.value = courses.value.filter(item => item.id !== qaStore.forbiddenCourseId)
       selectedCourseId.value = ''
       return
     }
-    if (loadMore)
+    if (loadMore) {
+      coursesRetryMode.value = 'first'
       return
-    const remembered = readStoredCourse()
-    const rememberedValid = courses.value.some(item => item.id === remembered)
-    if (remembered && !rememberedValid) {
-      try {
-        uni.removeStorageSync(LAST_COURSE_KEY)
-      }
-      catch {
-        // 忽略本地清理失败
-      }
     }
+    const remembered = readMobileQaLastCourse(identityKey())
+    // 偏好课程可能位于后续页：仅当确认翻完仍不存在时才清理，避免误删第 51 门等末页课程。
+    if (remembered && !courses.value.some(item => item.id === remembered)) {
+      while (courses.value.length < coursesTotal.value && isCurrent()) {
+        const nextPage = coursesPage.value + 1
+        const more = await fetchMobileCoursesApi({ pageNo: nextPage, pageSize: 50 })
+        if (!isCurrent())
+          return
+        const before = courses.value.length
+        appendCourses(more.list)
+        coursesPage.value = nextPage
+        coursesTotal.value = more.total
+        if (courses.value.length === before || courses.value.length >= coursesTotal.value)
+          break
+        if (courses.value.some(item => item.id === remembered))
+          break
+      }
+      if (!isCurrent())
+        return
+    }
+    const rememberedNow = readMobileQaLastCourse(identityKey())
+    const rememberedValid = Boolean(rememberedNow) && courses.value.some(item => item.id === rememberedNow)
+    if (rememberedNow && !rememberedValid)
+      clearMobileQaLastCourse(identityKey())
     const nextId = rememberedValid
-      ? remembered
+      ? rememberedNow
       : selectedCourseId.value && courses.value.some(item => item.id === selectedCourseId.value)
         ? selectedCourseId.value
         : courses.value[0]?.id ?? ''
+    coursesRetryMode.value = 'first'
     if (nextId !== selectedCourseId.value) {
       await selectCourse(nextId)
     }
@@ -139,10 +167,12 @@ async function loadCourses(loadMore = false) {
   catch (err) {
     if (!isCurrent())
       return
+    coursesRetryMode.value = loadMore ? 'more' : 'first'
     if (!loadMore) {
       courses.value = []
-      coursesError.value = describeMobileQaError(err, '加载课程列表失败')
+      coursesTotal.value = 0
     }
+    coursesError.value = describeMobileQaError(err, loadMore ? '加载更多课程失败' : '加载课程列表失败')
   }
   finally {
     if (isCurrent()) {
@@ -150,6 +180,10 @@ async function loadCourses(loadMore = false) {
       coursesLoadingMore.value = false
     }
   }
+}
+
+function retryCourses() {
+  void loadCourses(coursesRetryMode.value)
 }
 
 async function selectCourse(courseId: string) {
@@ -160,6 +194,7 @@ async function selectCourse(courseId: string) {
   pendingRenameId.value = ''
   renameTitle.value = ''
   scopeSheetOpen.value = false
+  coursesError.value = ''
   clearScopeOptions()
   if (!courseId) {
     qaStore.reset()
@@ -185,19 +220,14 @@ async function loadMoreConversations() {
 }
 
 function resetCourseSelection() {
-  try {
-    uni.removeStorageSync(LAST_COURSE_KEY)
-  }
-  catch {
-    // 忽略本地清理失败
-  }
+  clearMobileQaLastCourse(identityKey())
   selectedCourseId.value = ''
   pendingDeleteId.value = ''
   pendingRenameId.value = ''
   scopeSheetOpen.value = false
   clearScopeOptions()
   qaStore.reset()
-  void loadCourses()
+  void loadCourses('first')
 }
 
 function handleForbiddenState() {
@@ -208,15 +238,14 @@ function handleForbiddenState() {
   clearScopeOptions()
   courses.value = courses.value.filter(item => item.id !== forbiddenCourse)
   if (selectedCourseId.value === forbiddenCourse) {
-    try {
-      if (uni.getStorageSync(LAST_COURSE_KEY) === forbiddenCourse)
-        uni.removeStorageSync(LAST_COURSE_KEY)
-    }
-    catch {
-      // 忽略本地清理失败
-    }
+    if (readMobileQaLastCourse(identityKey()) === forbiddenCourse)
+      clearMobileQaLastCourse(identityKey())
     selectedCourseId.value = ''
   }
+}
+
+function isForbiddenApiError(err: unknown): boolean {
+  return isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)
 }
 
 async function openScopeSheet() {
@@ -230,33 +259,52 @@ async function openScopeSheet() {
   if (optionsLoadingFor.value === targetCourse && (materialOptions.value.length > 0 || knowledgeOptions.value.length > 0))
     return
   const seq = ++optionsSeq
+  const stamp = authStamp()
+  const canListMaterials = (authStore.user?.permissions ?? []).includes('course:material:list')
+  const canListKnowledge = (authStore.user?.permissions ?? []).includes('course:knowledge:list')
+  const isCurrent = () =>
+    seq === optionsSeq
+    && stamp === authStamp()
+    && selectedCourseId.value === targetCourse
+    && !qaStore.forbidden
+  const handleOptionForbidden = (err: unknown) => {
+    if (!isCurrent())
+      return
+    scopeSheetOpen.value = false
+    qaStore.handleForbidden(describeMobileQaError(err), targetCourse)
+  }
   optionsLoadingFor.value = targetCourse
   optionsLoading.value = true
   try {
-    const [materialOutcome, treeOutcome] = await Promise.allSettled([
-      fetchMobileQaMaterialOptionsApi(targetCourse),
-      fetchMobileKnowledgeTreeApi(targetCourse),
-    ])
-    if (seq !== optionsSeq || selectedCourseId.value !== targetCourse || qaStore.forbidden)
+    // 缺少辅助资料/知识点权限时跳过对应接口，不把权限缺口误判为整课失权。
+    const materialTask = canListMaterials
+      ? fetchMobileQaMaterialOptionsApi(targetCourse, isCurrent).then(
+          value => ({ status: 'fulfilled' as const, value }),
+          (reason) => {
+            if (isForbiddenApiError(reason))
+              handleOptionForbidden(reason)
+            return { status: 'rejected' as const, reason }
+          },
+        )
+      : Promise.resolve({ status: 'fulfilled' as const, value: [] as MobileQaMaterialOption[] })
+    const treeTask = canListKnowledge
+      ? fetchMobileKnowledgeTreeApi(targetCourse).then(
+          value => ({ status: 'fulfilled' as const, value }),
+          (reason) => {
+            if (isForbiddenApiError(reason))
+              handleOptionForbidden(reason)
+            return { status: 'rejected' as const, reason }
+          },
+        )
+      : Promise.resolve({ status: 'fulfilled' as const, value: null })
+    const [materialOutcome, treeOutcome] = await Promise.all([materialTask, treeTask])
+    if (!isCurrent())
       return
-    const outcomes = [materialOutcome, treeOutcome]
-    const forbiddenOutcome = outcomes.find(
-      outcome =>
-        outcome.status === 'rejected'
-        && isMobileApiError(outcome.reason)
-        && (outcome.reason.statusCode === 403 || outcome.reason.code === 403),
-    )
-    if (forbiddenOutcome && forbiddenOutcome.status === 'rejected') {
-      scopeSheetOpen.value = false
-      qaStore.handleForbidden(describeMobileQaError(forbiddenOutcome.reason), targetCourse)
-      return
-    }
-    const rejected = outcomes.find(outcome => outcome.status === 'rejected')
-    if (rejected && rejected.status === 'rejected')
-      throw rejected.reason
-    const materials = materialOutcome.status === 'fulfilled' ? materialOutcome.value : []
-    const tree = treeOutcome.status === 'fulfilled' ? treeOutcome.value : null
-    materialOptions.value = materials
+    if (materialOutcome.status === 'rejected')
+      throw materialOutcome.reason
+    if (treeOutcome.status === 'rejected')
+      throw treeOutcome.reason
+    materialOptions.value = materialOutcome.value
     const points: Array<{ id: string, name: string, fullPath: string }> = []
     const walk = (nodes: Array<{ id: string, nodeType: string, name: string, fullPath: string, children: any[] }>) => {
       for (const node of nodes) {
@@ -266,16 +314,16 @@ async function openScopeSheet() {
           walk(node.children)
       }
     }
-    if (tree)
-      walk(tree.nodes as any)
+    if (treeOutcome.value)
+      walk(treeOutcome.value.nodes as any)
     knowledgeOptions.value = points
   }
   catch (err) {
-    if (seq !== optionsSeq || selectedCourseId.value !== targetCourse)
+    if (!isCurrent())
       return
     materialOptions.value = []
     knowledgeOptions.value = []
-    if (isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)) {
+    if (isForbiddenApiError(err)) {
       scopeSheetOpen.value = false
       qaStore.handleForbidden(describeMobileQaError(err), targetCourse)
       return
@@ -391,9 +439,20 @@ watch(
   },
 )
 
+// 分别监听稳定身份标量；正常令牌续期替换 user 对象不会触发这里。
 watch(
-  () => [authStore.loginEpoch, authStore.user?.id ?? authStore.user?.username ?? ''],
-  () => {
+  [() => authStore.loginEpoch, () => mobileQaIdentity(authStore.user)],
+  ([nextEpoch, nextIdentity], [previousEpoch, previousIdentity]) => {
+    const logout = !authStore.accessToken && Boolean(previousIdentity)
+    if (
+      nextEpoch === previousEpoch
+      && nextIdentity === previousIdentity
+      && !logout
+    ) {
+      return
+    }
+    if (previousIdentity && (previousIdentity !== nextIdentity || logout))
+      clearMobileQaLastCourse(previousIdentity)
     coursesSeq += 1
     optionsSeq += 1
     selectedCourseId.value = ''
@@ -405,11 +464,15 @@ watch(
     courses.value = []
     coursesTotal.value = 0
     coursesPage.value = 1
+    coursesError.value = ''
+    coursesLoading.value = false
+    coursesLoadingMore.value = false
+    coursesRetryMode.value = 'first'
   },
 )
 
 onShow(() => {
-  void loadCourses()
+  void loadCourses('first')
 })
 </script>
 
@@ -438,16 +501,16 @@ onShow(() => {
       <view v-if="coursesLoading" class="text-12px text-[#5a6663]" data-testid="qa-courses-loading">
         正在加载课程…
       </view>
-      <view v-else-if="coursesError" class="rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-courses-error">
+      <view v-if="coursesError" class="mb-2 rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-courses-error">
         <view>{{ coursesError }}</view>
-        <button class="m-0 mt-2 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" @click="loadCourses">
+        <button class="m-0 mt-2 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" data-testid="qa-courses-retry" @click="retryCourses">
           重试
         </button>
       </view>
-      <view v-else-if="courses.length === 0" class="text-12px text-[#5a6663]" data-testid="qa-courses-empty">
+      <view v-if="!coursesLoading && !coursesError && courses.length === 0" class="text-12px text-[#5a6663]" data-testid="qa-courses-empty">
         当前没有可访问的课程
       </view>
-      <view v-else class="flex flex-wrap gap-2">
+      <view v-else-if="courses.length > 0" class="flex flex-wrap gap-2">
         <view
           v-for="course in courses"
           :key="course.id"
@@ -468,7 +531,7 @@ onShow(() => {
         class="m-0 mt-2 h-32px w-full border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#17211f]"
         :disabled="coursesLoadingMore"
         data-testid="qa-courses-more"
-        @click="loadCourses(true)"
+        @click="loadCourses('more')"
       >
         {{ coursesLoadingMore ? '加载中…' : '加载更多课程' }}
       </button>
@@ -547,7 +610,7 @@ onShow(() => {
                   <text v-if="item.lastTurnAt">{{ formatBeijingDateTime(item.lastTurnAt, '') }}</text>
                 </view>
               </view>
-              <text class="shrink-0 text-12px text-[#1f5e5b]">进入 →</text>
+              <text v-if="canQuery" class="shrink-0 text-12px text-[#1f5e5b]">进入 →</text>
             </view>
             <view v-if="pendingRenameId === item.id" class="mt-1.5 flex items-center gap-2">
               <input
@@ -572,7 +635,7 @@ onShow(() => {
               >
                 删除会话
               </button>
-              <template v-else>
+              <template v-else-if="canDelete && pendingDeleteId === item.id">
                 <text class="text-11px text-[#b43e32]">确认删除该会话？</text>
                 <button class="m-0 h-28px rounded-8px border-none bg-[#b43e32] px-2.5 text-11px text-white" :data-testid="`qa-delete-confirm-${item.id}`" @click="confirmDelete(item)">
                   确认删除

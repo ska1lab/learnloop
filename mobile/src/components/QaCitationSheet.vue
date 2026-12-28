@@ -3,23 +3,35 @@ import type { MobileQaCitation, MobileQaCitationDetail, MobileQaExpandDirection 
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { fetchMobileQaCitationApi } from '@/api/qa'
 import { isMobileApiError } from '@/http/tools/enum'
+import { useAuthStore } from '@/store/auth'
 import { describeMobileQaError } from '@/utils/qaFormat'
+import { mobileQaIdentity } from '@/utils/qaStorage'
 
-const props = defineProps<{
-  open: boolean
-  courseId: string
-  conversationId: string
-  turnId: string
-  citation: MobileQaCitation | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    courseId: string
+    conversationId: string
+    turnId: string
+    citation: MobileQaCitation | null
+    canPreviewMaterial?: boolean
+  }>(),
+  { canPreviewMaterial: false },
+)
 
 const emit = defineEmits<{ close: [], forbidden: [message?: string], restricted: [] }>()
 
+const authStore = useAuthStore()
+const authIdentityKey = computed(() =>
+  `${authStore.loginEpoch}:${mobileQaIdentity(authStore.user)}:${authStore.accessToken ? 'in' : 'out'}`,
+)
 const detail = ref<MobileQaCitationDetail | null>(null)
 const loading = ref(false)
 const error = ref('')
 let seq = 0
 let previousOverflow: string | null = null
+let previousAuthKey = authIdentityKey.value
+let closeEmittedForAuth = false
 
 const title = computed(() => `[${props.citation?.number ?? detail.value?.number ?? ''}] 引用原文`)
 
@@ -49,24 +61,34 @@ async function load(expand?: MobileQaExpandDirection) {
   const targetCourse = props.courseId
   const targetConversation = props.conversationId
   const targetTurn = props.turnId
+  const authStamp = authIdentityKey.value
   loading.value = true
   error.value = ''
   try {
     const res = await fetchMobileQaCitationApi(targetCourse, targetConversation, targetTurn, citationId, expand)
-    if (currentSeq !== seq || targetCourse !== props.courseId || targetConversation !== props.conversationId || targetTurn !== props.turnId)
+    if (
+      currentSeq !== seq
+      || authStamp !== authIdentityKey.value
+      || targetCourse !== props.courseId
+      || targetConversation !== props.conversationId
+      || targetTurn !== props.turnId
+    ) {
       return
+    }
     detail.value = res
   }
   catch (err) {
-    if (currentSeq !== seq)
+    if (currentSeq !== seq || authStamp !== authIdentityKey.value)
       return
     if (isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)) {
       detail.value = null
+      loading.value = false
       emit('forbidden', describeMobileQaError(err))
       return
     }
     if (isMobileApiError(err) && err.code === 300408) {
       detail.value = null
+      loading.value = false
       emit('restricted')
       return
     }
@@ -85,20 +107,54 @@ function close() {
 }
 
 function openCurrentMaterial() {
-  if (!detail.value || !detail.value.currentVersion || detail.value.oldVersion)
+  if (
+    !props.canPreviewMaterial
+    || !detail.value
+    || !detail.value.currentVersion
+    || detail.value.oldVersion
+  ) {
     return
+  }
   close()
   uni.navigateTo({
     url: `/pages/course/material-detail?courseId=${encodeURIComponent(props.courseId)}&materialId=${encodeURIComponent(detail.value.materialId)}`,
   })
 }
 
+function invalidateForAuthChange() {
+  const hadSensitiveState = Boolean(props.open || detail.value || loading.value || error.value)
+  seq += 1
+  detail.value = null
+  loading.value = false
+  error.value = ''
+  unlockScroll()
+  if (hadSensitiveState && !closeEmittedForAuth) {
+    closeEmittedForAuth = true
+    emit('close')
+  }
+}
+
+watch(
+  authIdentityKey,
+  (nextKey) => {
+    if (nextKey === previousAuthKey)
+      return
+    previousAuthKey = nextKey
+    invalidateForAuthChange()
+  },
+  { flush: 'sync' },
+)
+
 watch(
   () => [props.open, props.citation?.id, props.courseId, props.conversationId, props.turnId] as const,
   () => {
-    if (props.open && props.citation?.id)
+    if (props.open && props.citation?.id) {
+      closeEmittedForAuth = false
       lockScroll()
-    else unlockScroll()
+    }
+    else {
+      unlockScroll()
+    }
     void load()
   },
   { immediate: true },
@@ -156,7 +212,7 @@ onBeforeUnmount(() => {
           {{ detail.snippet }}
         </view>
         <button
-          v-if="detail.currentVersion && !detail.oldVersion"
+          v-if="canPreviewMaterial && detail.currentVersion && !detail.oldVersion"
           class="m-0 mt-2 h-34px w-full border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#1f5e5b]"
           data-testid="qa-citation-open-material"
           @click="openCurrentMaterial"

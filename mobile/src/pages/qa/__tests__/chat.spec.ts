@@ -2,12 +2,13 @@
 import type { MobileQaConversationSummary, MobileQaTurn } from '@/api/qa'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createSSRApp, effectScope, nextTick, reactive, ssrContextKey } from 'vue'
+import { createSSRApp, effectScope, nextTick, ssrContextKey, unref } from 'vue'
 import * as qaApi from '@/api/qa'
 import { createHttpError, HttpErrorType } from '@/http/tools/enum'
 import QaChatPage from '@/pages/qa/chat.vue'
 import { useAuthStore } from '@/store/auth'
 import { useMobileQaStore } from '@/store/mobileQa'
+import { mobileQaPollDelayMs } from '@/utils/qaFormat'
 
 const hooks = vi.hoisted(() => ({
   onLoad: vi.fn(),
@@ -21,10 +22,20 @@ const route = vi.hoisted(() => ({
   path: '/pages/qa/chat',
   query: {} as Record<string, unknown>,
 }))
-vi.mock('vue-router', () => ({
-  useRoute: () => reactive(route),
-  useRouter: () => ({ replace: vi.fn(async () => {}) }),
-}))
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue')
+  const routeState = reactive(route)
+  const replace = vi.fn(async (to: { path: string, query?: Record<string, unknown> }) => {
+    routeState.path = to.path
+    routeState.query = to.query ?? {}
+  })
+  return {
+    useRoute: () => routeState,
+    useRouter: () => ({ replace }),
+    __route: routeState,
+    __replace: replace,
+  }
+})
 
 vi.mock('@/api/qa', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/qa')>()
@@ -42,6 +53,18 @@ vi.mock('@/api/qa', async (importOriginal) => {
 const mockedConversation = vi.mocked(qaApi.fetchMobileQaConversationApi)
 const mockedCreate = vi.mocked(qaApi.createMobileQaConversationApi)
 const mockedSubmit = vi.mocked(qaApi.submitMobileQaTurnApi)
+const mockedRefresh = vi.mocked(qaApi.fetchMobileQaTurnApi)
+const mockedStop = vi.mocked(qaApi.cancelMobileQaTurnApi)
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
 
 function makeConversation(overrides: Partial<MobileQaConversationSummary> = {}): MobileQaConversationSummary {
   return {
@@ -62,10 +85,10 @@ function makeTurn(overrides: Partial<MobileQaTurn> = {}): MobileQaTurn {
     id: 't1',
     conversationId: 'c1',
     courseId: '10',
-    question: '追问',
-    executionStatus: 'PENDING',
-    businessResult: null,
-    answerText: null,
+    question: '什么是索引？',
+    executionStatus: 'COMPLETED',
+    businessResult: 'ANSWERED',
+    answerText: '真实回答[1]',
     protectedContent: false,
     protectionReason: null,
     protectionMessage: null,
@@ -73,7 +96,17 @@ function makeTurn(overrides: Partial<MobileQaTurn> = {}): MobileQaTurn {
     acceptedAt: null,
     startedAt: null,
     completedAt: null,
-    citations: [],
+    citations: [
+      {
+        id: 'cit1',
+        number: 1,
+        masked: false,
+        materialId: 'm1',
+        materialName: '第一章 课件',
+        displayLocation: '第 1 页',
+        versionNo: 1,
+      },
+    ],
     ...overrides,
   }
 }
@@ -84,13 +117,26 @@ async function flushAsync() {
   }
 }
 
-describe('qa chat history load guard', () => {
+const defaultPermissions = [
+  'course:qa:list',
+  'course:qa:query',
+  'course:qa:ask',
+  'course:qa:cancel',
+]
+
+describe('qa chat page', () => {
   let scope: ReturnType<typeof effectScope>
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
     vi.stubGlobal('definePage', vi.fn())
-    route.query = { courseId: '10', conversationId: 'c1' }
+    const routerMock = (await import('vue-router')) as unknown as {
+      __route: { path: string, query: Record<string, unknown> }
+      __replace: ReturnType<typeof vi.fn>
+    }
+    routerMock.__route.path = '/pages/qa/chat'
+    routerMock.__route.query = { courseId: '10', conversationId: 'c1' }
+    routerMock.__replace.mockClear()
     setActivePinia(createPinia())
     const auth = useAuthStore()
     auth.setSession('token', {
@@ -98,29 +144,46 @@ describe('qa chat history load guard', () => {
       displayName: '学生',
       role: 'student',
       userType: 'student',
-      permissions: ['course:qa:list', 'course:qa:query', 'course:qa:ask', 'course:qa:cancel'],
+      permissions: [...defaultPermissions],
+    })
+    Object.assign((globalThis as unknown as { uni: Record<string, unknown> }).uni, {
+      switchTab: vi.fn(),
+      navigateBack: vi.fn(),
+      navigateTo: vi.fn(),
+      pageScrollTo: vi.fn(),
+      setClipboardData: vi.fn(),
     })
     scope = effectScope()
   })
 
   afterEach(() => {
+    hooks.onUnload.mock.calls.at(-1)?.[0]?.()
     scope.stop()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
-  function setupPage() {
+  async function setRouteQuery(query: Record<string, unknown>) {
+    const routerMock = (await import('vue-router')) as unknown as {
+      __route: { query: Record<string, unknown> }
+    }
+    routerMock.__route.query = query
+  }
+
+  function setupPage(query: Record<string, unknown> = { courseId: '10', conversationId: 'c1' }) {
+    route.query = query
     const app = createSSRApp(QaChatPage).provide(ssrContextKey, {})
     const page = scope.run(() => app.runWithContext(() => (QaChatPage as any).setup(
       {},
       { attrs: {}, slots: {}, emit: vi.fn(), expose: vi.fn() },
     ))) as any
-    hooks.onLoad.mock.calls.at(-1)![0](route.query)
+    hooks.onLoad.mock.calls.at(-1)![0](query)
     hooks.onShow.mock.calls.at(-1)![0]()
     return page
   }
 
-  it('does not create a new all-course conversation when history load fails and recovers original scope', async () => {
+  it('does not create a new all-course conversation when MATERIALS history load fails and recovers original scope', async () => {
     mockedConversation
       .mockRejectedValueOnce(createHttpError({ type: HttpErrorType.Network, message: '网络异常' }))
       .mockResolvedValueOnce({
@@ -134,9 +197,12 @@ describe('qa chat history load guard', () => {
     expect(mockedConversation).toHaveBeenCalledTimes(1)
     expect(mockedCreate).not.toHaveBeenCalled()
     expect(store.activeConversation).toBeNull()
+    expect(unref(page.historyFailed)).toBe(true)
+    expect(unref(page.historyLoaded)).toBe(false)
 
     ;(page.question as { value: string }).value = '追问'
     await nextTick()
+    expect(unref(page.canSubmit)).toBe(false)
     await page.sendQuestion()
     expect(mockedCreate).not.toHaveBeenCalled()
     expect(mockedSubmit).not.toHaveBeenCalled()
@@ -147,12 +213,13 @@ describe('qa chat history load guard', () => {
     expect(store.activeConversation?.scopeType).toBe('MATERIALS')
     ;(page.question as { value: string }).value = '追问'
     await nextTick()
+    expect(unref(page.canSubmit)).toBe(true)
     await page.sendQuestion()
     expect(mockedCreate).not.toHaveBeenCalled()
     expect(mockedSubmit).toHaveBeenCalledWith('10', 'c1', '追问', expect.stringContaining('qa-turn'))
   })
 
-  it('keeps KNOWLEDGE_POINT history scope after failed load and recovery', async () => {
+  it('keeps KNOWLEDGE_POINT history scope, blocks failed sends with zero creates, and follows up after recovery', async () => {
     mockedConversation
       .mockRejectedValueOnce(createHttpError({ type: HttpErrorType.Timeout, message: '超时' }))
       .mockResolvedValueOnce({
@@ -163,14 +230,530 @@ describe('qa chat history load guard', () => {
         }),
         turns: [],
       })
+    mockedSubmit.mockResolvedValueOnce(makeTurn())
     const page = setupPage()
     await flushAsync()
+    ;(page.question as { value: string }).value = '恢复后追问'
+    await nextTick()
+    await page.sendQuestion()
     expect(mockedCreate).not.toHaveBeenCalled()
+    expect(mockedSubmit).not.toHaveBeenCalled()
+
     await page.refresh()
     await flushAsync()
     const store = useMobileQaStore()
     expect(store.activeConversation?.scopeType).toBe('KNOWLEDGE_POINT')
     expect(store.activeConversation?.scopeKnowledgePointId).toBe('kp-9')
+    await page.sendQuestion()
     expect(mockedCreate).not.toHaveBeenCalled()
+    expect(mockedSubmit).toHaveBeenCalledWith('10', 'c1', '恢复后追问', expect.stringContaining('qa-turn'))
+    expect(mockedRefresh).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['ALL_COURSE', { courseId: '10', scopeType: 'ALL_COURSE', fresh: '1' }, { scopeType: 'ALL_COURSE' as const, materialIds: [], scopeKnowledgePointId: null }],
+    ['MATERIALS', { courseId: '10', scopeType: 'MATERIALS', materialIds: 'm1', fresh: '1' }, { scopeType: 'MATERIALS' as const, materialIds: ['m1'], scopeKnowledgePointId: null }],
+    ['KNOWLEDGE_POINT', { courseId: '10', scopeType: 'KNOWLEDGE_POINT', knowledgePointId: 'kp-1', fresh: '1' }, { scopeType: 'KNOWLEDGE_POINT' as const, materialIds: [], scopeKnowledgePointId: 'kp-1' }],
+  ])('allows immediate follow-up after creating a %s conversation without refresh or re-entry', async (_label, query, conversationOverrides) => {
+    const routerMock = (await import('vue-router')) as unknown as {
+      __replace: ReturnType<typeof vi.fn>
+    }
+    const createdConversation = makeConversation(conversationOverrides)
+    mockedCreate.mockResolvedValueOnce({
+      conversation: createdConversation,
+      turn: makeTurn({ executionStatus: 'PENDING', businessResult: null, answerText: null, citations: [] }),
+    })
+    mockedSubmit.mockResolvedValueOnce(makeTurn({ id: 't2', question: '继续追问' }))
+    const page = setupPage(query)
+    await flushAsync()
+    expect(mockedConversation).not.toHaveBeenCalled()
+    ;(page.question as { value: string }).value = '首问'
+    await nextTick()
+    expect(unref(page.canSubmit)).toBe(true)
+    await page.sendQuestion()
+    await flushAsync()
+    expect(mockedCreate).toHaveBeenCalledTimes(1)
+    const createKey = mockedCreate.mock.calls[0]?.[2]
+    expect(createKey).toMatch(/^qa-create/)
+    expect(unref(page.conversationId)).toBe('c1')
+    expect(unref(page.historyLoaded)).toBe(true)
+    expect(unref(page.historyFailed)).toBe(false)
+    expect(unref(page.activeConversation)?.id).toBe('c1')
+    expect(routerMock.__replace).toHaveBeenCalledWith(expect.objectContaining({
+      query: expect.objectContaining({ conversationId: 'c1' }),
+    }))
+    ;(page.question as { value: string }).value = '继续追问'
+    await nextTick()
+    expect(unref(page.canSubmit)).toBe(true)
+    await page.sendQuestion()
+    expect(mockedCreate).toHaveBeenCalledTimes(1)
+    expect(mockedSubmit).toHaveBeenCalledWith('10', 'c1', '继续追问', expect.stringContaining('qa-turn'))
+    expect(mockedSubmit.mock.calls[0]?.[3]).not.toBe(createKey)
+    expect(mockedConversation).not.toHaveBeenCalled()
+  })
+
+  it('allows follow-up after a pending first turn completes via polling', async () => {
+    vi.useFakeTimers()
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation({ scopeType: 'ALL_COURSE' }),
+      turn: makeTurn({ executionStatus: 'PENDING', businessResult: null, answerText: null, citations: [] }),
+    })
+    mockedRefresh.mockResolvedValueOnce(makeTurn({ id: 't1', question: '首问' }))
+    mockedSubmit.mockResolvedValueOnce(makeTurn({ id: 't2', question: '轮询完成后追问' }))
+    const page = setupPage({ courseId: '10', scopeType: 'ALL_COURSE', fresh: '1' })
+    await flushAsync()
+    ;(page.question as { value: string }).value = '首问'
+    await nextTick()
+    await page.sendQuestion()
+    expect(mockedRefresh).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(mobileQaPollDelayMs(0))
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(1)
+    expect(unref(page.activeTurn)).toBeNull()
+    ;(page.question as { value: string }).value = '轮询完成后追问'
+    await nextTick()
+    expect(unref(page.canSubmit)).toBe(true)
+    await page.sendQuestion()
+    expect(mockedCreate).toHaveBeenCalledTimes(1)
+    expect(mockedSubmit).toHaveBeenCalledWith('10', 'c1', '轮询完成后追问', expect.stringContaining('qa-turn'))
+  })
+
+  it('retries a failed first turn in the same conversation with a new turn idempotency key', async () => {
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation({ scopeType: 'ALL_COURSE' }),
+      turn: makeTurn({
+        id: 't1',
+        question: '会失败的问题',
+        executionStatus: 'FAILED',
+        businessResult: null,
+        answerText: null,
+        citations: [],
+      }),
+    })
+    mockedSubmit.mockResolvedValueOnce(makeTurn({ id: 't2', question: '会失败的问题', answerText: '重试成功[1]' }))
+    const page = setupPage({ courseId: '10', scopeType: 'ALL_COURSE', fresh: '1' })
+    await flushAsync()
+    ;(page.question as { value: string }).value = '会失败的问题'
+    await nextTick()
+    await page.sendQuestion()
+    await flushAsync()
+    const createKey = mockedCreate.mock.calls[0]?.[2]
+    expect(unref(page.canSubmit)).toBe(false)
+    await page.retryLastTurn()
+    expect(mockedCreate).toHaveBeenCalledTimes(1)
+    expect(mockedSubmit).toHaveBeenCalledWith('10', 'c1', '会失败的问题', expect.stringContaining('qa-turn'))
+    expect(mockedSubmit.mock.calls[0]?.[3]).not.toBe(createKey)
+    expect(unref(page.turns).map((turn: MobileQaTurn) => turn.id)).toEqual(['t1', 't2'])
+  })
+
+  it('loads the newest route while the old conversation request is pending and never shows old course content', async () => {
+    const oldRequest = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    const newRequest = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedConversation
+      .mockReturnValueOnce(oldRequest.promise)
+      .mockReturnValueOnce(newRequest.promise)
+    const page = setupPage({ courseId: '10', conversationId: 'c1' })
+    await flushAsync()
+    expect(mockedConversation).toHaveBeenCalledWith('10', 'c1')
+    await setRouteQuery({ courseId: '11', conversationId: 'c2' })
+    await flushAsync()
+    expect(mockedConversation).toHaveBeenCalledTimes(2)
+    expect(mockedConversation.mock.calls[1]?.slice(0, 2)).toEqual(['11', 'c2'])
+    expect(unref(page.courseId)).toBe('11')
+    expect(unref(page.conversationId)).toBe('c2')
+    expect(unref(page.turns)).toEqual([])
+
+    // 旧课程在切换后迟到成功，不得出现在新课程页面。
+    oldRequest.resolve({
+      conversation: makeConversation({ id: 'c1' }),
+      turns: [makeTurn({ courseId: '10', conversationId: 'c1', answerText: '旧课程正文' })],
+    })
+    await flushAsync()
+    expect(unref(page.turns)).toEqual([])
+
+    newRequest.resolve({
+      conversation: makeConversation({ id: 'c2' }),
+      turns: [makeTurn({ id: 't2', courseId: '11', conversationId: 'c2', answerText: '新课程回答[1]' })],
+    })
+    await flushAsync()
+    expect(unref(page.turns).map((turn: MobileQaTurn) => turn.answerText)).toEqual(['新课程回答[1]'])
+    expect(unref(page.activeConversation)?.id).toBe('c2')
+  })
+
+  it('switches between conversations of the same course and keeps the latest request only', async () => {
+    const first = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    const second = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedConversation
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    const page = setupPage({ courseId: '10', conversationId: 'c1' })
+    await flushAsync()
+    await setRouteQuery({ courseId: '10', conversationId: 'c2' })
+    await flushAsync()
+    expect(mockedConversation.mock.calls[1]?.slice(0, 2)).toEqual(['10', 'c2'])
+    second.resolve({
+      conversation: makeConversation({ id: 'c2' }),
+      turns: [makeTurn({ id: 't2', conversationId: 'c2', answerText: '会话二回答[1]' })],
+    })
+    await flushAsync()
+    first.resolve({
+      conversation: makeConversation({ id: 'c1' }),
+      turns: [makeTurn({ id: 't1', conversationId: 'c1', answerText: '会话一旧回答[1]' })],
+    })
+    await flushAsync()
+    expect(unref(page.turns).map((turn: MobileQaTurn) => turn.id)).toEqual(['t2'])
+    expect(unref(page.turns)[0]?.answerText).toBe('会话二回答[1]')
+  })
+
+  it('switches A1 -> B1 -> A1 and ignores the stale first A1 response', async () => {
+    const firstA1 = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    const b1 = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    const secondA1 = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedConversation
+      .mockReturnValueOnce(firstA1.promise)
+      .mockReturnValueOnce(b1.promise)
+      .mockReturnValueOnce(secondA1.promise)
+    const page = setupPage({ courseId: '10', conversationId: 'c1' })
+    await flushAsync()
+    await setRouteQuery({ courseId: '11', conversationId: 'c2' })
+    await flushAsync()
+    await setRouteQuery({ courseId: '10', conversationId: 'c1' })
+    await flushAsync()
+    expect(mockedConversation).toHaveBeenCalledTimes(3)
+    expect(mockedConversation.mock.calls[2]?.slice(0, 2)).toEqual(['10', 'c1'])
+    firstA1.resolve({
+      conversation: makeConversation({ id: 'c1' }),
+      turns: [makeTurn({ id: 't-old', conversationId: 'c1', answerText: '第一次旧 A1 回答[1]' })],
+    })
+    await flushAsync()
+    expect(unref(page.turns)).toEqual([])
+    secondA1.resolve({
+      conversation: makeConversation({ id: 'c1' }),
+      turns: [makeTurn({ id: 't-new', conversationId: 'c1', answerText: '重新进入的新 A1 回答[1]' })],
+    })
+    await flushAsync()
+    expect(unref(page.turns).map((turn: MobileQaTurn) => turn.answerText)).toEqual(['重新进入的新 A1 回答[1]'])
+    expect(b1.promise).toBeTruthy()
+  })
+
+  it.each([
+    ['network failure', createHttpError({ type: HttpErrorType.Network, message: '旧请求网络失败' })],
+    ['forbidden 403', createHttpError({ type: HttpErrorType.Business, code: 403, statusCode: 403, message: '旧请求无权访问' })],
+    ['business 300408', createHttpError({ type: HttpErrorType.Business, code: 300408, statusCode: 200, message: '旧请求引用受限' })],
+  ])('ignores late old-course error: %s', async (_label, oldError) => {
+    const oldRequest = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedConversation
+      .mockReturnValueOnce(oldRequest.promise)
+      .mockResolvedValueOnce({
+        conversation: makeConversation({ id: 'c2' }),
+        turns: [makeTurn({ id: 't2', courseId: '11', conversationId: 'c2', answerText: '新课程回答[1]' })],
+      })
+    const page = setupPage({ courseId: '10', conversationId: 'c1' })
+    await flushAsync()
+    await setRouteQuery({ courseId: '11', conversationId: 'c2' })
+    await flushAsync()
+    oldRequest.reject(oldError)
+    await flushAsync()
+    expect(unref(page.turns).map((turn: MobileQaTurn) => turn.answerText)).toEqual(['新课程回答[1]'])
+    expect(useMobileQaStore().forbidden).toBe(false)
+    expect(unref(page.courseId)).toBe('11')
+  })
+
+  it('invalidates page actions for turns that do not belong to the current course/session view', async () => {
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation({ id: 'c1' }),
+      turns: [makeTurn({ id: 't1', courseId: '10', conversationId: 'c1' })],
+    })
+    const page = setupPage({ courseId: '10', conversationId: 'c1' })
+    await flushAsync()
+    const oldTurn = unref(page.turns)[0] as MobileQaTurn
+    await setRouteQuery({ courseId: '11', conversationId: 'c2' })
+    await flushAsync()
+    expect(unref(page.turns)).toEqual([])
+    page.openCitation(oldTurn, oldTurn.citations[0])
+    expect(unref(page.selectedCitation)).toBeNull()
+    await page.copyTurn(oldTurn, false)
+    await page.stopTurn(oldTurn)
+    expect(mockedRefresh).not.toHaveBeenCalled()
+    expect(mockedStop).not.toHaveBeenCalled()
+  })
+
+  it('masks real content synchronously on 300408, restores allowed content, and fails closed on network or 403', async () => {
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn()],
+    })
+    const page = setupPage()
+    await flushAsync()
+    const turn = unref(page.turns)[0] as MobileQaTurn
+    page.openCitation(turn, turn.citations[0])
+    expect(unref(page.selectedCitation)).toBeTruthy()
+
+    const revalidate = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedConversation.mockReturnValueOnce(revalidate.promise)
+    const restrictedPromise = page.handleCitationRestricted()
+    // 复核仍 pending，敏感内容必须立即消失。
+    expect(unref(page.selectedCitation)).toBeNull()
+    expect(unref(page.turns)[0]?.protectedContent).toBe(true)
+    expect(unref(page.turns)[0]?.answerText).toBeNull()
+    expect(unref(page.turns)[0]?.citations[0]?.masked).toBe(true)
+    expect(unref(page.turns)[0]?.citations[0]?.materialName).toBeUndefined()
+    expect(unref(page.turns)[0]?.citations[0]?.displayLocation).toBeUndefined()
+    revalidate.resolve({ conversation: makeConversation(), turns: [makeTurn()] })
+    await restrictedPromise
+    expect(unref(page.turns)[0]?.protectedContent).toBe(false)
+    expect(unref(page.turns)[0]?.answerText).toBe('真实回答[1]')
+
+    mockedConversation.mockRejectedValueOnce(
+      createHttpError({ type: HttpErrorType.Network, message: '网络异常' }),
+    )
+    await page.handleCitationRestricted()
+    expect(unref(page.turns)[0]?.protectedContent).toBe(true)
+    expect(unref(page.turns)[0]?.answerText).toBeNull()
+
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn()],
+    })
+    useMobileQaStore().setCourse('10')
+    await page.refresh()
+    await flushAsync()
+    const store = useMobileQaStore()
+    store.conversations = [makeConversation()]
+    mockedConversation.mockRejectedValueOnce(
+      createHttpError({ type: HttpErrorType.Business, code: 403, statusCode: 403, message: '无权访问' }),
+    )
+    await page.handleCitationRestricted()
+    expect(store.forbidden).toBe(true)
+    expect(store.conversations).toHaveLength(0)
+    expect(store.turns).toHaveLength(0)
+    expect(unref(page.selectedCitation)).toBeNull()
+  })
+
+  it('keeps restricted content hidden when stop, old refresh and copy return during revalidation', async () => {
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn(),
+        makeTurn({
+          id: 't2',
+          question: '第二轮',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    const page = setupPage()
+    await flushAsync()
+    const [firstTurn, activeTurn] = unref(page.turns) as MobileQaTurn[]
+    const oldRefresh = deferred<MobileQaTurn>()
+    mockedRefresh.mockReturnValueOnce(oldRefresh.promise)
+    const oldCopy = page.copyTurn(firstTurn, false)
+    const revalidate = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedConversation.mockReturnValueOnce(revalidate.promise)
+    const restrictedPromise = page.handleCitationRestricted()
+    expect(unref(page.turns)[0]?.protectedContent).toBe(true)
+    mockedStop.mockResolvedValueOnce(
+      makeTurn({
+        id: 't2',
+        question: '第二轮',
+        executionStatus: 'CANCELLED',
+        businessResult: null,
+        answerText: 'STALE_STOP_SECRET',
+        citations: [],
+      }),
+    )
+    await page.stopTurn(activeTurn!)
+    expect(unref(page.turns)[0]?.protectedContent).toBe(true)
+    expect(unref(page.turns)[0]?.answerText).toBeNull()
+    expect(unref(page.turns)[1]?.executionStatus).toBe('CANCELLED')
+    oldRefresh.resolve(makeTurn())
+    await oldCopy
+    expect(unref(page.turns)[0]?.protectedContent).toBe(true)
+    expect(unref(page.turns)[0]?.answerText).toBeNull()
+    revalidate.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({ protectedContent: true, protectionReason: 'RESTRICTED', answerText: null, citations: [{ number: 1, masked: true, versionNo: 1 }] }),
+        makeTurn({ id: 't2', executionStatus: 'CANCELLED', businessResult: null, answerText: null, citations: [] }),
+      ],
+    })
+    await restrictedPromise
+    expect(unref(page.turns)[0]?.protectedContent).toBe(true)
+    expect(unref(page.turns)[0]?.answerText).toBeNull()
+  })
+
+  it('clears page-local citation/draft/errors on auth switch and ignores old responses, but keeps content on renewal', async () => {
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn()],
+    })
+    const page = setupPage()
+    await flushAsync()
+    const turn = unref(page.turns)[0] as MobileQaTurn
+    page.openCitation(turn, turn.citations[0])
+    ;(page.question as { value: string }).value = '旧账号草稿'
+    ;(page.copyError as { value: string }).value = '旧账号错误'
+    ;(page.localActionError as { value: string }).value = '旧账号本地错误'
+    const auth = useAuthStore()
+    auth.accessToken = 'token-renewed'
+    await nextTick()
+    expect(unref(page.selectedCitation)).toBeTruthy()
+    expect(unref(page.turns)).toHaveLength(1)
+    expect(unref(page.question)).toBe('旧账号草稿')
+    expect(unref(page.copyError)).toBe('旧账号错误')
+
+    auth.user = {
+      id: 's2',
+      username: 'S002',
+      displayName: '学生B',
+      role: 'student',
+      userType: 'student',
+      permissions: [...defaultPermissions],
+    }
+    auth.loginEpoch += 1
+    auth.accessToken = 'token-b'
+    await nextTick()
+    expect(unref(page.selectedCitation)).toBeNull()
+    expect(unref(page.question)).toBe('')
+    expect(unref(page.copyError)).toBe('')
+    expect(unref(page.localActionError)).toBe('')
+    expect(unref(page.turns)).toEqual([])
+    expect(unref(page.courseId)).toBe('')
+    expect(unref(page.conversationId)).toBe('')
+    expect(useMobileQaStore().turns).toEqual([])
+  })
+
+  it('masks all turns when the second turn inherits the first but only cites the restricted material', async () => {
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          question: '第一轮使用资料 A',
+          answerText: '第一轮正文[1]',
+          citations: [{ id: 'cit-a', number: 1, masked: false, materialName: '资料A', displayLocation: '第 1 页', versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't2',
+          question: '第二轮继承第一轮且只引用资料 B',
+          answerText: '第二轮正文[1]',
+          citations: [{ id: 'cit-b', number: 1, masked: false, materialName: '资料B', displayLocation: '第 2 页', versionNo: 1 }],
+        }),
+      ],
+    })
+    const page = setupPage()
+    await flushAsync()
+    const secondTurn = unref(page.turns)[1] as MobileQaTurn
+    page.openCitation(secondTurn, secondTurn.citations[0])
+    const revalidate = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedConversation.mockReturnValueOnce(revalidate.promise)
+    const restrictedPromise = page.handleCitationRestricted()
+    expect(unref(page.turns).every((turn: MobileQaTurn) => turn.protectedContent)).toBe(true)
+    expect(unref(page.turns).every((turn: MobileQaTurn) => turn.answerText === null)).toBe(true)
+    expect(unref(page.turns).every((turn: MobileQaTurn) => turn.citations.every(citation => citation.masked && !citation.materialName))).toBe(true)
+    revalidate.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({ id: 't1', protectedContent: true, protectionReason: 'RESTRICTED', answerText: null, citations: [{ number: 1, masked: true, versionNo: 1 }] }),
+        makeTurn({ id: 't2', protectedContent: true, protectionReason: 'RESTRICTED', answerText: null, citations: [{ number: 1, masked: true, versionNo: 1 }] }),
+      ],
+    })
+    await restrictedPromise
+    expect(unref(page.turns).every((turn: MobileQaTurn) => turn.protectedContent)).toBe(true)
+  })
+
+  it('polls with backoff, recovers from transient errors, stops on success/failure, and cleans up on hide with resume on show', async () => {
+    vi.useFakeTimers()
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ executionStatus: 'PENDING', businessResult: null, answerText: null, citations: [] })],
+    })
+    const page = setupPage()
+    await flushAsync()
+    expect(mockedConversation).toHaveBeenCalledTimes(1)
+    expect(mockedRefresh).not.toHaveBeenCalled()
+    mockedRefresh.mockResolvedValueOnce(
+      makeTurn({ executionStatus: 'GENERATING', businessResult: null, answerText: null, citations: [] }),
+    )
+    await vi.advanceTimersByTimeAsync(mobileQaPollDelayMs(0))
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(1)
+
+    mockedRefresh.mockRejectedValueOnce(createHttpError({ type: HttpErrorType.Network, message: '网络异常' }))
+    await vi.advanceTimersByTimeAsync(mobileQaPollDelayMs(1))
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(2)
+    expect(unref(page.activeTurn)).toBeTruthy()
+
+    mockedRefresh.mockResolvedValueOnce(
+      makeTurn({ executionStatus: 'GENERATING', businessResult: null, answerText: null, citations: [] }),
+    )
+    await vi.advanceTimersByTimeAsync(mobileQaPollDelayMs(2))
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(3)
+
+    // 离开页面立即停止轮询；重新进入后恢复刷新与继续轮询。
+    hooks.onHide.mock.calls.at(-1)![0]()
+    await vi.advanceTimersByTimeAsync(20000)
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(3)
+
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ executionStatus: 'PENDING', businessResult: null, answerText: null, citations: [] })],
+    })
+    hooks.onShow.mock.calls.at(-1)![0]()
+    await flushAsync()
+    expect(mockedConversation).toHaveBeenCalledTimes(2)
+    mockedRefresh.mockResolvedValueOnce(
+      makeTurn({ executionStatus: 'COMPLETED', answerText: '完成[1]' }),
+    )
+    await vi.advanceTimersByTimeAsync(mobileQaPollDelayMs(0))
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(4)
+    expect(unref(page.turns)[0]?.executionStatus).toBe('COMPLETED')
+    await vi.advanceTimersByTimeAsync(20000)
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(4)
+  })
+
+  it('stops polling on stop success and resumes polling on stop failure', async () => {
+    vi.useFakeTimers()
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ id: 't1', executionStatus: 'GENERATING', businessResult: null, answerText: null, citations: [] })],
+    })
+    const page = setupPage()
+    await flushAsync()
+    const active = unref(page.turns)[0] as MobileQaTurn
+    mockedStop.mockResolvedValueOnce(
+      makeTurn({ id: 't1', executionStatus: 'CANCELLED', businessResult: null, answerText: null, citations: [] }),
+    )
+    await page.stopTurn(active)
+    await vi.advanceTimersByTimeAsync(20000)
+    await flushAsync()
+    expect(mockedStop).toHaveBeenCalledTimes(1)
+    expect(mockedRefresh).not.toHaveBeenCalled()
+
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ id: 't3', executionStatus: 'GENERATING', businessResult: null, answerText: null, citations: [] })],
+    })
+    hooks.onShow.mock.calls.at(-1)![0]()
+    await flushAsync()
+    const failedStopTurn = unref(page.turns)[0] as MobileQaTurn
+    expect(failedStopTurn.id).toBe('t3')
+    mockedStop.mockRejectedValueOnce(createHttpError({ type: HttpErrorType.Network, message: '停止失败' }))
+    mockedRefresh.mockResolvedValueOnce(
+      makeTurn({ id: 't3', executionStatus: 'GENERATING', businessResult: null, answerText: null, citations: [] }),
+    )
+    await page.stopTurn(failedStopTurn)
+    expect(mockedStop).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(mobileQaPollDelayMs(1))
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(1)
   })
 })

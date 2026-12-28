@@ -88,6 +88,7 @@
     "cross-env": "^10.0.0",
     "eslint": "^9.31.0",
     "eslint-plugin-format": "^1.0.1",
+    "jsdom": "31.0.1",
     "miniprogram-api-typings": "^4.1.0",
     "postcss": "^8.4.49",
     "postcss-html": "^1.8.0",

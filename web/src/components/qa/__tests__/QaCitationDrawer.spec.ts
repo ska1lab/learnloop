@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, nextTick, type App } from 'vue'
+import { createApp, h, nextTick, type App } from 'vue'
 import { fetchQaCitationApi } from '@/api/qa'
 import QaCitationDrawer from '@/components/qa/QaCitationDrawer.vue'
 import { ApiError } from '@/utils/request'
@@ -152,5 +152,81 @@ describe('QaCitationDrawer', () => {
     await flush()
     expect(onForbidden).toHaveBeenCalledTimes(1)
     expect(onRestricted).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the current-version material link only with permission and hides it for old versions', async () => {
+    const detail = {
+      id: 'cit1',
+      number: 1,
+      materialId: 'm1',
+      materialName: '课件',
+      versionId: 'v1',
+      versionNo: 1,
+      displayLocation: '第 1 页',
+      snippet: '原文片段',
+      currentVersion: true,
+      oldVersion: false,
+      expand: null,
+      previous: null,
+      next: null,
+    }
+    mockedFetch.mockResolvedValueOnce(detail)
+    app = createApp(QaCitationDrawer, {
+      open: true,
+      courseId: '10',
+      conversationId: '20',
+      turnId: '30',
+      citation: { id: 'cit1', number: 1, masked: false },
+      canPreviewMaterial: false,
+    })
+    app.component('RouterLink', {
+      props: { to: { type: [String, Object], default: '' } },
+      render() {
+        return h('a', { 'data-testid': 'qa-citation-open-material', href: '#' })
+      },
+    })
+    app.mount(container)
+    await flush()
+    expect(container.querySelector('[data-testid="qa-citation-open-material"]')).toBeNull()
+    app.unmount()
+
+    mockedFetch.mockResolvedValueOnce(detail)
+    app = createApp(QaCitationDrawer, {
+      open: true,
+      courseId: '10',
+      conversationId: '20',
+      turnId: '30',
+      citation: { id: 'cit1', number: 1, masked: false },
+      canPreviewMaterial: true,
+    })
+    app.component('RouterLink', {
+      props: { to: { type: [String, Object], default: '' } },
+      render() {
+        return h('a', { 'data-testid': 'qa-citation-open-material', href: '#' })
+      },
+    })
+    app.mount(container)
+    await flush()
+    expect(container.querySelector('[data-testid="qa-citation-open-material"]')).toBeTruthy()
+    app.unmount()
+
+    mockedFetch.mockResolvedValueOnce({ ...detail, currentVersion: false, oldVersion: true })
+    app = createApp(QaCitationDrawer, {
+      open: true,
+      courseId: '10',
+      conversationId: '20',
+      turnId: '30',
+      citation: { id: 'cit1', number: 1, masked: false },
+      canPreviewMaterial: true,
+    })
+    app.component('RouterLink', {
+      props: { to: { type: [String, Object], default: '' } },
+      render() {
+        return h('a', { 'data-testid': 'qa-citation-open-material', href: '#' })
+      },
+    })
+    app.mount(container)
+    await flush()
+    expect(container.querySelector('[data-testid="qa-citation-open-material"]')).toBeNull()
   })
 })

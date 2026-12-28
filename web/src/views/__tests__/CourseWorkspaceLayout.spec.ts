@@ -52,6 +52,37 @@ async function flushAsync() {
   }
 }
 
+function createWorkspaceRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/courses', name: ROUTE_NAMES.courses, component: { render: () => null } },
+      {
+        path: '/courses/:courseId/materials',
+        name: ROUTE_NAMES.courseMaterials,
+        component: { render: () => null },
+      },
+      {
+        path: '/courses/:courseId/qa',
+        name: ROUTE_NAMES.courseQa,
+        component: { render: () => null },
+      },
+      ...[
+        ROUTE_NAMES.courseOverview,
+        ROUTE_NAMES.courseMembers,
+        ROUTE_NAMES.courseKnowledge,
+        ROUTE_NAMES.courseTasks,
+        ROUTE_NAMES.courseAnalytics,
+        ROUTE_NAMES.courseSettings,
+      ].map((name) => ({
+        path: `/courses/:courseId/${String(name)}`,
+        name,
+        component: { render: () => null },
+      })),
+    ],
+  })
+}
+
 describe('CourseWorkspaceLayout navigation tabs', () => {
   let app: App | null = null
   let container: HTMLDivElement | null = null
@@ -156,5 +187,61 @@ describe('CourseWorkspaceLayout navigation tabs', () => {
     expect(materialsTab?.getAttribute('aria-current')).toBe('page')
     expect(materialsTab?.getAttribute('href')).toBe('/courses/101/materials')
     expect(fetchCourseDetailApi).toHaveBeenCalledWith('101', expect.any(AbortSignal))
+  })
+
+  it('hides each workspace tab when its permission is removed', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    const baseUser = {
+      id: '2',
+      username: 'T10001',
+      displayName: '张老师',
+      realName: '张老师',
+      role: 'teacher' as const,
+      userType: 'teacher' as const,
+      roles: ['teacher'],
+      permissions: [
+        'course:course:query',
+        'course:material:list',
+        'course:qa:list',
+        'course:task:list',
+        'course:analytics:query',
+      ],
+    }
+    auth.setSession('token', baseUser)
+    const router = createWorkspaceRouter()
+    await router.push({ name: ROUTE_NAMES.courseMaterials, params: { courseId: '101' } })
+    await router.isReady()
+    app = createApp(CourseWorkspaceLayout)
+    app.use(pinia)
+    app.use(router)
+    app.mount(container!)
+    await flushAsync()
+
+    const tabIds = () =>
+      Array.from(
+        container!.querySelectorAll<HTMLAnchorElement>('[data-testid^="workspace-tab-"]'),
+      ).map((link) => link.dataset.testid)
+    expect(tabIds()).toHaveLength(8)
+
+    const cases: Array<[string, string]> = [
+      ['course:material:list', ROUTE_NAMES.courseMaterials],
+      ['course:qa:list', ROUTE_NAMES.courseQa],
+      ['course:task:list', ROUTE_NAMES.courseTasks],
+      ['course:analytics:query', ROUTE_NAMES.courseAnalytics],
+      ['course:course:query', ROUTE_NAMES.courseOverview],
+    ]
+    let remaining = [...baseUser.permissions]
+    for (const [permission, hiddenTab] of cases) {
+      remaining = remaining.filter((item) => item !== permission)
+      auth.setSession('token', {
+        ...baseUser,
+        permissions: remaining,
+      })
+      await flushAsync()
+      expect(tabIds()).not.toContain(`workspace-tab-${hiddenTab}`)
+    }
+    expect(tabIds()).toEqual([])
   })
 })
