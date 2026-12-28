@@ -57,6 +57,40 @@ function unlockScroll() {
   previousOverflow = null
 }
 
+function isValidCitationDetail(
+  detail: MobileQaCitationDetail | null | undefined,
+  citationId: string,
+  citationNumber?: number,
+): boolean {
+  if (!detail || typeof detail !== 'object')
+    return false
+  if (typeof detail.id !== 'string' || detail.id !== citationId)
+    return false
+  if (typeof citationNumber === 'number' && detail.number !== citationNumber)
+    return false
+  if (
+    typeof detail.materialId !== 'string'
+    || !detail.materialId.trim()
+    || typeof detail.materialName !== 'string'
+    || typeof detail.versionId !== 'string'
+    || !detail.versionId.trim()
+    || typeof detail.versionNo !== 'number'
+    || typeof detail.displayLocation !== 'string'
+    || typeof detail.snippet !== 'string'
+    || typeof detail.currentVersion !== 'boolean'
+    || typeof detail.oldVersion !== 'boolean'
+  ) {
+    return false
+  }
+  const validExcerpt = (value: unknown) => value == null
+    || (typeof value === 'object'
+      && typeof (value as { displayLocation?: unknown }).displayLocation === 'string'
+      && typeof (value as { snippet?: unknown }).snippet === 'string')
+  return validExcerpt(detail.previous)
+    && validExcerpt(detail.next)
+    && (detail.expand == null || detail.expand === 'PREV' || detail.expand === 'NEXT')
+}
+
 async function load(expand?: MobileQaExpandDirection) {
   const currentSeq = ++seq
   const citationId = props.citation?.id
@@ -82,6 +116,11 @@ async function load(expand?: MobileQaExpandDirection) {
       || targetConversation !== props.conversationId
       || targetTurn !== props.turnId
     ) {
+      return
+    }
+    if (!isValidCitationDetail(res, citationId, props.citation?.number)) {
+      detail.value = null
+      error.value = '服务端返回的引用数据与当前请求不一致'
       return
     }
     detail.value = res
@@ -164,6 +203,21 @@ watch(permissionsKey, (nextKey, previousKey) => {
   if (mobileQaPermissionsLost(previousKey, nextKey))
     invalidateForAuthChange()
 }, { flush: 'sync' })
+
+watch(
+  () => [props.open, props.citation?.id] as const,
+  ([open, citationId]) => {
+    if (!open || !citationId) {
+      // 关闭或卸载时同步失效在途引用请求，避免迟到响应在隐藏/重开后重新暴露。
+      seq += 1
+      detail.value = null
+      loading.value = false
+      error.value = ''
+      unlockScroll()
+    }
+  },
+  { immediate: true, flush: 'sync' },
+)
 
 watch(
   () => [props.open, props.citation?.id, props.courseId, props.conversationId, props.turnId] as const,

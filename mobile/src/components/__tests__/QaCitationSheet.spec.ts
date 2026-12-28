@@ -62,7 +62,7 @@ describe('mobile QaCitationSheet', () => {
   let restrictedHandler: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     document.body.style.overflow = 'auto'
     document.body.innerHTML = ''
     container = document.createElement('div')
@@ -153,7 +153,7 @@ describe('mobile QaCitationSheet', () => {
     expect(document.body.style.overflow).toBe('auto')
   })
 
-  it('clears detail and unlocks scroll on 300408 restricted and 403 forbidden', async () => {
+  it('clears detail and emits restricted on 300408; parent-driven close releases scroll lock', async () => {
     mockedFetchCitation.mockResolvedValueOnce(makeDetail())
     const state = mountSheet()
     await flushAsync()
@@ -193,9 +193,62 @@ describe('mobile QaCitationSheet', () => {
     await flushAsync()
     expect(forbiddenHandler).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-testid="qa-citation-snippet"]')).toBeNull()
+    // 403/300408 的滚动锁释放与关闭由父组件真实事件链完成；父组件关闭后滚动锁必须释放。
     state.open = false
     await flushAsync()
     expect(document.body.style.overflow).toBe('auto')
+  })
+
+  it('rejects citation detail whose id or number belongs to another citation', async () => {
+    mockedFetchCitation
+      .mockResolvedValueOnce(makeDetail({ id: 'cit-other', materialName: '外部课件', snippet: '外部原文' }))
+      .mockResolvedValueOnce(makeDetail({ id: 'cit1', number: 2, materialName: '外部编号课件', snippet: '外部编号原文' }))
+      .mockResolvedValueOnce(makeDetail({ materialName: '正确课件', snippet: '正确原文' }))
+    const state = mountSheet()
+    await flushAsync()
+    expect(container.textContent).not.toContain('外部课件')
+    expect(container.textContent).not.toContain('外部原文')
+    expect(container.querySelector('[data-testid="qa-citation-snippet"]')).toBeNull()
+
+    state.open = false
+    await flushAsync()
+    state.open = true
+    await flushAsync()
+    expect(container.textContent).not.toContain('外部编号课件')
+    expect(container.textContent).not.toContain('外部编号原文')
+
+    state.open = false
+    await flushAsync()
+    state.open = true
+    await flushAsync()
+    expect(container.textContent).toContain('正确课件')
+    expect(container.textContent).toContain('正确原文')
+  })
+
+  it('invalidates an in-flight detail when closed and reopened with the same ids and shows only the new response', async () => {
+    const first = deferred<MobileQaCitationDetail>()
+    const second = deferred<MobileQaCitationDetail>()
+    mockedFetchCitation
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    const state = mountSheet()
+    await flushAsync()
+    expect(mockedFetchCitation).toHaveBeenCalledTimes(1)
+    state.open = false
+    await flushAsync()
+    expect(document.body.style.overflow).toBe('auto')
+    state.open = true
+    await flushAsync()
+    expect(mockedFetchCitation).toHaveBeenCalledTimes(2)
+    second.resolve(makeDetail({ materialName: '新课件', snippet: '新原文' }))
+    await flushAsync()
+    expect(container.textContent).toContain('新课件')
+    expect(container.textContent).toContain('新原文')
+    first.resolve(makeDetail({ materialName: '旧课件', snippet: '旧原文' }))
+    await flushAsync()
+    expect(container.textContent).toContain('新课件')
+    expect(container.textContent).not.toContain('旧课件')
+    expect(container.textContent).not.toContain('旧原文')
   })
 
   it('closes, clears in-flight citation detail and releases scroll on auth switch/logout, but keeps detail on token renewal', async () => {

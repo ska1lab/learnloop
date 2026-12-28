@@ -89,8 +89,9 @@ const turns = computed(() => {
   if (!current || current.id !== currentConversation)
     return []
   return qaStore.turns.filter(turn =>
-    (!turn.courseId || turn.courseId === currentCourse)
-    && (!turn.conversationId || turn.conversationId === currentConversation),
+    Boolean(turn.id)
+    && turn.courseId === currentCourse
+    && turn.conversationId === currentConversation,
   )
 })
 const lastTurn = computed(() => turns.value[turns.value.length - 1] ?? null)
@@ -119,6 +120,19 @@ const displayScopeLabel = computed(() => {
   return mobileQaScopeLabel(scope.value, scopeDisplayName.value || undefined)
 })
 const activeTurn = computed(() => turns.value.find(turn => isActiveMobileQaTurn(turn)) ?? null)
+const citationNeedsDismiss = computed(() => {
+  const selected = selectedCitation.value
+  if (!selected)
+    return false
+  const current = turns.value.find(turn => turn.id === selected.turn.id)
+  if (!current || current.protectedContent)
+    return true
+  const citation = current.citations.find(item =>
+    (selected.citation.id && item.id === selected.citation.id)
+    || item.number === selected.citation.number,
+  )
+  return !citation || Boolean(citation.masked) || !citation.id
+})
 
 function readOption(value: unknown): string {
   if (typeof value !== 'string')
@@ -163,20 +177,50 @@ function updateConversationQuery(nextConversationId: string) {
 }
 
 function schedulePoll(turn: MobileQaTurn, attempt = 0) {
-  if (!isActiveMobileQaTurn(turn) || !courseId.value || !conversationId.value)
+  if (!visible || !canQuery.value || !isActiveMobileQaTurn(turn) || !courseId.value || !conversationId.value)
     return
   clearPoll()
   const seq = pollSeq
   const targetCourse = courseId.value
   const targetConversation = conversationId.value
+  const context = contextEpoch
+  const authStamp = authIdentityKey.value
   pollAttempt = attempt
   pollTimer = setTimeout(async () => {
     pollTimer = null
-    if (!visible || seq !== pollSeq || courseId.value !== targetCourse || conversationId.value !== targetConversation)
+    if (
+      !visible
+      || seq !== pollSeq
+      || context !== contextEpoch
+      || authStamp !== authIdentityKey.value
+      || courseId.value !== targetCourse
+      || conversationId.value !== targetConversation
+    ) {
       return
-    const updated = await qaStore.refreshTurn(targetCourse, targetConversation, turn.id)
-    if (!visible || seq !== pollSeq || courseId.value !== targetCourse || conversationId.value !== targetConversation)
+    }
+    const updated = await qaStore.refreshTurn(
+      targetCourse,
+      targetConversation,
+      turn.id,
+      () =>
+        visible
+        && canQuery.value
+        && seq === pollSeq
+        && context === contextEpoch
+        && authStamp === authIdentityKey.value
+        && courseId.value === targetCourse
+        && conversationId.value === targetConversation,
+    )
+    if (
+      !visible
+      || seq !== pollSeq
+      || context !== contextEpoch
+      || authStamp !== authIdentityKey.value
+      || courseId.value !== targetCourse
+      || conversationId.value !== targetConversation
+    ) {
       return
+    }
     if (qaStore.forbidden) {
       clearPoll()
       return
@@ -204,7 +248,8 @@ async function refresh() {
   const authStamp = authIdentityKey.value
   const seq = ++refreshSeq
   const isCurrent = () =>
-    seq === refreshSeq
+    visible
+    && seq === refreshSeq
     && context === contextEpoch
     && authStamp === authIdentityKey.value
     && courseId.value === targetCourse
@@ -213,6 +258,16 @@ async function refresh() {
     if (!canQuery.value) {
       if (!isCurrent())
         return
+      if (
+        qaStore.courseId === targetCourse
+        && qaStore.activeConversation?.id === targetConversation
+        && historyLoaded.value
+      ) {
+        // 仅 ask 权限创建/追问的会话没有 query 权限恢复详情，但保留已返回的合法会话状态。
+        historyLoading.value = false
+        historyFailed.value = false
+        return
+      }
       historyLoaded.value = false
       historyFailed.value = true
       historyLoading.value = false
@@ -221,7 +276,7 @@ async function refresh() {
     }
     historyLoading.value = true
     historyFailed.value = false
-    const loaded = await qaStore.openConversation(targetCourse, targetConversation)
+    const loaded = await qaStore.openConversation(targetCourse, targetConversation, isCurrent)
     if (!isCurrent())
       return
     historyLoading.value = false
@@ -241,9 +296,13 @@ async function refresh() {
   historyLoaded.value = false
   historyFailed.value = false
   historyLoading.value = false
-  if (qaStore.courseId !== targetCourse || !qaStore.activeConversation) {
+  if (qaStore.courseId !== targetCourse) {
     qaStore.setCourse(targetCourse)
     qaStore.startNewConversation(scope.value)
+  }
+  else if (!qaStore.activeConversation) {
+    // 重新显示同一新建表单时保留未完成提交的幂等键，避免重复创建。
+    qaStore.startNewConversation(scope.value, true)
   }
 }
 
@@ -282,6 +341,19 @@ async function onRouteReady() {
   await refresh()
 }
 
+function isActionCurrent(
+  context: number,
+  authStamp: string,
+  targetCourse: string,
+  targetConversation: string,
+): boolean {
+  return context === contextEpoch
+    && authStamp === authIdentityKey.value
+    && visible
+    && courseId.value === targetCourse
+    && conversationId.value === targetConversation
+}
+
 async function sendQuestion() {
   if (!canSubmit.value)
     return
@@ -307,17 +379,12 @@ async function sendQuestion() {
       localActionError.value = '历史会话尚未加载成功，请重试后再提问'
       return
     }
-    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion)
+    const guard = () => isActionCurrent(context, authStamp, targetCourse, targetConversation)
+    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion, guard)
     if (!turn)
       return
-    if (
-      context !== contextEpoch
-      || authStamp !== authIdentityKey.value
-      || courseId.value !== targetCourse
-      || conversationId.value !== targetConversation
-    ) {
+    if (!guard())
       return
-    }
   }
   else {
     const scopeError = validateMobileQaScope(scope.value)
@@ -325,15 +392,13 @@ async function sendQuestion() {
       localActionError.value = scopeError
       return
     }
-    turn = await qaStore.createConversation(targetCourse, targetQuestion, scope.value)
+    const guard = () => isActionCurrent(context, authStamp, targetCourse, '')
+    turn = await qaStore.createConversation(targetCourse, targetQuestion, scope.value, guard)
     if (!turn)
       return
     const created = qaStore.activeConversation
     if (
-      context !== contextEpoch
-      || authStamp !== authIdentityKey.value
-      || courseId.value !== targetCourse
-      || conversationId.value !== ''
+      !guard()
       || qaStore.courseId !== targetCourse
       || !created?.id
       || !turn.id
@@ -352,6 +417,7 @@ async function sendQuestion() {
     turn
     && context === contextEpoch
     && authStamp === authIdentityKey.value
+    && visible
     && courseId.value === targetCourse
     && conversationId.value === (targetConversation || turn.conversationId || qaStore.activeConversation?.id)
   ) {
@@ -372,15 +438,16 @@ async function stopTurn(turn: MobileQaTurn) {
   const context = contextEpoch
   const authStamp = authIdentityKey.value
   clearPoll()
-  const updated = await qaStore.stopTurn(targetCourse, turn.id)
-  if (
-    context !== contextEpoch
-    || authStamp !== authIdentityKey.value
-    || courseId.value !== targetCourse
-    || conversationId.value !== targetConversation
-  ) {
+  const updated = await qaStore.stopTurn(
+    targetCourse,
+    turn.id,
+    () => isActionCurrent(context, authStamp, targetCourse, targetConversation),
+  )
+  if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
     return
-  }
+  clearPoll()
+  if (updated?.protectedContent)
+    dismissCitationForProtection()
   if (updated && isActiveMobileQaTurn(updated)) {
     schedulePoll(updated, 1)
   }
@@ -411,20 +478,21 @@ async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
   const authStamp = authIdentityKey.value
   if (!targetCourse || !targetConversation)
     return
-  const latest = await qaStore.refreshTurn(targetCourse, targetConversation, turn.id)
-  if (
-    context !== contextEpoch
-    || authStamp !== authIdentityKey.value
-    || courseId.value !== targetCourse
-    || conversationId.value !== targetConversation
-  ) {
+  const latest = await qaStore.refreshTurn(
+    targetCourse,
+    targetConversation,
+    turn.id,
+    () => isActionCurrent(context, authStamp, targetCourse, targetConversation),
+  )
+  if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
     return
-  }
   if (!latest) {
     copyError.value = qaStore.activeError || '复核当前回答失败，请重试'
     return
   }
   if (latest.protectedContent || !latest.answerText) {
+    if (latest.protectedContent)
+      dismissCitationForProtection()
     copyError.value = latest.protectedContent ? '当前回答受保护，无法复制' : '当前回答没有可复制的内容'
     return
   }
@@ -452,25 +520,13 @@ async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
     else {
       await navigator.clipboard.writeText(text)
     }
-    if (
-      context !== contextEpoch
-      || authStamp !== authIdentityKey.value
-      || courseId.value !== targetCourse
-      || conversationId.value !== targetConversation
-    ) {
+    if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
       return
-    }
     qaStore.notice = '已复制到剪贴板'
   }
   catch (err) {
-    if (
-      context !== contextEpoch
-      || authStamp !== authIdentityKey.value
-      || courseId.value !== targetCourse
-      || conversationId.value !== targetConversation
-    ) {
+    if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
       return
-    }
     copyError.value = describeMobileQaError(err, '复制失败，请重试')
   }
 }
@@ -486,17 +542,16 @@ async function handleCitationRestricted() {
   const targetConversation = conversationId.value
   const context = contextEpoch
   const authStamp = authIdentityKey.value
-  selectedCitation.value = null
+  dismissCitationForProtection()
   clearPoll()
   // revalidateAfterRestriction 在第一个 await 前同步遮罩当前正文/引用/复制入口。
-  const revalidation = qaStore.revalidateAfterRestriction(targetCourse, targetConversation)
+  const revalidation = qaStore.revalidateAfterRestriction(
+    targetCourse,
+    targetConversation,
+    () => isActionCurrent(context, authStamp, targetCourse, targetConversation),
+  )
   const loaded = await revalidation
-  if (
-    context !== contextEpoch
-    || authStamp !== authIdentityKey.value
-    || courseId.value !== targetCourse
-    || conversationId.value !== targetConversation
-  ) {
+  if (!isActionCurrent(context, authStamp, targetCourse, targetConversation)) {
     return
   }
   if (qaStore.forbidden) {
@@ -505,21 +560,23 @@ async function handleCitationRestricted() {
   }
   if (loaded) {
     const running = turns.value.find(turn => isActiveMobileQaTurn(turn))
-    if (running)
+    if (running && !qaStore.busyTurnId)
       schedulePoll(running)
   }
 }
 
 function openCitation(turn: MobileQaTurn, citation: MobileQaCitation) {
-  if (!canQuery.value || !isCurrentTurn(turn))
+  if (!canQuery.value || turn.protectedContent || citation.masked || !citation.id || !isCurrentTurn(turn))
     return
   restoredScrollY = typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0
   selectedCitation.value = { turn, citation }
 }
 
-function closeCitation() {
-  selectedCitation.value = null
+function restoreScrollAfterCitation() {
+  const context = contextEpoch
   void nextTick(() => {
+    if (!visible || context !== contextEpoch)
+      return
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
       window.scrollTo(0, restoredScrollY)
     }
@@ -528,6 +585,23 @@ function closeCitation() {
     }
   })
 }
+
+function closeCitation() {
+  selectedCitation.value = null
+  restoreScrollAfterCitation()
+}
+
+function dismissCitationForProtection() {
+  if (!selectedCitation.value)
+    return
+  selectedCitation.value = null
+  restoreScrollAfterCitation()
+}
+
+watch(citationNeedsDismiss, (invalid) => {
+  if (invalid)
+    dismissCitationForProtection()
+})
 
 function goHub() {
   uni.switchTab({ url: '/pages/qa/index' })
@@ -597,7 +671,12 @@ onShow(() => {
 
 onHide(() => {
   visible = false
+  contextEpoch += 1
+  refreshSeq += 1
   clearPoll()
+  selectedCitation.value = null
+  copyError.value = ''
+  localActionError.value = ''
 })
 
 onUnload(() => {
@@ -605,8 +684,9 @@ onUnload(() => {
   contextEpoch += 1
   refreshSeq += 1
   clearPoll()
-  if (selectedCitation.value)
-    selectedCitation.value = null
+  selectedCitation.value = null
+  copyError.value = ''
+  localActionError.value = ''
 })
 
 defineExpose({

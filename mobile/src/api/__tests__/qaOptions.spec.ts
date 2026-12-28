@@ -23,7 +23,7 @@ function material(id: number) {
 
 describe('fetchMobileQaMaterialOptionsApi', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
   })
 
   it('loads all 101 materials across pages without truncating', async () => {
@@ -42,7 +42,7 @@ describe('fetchMobileQaMaterialOptionsApi', () => {
     expect(mockedHttp.mock.calls[1]?.[0].query).toEqual({ pageNo: 2, pageSize: 100 })
   })
 
-  it('has no fixed 50-page truncation cap', async () => {
+  it('has no fixed 50-page truncation cap and loads the 5100th material on page 51', async () => {
     mockedHttp.mockImplementation(async (options) => {
       const pageNo = Number((options.query as { pageNo?: number } | undefined)?.pageNo ?? 1)
       return {
@@ -52,7 +52,32 @@ describe('fetchMobileQaMaterialOptionsApi', () => {
     })
     const result = await fetchMobileQaMaterialOptionsApi('10')
     expect(mockedHttp).toHaveBeenCalledTimes(51)
+    expect(mockedHttp.mock.calls.map(call => (call[0].query as { pageNo: number }).pageNo))
+      .toEqual(Array.from({ length: 51 }, (_, index) => index + 1))
     expect(result).toHaveLength(5100)
+    expect(result.at(-1)?.id).toBe('m-5100')
+    expect(new Set(result.map(item => item.id)).size).toBe(5100)
+  })
+
+  it('deduplicates repeated ids across pages and terminates on the final page', async () => {
+    mockedHttp.mockImplementation(async (options) => {
+      const pageNo = Number((options.query as { pageNo?: number } | undefined)?.pageNo ?? 1)
+      if (pageNo === 1) {
+        return {
+          list: Array.from({ length: 100 }, (_, index) => material(index + 1)),
+          total: 102,
+        } as never
+      }
+      return {
+        list: [material(100), material(101)],
+        total: 102,
+      } as never
+    })
+    const result = await fetchMobileQaMaterialOptionsApi('10')
+    expect(mockedHttp).toHaveBeenCalledTimes(2)
+    expect(result).toHaveLength(101)
+    expect(new Set(result.map(item => item.id)).size).toBe(101)
+    expect(result.at(-1)?.id).toBe('m-101')
   })
 
   it('stops requesting further pages when the caller context becomes inactive', async () => {

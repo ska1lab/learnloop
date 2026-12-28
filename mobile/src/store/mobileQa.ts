@@ -1,4 +1,9 @@
-import type { MobileQaConversationSummary, MobileQaScope, MobileQaTurn } from '@/api/qa'
+import type {
+  MobileQaConversationDetail,
+  MobileQaConversationSummary,
+  MobileQaScope,
+  MobileQaTurn,
+} from '@/api/qa'
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
@@ -75,6 +80,37 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
 
   function isSameContext(stamp: string, targetCourse: string): boolean {
     return stamp === authKey() && courseId.value === targetCourse
+  }
+
+  function isNonEmptyString(value: unknown): value is string {
+    return typeof value === 'string' && value.trim().length > 0
+  }
+
+  function isTurnForConversation(turn: MobileQaTurn, targetCourse: string, targetConversation: string): boolean {
+    return isNonEmptyString(turn?.id)
+      && turn.courseId === targetCourse
+      && turn.conversationId === targetConversation
+  }
+
+  function isConversationDetailFor(
+    detail: MobileQaConversationDetail,
+    targetCourse: string,
+    targetConversation: string,
+  ): boolean {
+    return Boolean(detail)
+      && isNonEmptyString(detail.conversation?.id)
+      && detail.conversation.id === targetConversation
+      && Array.isArray(detail.turns)
+      && detail.turns.every(turn => isTurnForConversation(turn, targetCourse, targetConversation))
+  }
+
+  function isTurnForRequest(
+    turn: MobileQaTurn,
+    targetCourse: string,
+    targetConversation: string,
+    targetTurn: string,
+  ): boolean {
+    return isTurnForConversation(turn, targetCourse, targetConversation) && turn.id === targetTurn
   }
 
   function maskTurn(turn: MobileQaTurn, message = '部分依据当前不可访问，已隐藏回答内容'): MobileQaTurn {
@@ -185,8 +221,17 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     clearForbidden()
   }
 
-  function startNewConversation(scope: MobileQaScope = { type: 'ALL_COURSE' }) {
+  function startNewConversation(
+    scope: MobileQaScope = { type: 'ALL_COURSE' },
+    preserveKeys = false,
+  ) {
+    const savedCreateKey = createKeyState
+    const savedTurnKey = turnKeyState
     clearActive()
+    if (preserveKeys) {
+      createKeyState = savedCreateKey
+      turnKeyState = savedTurnKey
+    }
     pendingScope.value = normalizeMobileQaScope(scope)
     actionError.value = ''
     notice.value = ''
@@ -222,6 +267,10 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       })
       if (seq !== listSeq || !isSameContext(stamp, targetCourse))
         return null
+      if (!res || !Array.isArray(res.list) || res.list.some(item => !isNonEmptyString(item?.id))) {
+        listError.value = '服务端返回的会话列表数据异常'
+        return null
+      }
       conversations.value = pageNo.value > 1
         ? [...conversations.value, ...res.list.filter(item => !conversations.value.some(existing => existing.id === item.id))]
         : res.list
@@ -253,7 +302,11 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     }
   }
 
-  async function openConversation(cid: string, conversationId: string): Promise<boolean> {
+  async function openConversation(
+    cid: string,
+    conversationId: string,
+    isActive?: () => boolean,
+  ): Promise<boolean> {
     const targetCourse = cid.trim()
     if (!targetCourse || !conversationId)
       return false
@@ -275,18 +328,9 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     activeLoading.value = true
     try {
       const detail = await fetchMobileQaConversationApi(targetCourse, conversationId)
-      if (seq !== activeSeq || !isSameContext(stamp, targetCourse))
+      if (seq !== activeSeq || !isSameContext(stamp, targetCourse) || (isActive && !isActive()))
         return false
-      if (
-        !detail.conversation?.id
-        || detail.conversation.id !== conversationId
-        || !Array.isArray(detail.turns)
-        || detail.turns.some(turn =>
-          !turn.id
-          || (turn.courseId && turn.courseId !== targetCourse)
-          || (turn.conversationId && turn.conversationId !== conversationId),
-        )
-      ) {
+      if (!isConversationDetailFor(detail, targetCourse, conversationId)) {
         activeConversation.value = null
         turns.value = []
         activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
@@ -303,7 +347,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return true
     }
     catch (err) {
-      if (seq !== activeSeq || !isSameContext(stamp, targetCourse))
+      if (seq !== activeSeq || !isSameContext(stamp, targetCourse) || (isActive && !isActive()))
         return false
       if (isMobileApiError(err) && err.type === 'canceled')
         return false
@@ -325,6 +369,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     cid: string,
     question: string,
     scope: MobileQaScope,
+    isActive?: () => boolean,
   ): Promise<MobileQaTurn | null> {
     const targetCourse = cid.trim()
     const validation = validateMobileQaQuestion(question) || validateMobileQaScope(scope)
@@ -346,13 +391,11 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       const key = createKeyState?.fingerprint === fingerprint ? createKeyState.key : createMobileQaIdempotencyKey('qa-create')
       createKeyState = { fingerprint, key }
       const started = await createMobileQaConversationApi(targetCourse, { question: trimmed, scope: normalized }, key)
-      if (seq !== submitSeq || !isSameContext(stamp, targetCourse))
+      if (seq !== submitSeq || !isSameContext(stamp, targetCourse) || (isActive && !isActive()))
         return null
       if (
-        !started.conversation?.id
-        || !started.turn?.id
-        || started.turn.conversationId !== started.conversation.id
-        || started.turn.courseId !== targetCourse
+        !isNonEmptyString(started?.conversation?.id)
+        || !isTurnForConversation(started?.turn, targetCourse, started.conversation.id)
       ) {
         actionError.value = '服务端返回的会话数据与当前课程不一致'
         return null
@@ -363,10 +406,12 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       pendingScope.value = normalized
       turns.value = [started.turn]
       notice.value = '已创建会话并提交问题'
+      if (started.turn.protectedContent)
+        void revalidateAfterRestriction(targetCourse, started.conversation.id, isActive)
       return started.turn
     }
     catch (err) {
-      if (seq !== submitSeq || !isSameContext(stamp, targetCourse))
+      if (seq !== submitSeq || !isSameContext(stamp, targetCourse) || (isActive && !isActive()))
         return null
       if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
@@ -381,7 +426,11 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     }
   }
 
-  async function submitFollowUp(cid: string, question: string): Promise<MobileQaTurn | null> {
+  async function submitFollowUp(
+    cid: string,
+    question: string,
+    isActive?: () => boolean,
+  ): Promise<MobileQaTurn | null> {
     const targetCourse = cid.trim()
     const conversation = activeConversation.value
     if (!targetCourse || !conversation?.id)
@@ -408,27 +457,27 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         seq !== submitSeq
         || !isSameContext(stamp, targetCourse)
         || activeConversation.value?.id !== conversation.id
+        || (isActive && !isActive())
       ) {
         return null
       }
-      if (
-        !created.id
-        || created.conversationId !== conversation.id
-        || created.courseId !== targetCourse
-      ) {
+      if (!isTurnForConversation(created, targetCourse, conversation.id)) {
         actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
         return null
       }
       turnKeyState = null
       replaceTurn(created)
       notice.value = '已提交追问'
-      return created
+      if (created.protectedContent)
+        void revalidateAfterRestriction(targetCourse, conversation.id, isActive)
+      return turns.value.find(item => item.id === created.id) ?? created
     }
     catch (err) {
       if (
         seq !== submitSeq
         || !isSameContext(stamp, targetCourse)
         || activeConversation.value?.id !== conversation.id
+        || (isActive && !isActive())
       ) {
         return null
       }
@@ -445,7 +494,12 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     }
   }
 
-  async function refreshTurn(cid: string, conversationId: string, turnId: string): Promise<MobileQaTurn | null> {
+  async function refreshTurn(
+    cid: string,
+    conversationId: string,
+    turnId: string,
+    isActive?: () => boolean,
+  ): Promise<MobileQaTurn | null> {
     const targetCourse = cid.trim()
     const epoch = turnEpoch
     const stamp = authKey()
@@ -457,18 +511,26 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         || !isSameContext(stamp, targetCourse)
         || activeConversation.value?.id !== conversationId
         || !turns.value.some(item => item.id === turnId)
+        || (isActive && !isActive())
       ) {
+        return null
+      }
+      if (!isTurnForRequest(updated, targetCourse, conversationId, turnId)) {
+        activeError.value = '服务端返回的轮次数据与当前课程或会话不一致'
         return null
       }
       activeError.value = ''
       replaceTurn(updated)
-      return turns.value.find(item => item.id === updated.id) ?? updated
+      if (updated.protectedContent)
+        void revalidateAfterRestriction(targetCourse, conversationId, isActive)
+      return turns.value.find(item => item.id === turnId) ?? updated
     }
     catch (err) {
       if (
         epoch !== turnEpoch
         || !isSameContext(stamp, targetCourse)
         || activeConversation.value?.id !== conversationId
+        || (isActive && !isActive())
       ) {
         return null
       }
@@ -485,7 +547,11 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     }
   }
 
-  async function stopTurn(cid: string, turnId: string): Promise<MobileQaTurn | null> {
+  async function stopTurn(
+    cid: string,
+    turnId: string,
+    isActive?: () => boolean,
+  ): Promise<MobileQaTurn | null> {
     const targetCourse = cid.trim()
     const conversation = activeConversation.value
     if (!targetCourse || !conversation?.id || busyTurnId.value)
@@ -495,16 +561,32 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     actionError.value = ''
     try {
       const updated = await cancelMobileQaTurnApi(targetCourse, conversation.id, turnId)
-      if (!isSameContext(stamp, targetCourse) || activeConversation.value?.id !== conversation.id)
+      if (
+        !isSameContext(stamp, targetCourse)
+        || activeConversation.value?.id !== conversation.id
+        || (isActive && !isActive())
+      ) {
         return null
+      }
+      if (!isTurnForRequest(updated, targetCourse, conversation.id, turnId)) {
+        actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
+        return null
+      }
       turnEpoch += 1
       replaceTurn(updated)
       notice.value = '已请求停止当前问答'
-      return turns.value.find(item => item.id === updated.id) ?? updated
+      if (updated.protectedContent)
+        void revalidateAfterRestriction(targetCourse, conversation.id, isActive)
+      return turns.value.find(item => item.id === turnId) ?? updated
     }
     catch (err) {
-      if (!isSameContext(stamp, targetCourse) || activeConversation.value?.id !== conversation.id)
+      if (
+        !isSameContext(stamp, targetCourse)
+        || activeConversation.value?.id !== conversation.id
+        || (isActive && !isActive())
+      ) {
         return null
+      }
       if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
@@ -554,7 +636,11 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     activeError.value = '依据权限已变化，受限内容已隐藏，请稍后重试刷新'
   }
 
-  async function revalidateAfterRestriction(cid: string, conversationId: string): Promise<boolean> {
+  async function revalidateAfterRestriction(
+    cid: string,
+    conversationId: string,
+    isActive?: () => boolean,
+  ): Promise<boolean> {
     const targetCourse = cid.trim()
     if (!targetCourse || !conversationId)
       return false
@@ -562,6 +648,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     const token = ++restrictSeq
     const stamp = authKey()
     const baseTurnIds = new Set(turns.value.map(turn => turn.id))
+    const baseStatusById = new Map(turns.value.map(turn => [turn.id, turn.executionStatus] as const))
     const permanentById = new Map(
       turns.value
         .filter(turn => turn.protectionReason === 'PURGED')
@@ -577,38 +664,56 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         || contextSeq !== activeSeq
         || !isSameContext(stamp, targetCourse)
         || activeConversation.value?.id !== conversationId
+        || (isActive && !isActive())
       ) {
         return false
       }
-      if (
-        !detail.conversation?.id
-        || detail.conversation.id !== conversationId
-        || !Array.isArray(detail.turns)
-        || detail.turns.some(turn =>
-          !turn.id
-          || (turn.courseId && turn.courseId !== targetCourse)
-          || (turn.conversationId && turn.conversationId !== conversationId),
-        )
-      ) {
+      if (!isConversationDetailFor(detail, targetCourse, conversationId)) {
         failClosedTurns()
         activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
         return false
       }
       const serverTurns = detail.turns
       const serverIds = new Set(serverTurns.map(turn => turn.id))
-      const merged: MobileQaTurn[] = serverTurns.map((turn) => {
-        const permanent = permanentById.get(turn.id)
-        if (permanent || turn.protectionReason === 'PURGED') {
-          return maskTurn(
+      const currentById = new Map(turns.value.map(turn => [turn.id, turn] as const))
+      const merged: MobileQaTurn[] = serverTurns.map((serverTurn) => {
+        const current = currentById.get(serverTurn.id)
+        const permanent = permanentById.get(serverTurn.id)
+        const purged = permanent
+          || current?.protectionReason === 'PURGED'
+          || serverTurn.protectionReason === 'PURGED'
+        // 旧快照中的活动态不得覆盖本端已更新的终态；活动态下本端已遮罩的保护状态不得被旧快照解除。
+        let mergedTurn: MobileQaTurn = serverTurn
+        const changedTerminalDuringRevalidation
+          = current !== undefined
+            && !isActiveMobileQaTurn(current)
+            && baseStatusById.get(serverTurn.id) !== current.executionStatus
+            && serverTurn.executionStatus !== current.executionStatus
+        if (
+          current
+          && (
+            (!isActiveMobileQaTurn(current) && isActiveMobileQaTurn(serverTurn))
+            || (current.protectedContent && isActiveMobileQaTurn(serverTurn))
+            || changedTerminalDuringRevalidation
+          )
+        ) {
+          mergedTurn = current
+        }
+        if (purged) {
+          const message = permanent?.protectionMessage
+            || current?.protectionMessage
+            || serverTurn.protectionMessage
+            || '资料已永久清理，回答内容受保护'
+          mergedTurn = maskTurn(
             {
-              ...turn,
+              ...mergedTurn,
               protectionReason: 'PURGED',
-              protectionMessage: permanent?.protectionMessage || turn.protectionMessage,
+              protectionMessage: message,
             },
-            permanent?.protectionMessage || '资料已永久清理，回答内容受保护',
+            message,
           )
         }
-        return turn
+        return mergedTurn
       })
       for (const turn of turns.value) {
         if (!serverIds.has(turn.id)) {
@@ -636,6 +741,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         || contextSeq !== activeSeq
         || !isSameContext(stamp, targetCourse)
         || activeConversation.value?.id !== conversationId
+        || (isActive && !isActive())
       ) {
         return false
       }
@@ -667,6 +773,10 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       const updated = await renameMobileQaConversationApi(targetCourse, conversationId, trimmed)
       if (courseId.value !== targetCourse || stamp !== authKey())
         return false
+      if (!isNonEmptyString(updated?.id) || updated.id !== conversationId) {
+        actionError.value = '服务端返回的会话数据与当前会话不一致'
+        return false
+      }
       conversations.value = conversations.value.map(item =>
         item.id === conversationId ? updated : item,
       )

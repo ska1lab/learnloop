@@ -194,8 +194,6 @@ function retryCourses() {
 }
 
 async function selectCourse(courseId: string) {
-  if (courseId && !canQuery.value)
-    return
   selectedCourseId.value = courseId
   pendingDeleteId.value = ''
   pendingRenameId.value = ''

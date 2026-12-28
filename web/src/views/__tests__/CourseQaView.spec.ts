@@ -6,17 +6,25 @@ import { fetchMaterialsApi } from '@/api/materials'
 import {
   cancelQaTurnApi,
   createQaConversationApi,
+  deleteQaConversationApi,
   fetchQaCitationApi,
   fetchQaConversationApi,
   fetchQaTurnApi,
   listQaConversationsApi,
+  renameQaConversationApi,
+  runQaRetrievalTestApi,
   submitQaTurnApi,
 } from '@/api/qa'
 import { useAuthStore } from '@/stores/auth'
 import type { KnowledgeTree } from '@/types/courseKnowledge'
 import type { PageResult } from '@/types/api'
 import type { MaterialListItem } from '@/types/material'
-import type { QaConversationSummary, QaTurnVO } from '@/types/qa'
+import type {
+  QaCitationDetail,
+  QaConversationSummary,
+  QaRetrievalTestResult,
+  QaTurnVO,
+} from '@/types/qa'
 import { ApiError } from '@/utils/request'
 import CourseQaView from '@/views/courses/CourseQaView.vue'
 
@@ -73,6 +81,9 @@ const mockedCitation = vi.mocked(fetchQaCitationApi)
 const mockedCancel = vi.mocked(cancelQaTurnApi)
 const mockedFetchMaterials = vi.mocked(fetchMaterialsApi)
 const mockedFetchTree = vi.mocked(fetchKnowledgeTreeApi)
+const mockedRename = vi.mocked(renameQaConversationApi)
+const mockedDelete = vi.mocked(deleteQaConversationApi)
+const mockedRunDiagnostic = vi.mocked(runQaRetrievalTestApi)
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -155,6 +166,47 @@ async function flushAsync() {
   }
 }
 
+async function flushRounds(rounds: number) {
+  for (let i = 0; i < rounds; i += 1) {
+    await Promise.resolve()
+    await nextTick()
+  }
+}
+
+function makeDiagnosticResult(question: string, content: string): QaRetrievalTestResult {
+  return {
+    question,
+    retrievalText: question,
+    scopeType: 'ALL_COURSE',
+    materialIds: [],
+    knowledgePointId: null,
+    threshold: 0.5,
+    topSimilarity: 0.9,
+    durationMs: 12,
+    status: 'READY',
+    refusalReason: null,
+    generationSkipped: true,
+    candidates: [
+      {
+        rank: 1,
+        materialId: 'm1',
+        materialName: '诊断资料',
+        versionId: 'v1',
+        versionNo: 1,
+        chunkIndex: 0,
+        unitIndex: 0,
+        displayLocation: '第 1 页',
+        content,
+        score: 0.9,
+        threshold: 0.5,
+        aboveThreshold: true,
+        selected: true,
+        selectionReason: 'SELECTED',
+      },
+    ],
+  }
+}
+
 function query(testId: string): HTMLElement | null {
   return document.body.querySelector(`[data-testid="${testId}"]`)
 }
@@ -164,7 +216,7 @@ describe('CourseQaView', () => {
   let container: HTMLDivElement
 
   beforeEach(async () => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     window.history.replaceState({}, '', '/')
     const routerMock = (await import('vue-router')) as unknown as {
       __resetRoute: () => void
@@ -703,7 +755,7 @@ describe('CourseQaView', () => {
     expect(query('qa-history-item-c1')).toBeTruthy()
   })
 
-  it('loads all material option pages without a 50-page cap', async () => {
+  it('loads 101 material options across two pages', async () => {
     mockedFetchMaterials.mockImplementation((_course: string, query?: { pageNo?: number }) => {
       if (query?.pageNo === 1) {
         return Promise.resolve({
@@ -1167,5 +1219,957 @@ describe('CourseQaView', () => {
     await flushAsync()
     expect(query('qa-citation-drawer')).toBeNull()
     expect(container.textContent).not.toContain('第一章 课件')
+  })
+
+  it('allows list-only history browsing without query/ask and emits no unauthorized requests', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list'] })
+    mount()
+    await flushAsync()
+    expect(query('qa-history-item-c1')).toBeTruthy()
+    expect(query('qa-history-open')).toBeNull()
+    expect(query('qa-history-rename')).toBeNull()
+    expect(query('qa-history-delete-c1')).toBeNull()
+    expect(query('qa-new-btn')).toBeNull()
+    expect((query('qa-send-btn') as HTMLButtonElement).disabled).toBe(true)
+    expect(mockedFetchConversation).not.toHaveBeenCalled()
+    expect(mockedFetchMaterials).not.toHaveBeenCalled()
+    expect(mockedFetchTree).not.toHaveBeenCalled()
+    expect(mockedCreate).not.toHaveBeenCalled()
+    expect(mockedSubmit).not.toHaveBeenCalled()
+    const input = query('qa-question-input') as HTMLTextAreaElement
+    input.value = '不应提交'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-send-btn') as HTMLButtonElement).click()
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }),
+    )
+    await flushAsync()
+    expect(mockedCreate).not.toHaveBeenCalled()
+    expect(mockedSubmit).not.toHaveBeenCalled()
+  })
+
+  it('allows list+update/delete without query to rename and delete through real actions', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: ['course:qa:list', 'course:qa:update', 'course:qa:delete'],
+    })
+    vi.spyOn(window, 'prompt').mockReturnValue('新标题')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mockedRename.mockResolvedValueOnce({ ...conversation, title: '新标题' })
+    mockedDelete.mockResolvedValueOnce(undefined)
+    mockedList
+      .mockResolvedValueOnce({
+        list: [conversation],
+        total: 1,
+      } as PageResult<QaConversationSummary>)
+      .mockResolvedValueOnce({
+        list: [{ ...conversation, title: '新标题' }],
+        total: 1,
+      } as PageResult<QaConversationSummary>)
+      .mockResolvedValueOnce({ list: [], total: 0 } as PageResult<QaConversationSummary>)
+    mount()
+    await flushAsync()
+    ;(query('qa-history-rename') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedRename).toHaveBeenCalledWith('10', 'c1', '新标题')
+    expect(container.textContent).toContain('新标题')
+    ;(query('qa-history-delete-c1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedDelete).toHaveBeenCalledWith('10', 'c1')
+    expect(query('qa-history-item-c1')).toBeNull()
+    expect(mockedFetchConversation).not.toHaveBeenCalled()
+    expect(mockedFetchMaterials).not.toHaveBeenCalled()
+    expect(mockedFetchTree).not.toHaveBeenCalled()
+    expect(query('qa-forbidden-alert')).toBeNull()
+  })
+
+  it('allows ask without query to create and follow up without polling or detail requests', async () => {
+    vi.useFakeTimers()
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: ['course:qa:list', 'course:qa:ask'],
+    })
+    mockedCreate.mockResolvedValueOnce({
+      conversation,
+      turn: makeTurn({
+        id: 't1',
+        executionStatus: 'PENDING',
+        businessResult: null,
+        answerText: null,
+        citations: [],
+      }),
+    })
+    mockedSubmit.mockResolvedValueOnce(
+      makeTurn({ id: 't2', question: '继续追问', answerText: '追问完成[1]' }),
+    )
+    mockedFetchTurn.mockResolvedValue(
+      makeTurn({
+        id: 't1',
+        executionStatus: 'PENDING',
+        businessResult: null,
+        answerText: null,
+        citations: [],
+      }),
+    )
+    mount()
+    await flushAsync()
+    const input = query('qa-question-input') as HTMLTextAreaElement
+    input.value = '首问'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-send-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedCreate).toHaveBeenCalledTimes(1)
+    expect(query('qa-turn-t1')).toBeTruthy()
+    expect(mockedFetchTurn).not.toHaveBeenCalled()
+    expect(mockedFetchConversation).not.toHaveBeenCalled()
+    expect(query('qa-forbidden-alert')).toBeNull()
+    await vi.advanceTimersByTimeAsync(20000)
+    await flushAsync()
+    expect(mockedFetchTurn).not.toHaveBeenCalled()
+    expect(query('qa-forbidden-alert')).toBeNull()
+
+    input.value = '继续追问'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-send-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedSubmit).toHaveBeenCalledWith(
+      '10',
+      'c1',
+      '继续追问',
+      expect.stringContaining('qa-turn'),
+    )
+    expect(mockedFetchTurn).not.toHaveBeenCalled()
+    expect(query('qa-forbidden-alert')).toBeNull()
+    expect(container.textContent).toContain('追问完成')
+  })
+
+  it('allows query-without-ask read/copy without send or unauthorized option requests', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: ['course:qa:list', 'course:qa:query'],
+    })
+    mockedFetchConversation.mockResolvedValueOnce({ conversation, turns: [makeTurn()] })
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-answer-body')?.textContent).toContain('索引加速查询')
+    expect((query('qa-send-btn') as HTMLButtonElement).disabled).toBe(true)
+    expect(query('qa-retry-btn')).toBeNull()
+    expect(mockedCreate).not.toHaveBeenCalled()
+    expect(mockedSubmit).not.toHaveBeenCalled()
+    expect(mockedFetchMaterials).not.toHaveBeenCalled()
+    expect(mockedFetchTree).not.toHaveBeenCalled()
+    const input = query('qa-question-input') as HTMLTextAreaElement
+    input.value = '不应提交'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-send-btn') as HTMLButtonElement).click()
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }),
+    )
+    await flushAsync()
+    expect(mockedCreate).not.toHaveBeenCalled()
+    expect(mockedSubmit).not.toHaveBeenCalled()
+  })
+
+  it('clears visible protected content on same-account permission loss and still fails closed on real 403', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({ conversation, turns: [makeTurn()] })
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-answer-body')?.textContent).toContain('索引加速查询')
+    const auth = useAuthStore()
+    auth.setSession('token-renewed', {
+      ...auth.user!,
+      permissions: ['course:qa:list'],
+    })
+    await flushAsync()
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-copy-answer-btn')).toBeNull()
+    expect(query('qa-new-btn')).toBeNull()
+    expect(query('qa-forbidden-alert')).toBeNull()
+    expect(container.textContent).not.toContain('索引加速查询')
+
+    app?.unmount()
+    app = null
+    container.innerHTML = ''
+    auth.setSession('token-ask', {
+      ...auth.user!,
+      permissions: ['course:qa:list', 'course:qa:ask'],
+    })
+    mockedCreate.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        httpStatus: 403,
+        message: '实际提问被拒绝',
+      }),
+    )
+    mount()
+    await flushAsync()
+    const input = query('qa-question-input') as HTMLTextAreaElement
+    input.value = '真实 403'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-send-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-forbidden-alert')).toBeTruthy()
+    expect(query('qa-history-item-c1')).toBeNull()
+    expect(query('qa-turn-list')).toBeNull()
+  })
+
+  it('masks all turns and revalidates when copy recheck returns protectedContent=true, then restores only confirmed content', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    const pendingCitation = deferred<QaCitationDetail>()
+    const revalidation = deferred<{ conversation: QaConversationSummary; turns: QaTurnVO[] }>()
+    mockedFetchConversation
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [
+          makeTurn({
+            id: 't1',
+            conversationId: 'c1',
+            question: '使用资料 A',
+            answerText: 'A-ACTIVE-OLD[1]',
+            citations: [
+              {
+                id: 'cit-a',
+                number: 1,
+                masked: false,
+                materialName: '资料A',
+                displayLocation: '第 1 页',
+                versionNo: 1,
+              },
+            ],
+          }),
+          makeTurn({
+            id: 't2',
+            conversationId: 'c1',
+            question: '间接依赖 A',
+            answerText: 'B-ACTIVE-OLD[1]',
+            citations: [
+              {
+                id: 'cit-b',
+                number: 1,
+                masked: false,
+                materialName: '资料B',
+                displayLocation: '第 2 页',
+                versionNo: 1,
+              },
+            ],
+          }),
+          makeTurn({
+            id: 't3',
+            conversationId: 'c1',
+            question: '独立轮次 C',
+            answerText: 'C-OLD[1]',
+            citations: [
+              {
+                id: 'cit-c',
+                number: 1,
+                masked: false,
+                materialName: '资料C',
+                displayLocation: '第 3 页',
+                versionNo: 1,
+              },
+            ],
+          }),
+        ],
+      })
+      .mockReturnValueOnce(revalidation.promise)
+    mockedFetchTurn.mockResolvedValueOnce(
+      makeTurn({
+        id: 't1',
+        protectedContent: true,
+        protectionReason: 'RESTRICTED',
+        protectionMessage: '部分依据受限',
+        answerText: null,
+        citations: [{ number: 1, masked: true, versionNo: 1 }],
+      }),
+    )
+    mockedCitation.mockReturnValueOnce(pendingCitation.promise)
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    const firstChip = container.querySelector<HTMLButtonElement>(
+      '[data-testid="qa-turn-t1"] [data-testid="qa-citation-chip-1"]',
+    )
+    firstChip!.click()
+    await flushAsync()
+    expect(query('qa-citation-drawer')).toBeTruthy()
+    const copyButton = container.querySelector<HTMLButtonElement>(
+      '[data-testid="qa-turn-t1"] [data-testid="qa-copy-answer-btn"]',
+    )
+    copyButton!.click()
+    await flushAsync()
+    expect(mockedFetchConversation).toHaveBeenCalledTimes(2)
+    // 会话重新校验仍 pending 时，A/B/C 的旧正文、资料名与引用均不可见。
+    expect(container.querySelectorAll('[data-testid="qa-protected-banner"]')).toHaveLength(3)
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-copy-answer-btn')).toBeNull()
+    expect(query('qa-citation-drawer')).toBeNull()
+    expect(container.textContent).not.toContain('ACTIVE-OLD')
+    expect(container.textContent).not.toContain('C-OLD')
+    expect(container.textContent).not.toContain('资料A')
+    expect(container.textContent).not.toContain('资料B')
+    expect(container.textContent).not.toContain('资料C')
+    expect(writeText).not.toHaveBeenCalled()
+    pendingCitation.resolve({
+      id: 'cit-a',
+      number: 1,
+      materialId: 'm1',
+      materialName: '资料A',
+      versionId: 'v1',
+      versionNo: 1,
+      displayLocation: '第 1 页',
+      snippet: '旧资料原文',
+      currentVersion: true,
+      oldVersion: false,
+      expand: null,
+      previous: null,
+      next: null,
+    })
+    await flushAsync()
+    expect(query('qa-citation-drawer')).toBeNull()
+    expect(container.textContent).not.toContain('旧资料原文')
+    expect(container.textContent).not.toContain('资料A')
+
+    revalidation.resolve({
+      conversation,
+      turns: [
+        makeTurn({
+          id: 't1',
+          protectedContent: true,
+          protectionReason: 'RESTRICTED',
+          protectionMessage: '部分依据受限',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't2',
+          protectedContent: true,
+          protectionReason: 'RESTRICTED',
+          protectionMessage: '部分依据受限',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+        makeTurn({ id: 't3', question: '独立轮次 C', answerText: 'C-CONFIRMED[1]' }),
+      ],
+    })
+    await flushAsync()
+    expect(query('qa-answer-body')?.textContent).toContain('C-CONFIRMED')
+    expect(container.querySelectorAll('[data-testid="qa-protected-banner"]')).toHaveLength(2)
+    expect(container.textContent).not.toContain('C-OLD')
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('keeps all turns hidden when protected copy revalidation fails with a network error', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    mockedFetchConversation
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [
+          makeTurn({ id: 't1', answerText: 'A-OLD[1]' }),
+          makeTurn({ id: 't2', answerText: 'B-OLD[1]' }),
+        ],
+      })
+      .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
+    mockedFetchTurn.mockResolvedValueOnce(
+      makeTurn({
+        id: 't1',
+        protectedContent: true,
+        protectionReason: 'RESTRICTED',
+        answerText: null,
+        citations: [{ number: 1, masked: true, versionNo: 1 }],
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-copy-answer-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-forbidden-alert')).toBeNull()
+    expect(container.querySelectorAll('[data-testid="qa-protected-banner"]')).toHaveLength(2)
+    expect(query('qa-answer-body')).toBeNull()
+    expect(container.textContent).not.toContain('A-OLD')
+    expect(container.textContent).not.toContain('B-OLD')
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('keeps all turns hidden when protected copy revalidation returns 403', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    mockedFetchConversation
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [makeTurn({ id: 't1', answerText: 'A-OLD[1]' })],
+      })
+      .mockRejectedValueOnce(
+        new ApiError({
+          kind: 'forbidden',
+          code: 403,
+          httpStatus: 403,
+          businessCode: 403,
+          message: '无权访问',
+        }),
+      )
+    mockedFetchTurn.mockResolvedValueOnce(
+      makeTurn({
+        id: 't1',
+        protectedContent: true,
+        protectionReason: 'RESTRICTED',
+        answerText: null,
+        citations: [{ number: 1, masked: true, versionNo: 1 }],
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-copy-answer-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-forbidden-alert')).toBeTruthy()
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-turn-list')).toBeNull()
+    expect(container.textContent).not.toContain('A-OLD')
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('does not roll back a stopped turn when an older GENERATING snapshot returns last and does not restart polling', async () => {
+    vi.useFakeTimers()
+    const revalidate = deferred<{ conversation: QaConversationSummary; turns: QaTurnVO[] }>()
+    const activeTurn = makeTurn({
+      id: 't2',
+      conversationId: 'c1',
+      question: '第二轮',
+      executionStatus: 'GENERATING',
+      businessResult: null,
+      answerText: null,
+      citations: [],
+    })
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [makeTurn(), activeTurn] })
+      .mockReturnValueOnce(revalidate.promise)
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mockedCancel.mockResolvedValueOnce(
+      makeTurn({
+        id: 't2',
+        conversationId: 'c1',
+        question: '第二轮',
+        executionStatus: 'CANCELLED',
+        businessResult: null,
+        answerText: null,
+        citations: [],
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-stop-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(container.querySelector('[data-testid="qa-turn-t2"]')?.textContent).toContain('已停止')
+    revalidate.resolve({
+      conversation,
+      turns: [
+        makeTurn({
+          protectedContent: true,
+          protectionReason: 'RESTRICTED',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't2',
+          conversationId: 'c1',
+          question: '第二轮',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: 'STALE_ACTIVE_SECRET',
+          citations: [],
+        }),
+      ],
+    })
+    await flushAsync()
+    expect(container.querySelector('[data-testid="qa-turn-t2"]')?.textContent).toContain('已停止')
+    expect(container.textContent).not.toContain('STALE_ACTIVE_SECRET')
+    expect(query('qa-turn-progress')).toBeNull()
+    expect(query('qa-stop-btn')).toBeNull()
+    await vi.advanceTimersByTimeAsync(20000)
+    await flushAsync()
+    expect(mockedFetchTurn).not.toHaveBeenCalled()
+  })
+
+  it('keeps the stopped final state when revalidation resolves before the stop response', async () => {
+    vi.useFakeTimers()
+    const revalidate = deferred<{ conversation: QaConversationSummary; turns: QaTurnVO[] }>()
+    const stopResponse = deferred<QaTurnVO>()
+    const activeTurn = makeTurn({
+      id: 't2',
+      conversationId: 'c1',
+      question: '第二轮',
+      executionStatus: 'GENERATING',
+      businessResult: null,
+      answerText: null,
+      citations: [],
+    })
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [makeTurn(), activeTurn] })
+      .mockReturnValueOnce(revalidate.promise)
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mockedCancel.mockReturnValueOnce(stopResponse.promise)
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-stop-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    revalidate.resolve({
+      conversation,
+      turns: [
+        makeTurn({
+          protectedContent: true,
+          protectionReason: 'RESTRICTED',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't2',
+          conversationId: 'c1',
+          question: '第二轮',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    await flushAsync()
+    expect(container.querySelector('[data-testid="qa-turn-t2"]')?.textContent).toContain('正在处理')
+    stopResponse.resolve(
+      makeTurn({
+        id: 't2',
+        conversationId: 'c1',
+        question: '第二轮',
+        executionStatus: 'CANCELLED',
+        businessResult: null,
+        answerText: null,
+        citations: [],
+      }),
+    )
+    await flushAsync()
+    expect(container.querySelector('[data-testid="qa-turn-t2"]')?.textContent).toContain('已停止')
+    expect(query('qa-turn-progress')).toBeNull()
+    await vi.advanceTimersByTimeAsync(20000)
+    await flushAsync()
+    expect(mockedFetchTurn).not.toHaveBeenCalled()
+  })
+
+  it('keeps COMPLETED and FAILED terminal turns while merging a stale active revalidation snapshot', async () => {
+    const revalidate = deferred<{ conversation: QaConversationSummary; turns: QaTurnVO[] }>()
+    mockedFetchConversation
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [
+          makeTurn({ id: 't1', question: '已完成轮次', answerText: 'COMPLETED_OLD[1]' }),
+          makeTurn({
+            id: 't2',
+            conversationId: 'c1',
+            question: '失败轮次',
+            executionStatus: 'FAILED',
+            businessResult: null,
+            answerText: null,
+            citations: [],
+          }),
+        ],
+      })
+      .mockReturnValueOnce(revalidate.promise)
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    revalidate.resolve({
+      conversation,
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+        makeTurn({
+          id: 't2',
+          conversationId: 'c1',
+          question: '失败轮次',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    await flushAsync()
+    expect(container.querySelector('[data-testid="qa-turn-t1"]')?.textContent).toContain('已完成')
+    expect(container.querySelector('[data-testid="qa-turn-t2"]')?.textContent).toContain('执行失败')
+    expect(query('qa-turn-progress')).toBeNull()
+    expect(container.textContent).not.toContain('COMPLETED_OLD')
+    expect(container.querySelectorAll('[data-testid="qa-protected-banner"]')).toHaveLength(2)
+  })
+
+  it.each([
+    ['wrong courseId', { courseId: '99' }],
+    ['missing courseId', { courseId: undefined }],
+    ['wrong conversationId', { conversationId: 'c9' }],
+    ['missing conversationId', { conversationId: undefined }],
+    ['missing turn id', { id: '' }],
+  ] as const)('rejects history detail turn with %s fail-closed', async (_label, override) => {
+    const badTurn = makeTurn({
+      answerText: 'EXTERNAL_HISTORY',
+      ...override,
+    } as Partial<QaTurnVO>)
+    mockedFetchConversation.mockResolvedValueOnce({ conversation, turns: [badTurn] })
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(container.textContent).not.toContain('EXTERNAL_HISTORY')
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-turn-list')).toBeNull()
+    expect(query('qa-active-error')?.textContent).toContain('不一致')
+  })
+
+  it.each([
+    ['wrong turn id', { id: 't-other' }],
+    ['missing turn id', { id: '' }],
+    ['wrong courseId', { courseId: '99' }],
+    ['missing courseId', { courseId: undefined }],
+    ['wrong conversationId', { conversationId: 'c9' }],
+    ['missing conversationId', { conversationId: undefined }],
+  ] as const)('rejects poll response with %s without polluting state', async (_label, override) => {
+    vi.useFakeTimers()
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation,
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'PENDING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    mockedFetchTurn.mockResolvedValueOnce(
+      makeTurn({ answerText: 'EXTERNAL_POLL', ...override } as Partial<QaTurnVO>),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    await vi.advanceTimersByTimeAsync(1500)
+    await flushAsync()
+    expect(container.textContent).not.toContain('EXTERNAL_POLL')
+    expect(query('qa-answer-body')).toBeNull()
+    expect(container.querySelector('[data-testid="qa-turn-t1"]')?.textContent).toContain('排队中')
+    expect(query('qa-turn-t-other')).toBeNull()
+    expect(query('qa-active-error')?.textContent).toContain('不一致')
+  })
+
+  it.each([
+    ['wrong turn id', { id: 't-other' }],
+    ['missing turn id', { id: '' }],
+    ['wrong courseId', { courseId: '99' }],
+    ['missing courseId', { courseId: undefined }],
+    ['wrong conversationId', { conversationId: 'c9' }],
+    ['missing conversationId', { conversationId: undefined }],
+  ] as const)(
+    'rejects cancel response with %s without polluting state',
+    async (_label, override) => {
+      mockedFetchConversation.mockResolvedValueOnce({
+        conversation,
+        turns: [
+          makeTurn({
+            id: 't1',
+            executionStatus: 'GENERATING',
+            businessResult: null,
+            answerText: null,
+            citations: [],
+          }),
+        ],
+      })
+      mockedCancel.mockResolvedValueOnce(
+        makeTurn({
+          executionStatus: 'CANCELLED',
+          answerText: 'EXTERNAL_STOP',
+          ...override,
+        } as Partial<QaTurnVO>),
+      )
+      mount()
+      await flushAsync()
+      ;(query('qa-history-open') as HTMLButtonElement).click()
+      await flushAsync()
+      ;(query('qa-stop-btn') as HTMLButtonElement).click()
+      await flushAsync()
+      expect(container.textContent).not.toContain('EXTERNAL_STOP')
+      expect(container.querySelector('[data-testid="qa-turn-t1"]')?.textContent).toContain(
+        '正在处理',
+      )
+      expect(query('qa-turn-t-other')).toBeNull()
+      expect(query('qa-action-error')?.textContent).toContain('不一致')
+    },
+  )
+
+  it.each([
+    ['wrong turn id', { id: 't-other' }],
+    ['missing turn id', { id: '' }],
+    ['wrong courseId', { courseId: '99' }],
+    ['missing courseId', { courseId: undefined }],
+    ['wrong conversationId', { conversationId: 'c9' }],
+    ['missing conversationId', { conversationId: undefined }],
+  ] as const)(
+    'does not copy external answer when copy response has %s',
+    async (_label, override) => {
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      })
+      mockedFetchConversation.mockResolvedValueOnce({
+        conversation,
+        turns: [makeTurn({ answerText: '当前回答[1]' })],
+      })
+      mockedFetchTurn.mockResolvedValueOnce(
+        makeTurn({ answerText: 'EXTERNAL_COPY', ...override } as Partial<QaTurnVO>),
+      )
+      mount()
+      await flushAsync()
+      ;(query('qa-history-open') as HTMLButtonElement).click()
+      await flushAsync()
+      ;(query('qa-copy-answer-btn') as HTMLButtonElement).click()
+      await flushAsync()
+      expect(writeText).not.toHaveBeenCalled()
+      expect(container.textContent).not.toContain('EXTERNAL_COPY')
+      expect(query('qa-answer-body')?.textContent).toContain('当前回答')
+      expect(query('qa-action-error')?.textContent).toContain('不一致')
+    },
+  )
+
+  it('rejects malformed create, follow-up and rename responses fail-closed', async () => {
+    mockedCreate.mockResolvedValueOnce({
+      conversation,
+      turn: makeTurn({ courseId: undefined } as Partial<QaTurnVO>),
+    })
+    mount()
+    await flushAsync()
+    const input = query('qa-question-input') as HTMLTextAreaElement
+    input.value = '坏创建响应'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-send-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedCreate).toHaveBeenCalledTimes(1)
+    expect(query('qa-turn-t1')).toBeNull()
+    expect(query('qa-action-error')?.textContent).toContain('不一致')
+    expect(mockedFetchTurn).not.toHaveBeenCalled()
+
+    mockedFetchConversation.mockResolvedValueOnce({ conversation, turns: [makeTurn()] })
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    mockedSubmit.mockResolvedValueOnce(
+      makeTurn({ id: 't2', conversationId: 'c9', answerText: 'EXTERNAL_FOLLOWUP' }),
+    )
+    input.value = '坏追问响应'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-send-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(container.textContent).not.toContain('EXTERNAL_FOLLOWUP')
+    expect(query('qa-turn-t2')).toBeNull()
+    expect(query('qa-action-error')?.textContent).toContain('不一致')
+
+    vi.spyOn(window, 'prompt').mockReturnValue('新标题')
+    mockedRename.mockResolvedValueOnce({ ...conversation, id: 'c-other', title: '错误会话' })
+    ;(query('qa-history-rename') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-history-item-c1')).toBeTruthy()
+    expect(query('qa-history-item-c-other')).toBeNull()
+    expect(container.textContent).not.toContain('错误会话')
+    expect(query('qa-action-error')?.textContent).toContain('不一致')
+  })
+
+  it('rejects revalidation detail with missing ownership fields and shows no external content', async () => {
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [makeTurn({ answerText: 'CURRENT_OLD[1]' })] })
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [
+          makeTurn({
+            id: 't1',
+            courseId: undefined,
+            answerText: 'EXTERNAL_REVALIDATION',
+          } as Partial<QaTurnVO>),
+        ],
+      })
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(container.textContent).not.toContain('EXTERNAL_REVALIDATION')
+    expect(container.textContent).not.toContain('CURRENT_OLD')
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-protected-banner')).toBeTruthy()
+    expect(query('qa-active-error')?.textContent).toContain('不一致')
+  })
+
+  it('clears a mounted diagnostic child panel on same-course identity switch and ignores stale responses', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: [...auth.user!.permissions!, 'course:rag:test'],
+    })
+    const stale = deferred<QaRetrievalTestResult>()
+    mockedRunDiagnostic.mockReturnValueOnce(stale.promise)
+    mount()
+    await flushAsync()
+    const input = query('qa-diag-question-input') as HTMLTextAreaElement
+    input.value = 'A-only-question'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-diag-run-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedRunDiagnostic).toHaveBeenCalledWith('10', {
+      question: 'A-only-question',
+      scope: { type: 'ALL_COURSE' },
+    })
+
+    auth.setSession('token-renewed', { ...auth.user! })
+    await flushAsync()
+    expect((query('qa-diag-question-input') as HTMLTextAreaElement).value).toBe('A-only-question')
+
+    auth.setSession('token-b', {
+      ...auth.user!,
+      id: '3',
+      username: 'T10002',
+      displayName: '教师B',
+      realName: '教师B',
+    })
+    await flushAsync()
+    expect((query('qa-diag-question-input') as HTMLTextAreaElement).value).toBe('')
+    expect(query('qa-diag-result')).toBeNull()
+    expect(container.textContent).not.toContain('A-only-question')
+
+    mockedRunDiagnostic.mockResolvedValueOnce(makeDiagnosticResult('B-question', 'B-only-result'))
+    const bInput = query('qa-diag-question-input') as HTMLTextAreaElement
+    bInput.value = 'B-question'
+    bInput.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-diag-run-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(container.textContent).toContain('B-only-result')
+
+    stale.resolve(makeDiagnosticResult('A-only-question', 'A-only-result'))
+    await flushAsync()
+    expect(container.textContent).toContain('B-only-result')
+    expect(container.textContent).not.toContain('A-only-result')
+    expect((query('qa-diag-question-input') as HTMLTextAreaElement).value).toBe('B-question')
+  })
+
+  it('loads all material option pages beyond 50 pages and deduplicates repeated ids', async () => {
+    mockedFetchMaterials.mockImplementation((_course: string, query?: { pageNo?: number }) => {
+      const pageNo = query?.pageNo ?? 1
+      if (pageNo === 2) {
+        return Promise.resolve({
+          list: [
+            { ...material, id: 'm-100' },
+            ...Array.from({ length: 99 }, (_, index) => ({
+              ...material,
+              id: `m-${100 + index + 1}`,
+            })),
+          ],
+          total: 5100,
+        } as PageResult<MaterialListItem>)
+      }
+      return Promise.resolve({
+        list: Array.from({ length: 100 }, (_, index) => ({
+          ...material,
+          id: `m-${(pageNo - 1) * 100 + index + 1}`,
+          name: `资料 ${(pageNo - 1) * 100 + index + 1}`,
+        })),
+        total: 5100,
+      } as PageResult<MaterialListItem>)
+    })
+    mount()
+    await flushRounds(140)
+    expect(mockedFetchMaterials).toHaveBeenCalledTimes(51)
+    expect(mockedFetchMaterials.mock.calls.map((call) => call[1]?.pageNo)).toEqual(
+      Array.from({ length: 51 }, (_, index) => index + 1),
+    )
+    expect(mockedFetchMaterials.mock.calls.every((call) => call[1]?.pageSize === 100)).toBe(true)
+    ;(query('qa-scope-materials') as HTMLButtonElement).click()
+    await flushAsync()
+    const options = container.querySelectorAll('[data-testid^="qa-material-option-"]')
+    expect(options).toHaveLength(5099)
+    expect(query('qa-material-option-m-5100')).toBeTruthy()
+    expect(query('qa-material-option-m-100')).toBeTruthy()
   })
 })

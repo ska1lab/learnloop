@@ -50,6 +50,8 @@ const mockedKnowledgeTree = vi.mocked(knowledgeApi.fetchMobileKnowledgeTreeApi)
 const mockedMaterials = vi.mocked(qaOptionsApi.fetchMobileQaMaterialOptionsApi)
 const mockedList = vi.mocked(qaApi.listMobileQaConversationsApi)
 const mockedDelete = vi.mocked(qaApi.deleteMobileQaConversationApi)
+const mockedRename = vi.mocked(qaApi.renameMobileQaConversationApi)
+const mockedConversation = vi.mocked(qaApi.fetchMobileQaConversationApi)
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -140,7 +142,7 @@ describe('qa hub page', () => {
   let storage: Map<string, unknown>
 
   beforeEach(async () => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     vi.stubGlobal('definePage', vi.fn())
     mockedList.mockResolvedValue({ list: [makeConversation()], total: 1 })
     mockedKnowledgeTree.mockResolvedValue({ nodes: [] } as never)
@@ -495,5 +497,84 @@ describe('qa hub page', () => {
     ;(query('qa-delete-confirm-c1') as HTMLButtonElement).click()
     await flushAsync()
     expect(mockedDelete).toHaveBeenCalledWith('1', 'c1')
+  })
+
+  it('allows list-only users to select a course and view history without query permission', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list'] })
+    mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
+    await mountPage()
+    expect(mockedCourses).toHaveBeenCalledTimes(1)
+    expect(useMobileQaStore().courseId).toBe('1')
+    expect(mockedList).toHaveBeenCalledWith('1', expect.objectContaining({ pageNo: 1 }))
+    expect(query('qa-history-item-c1')).toBeTruthy()
+    expect(query('qa-new-btn')).toBeNull()
+    expect(query('qa-delete-conversation-c1')).toBeNull()
+    expect(query('qa-rename-conversation-c1')).toBeNull()
+    expect(container.textContent).not.toContain('进入 →')
+    const uniMock = (globalThis as unknown as { uni: { navigateTo: ReturnType<typeof vi.fn> } }).uni
+    ;(query('qa-conversation-item-c1') as HTMLElement).click()
+    await flushAsync()
+    expect(uniMock.navigateTo).not.toHaveBeenCalled()
+    expect(mockedConversation).not.toHaveBeenCalled()
+    expect(useMobileQaStore().forbidden).toBe(false)
+  })
+
+  it('allows list+update without query to rename history without reading conversation detail', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list', 'course:qa:update'] })
+    mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
+    mockedRename.mockResolvedValueOnce({ ...makeConversation('c1'), title: '新标题' })
+    await mountPage()
+    ;(query('qa-rename-conversation-c1') as HTMLButtonElement).click()
+    await flushAsync()
+    const input = query('qa-rename-input') as HTMLInputElement
+    expect(input).toBeTruthy()
+    input.value = '新标题'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-rename-confirm-c1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedRename).toHaveBeenCalledWith('1', 'c1', '新标题')
+    expect(container.textContent).toContain('新标题')
+    expect(mockedConversation).not.toHaveBeenCalled()
+    expect(useMobileQaStore().forbidden).toBe(false)
+  })
+
+  it('allows list+delete without query to confirm and delete history', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list', 'course:qa:delete'] })
+    mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
+    mockedDelete.mockResolvedValueOnce()
+    await mountPage()
+    ;(query('qa-delete-conversation-c1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-delete-confirm-c1')).toBeTruthy()
+    ;(query('qa-delete-confirm-c1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedDelete).toHaveBeenCalledWith('1', 'c1')
+    expect(useMobileQaStore().conversations).toHaveLength(0)
+    expect(mockedConversation).not.toHaveBeenCalled()
+    expect(useMobileQaStore().forbidden).toBe(false)
+  })
+
+  it('allows list+ask without query to open the scope sheet and navigate to chat without detail requests', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list', 'course:qa:ask'] })
+    mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
+    await mountPage()
+    ;(query('qa-new-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-scope-sheet')).toBeTruthy()
+    ;(query('qa-scope-confirm') as HTMLButtonElement).click()
+    await flushAsync()
+    const uniMock = (globalThis as unknown as {
+      uni: { navigateTo: ReturnType<typeof vi.fn> }
+    }).uni
+    expect(uniMock.navigateTo).toHaveBeenCalledWith({
+      url: '/pages/qa/chat?courseId=1&scopeType=ALL_COURSE&fresh=1',
+    })
+    expect(mockedConversation).not.toHaveBeenCalled()
+    expect(useMobileQaStore().forbidden).toBe(false)
   })
 })

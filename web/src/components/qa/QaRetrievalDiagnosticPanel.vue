@@ -6,6 +6,7 @@ import QaScopePicker from '@/components/qa/QaScopePicker.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useAuthStore } from '@/stores/auth'
 import type { MaterialListItem } from '@/types/material'
 import type { KnowledgeTreeNode } from '@/types/courseKnowledge'
 import type { QaRetrievalTestResult, QaScope } from '@/types/qa'
@@ -18,6 +19,14 @@ const props = defineProps<{
   knowledgePoints: KnowledgeTreeNode[]
 }>()
 
+const authStore = useAuthStore()
+const authContextKey = computed(
+  () =>
+    `${authStore.loginEpoch}:${authStore.user?.id ?? authStore.user?.username ?? ''}:${
+      authStore.isAuthenticated ? 'in' : 'out'
+    }`,
+)
+const permissionsKey = computed(() => [...(authStore.user?.permissions ?? [])].sort().join(','))
 const question = ref('')
 const scope = ref<QaScope>({ type: 'ALL_COURSE' })
 const loading = ref(false)
@@ -29,16 +38,37 @@ const emit = defineEmits<{ forbidden: [message?: string] }>()
 let runSeq = 0
 let unmounted = false
 
+function permissionsLost(previous: string, next: string): boolean {
+  const nextSet = new Set(next.split(',').filter(Boolean))
+  return previous
+    .split(',')
+    .filter(Boolean)
+    .some((item) => !nextSet.has(item))
+}
+
+function resetPanel() {
+  runSeq += 1
+  question.value = ''
+  scope.value = { type: 'ALL_COURSE' }
+  result.value = null
+  error.value = ''
+  loading.value = false
+}
+
 watch(
-  () => props.courseId,
-  () => {
-    runSeq += 1
-    question.value = ''
-    scope.value = { type: 'ALL_COURSE' }
-    result.value = null
-    error.value = ''
-    loading.value = false
+  () => [authContextKey.value, permissionsKey.value, props.courseId] as const,
+  ([nextAuth, nextPermissions, nextCourse], [prevAuth, prevPermissions, prevCourse]) => {
+    if (nextAuth === prevAuth && nextCourse === prevCourse && nextPermissions === prevPermissions)
+      return
+    if (
+      nextAuth !== prevAuth ||
+      nextCourse !== prevCourse ||
+      permissionsLost(prevPermissions, nextPermissions)
+    ) {
+      resetPanel()
+    }
   },
+  { flush: 'sync' },
 )
 
 onBeforeUnmount(() => {
@@ -59,6 +89,14 @@ async function run() {
   }
   const seq = ++runSeq
   const targetCourse = props.courseId
+  const targetAuth = authContextKey.value
+  const targetPermissions = permissionsKey.value
+  const isCurrent = () =>
+    !unmounted &&
+    seq === runSeq &&
+    props.courseId === targetCourse &&
+    authContextKey.value === targetAuth &&
+    permissionsKey.value === targetPermissions
   loading.value = true
   error.value = ''
   try {
@@ -66,10 +104,10 @@ async function run() {
       question: question.value.trim(),
       scope: scope.value,
     })
-    if (unmounted || seq !== runSeq || props.courseId !== targetCourse) return
+    if (!isCurrent()) return
     result.value = res
   } catch (err) {
-    if (unmounted || seq !== runSeq || props.courseId !== targetCourse) return
+    if (!isCurrent()) return
     result.value = null
     if (isApiError(err) && err.kind === 'forbidden') {
       emit('forbidden', err.message)
@@ -77,7 +115,8 @@ async function run() {
     }
     error.value = describeQaError(err, '检索诊断失败')
   } finally {
-    if (seq === runSeq) loading.value = false
+    if (seq === runSeq && authContextKey.value === targetAuth && props.courseId === targetCourse)
+      loading.value = false
   }
 }
 

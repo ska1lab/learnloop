@@ -22,7 +22,7 @@ describe('QaCitationDrawer', () => {
   let container: HTMLDivElement
 
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -152,6 +152,78 @@ describe('QaCitationDrawer', () => {
     await flush()
     expect(onForbidden).toHaveBeenCalledTimes(1)
     expect(onRestricted).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects citation detail for another citation id or number and shows valid detail only', async () => {
+    const detail = {
+      id: 'cit1',
+      number: 1,
+      materialId: 'm1',
+      materialName: '正确课件',
+      versionId: 'v1',
+      versionNo: 1,
+      displayLocation: '第 1 页',
+      snippet: '正确原文',
+      currentVersion: true,
+      oldVersion: false,
+      expand: null,
+      previous: null,
+      next: null,
+    }
+    mockedFetch
+      .mockResolvedValueOnce({
+        ...detail,
+        id: 'cit-other',
+        materialName: '外部课件',
+        snippet: '外部原文',
+      })
+      .mockResolvedValueOnce({
+        ...detail,
+        number: 2,
+        materialName: '外部编号课件',
+        snippet: '外部编号原文',
+      })
+      .mockResolvedValueOnce(detail)
+    app = createApp(QaCitationDrawer, {
+      open: true,
+      courseId: '10',
+      conversationId: '20',
+      turnId: '30',
+      citation: { id: 'cit1', number: 1, masked: false },
+    })
+    app.mount(container)
+    await flush()
+    expect(container.textContent).not.toContain('外部课件')
+    expect(container.textContent).not.toContain('外部原文')
+    expect(container.querySelector('[data-testid="qa-citation-snippet"]')).toBeNull()
+    app.unmount()
+
+    const reopened = createApp(QaCitationDrawer, {
+      open: true,
+      courseId: '10',
+      conversationId: '20',
+      turnId: '30',
+      citation: { id: 'cit1', number: 1, masked: false },
+    })
+    reopened.mount(container)
+    await flush()
+    expect(container.textContent).not.toContain('外部编号课件')
+    expect(container.textContent).not.toContain('外部编号原文')
+    reopened.unmount()
+
+    const valid = createApp(QaCitationDrawer, {
+      open: true,
+      courseId: '10',
+      conversationId: '20',
+      turnId: '30',
+      citation: { id: 'cit1', number: 1, masked: false },
+    })
+    valid.mount(container)
+    await flush()
+    expect(container.textContent).toContain('正确课件')
+    expect(container.textContent).toContain('正确原文')
+    valid.unmount()
+    app = null
   })
 
   it('shows the current-version material link only with permission and hides it for old versions', async () => {

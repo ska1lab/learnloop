@@ -8,6 +8,7 @@ export async function fetchMobileQaMaterialOptionsApi(
   shouldContinue: () => boolean = () => true,
 ): Promise<MobileQaMaterialOption[]> {
   const all: MobileQaMaterialOption[] = []
+  const seen = new Set<string>()
   let page = 1
   while (shouldContinue()) {
     const res = await http<PageResult<MobileQaMaterialOption>>({
@@ -16,7 +17,14 @@ export async function fetchMobileQaMaterialOptionsApi(
       query: { pageNo: page, pageSize: 100 },
       hideErrorToast: true,
     })
-    all.push(...res.list)
+    if (!Array.isArray(res?.list))
+      throw new Error('资料列表响应格式异常')
+    for (const item of res.list) {
+      if (!item?.id || seen.has(item.id))
+        continue
+      seen.add(item.id)
+      all.push(item)
+    }
     if (!shouldContinue())
       return all
     if (res.list.length === 0 || all.length >= res.total)

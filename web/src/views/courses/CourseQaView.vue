@@ -37,7 +37,13 @@ import { useAuthStore } from '@/stores/auth'
 import { useCourseContextStore } from '@/stores/courseContext'
 import { flattenKnowledgeTree, type KnowledgeTreeNode } from '@/types/courseKnowledge'
 import type { MaterialListItem } from '@/types/material'
-import type { QaCitationVO, QaConversationSummary, QaScope, QaTurnVO } from '@/types/qa'
+import type {
+  QaCitationVO,
+  QaConversationDetail,
+  QaConversationSummary,
+  QaScope,
+  QaTurnVO,
+} from '@/types/qa'
 import { formatDateTime } from '@/utils/date'
 import {
   buildQaCopyText,
@@ -145,6 +151,45 @@ const lastTurn = computed(() => turns.value[turns.value.length - 1] ?? null)
 
 const createKeyState = ref<{ fingerprint: string; key: string } | null>(null)
 const turnKeyState = ref<{ fingerprint: string; key: string } | null>(null)
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isTurnForConversation(
+  turn: QaTurnVO | null | undefined,
+  targetCourse: string,
+  targetConversation: string,
+): boolean {
+  return (
+    Boolean(turn) &&
+    isNonEmptyString(turn?.id) &&
+    turn?.courseId === targetCourse &&
+    turn?.conversationId === targetConversation
+  )
+}
+
+function isConversationDetailFor(
+  detail: QaConversationDetail | null | undefined,
+  targetCourse: string,
+  targetConversation: string,
+): detail is QaConversationDetail {
+  if (!detail || !detail.conversation || !Array.isArray(detail.turns)) return false
+  return (
+    isNonEmptyString(detail.conversation.id) &&
+    detail.conversation.id === targetConversation &&
+    detail.turns.every((turn) => isTurnForConversation(turn, targetCourse, targetConversation))
+  )
+}
+
+function isTurnForRequest(
+  turn: QaTurnVO | null | undefined,
+  targetCourse: string,
+  targetConversation: string,
+  targetTurn: string,
+): boolean {
+  return isTurnForConversation(turn, targetCourse, targetConversation) && turn?.id === targetTurn
+}
 
 function conversationScope(item: QaConversationSummary): QaScope {
   if (item.scopeType === 'MATERIALS') {
@@ -285,6 +330,9 @@ function startRestrictionRevalidation() {
   const authStamp = authIdentityKey.value
   const token = ++restrictionSeq
   const baseTurnIds = new Set(turns.value.map((turn) => turn.id))
+  const baseStatusById = new Map(
+    turns.value.map((turn) => [turn.id, turn.executionStatus] as const),
+  )
   const permanentById = new Map(
     turns.value
       .filter((turn) => turn.protectionReason === 'PURGED')
@@ -306,35 +354,49 @@ function startRestrictionRevalidation() {
         activeConversation.value?.id !== targetConversation
       )
         return
-      if (
-        !detail.conversation?.id ||
-        detail.conversation.id !== targetConversation ||
-        !Array.isArray(detail.turns) ||
-        detail.turns.some(
-          (turn) =>
-            !turn.id ||
-            (turn.courseId && turn.courseId !== targetCourse) ||
-            (turn.conversationId && turn.conversationId !== targetConversation),
-        )
-      ) {
+      if (!isConversationDetailFor(detail, targetCourse, targetConversation)) {
         failClosedTurns()
         activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
         return
       }
       const serverIds = new Set(detail.turns.map((turn) => turn.id))
+      const currentById = new Map(turns.value.map((turn) => [turn.id, turn] as const))
       const merged = detail.turns.map((turn) => {
+        const current = currentById.get(turn.id)
         const permanent = permanentById.get(turn.id)
-        if (permanent || turn.protectionReason === 'PURGED') {
-          return maskQaTurn(
+        const purged =
+          permanent || current?.protectionReason === 'PURGED' || turn.protectionReason === 'PURGED'
+        let mergedTurn = turn
+        // 较旧的 GENERATING/PENDING 快照不得回滚本端已更新的终态，也不得解除活动态下的本地保护。
+        const changedTerminalDuringRevalidation =
+          current !== undefined &&
+          !isActiveQaTurn(current) &&
+          baseStatusById.get(turn.id) !== current.executionStatus &&
+          turn.executionStatus !== current.executionStatus
+        if (
+          current &&
+          ((!isActiveQaTurn(current) && isActiveQaTurn(turn)) ||
+            (current.protectedContent && isActiveQaTurn(turn)) ||
+            changedTerminalDuringRevalidation)
+        ) {
+          mergedTurn = current
+        }
+        if (purged) {
+          const message =
+            permanent?.protectionMessage ||
+            current?.protectionMessage ||
+            turn.protectionMessage ||
+            '资料已永久清理，回答内容受保护'
+          mergedTurn = maskQaTurn(
             {
-              ...turn,
+              ...mergedTurn,
               protectionReason: 'PURGED',
-              protectionMessage: permanent?.protectionMessage || turn.protectionMessage,
+              protectionMessage: message,
             },
-            permanent?.protectionMessage || '资料已永久清理，回答内容受保护',
+            message,
           )
         }
-        return turn
+        return mergedTurn
       })
       for (const turn of turns.value) {
         if (!serverIds.has(turn.id)) {
@@ -345,7 +407,7 @@ function startRestrictionRevalidation() {
       turns.value = merged
       activeError.value = ''
       const running = merged.find((turn) => isActiveQaTurn(turn))
-      if (running) schedulePoll(running)
+      if (running && !busyTurnId.value) schedulePoll(running)
     } catch (err) {
       if (
         unmounted ||
@@ -390,6 +452,10 @@ function replaceTurn(updated: QaTurnVO) {
 }
 
 function schedulePoll(turn: QaTurnVO, attempt = 0) {
+  if (!canQuery.value) {
+    clearPoll()
+    return
+  }
   if (
     turn.executionStatus === 'PENDING' ||
     turn.executionStatus === 'RETRIEVING' ||
@@ -400,12 +466,14 @@ function schedulePoll(turn: QaTurnVO, attempt = 0) {
     const seq = pollSeq
     const targetCourse = courseId.value
     const targetConversation = activeConversation.value?.id
+    const authStamp = authIdentityKey.value
     if (!targetConversation) return
     pollTimer = setTimeout(async () => {
       pollTimer = null
       if (
         unmounted ||
         seq !== pollSeq ||
+        authStamp !== authIdentityKey.value ||
         courseId.value !== targetCourse ||
         activeConversation.value?.id !== targetConversation
       )
@@ -415,10 +483,20 @@ function schedulePoll(turn: QaTurnVO, attempt = 0) {
         if (
           unmounted ||
           seq !== pollSeq ||
+          authStamp !== authIdentityKey.value ||
           courseId.value !== targetCourse ||
           activeConversation.value?.id !== targetConversation
         )
           return
+        if (!isTurnForRequest(updated, targetCourse, targetConversation, turn.id)) {
+          activeError.value = '服务端返回的轮次数据与当前课程或会话不一致'
+          return
+        }
+        if (updated.protectedContent) {
+          replaceTurn(updated)
+          startRestrictionRevalidation()
+          return
+        }
         activeError.value = ''
         replaceTurn(updated)
         if (isActiveQaTurn(updated)) {
@@ -430,6 +508,7 @@ function schedulePoll(turn: QaTurnVO, attempt = 0) {
         if (
           unmounted ||
           seq !== pollSeq ||
+          authStamp !== authIdentityKey.value ||
           courseId.value !== targetCourse ||
           activeConversation.value?.id !== targetConversation
         )
@@ -476,6 +555,10 @@ async function loadConversations(showLoading = true) {
       courseId.value !== targetCourse
     )
       return
+    if (!res || !Array.isArray(res.list) || res.list.some((item) => !isNonEmptyString(item?.id))) {
+      listError.value = '服务端返回的会话列表数据异常'
+      return
+    }
     conversations.value = res.list
     total.value = res.total
   } catch (err) {
@@ -530,6 +613,7 @@ async function loadOptions() {
   try {
     const fetchAllMaterials = async (): Promise<MaterialListItem[]> => {
       const all: MaterialListItem[] = []
+      const seen = new Set<string>()
       let page = 1
       while (isCurrent()) {
         const res = await fetchMaterialsApi(targetCourse, {
@@ -538,7 +622,12 @@ async function loadOptions() {
           pageSize: 100,
         })
         if (!isCurrent()) return all
-        all.push(...res.list)
+        if (!Array.isArray(res?.list)) throw new Error('资料列表响应格式异常')
+        for (const item of res.list) {
+          if (!item?.id || seen.has(item.id)) continue
+          seen.add(item.id)
+          all.push(item)
+        }
         if (res.list.length === 0 || all.length >= res.total) break
         const totalPages = Math.max(1, Math.ceil(res.total / 100))
         if (page >= totalPages) break
@@ -620,17 +709,7 @@ async function openConversation(item: QaConversationSummary) {
       courseId.value !== targetCourse
     )
       return
-    if (
-      !detail.conversation?.id ||
-      detail.conversation.id !== item.id ||
-      !Array.isArray(detail.turns) ||
-      detail.turns.some(
-        (turn) =>
-          !turn.id ||
-          (turn.courseId && turn.courseId !== targetCourse) ||
-          (turn.conversationId && turn.conversationId !== item.id),
-      )
-    ) {
+    if (!isConversationDetailFor(detail, targetCourse, item.id)) {
       activeConversation.value = null
       turns.value = []
       activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
@@ -732,10 +811,8 @@ async function submitQuestion() {
       )
         return
       if (
-        !started.conversation?.id ||
-        !started.turn?.id ||
-        started.turn.conversationId !== started.conversation.id ||
-        started.turn.courseId !== targetCourse
+        !isNonEmptyString(started?.conversation?.id) ||
+        !isTurnForConversation(started?.turn, targetCourse, started.conversation.id)
       ) {
         actionError.value = '服务端返回的会话数据与当前课程不一致'
         return
@@ -748,7 +825,11 @@ async function submitQuestion() {
       turnKeyState.value = null
       notice.value = '已创建会话并提交问题'
       void loadConversations(false)
-      if (isActiveQaTurn(started.turn)) schedulePoll(started.turn)
+      if (started.turn.protectedContent) {
+        startRestrictionRevalidation()
+      } else if (isActiveQaTurn(started.turn)) {
+        schedulePoll(started.turn)
+      }
     } else {
       const conversationId = targetConversationId
       const fingerprint = `${conversationId}:${trimmed}`
@@ -766,11 +847,7 @@ async function submitQuestion() {
         activeConversation.value?.id !== conversationId
       )
         return
-      if (
-        !created.id ||
-        created.conversationId !== conversationId ||
-        created.courseId !== targetCourse
-      ) {
+      if (!isTurnForConversation(created, targetCourse, conversationId)) {
         actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
         return
       }
@@ -779,7 +856,11 @@ async function submitQuestion() {
       question.value = ''
       notice.value = '已提交追问'
       void loadConversations(false)
-      if (isActiveQaTurn(created)) schedulePoll(created)
+      if (created.protectedContent) {
+        startRestrictionRevalidation()
+      } else if (isActiveQaTurn(created)) {
+        schedulePoll(created)
+      }
     }
   } catch (err) {
     if (
@@ -818,9 +899,15 @@ async function stopTurn(turn: QaTurnVO) {
       activeConversation.value?.id !== targetConversation
     )
       return
+    if (!isTurnForRequest(updated, targetCourse, targetConversation, targetTurn)) {
+      actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
+      return
+    }
+    clearPoll()
     turnRevision += 1
     replaceTurn(updated)
     notice.value = '已请求停止当前问答'
+    if (updated.protectedContent) startRestrictionRevalidation()
   } catch (err) {
     if (
       unmounted ||
@@ -864,10 +951,11 @@ async function removeConversation(item: QaConversationSummary) {
       : window.confirm(`确认删除会话「${item.title}」？删除后该会话问答将不可继续查看。`)
   if (!confirmed) return
   const targetCourse = courseId.value
+  const authStamp = authIdentityKey.value
   actionError.value = ''
   try {
     await deleteQaConversationApi(targetCourse, item.id)
-    if (unmounted || courseId.value !== targetCourse) return
+    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
     if (
       activeConversation.value?.id === item.id ||
       turns.value.some((turn) => turn.conversationId === item.id)
@@ -882,7 +970,7 @@ async function removeConversation(item: QaConversationSummary) {
     notice.value = '会话已删除'
     void loadConversations(false)
   } catch (err) {
-    if (unmounted || courseId.value !== targetCourse) return
+    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
     if (isApiError(err) && err.kind === 'forbidden') {
       handleForbidden(err.message)
       return
@@ -903,13 +991,18 @@ async function renameConversation(item: QaConversationSummary) {
     return
   }
   const targetCourse = courseId.value
+  const authStamp = authIdentityKey.value
   try {
     const updated = await renameQaConversationApi(targetCourse, item.id, title.trim())
-    if (unmounted || courseId.value !== targetCourse) return
+    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
+    if (!isNonEmptyString(updated?.id) || updated.id !== item.id) {
+      actionError.value = '服务端返回的会话数据与当前会话不一致'
+      return
+    }
     if (activeConversation.value?.id === item.id) activeConversation.value = updated
     void loadConversations(false)
   } catch (err) {
-    if (unmounted || courseId.value !== targetCourse) return
+    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
     if (isApiError(err) && err.kind === 'forbidden') {
       handleForbidden(err.message)
       return
@@ -936,10 +1029,21 @@ async function copyTurn(turn: QaTurnVO, withSources: boolean) {
       activeConversation.value?.id !== targetConversationId
     )
       return
+    if (!isTurnForRequest(latest, targetCourse, targetConversationId, turn.id)) {
+      actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
+      return
+    }
+    if (latest.protectedContent) {
+      replaceTurn(latest)
+      startRestrictionRevalidation()
+      actionError.value = '当前回答受保护，无法复制'
+      return
+    }
     const existing = turns.value.find((item) => item.id === latest.id)
     const safe = preserveQaProtection(existing, latest)
     replaceTurn(safe)
     if (safe.protectedContent || !safe.answerText) {
+      if (safe.protectedContent) startRestrictionRevalidation()
       actionError.value = safe.protectedContent
         ? '当前回答受保护，无法复制'
         : '当前回答没有可复制的内容'
@@ -958,6 +1062,7 @@ async function copyTurn(turn: QaTurnVO, withSources: boolean) {
     if (
       unmounted ||
       authStamp !== authIdentityKey.value ||
+      revision !== turnRevision ||
       courseId.value !== targetCourse ||
       activeConversation.value?.id !== targetConversationId
     )

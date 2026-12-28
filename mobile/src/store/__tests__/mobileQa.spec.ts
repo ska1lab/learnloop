@@ -55,6 +55,13 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+async function flushPromises() {
+  for (let i = 0; i < 8; i += 1) {
+    await Promise.resolve()
+    await nextTick()
+  }
+}
+
 function makeTurn(overrides: Partial<MobileQaTurn> = {}): MobileQaTurn {
   return {
     id: 't1',
@@ -79,7 +86,7 @@ function makeTurn(overrides: Partial<MobileQaTurn> = {}): MobileQaTurn {
 describe('useMobileQaStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    vi.clearAllMocks()
+    vi.resetAllMocks()
   })
 
   it('loads conversations and clears course cache on 403', async () => {
@@ -384,6 +391,442 @@ describe('useMobileQaStore', () => {
     await nextTick()
     expect(store.courseId).toBe('')
     expect(store.conversations).toHaveLength(0)
+  })
+
+  it('masks all turns and revalidates the conversation when getTurn returns protectedContent=true', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          question: '使用资料 A',
+          answerText: 'A-ACTIVE-OLD[1]',
+          citations: [{ id: 'cit-a', number: 1, masked: false, materialName: '资料A', displayLocation: '第 1 页', versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't2',
+          question: '间接依赖 A',
+          answerText: 'B-ACTIVE-OLD[1]',
+          citations: [{ id: 'cit-b', number: 1, masked: false, materialName: '资料B', displayLocation: '第 2 页', versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't3',
+          question: '独立轮次 C',
+          answerText: 'C-OLD[1]',
+          citations: [{ id: 'cit-c', number: 1, masked: false, materialName: '资料C', displayLocation: '第 3 页', versionNo: 1 }],
+        }),
+      ],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    const revalidation = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedFetchConversation.mockReturnValueOnce(revalidation.promise)
+    mockedRefresh.mockResolvedValueOnce(makeTurn({
+      id: 't1',
+      protectedContent: true,
+      protectionReason: 'RESTRICTED',
+      protectionMessage: '部分依据受限',
+      answerText: null,
+      citations: [{ number: 1, masked: true, versionNo: 1 }],
+    }))
+
+    const checked = await store.refreshTurn('10', 'c1', 't1')
+    expect(checked?.protectedContent).toBe(true)
+    // 会话复核仍 pending 时，所有可能依赖的旧回答、材料名与片段都已不可见。
+    expect(mockedFetchConversation).toHaveBeenCalledTimes(2)
+    expect(store.turns.every(turn => turn.protectedContent && turn.answerText === null)).toBe(true)
+    expect(store.turns.every(turn => turn.citations.every(citation => citation.masked && !citation.materialName && !citation.displayLocation))).toBe(true)
+    expect(JSON.stringify(store.turns)).not.toContain('ACTIVE-OLD')
+    expect(JSON.stringify(store.turns)).not.toContain('资料A')
+
+    revalidation.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          protectedContent: true,
+          protectionReason: 'RESTRICTED',
+          protectionMessage: '部分依据受限',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't2',
+          protectedContent: true,
+          protectionReason: 'RESTRICTED',
+          protectionMessage: '部分依据受限',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+        makeTurn({ id: 't3', question: '独立轮次 C', answerText: 'C-CONFIRMED[1]' }),
+      ],
+    })
+    await flushPromises()
+    expect(store.turns[0]?.protectedContent).toBe(true)
+    expect(store.turns[1]?.protectedContent).toBe(true)
+    expect(store.turns[2]?.protectedContent).toBe(false)
+    expect(store.turns[2]?.answerText).toBe('C-CONFIRMED[1]')
+    expect(JSON.stringify(store.turns)).not.toContain('C-OLD')
+  })
+
+  it('stays closed when protectedContent getTurn revalidation fails or returns 403', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({ id: 't1', answerText: 'A-OLD[1]' }),
+        makeTurn({ id: 't2', answerText: 'B-OLD[1]' }),
+      ],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    mockedFetchConversation.mockRejectedValueOnce(createHttpError({ type: HttpErrorType.Network, message: '网络异常' }))
+    mockedRefresh.mockResolvedValueOnce(makeTurn({
+      id: 't1',
+      protectedContent: true,
+      protectionReason: 'RESTRICTED',
+      answerText: null,
+      citations: [{ number: 1, masked: true, versionNo: 1 }],
+    }))
+    await store.refreshTurn('10', 'c1', 't1')
+    await flushPromises()
+    expect(store.forbidden).toBe(false)
+    expect(store.turns.every(turn => turn.protectedContent && turn.answerText === null)).toBe(true)
+    expect(JSON.stringify(store.turns)).not.toContain('OLD')
+
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ id: 't1', answerText: 'A-REOPEN[1]' })],
+    })
+    await store.openConversation('10', 'c1')
+    mockedFetchConversation.mockRejectedValueOnce(
+      createHttpError({ type: HttpErrorType.Business, code: 403, statusCode: 403, message: '无权访问该课程问答' }),
+    )
+    mockedRefresh.mockResolvedValueOnce(makeTurn({
+      id: 't1',
+      protectedContent: true,
+      protectionReason: 'RESTRICTED',
+      answerText: null,
+      citations: [{ number: 1, masked: true, versionNo: 1 }],
+    }))
+    await store.refreshTurn('10', 'c1', 't1')
+    await flushPromises()
+    expect(store.forbidden).toBe(true)
+    expect(store.turns).toHaveLength(0)
+    expect(store.activeConversation).toBeNull()
+  })
+
+  it('does not roll back a stopped turn when an older GENERATING revalidation snapshot returns last', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    const revalidation = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedFetchConversation.mockReturnValueOnce(revalidation.promise)
+    const pending = store.revalidateAfterRestriction('10', 'c1')
+    expect(store.turns[0]?.protectedContent).toBe(true)
+    mockedStop.mockResolvedValueOnce(makeTurn({
+      id: 't1',
+      executionStatus: 'CANCELLED',
+      businessResult: null,
+      answerText: null,
+      citations: [],
+    }))
+    await store.stopTurn('10', 't1')
+    expect(store.turns[0]?.executionStatus).toBe('CANCELLED')
+    revalidation.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: 'STALE_ACTIVE_SECRET',
+          citations: [],
+        }),
+      ],
+    })
+    await pending
+    expect(store.turns[0]?.executionStatus).toBe('CANCELLED')
+    expect(store.turns[0]?.protectedContent).toBe(true)
+    expect(store.turns[0]?.answerText).toBeNull()
+    expect(store.activeTurn).toBeNull()
+  })
+
+  it('keeps the stopped final state when revalidation resolves before the stop response', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    const revalidation = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedFetchConversation.mockReturnValueOnce(revalidation.promise)
+    const pending = store.revalidateAfterRestriction('10', 'c1')
+    const stopResponse = deferred<MobileQaTurn>()
+    mockedStop.mockReturnValueOnce(stopResponse.promise)
+    const stopping = store.stopTurn('10', 't1')
+    revalidation.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    await pending
+    stopResponse.resolve(makeTurn({
+      id: 't1',
+      executionStatus: 'CANCELLED',
+      businessResult: null,
+      answerText: null,
+      citations: [],
+    }))
+    await stopping
+    expect(store.turns[0]?.executionStatus).toBe('CANCELLED')
+    expect(store.turns[0]?.protectedContent).toBe(true)
+  })
+
+  it('keeps COMPLETED/FAILED terminals, PURGED flags and newer turns while merging stale revalidation snapshots', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't0',
+          question: '永久清理轮次',
+          protectedContent: true,
+          protectionReason: 'PURGED',
+          protectionMessage: '资料已永久清理',
+          answerText: null,
+          citations: [{ number: 2, masked: true, versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't1',
+          question: '已完成轮次',
+          answerText: 'COMPLETED_OLD[1]',
+        }),
+        makeTurn({
+          id: 't2',
+          question: '失败轮次',
+          executionStatus: 'FAILED',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    const revalidation = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedFetchConversation.mockReturnValueOnce(revalidation.promise)
+    const pending = store.revalidateAfterRestriction('10', 'c1')
+    mockedSubmit.mockResolvedValueOnce(makeTurn({ id: 't-new', question: '复核期间的新问题', answerText: 'NEW_SAFE[1]' }))
+    await store.submitFollowUp('10', '复核期间的新问题')
+    revalidation.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't0',
+          protectedContent: false,
+          protectionReason: null,
+          answerText: 'PURGED_LEAK',
+        }),
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+        makeTurn({
+          id: 't2',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    await pending
+    const byId = Object.fromEntries(store.turns.map(turn => [turn.id, turn]))
+    expect(byId.t0?.protectedContent).toBe(true)
+    expect(byId.t0?.protectionReason).toBe('PURGED')
+    expect(byId.t0?.answerText).toBeNull()
+    expect(byId.t1?.executionStatus).toBe('COMPLETED')
+    expect(byId.t1?.protectedContent).toBe(true)
+    expect(byId.t2?.executionStatus).toBe('FAILED')
+    expect(byId.t2?.protectedContent).toBe(true)
+    expect(byId['t-new']?.answerText).toBe('NEW_SAFE[1]')
+    expect(JSON.stringify(store.turns)).not.toContain('PURGED_LEAK')
+    expect(JSON.stringify(store.turns)).not.toContain('COMPLETED_OLD')
+    expect(store.turns.some(turn => ['PENDING', 'RETRIEVING', 'GENERATING', 'VALIDATING'].includes(turn.executionStatus))).toBe(false)
+  })
+
+  it.each([
+    ['missing courseId', { courseId: undefined }],
+    ['missing conversationId', { conversationId: undefined }],
+    ['wrong courseId', { courseId: '99' }],
+    ['wrong conversationId', { conversationId: 'c9' }],
+    ['missing id', { id: '' }],
+  ] as const)('rejects conversation detail turn with %s', async (_label, override) => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ ...override } as unknown as MobileQaTurn)],
+    })
+    const store = useMobileQaStore()
+    expect(await store.openConversation('10', 'c1')).toBe(false)
+    expect(store.activeConversation).toBeNull()
+    expect(store.turns).toHaveLength(0)
+    expect(store.activeError).toContain('不一致')
+  })
+
+  it.each([
+    ['missing courseId', { courseId: undefined }],
+    ['missing conversationId', { conversationId: undefined }],
+    ['wrong courseId', { courseId: '99' }],
+    ['wrong conversationId', { conversationId: 'c9' }],
+    ['missing id', { id: '' }],
+  ] as const)('fails closed when revalidation detail has %s', async (_label, override) => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ answerText: 'ORIGINAL[1]' })],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ ...override, answerText: 'EXTERNAL_SNAPSHOT' } as unknown as MobileQaTurn)],
+    })
+    expect(await store.revalidateAfterRestriction('10', 'c1')).toBe(false)
+    expect(store.turns).toHaveLength(1)
+    expect(store.turns[0]?.protectedContent).toBe(true)
+    expect(JSON.stringify(store.turns)).not.toContain('EXTERNAL_SNAPSHOT')
+    expect(store.activeError).toContain('不一致')
+  })
+
+  it.each([
+    ['wrong id', { id: 't-other' }],
+    ['missing id', { id: '' }],
+    ['wrong courseId', { courseId: '99' }],
+    ['missing courseId', { courseId: undefined }],
+    ['wrong conversationId', { conversationId: 'c9' }],
+    ['missing conversationId', { conversationId: undefined }],
+  ] as const)('rejects refreshTurn response with %s and keeps current state', async (_label, override) => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ answerText: 'CURRENT[1]' })],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    mockedRefresh.mockResolvedValueOnce(makeTurn({ ...override, answerText: 'EXTERNAL_ANSWER' } as unknown as MobileQaTurn))
+    expect(await store.refreshTurn('10', 'c1', 't1')).toBeNull()
+    expect(store.turns).toHaveLength(1)
+    expect(store.turns[0]?.id).toBe('t1')
+    expect(store.turns[0]?.answerText).toBe('CURRENT[1]')
+    expect(JSON.stringify(store.turns)).not.toContain('EXTERNAL_ANSWER')
+    expect(store.activeError).toContain('不一致')
+  })
+
+  it.each([
+    ['wrong id', { id: 't-other' }],
+    ['missing id', { id: '' }],
+    ['wrong courseId', { courseId: '99' }],
+    ['missing courseId', { courseId: undefined }],
+    ['wrong conversationId', { conversationId: 'c9' }],
+    ['missing conversationId', { conversationId: undefined }],
+  ] as const)('rejects stopTurn response with %s and keeps current state', async (_label, override) => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    mockedStop.mockResolvedValueOnce(makeTurn({ ...override, answerText: 'EXTERNAL_STOP' } as unknown as MobileQaTurn))
+    expect(await store.stopTurn('10', 't1')).toBeNull()
+    expect(store.turns).toHaveLength(1)
+    expect(store.turns[0]?.id).toBe('t1')
+    expect(store.turns[0]?.executionStatus).toBe('GENERATING')
+    expect(JSON.stringify(store.turns)).not.toContain('EXTERNAL_STOP')
+    expect(store.busyTurnId).toBe('')
+    expect(store.actionError).toContain('不一致')
+  })
+
+  it('rejects malformed create, follow-up and rename payloads without writing state', async () => {
+    const store = useMobileQaStore()
+    store.setCourse('10')
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turn: makeTurn({ courseId: undefined } as unknown as MobileQaTurn),
+    })
+    expect(await store.createConversation('10', '首问一', { type: 'ALL_COURSE' })).toBeNull()
+    expect(store.activeConversation).toBeNull()
+    expect(store.turns).toHaveLength(0)
+    expect(store.actionError).toContain('不一致')
+
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turn: makeTurn({ conversationId: '' }),
+    })
+    expect(await store.createConversation('10', '首问二', { type: 'ALL_COURSE' })).toBeNull()
+    expect(store.activeConversation).toBeNull()
+    expect(store.turns).toHaveLength(0)
+    expect(store.actionError).toContain('不一致')
+
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turn: makeTurn({ id: 't1' }),
+    })
+    expect(await store.createConversation('10', '首问三', { type: 'ALL_COURSE' })).not.toBeNull()
+    mockedSubmit.mockResolvedValueOnce(
+      makeTurn({ id: 't2', conversationId: 'c9', answerText: 'EXTERNAL_SUBMIT' }),
+    )
+    expect(await store.submitFollowUp('10', '追问')).toBeNull()
+    expect(store.turns).toHaveLength(1)
+    expect(JSON.stringify(store.turns)).not.toContain('EXTERNAL_SUBMIT')
+    expect(store.actionError).toContain('不一致')
+
+    mockedSubmit.mockResolvedValueOnce(
+      makeTurn({ id: '', courseId: '99', answerText: 'EXTERNAL_SUBMIT' }),
+    )
+    expect(await store.submitFollowUp('10', '追问')).toBeNull()
+    expect(store.turns).toHaveLength(1)
+    expect(store.actionError).toContain('不一致')
+
+    store.conversations = [makeConversation()]
+    mockedRename.mockResolvedValueOnce({ ...makeConversation(), id: 'c-other', title: '错误会话' })
+    expect(await store.renameConversation('10', 'c1', '新标题')).toBe(false)
+    expect(store.conversations[0]?.id).toBe('c1')
+    expect(store.conversations[0]?.title).not.toBe('错误会话')
+    expect(store.actionError).toContain('不一致')
   })
 
   it('keeps newer turns during revalidation, preserves PURGED and clears all course data on 403', async () => {
