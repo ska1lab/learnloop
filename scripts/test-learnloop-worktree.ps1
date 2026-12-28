@@ -14,7 +14,7 @@ function Expect-Stop($Message, [scriptblock]$Call) {
         $script:checks++
         return
     }
-    throw "Expected stop: $Message"
+    throw "Expected stop at line $($MyInvocation.ScriptLineNumber): $Message"
 }
 function Assert-True($Value, $Label) {
     if (!$Value) { throw "Failed: $Label" }
@@ -39,15 +39,20 @@ function gh {
     }
     $n = [int]$args[2]
     if ($args[0] -eq 'pr') {
-        $row = @{state=$fixture.prState;baseRefName='main';mergeCommit=@{oid=$fixture.sha}}
+        $row = @{state=$fixture.prState;baseRefName=$fixture.base;mergeCommit=@{oid=$fixture.sha}
+            headRefName=$fixture.head;isCrossRepository=$fixture.fork;url="https://github.com/ska1lab/learnloop/pull/$n"}
     } elseif ($n -eq 20 -or $n -eq 21) {
         $row = @{number=$n;state='OPEN';blockedBy=@{nodes=$fixture.nodes;totalCount=$fixture.count};body=$fixture.body
             subIssues=@{totalCount=$fixture.children};assignees=$fixture.owners;closedByPullRequestsReferences=@()}
     } elseif ($n -eq 70) {
-        $row = @{state='CLOSED';stateReason='COMPLETED';closedByPullRequestsReferences=@()}
+        $row = @{state='CLOSED';stateReason='COMPLETED';closedByPullRequestsReferences=@();comments=@()}
         if ($fixture.open -eq 70) { $row.state = 'OPEN' }
     } elseif ($n -eq 10 -or $n -eq 11) {
         $row = @{state='CLOSED';stateReason='COMPLETED';closedByPullRequestsReferences=@(@{number=32;url='https://github.com/ska1lab/learnloop/pull/32'})}
+        if ($n -eq 11 -and $fixture.manual) {
+            $row.closedByPullRequestsReferences = @()
+            $row.comments = $fixture.notes
+        }
         if ($n -eq $fixture.open) { $row.state = 'OPEN' }
     } else { throw 'Unknown fixture.' }
     $row | ConvertTo-Json -Depth 6 -Compress
@@ -63,7 +68,7 @@ try {
     $baseline = git rev-parse HEAD
     git remote add origin .
     git update-ref refs/remotes/origin/main $baseline
-    $fixture = @{offline=$false;prState='MERGED';children=0;owners=@()
+    $fixture = @{offline=$false;prState='MERGED';children=0;owners=@();base='main';head='issue-11-slot-2';fork=$false;manual=$false
         nodes=@(@{number=10;url='https://github.com/ska1lab/learnloop/issues/10'});count=1
         body="Part of #1`nBlocked by: #10, #11";open=10;sha=$baseline}
     Expect-Stop 'Blocked by #10' { & $entry -Issue 20 -Action Create -Slot 1 }
@@ -118,14 +123,71 @@ try {
     $fixture.body = 'Blocked by: #10, #11'
     $check = & $entry -Issue 20
     Assert-True ($check.Dependencies -eq '10,11') 'combined blockers'
+    # Manual closure after a Refs PR. The comment supplies a candidate, never proof by itself.
+    $fixture.manual = $true
+    $note = @{authorAssociation='OWNER';body="Merged via PR #33 (merge commit $($baseline.Substring(0,7))). Tests passed."}
+    $fixture.notes = @($note)
+    $check = & $entry -Issue 20
+    Assert-True ($check.Dependencies -eq '10,11') 'verified manually closed dependency'
+    $note.authorAssociation = 'NONE'
+    Expect-Stop 'No linked merge' { & $entry -Issue 20 }
+    $note.authorAssociation = 'OWNER'
+    $fixture.head = 'issue-110'
+    Expect-Stop 'No linked merge' { & $entry -Issue 20 }
+    $fixture.head = 'issue-11'
+    $fixture.fork = $true
+    Expect-Stop 'No linked merge' { & $entry -Issue 20 }
+    $fixture.fork = $false
+    $fixture.notes = @($note,$note)
+    Expect-Stop 'No linked merge' { & $entry -Issue 20 }
+    $newHead = git rev-parse other
+    $fixture.notes = @(@{authorAssociation='OWNER';body="Merged via PR #33 (merge commit $newHead)."})
+    Expect-Stop 'No linked merge' { & $entry -Issue 20 }
+    $fixture.manual = $false
     Expect-Stop 'requires the full' { & $entry -Issue 20 -Action Verify }
     Expect-Stop 'Wrong issue' { & $entry -Issue 20 -Action Verify -PlanHead $baseline }
+    Expect-Stop 'Wrong issue' { & $entry -Issue 21 -Action Prepare -PlanHead $newHead }
+    git switch -q --detach $baseline
+    Expect-Stop 'linked worktree' { & $entry -Issue 21 -Action Prepare -PlanHead $baseline }
+    git switch -q other
     & $entry -Issue 20 -Action Create -Slot 1 -WhatIf | Out-Null
     Assert-True (!(Test-Path ../learnloop-20)) 'preview is read-only'
     $result = & $entry -Issue 20 -Action Create -Slot 1
     Assert-True ($result[-1].Backend -eq 18081 -and $result[-1].TestDatabase -eq 'learnloop_20_test') 'resource plan'
     Expect-Stop 'occupied path' { & $entry -Issue 20 -Action Create -Slot 2 }
     Expect-Stop 'Slot busy' { & $entry -Issue 21 -Action Create -Slot 1 }
+    git worktree add -q --detach '../OpenCode tree' $newHead
+    if ($LASTEXITCODE) { throw 'Could not simulate OpenCode worktree.' }
+    Push-Location '../OpenCode tree'
+    try {
+        Expect-Stop 'latest main' { & $entry -Issue 21 -Action Prepare -PlanHead $newHead }
+        git switch -q --detach $baseline
+        Expect-Stop 'stale plan' { & $entry -Issue 21 -Action Prepare -PlanHead $newHead }
+        Expect-Stop 'existing issue worktree' { & $entry -Issue 20 -Action Prepare -PlanHead $baseline }
+        $fixture.owners = @(@{login='worker'})
+        Expect-Stop 'Existing assignment' { & $entry -Issue 21 -Action Prepare -PlanHead $baseline }
+        $fixture.owners = @()
+        $fixture.open = 11
+        Expect-Stop 'Blocked by #11' { & $entry -Issue 21 -Action Prepare -PlanHead $baseline }
+        $fixture.open = 0
+        & $entry -Issue 21 -Action Prepare -PlanHead $baseline -WhatIf | Out-Null
+        Assert-True (!(git branch --show-current) -and !(git branch --list 'issue-21')) 'preview leaves HEAD detached'
+        $fixture.manual = $true
+        $fixture.notes = @($note)
+        $prepared = & $entry -Issue 21 -Action Prepare -PlanHead $baseline
+        Assert-True ($prepared.CurrentBranch -eq 'issue-21' -and (git rev-parse HEAD) -eq $baseline) 'prepared at original HEAD'
+        $again = & $entry -Issue 21 -Action Prepare -PlanHead $baseline
+        Assert-True ($again.CurrentBranch -eq 'issue-21') 'idempotent preparation'
+        $checked = & $entry -Issue 21 -Action Verify -PlanHead $baseline
+        Assert-True ($checked.CurrentBranch -eq 'issue-21') 'verify on native worktree'
+        git switch -q --detach $baseline
+        Expect-Stop 'Existing issue branch' { & $entry -Issue 21 -Action Prepare -PlanHead $baseline }
+        New-Item -ItemType File -Path local.txt | Out-Null
+        Expect-Stop 'Working tree changed' { & $entry -Issue 21 -Action Prepare -PlanHead $baseline }
+        Assert-True (!(git branch --show-current) -and (Test-Path local.txt)) 'preserve dirty detached worktree'
+    } finally {
+        Pop-Location
+    }
     Set-Location ../learnloop-20
     $verify = & $entry -Issue 20 -Action Verify -PlanHead $baseline
     Assert-True ($verify.CurrentBranch -eq 'issue-20-slot-1') 'correct planned branch'
