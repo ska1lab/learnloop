@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { http } from '@/http/http'
+import { createHttpError, HttpErrorType } from '@/http/tools/enum'
 import { fetchMobileQaMaterialOptionsApi } from '@/api/qaOptions'
 
 vi.mock('@/http/http', () => ({ http: vi.fn() }))
@@ -103,7 +104,12 @@ describe('fetchMobileQaMaterialOptionsApi', () => {
           total: 500,
         } as never
       }
-      throw new Error('403 forbidden on page 2')
+      throw createHttpError({
+        type: HttpErrorType.Business,
+        code: 403,
+        statusCode: 403,
+        message: '403 forbidden on page 2',
+      })
     })
     await expect(fetchMobileQaMaterialOptionsApi('10')).rejects.toThrow('403 forbidden on page 2')
     expect(mockedHttp).toHaveBeenCalledTimes(2)

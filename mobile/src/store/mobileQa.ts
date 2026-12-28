@@ -61,6 +61,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
   const forbiddenMessage = ref('')
   const forbiddenCourseId = ref('')
   const pendingScope = ref<MobileQaScope>({ type: 'ALL_COURSE' })
+  const restrictionRevalidating = ref(false)
 
   let listSeq = 0
   let activeSeq = 0
@@ -499,8 +500,11 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     conversationId: string,
     turnId: string,
     isActive?: () => boolean,
+    revalidationGuard?: () => boolean,
   ): Promise<MobileQaTurn | null> {
     const targetCourse = cid.trim()
+    if (restrictionRevalidating.value)
+      return null
     const epoch = turnEpoch
     const stamp = authKey()
     lastRefreshTransient.value = false
@@ -522,7 +526,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       activeError.value = ''
       replaceTurn(updated)
       if (updated.protectedContent)
-        void revalidateAfterRestriction(targetCourse, conversationId, isActive)
+        void revalidateAfterRestriction(targetCourse, conversationId, revalidationGuard ?? isActive)
       return turns.value.find(item => item.id === turnId) ?? updated
     }
     catch (err) {
@@ -657,6 +661,10 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     // 先本地 fail-closed，再发起复核；不能等待网络返回后才隐藏已确认受限的内容。
     turnEpoch += 1
     failClosedTurns()
+    const permissions = authStore.user?.permissions
+    if (Array.isArray(permissions) && !permissions.includes('course:qa:query'))
+      return false
+    restrictionRevalidating.value = true
     try {
       const detail = await fetchMobileQaConversationApi(targetCourse, conversationId)
       if (
@@ -693,7 +701,6 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
           current
           && (
             (!isActiveMobileQaTurn(current) && isActiveMobileQaTurn(serverTurn))
-            || (current.protectedContent && isActiveMobileQaTurn(serverTurn))
             || changedTerminalDuringRevalidation
           )
         ) {
@@ -701,8 +708,12 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         }
         if (purged) {
           const message = permanent?.protectionMessage
-            || current?.protectionMessage
-            || serverTurn.protectionMessage
+            || (serverTurn.protectionReason === 'PURGED'
+              ? serverTurn.protectionMessage
+              : undefined)
+            || (current?.protectionReason === 'PURGED'
+              ? current.protectionMessage
+              : undefined)
             || '资料已永久清理，回答内容受保护'
           mergedTurn = maskTurn(
             {
@@ -724,6 +735,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
             merged.push(maskTurn(turn))
         }
       }
+      // 复核完成时递增代次，使复核期间启动的旧轮询响应失效，避免回滚合并后的终态。
+      turnEpoch += 1
       activeConversation.value = detail.conversation
       turns.value = merged
       activeError.value = ''
@@ -745,12 +758,17 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       ) {
         return false
       }
+      turnEpoch += 1
       if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return false
       }
       failClosedTurns()
       return false
+    }
+    finally {
+      if (token === restrictSeq && contextSeq === activeSeq)
+        restrictionRevalidating.value = false
     }
   }
 
@@ -865,6 +883,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     forbiddenMessage,
     forbiddenCourseId,
     pendingScope,
+    restrictionRevalidating,
     setCourse,
     startNewConversation,
     loadConversations,

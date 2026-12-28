@@ -1190,6 +1190,127 @@ describe('qa chat page', () => {
     }
   })
 
+  it('stops polling when a protected turn triggers session revalidation', async () => {
+    vi.useFakeTimers()
+    mockedConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'PENDING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    const page = setupPage()
+    await flushAsync()
+    const revalidation = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedConversation.mockReturnValueOnce(revalidation.promise)
+    mockedRefresh.mockResolvedValueOnce(makeTurn({
+      id: 't1',
+      executionStatus: 'PENDING',
+      businessResult: null,
+      protectedContent: true,
+      protectionReason: 'RESTRICTED',
+      answerText: null,
+      citations: [{ number: 1, masked: true, versionNo: 1 }],
+    }))
+    await vi.advanceTimersByTimeAsync(mobileQaPollDelayMs(0))
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(1)
+    expect(useMobileQaStore().restrictionRevalidating).toBe(true)
+    expect(unref(page.turns)[0]?.protectedContent).toBe(true)
+    await vi.advanceTimersByTimeAsync(20000)
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(1)
+    revalidation.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'CANCELLED',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    await flushAsync()
+    expect(useMobileQaStore().restrictionRevalidating).toBe(false)
+    expect(unref(page.turns)[0]?.executionStatus).toBe('CANCELLED')
+    await vi.advanceTimersByTimeAsync(20000)
+    await flushAsync()
+    expect(mockedRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves create idempotency across onUnload and re-entry without unauthorized detail requests for ask-only', async () => {
+    const routerMock = (await import('vue-router')) as unknown as {
+      __replace: ReturnType<typeof vi.fn>
+    }
+    const createResponse = deferred<{ conversation: MobileQaConversationSummary, turn: MobileQaTurn }>()
+    mockedCreate.mockReturnValueOnce(createResponse.promise)
+    const firstPage = setupPage({ courseId: '10', scopeType: 'ALL_COURSE', fresh: '1' })
+    await flushAsync()
+    ;(firstPage.question as { value: string }).value = '卸载前问题'
+    await nextTick()
+    const firstSend = firstPage.sendQuestion()
+    await vi.waitFor(() => expect(mockedCreate).toHaveBeenCalledTimes(1))
+    hooks.onUnload.mock.calls.at(-1)![0]()
+    createResponse.resolve({
+      conversation: makeConversation({ scopeType: 'ALL_COURSE' }),
+      turn: makeTurn({ id: 't1', executionStatus: 'PENDING', businessResult: null, answerText: null, citations: [] }),
+    })
+    await firstSend
+    await flushAsync()
+    expect(routerMock.__replace).not.toHaveBeenCalled()
+    expect(useMobileQaStore().activeConversation).toBeNull()
+
+    const secondPage = setupPage({ courseId: '10', scopeType: 'ALL_COURSE', fresh: '1' })
+    await flushAsync()
+    ;(secondPage.question as { value: string }).value = '卸载前问题'
+    await nextTick()
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation({ scopeType: 'ALL_COURSE' }),
+      turn: makeTurn({ id: 't1', executionStatus: 'PENDING', businessResult: null, answerText: null, citations: [] }),
+    })
+    await secondPage.sendQuestion()
+    await flushAsync()
+    expect(mockedCreate).toHaveBeenCalledTimes(2)
+    expect(mockedCreate.mock.calls[1]?.[2]).toBe(mockedCreate.mock.calls[0]?.[2])
+    expect(unref(secondPage.conversationId)).toBe('c1')
+  })
+
+  it('masks protected ask-only create results without calling query-only revalidation detail', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: ['course:qa:ask'],
+    })
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation({ scopeType: 'ALL_COURSE' }),
+      turn: makeTurn({
+        id: 't1',
+        protectedContent: true,
+        protectionReason: 'RESTRICTED',
+        answerText: 'OLD_PROTECTED',
+        citations: [{ number: 1, masked: true, versionNo: 1 }],
+      }),
+    })
+    const page = setupPage({ courseId: '10', scopeType: 'ALL_COURSE', fresh: '1' })
+    await flushAsync()
+    ;(page.question as { value: string }).value = '仅提问权限问题'
+    await nextTick()
+    await page.sendQuestion()
+    await flushAsync()
+    expect(mockedConversation).not.toHaveBeenCalled()
+    expect(useMobileQaStore().forbidden).toBe(false)
+    expect(unref(page.turns)[0]?.protectedContent).toBe(true)
+    expect(unref(page.turns)[0]?.answerText).toBeNull()
+    expect(JSON.stringify(unref(page.turns))).not.toContain('OLD_PROTECTED')
+  })
+
   it('keeps page B route and content when page A create resolves late', async () => {
     const routerMock = (await import('vue-router')) as unknown as {
       __route: { query: Record<string, unknown> }

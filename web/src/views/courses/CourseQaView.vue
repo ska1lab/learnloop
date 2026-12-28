@@ -342,6 +342,11 @@ function startRestrictionRevalidation() {
   clearPoll()
   failClosedTurns()
   if (!targetCourse || !targetConversation) return
+  if (!canQuery.value) {
+    // 缺少 query 权限时不得自动请求会话详情（否则会触发 403 并误清整课数据）。
+    activeError.value = '受限内容已隐藏，当前账号没有查看会话详情的权限'
+    return
+  }
   void (async () => {
     try {
       const detail = await fetchQaConversationApi(targetCourse, targetConversation)
@@ -375,17 +380,15 @@ function startRestrictionRevalidation() {
           turn.executionStatus !== current.executionStatus
         if (
           current &&
-          ((!isActiveQaTurn(current) && isActiveQaTurn(turn)) ||
-            (current.protectedContent && isActiveQaTurn(turn)) ||
-            changedTerminalDuringRevalidation)
+          ((!isActiveQaTurn(current) && isActiveQaTurn(turn)) || changedTerminalDuringRevalidation)
         ) {
           mergedTurn = current
         }
         if (purged) {
           const message =
             permanent?.protectionMessage ||
-            current?.protectionMessage ||
-            turn.protectionMessage ||
+            (turn.protectionReason === 'PURGED' ? turn.protectionMessage : undefined) ||
+            (current?.protectionReason === 'PURGED' ? current.protectionMessage : undefined) ||
             '资料已永久清理，回答内容受保护'
           mergedTurn = maskQaTurn(
             {

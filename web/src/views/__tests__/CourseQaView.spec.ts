@@ -1804,6 +1804,149 @@ describe('CourseQaView', () => {
     expect(mockedFetchTurn).not.toHaveBeenCalled()
   })
 
+  it('restores server-allowed completed content after revalidation returns an active unprotected turn', async () => {
+    vi.useFakeTimers()
+    const revalidate = deferred<{ conversation: QaConversationSummary; turns: QaTurnVO[] }>()
+    mockedFetchConversation
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [
+          makeTurn({ id: 't1' }),
+          makeTurn({
+            id: 't2',
+            conversationId: 'c1',
+            question: '第二轮',
+            executionStatus: 'GENERATING',
+            businessResult: null,
+            answerText: null,
+            citations: [],
+          }),
+        ],
+      })
+      .mockReturnValueOnce(revalidate.promise)
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    revalidate.resolve({
+      conversation,
+      turns: [
+        makeTurn({
+          protectedContent: true,
+          protectionReason: 'RESTRICTED',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+        makeTurn({
+          id: 't2',
+          conversationId: 'c1',
+          question: '第二轮',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    await flushAsync()
+    expect(container.querySelector('[data-testid="qa-turn-t2"]')?.textContent).not.toContain(
+      '受保护',
+    )
+    mockedFetchTurn.mockResolvedValueOnce(
+      makeTurn({
+        id: 't2',
+        conversationId: 'c1',
+        question: '第二轮',
+        executionStatus: 'COMPLETED',
+        answerText: '恢复允许[1]',
+      }),
+    )
+    await vi.advanceTimersByTimeAsync(1500)
+    await flushAsync()
+    expect(container.querySelector('[data-testid="qa-turn-t2"]')?.textContent).toContain('恢复允许')
+    expect(container.querySelector('[data-testid="qa-turn-t2"]')?.textContent).not.toContain(
+      '受保护',
+    )
+  })
+
+  it('hides protected content on ask-only protected create without calling query-only conversation detail', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      ...auth.user!,
+      permissions: ['course:qa:list', 'course:qa:ask'],
+    })
+    mockedCreate.mockResolvedValueOnce({
+      conversation,
+      turn: makeTurn({
+        id: 't1',
+        protectedContent: true,
+        protectionReason: 'RESTRICTED',
+        answerText: 'OLD_PROTECTED',
+        citations: [{ number: 1, masked: true, versionNo: 1 }],
+      }),
+    })
+    mount()
+    await flushAsync()
+    const input = query('qa-question-input') as HTMLTextAreaElement
+    input.value = '仅提问权限问题'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(query('qa-send-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedCreate).toHaveBeenCalledTimes(1)
+    expect(mockedFetchConversation).not.toHaveBeenCalled()
+    expect(query('qa-forbidden-alert')).toBeNull()
+    expect(query('qa-protected-banner')).toBeTruthy()
+    expect(container.textContent).not.toContain('OLD_PROTECTED')
+  })
+
+  it('uses the server PURGED message when revalidation newly confirms permanent purge', async () => {
+    const revalidate = deferred<{ conversation: QaConversationSummary; turns: QaTurnVO[] }>()
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [makeTurn({ answerText: 'OLD[1]' })] })
+      .mockReturnValueOnce(revalidate.promise)
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    revalidate.resolve({
+      conversation,
+      turns: [
+        makeTurn({
+          protectedContent: true,
+          protectionReason: 'PURGED',
+          protectionMessage: '部分依据已永久删除',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+      ],
+    })
+    await flushAsync()
+    const banner = query('qa-protected-banner')
+    expect(banner?.textContent).toContain('部分依据已永久删除')
+    expect(banner?.textContent).not.toContain('部分依据当前不可访问，已隐藏回答内容')
+  })
+
   it('keeps COMPLETED and FAILED terminal turns while merging a stale active revalidation snapshot', async () => {
     const revalidate = deferred<{ conversation: QaConversationSummary; turns: QaTurnVO[] }>()
     mockedFetchConversation

@@ -177,51 +177,45 @@ function updateConversationQuery(nextConversationId: string) {
 }
 
 function schedulePoll(turn: MobileQaTurn, attempt = 0) {
-  if (!visible || !canQuery.value || !isActiveMobileQaTurn(turn) || !courseId.value || !conversationId.value)
+  if (
+    !visible
+    || !canQuery.value
+    || qaStore.restrictionRevalidating
+    || turn.protectedContent
+    || !isActiveMobileQaTurn(turn)
+    || !courseId.value
+    || !conversationId.value
+  ) {
     return
+  }
   clearPoll()
   const seq = pollSeq
   const targetCourse = courseId.value
   const targetConversation = conversationId.value
   const context = contextEpoch
   const authStamp = authIdentityKey.value
+  const lifecycleCurrent = () =>
+    visible
+    && canQuery.value
+    && context === contextEpoch
+    && authStamp === authIdentityKey.value
+    && courseId.value === targetCourse
+    && conversationId.value === targetConversation
   pollAttempt = attempt
   pollTimer = setTimeout(async () => {
     pollTimer = null
-    if (
-      !visible
-      || seq !== pollSeq
-      || context !== contextEpoch
-      || authStamp !== authIdentityKey.value
-      || courseId.value !== targetCourse
-      || conversationId.value !== targetConversation
-    ) {
+    if (!lifecycleCurrent() || seq !== pollSeq)
       return
-    }
     const updated = await qaStore.refreshTurn(
       targetCourse,
       targetConversation,
       turn.id,
-      () =>
-        visible
-        && canQuery.value
-        && seq === pollSeq
-        && context === contextEpoch
-        && authStamp === authIdentityKey.value
-        && courseId.value === targetCourse
-        && conversationId.value === targetConversation,
+      () => lifecycleCurrent() && seq === pollSeq,
+      lifecycleCurrent,
     )
-    if (
-      !visible
-      || seq !== pollSeq
-      || context !== contextEpoch
-      || authStamp !== authIdentityKey.value
-      || courseId.value !== targetCourse
-      || conversationId.value !== targetConversation
-    ) {
+    if (!lifecycleCurrent() || seq !== pollSeq)
       return
-    }
-    if (qaStore.forbidden) {
+    if (qaStore.forbidden || updated?.protectedContent || qaStore.restrictionRevalidating) {
       clearPoll()
       return
     }
@@ -331,8 +325,10 @@ function applyQuery(options: Record<string, unknown>): boolean {
   historyFailed.value = false
   historyLoading.value = Boolean(nextConversation)
   if (!nextConversation) {
-    qaStore.setCourse(nextCourse)
-    qaStore.startNewConversation(scope.value)
+    const preserveExistingKeys = qaStore.courseId === nextCourse
+    if (!preserveExistingKeys)
+      qaStore.setCourse(nextCourse)
+    qaStore.startNewConversation(scope.value, preserveExistingKeys)
   }
   return true
 }
@@ -341,15 +337,19 @@ async function onRouteReady() {
   await refresh()
 }
 
+function isPageLifecycleCurrent(context: number, authStamp: string): boolean {
+  return context === contextEpoch
+    && authStamp === authIdentityKey.value
+    && visible
+}
+
 function isActionCurrent(
   context: number,
   authStamp: string,
   targetCourse: string,
   targetConversation: string,
 ): boolean {
-  return context === contextEpoch
-    && authStamp === authIdentityKey.value
-    && visible
+  return isPageLifecycleCurrent(context, authStamp)
     && courseId.value === targetCourse
     && conversationId.value === targetConversation
 }
@@ -379,11 +379,11 @@ async function sendQuestion() {
       localActionError.value = '历史会话尚未加载成功，请重试后再提问'
       return
     }
-    const guard = () => isActionCurrent(context, authStamp, targetCourse, targetConversation)
-    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion, guard)
+    const lifecycleGuard = () => isPageLifecycleCurrent(context, authStamp)
+    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion, lifecycleGuard)
     if (!turn)
       return
-    if (!guard())
+    if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
       return
   }
   else {
@@ -392,13 +392,13 @@ async function sendQuestion() {
       localActionError.value = scopeError
       return
     }
-    const guard = () => isActionCurrent(context, authStamp, targetCourse, '')
-    turn = await qaStore.createConversation(targetCourse, targetQuestion, scope.value, guard)
+    const lifecycleGuard = () => isPageLifecycleCurrent(context, authStamp)
+    turn = await qaStore.createConversation(targetCourse, targetQuestion, scope.value, lifecycleGuard)
     if (!turn)
       return
     const created = qaStore.activeConversation
     if (
-      !guard()
+      !isActionCurrent(context, authStamp, targetCourse, '')
       || qaStore.courseId !== targetCourse
       || !created?.id
       || !turn.id
@@ -441,7 +441,7 @@ async function stopTurn(turn: MobileQaTurn) {
   const updated = await qaStore.stopTurn(
     targetCourse,
     turn.id,
-    () => isActionCurrent(context, authStamp, targetCourse, targetConversation),
+    () => isPageLifecycleCurrent(context, authStamp),
   )
   if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
     return
@@ -483,6 +483,7 @@ async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
     targetConversation,
     turn.id,
     () => isActionCurrent(context, authStamp, targetCourse, targetConversation),
+    () => isPageLifecycleCurrent(context, authStamp),
   )
   if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
     return
@@ -603,12 +604,23 @@ watch(citationNeedsDismiss, (invalid) => {
     dismissCitationForProtection()
 })
 
+function invalidatePageContext() {
+  visible = false
+  contextEpoch += 1
+  refreshSeq += 1
+  clearPoll()
+  selectedCitation.value = null
+  copyError.value = ''
+  localActionError.value = ''
+}
+
 function goHub() {
+  invalidatePageContext()
   uni.switchTab({ url: '/pages/qa/index' })
 }
 
 function goBack() {
-  clearPoll()
+  invalidatePageContext()
   uni.navigateBack({
     fail() {
       goHub()
@@ -670,23 +682,11 @@ onShow(() => {
 })
 
 onHide(() => {
-  visible = false
-  contextEpoch += 1
-  refreshSeq += 1
-  clearPoll()
-  selectedCitation.value = null
-  copyError.value = ''
-  localActionError.value = ''
+  invalidatePageContext()
 })
 
 onUnload(() => {
-  visible = false
-  contextEpoch += 1
-  refreshSeq += 1
-  clearPoll()
-  selectedCitation.value = null
-  copyError.value = ''
-  localActionError.value = ''
+  invalidatePageContext()
 })
 
 defineExpose({

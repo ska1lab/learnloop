@@ -605,7 +605,147 @@ describe('useMobileQaStore', () => {
     }))
     await stopping
     expect(store.turns[0]?.executionStatus).toBe('CANCELLED')
+    expect(store.turns[0]?.answerText).toBeNull()
+  })
+
+  it('restores server-allowed completed content after an active revalidation response', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    const revalidation = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedFetchConversation.mockReturnValueOnce(revalidation.promise)
+    const pending = store.revalidateAfterRestriction('10', 'c1')
+    revalidation.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    await pending
+    expect(store.turns[0]?.protectedContent).toBe(false)
+    mockedRefresh.mockResolvedValueOnce(
+      makeTurn({ id: 't1', executionStatus: 'COMPLETED', answerText: '恢复允许[1]' }),
+    )
+    const refreshed = await store.refreshTurn('10', 'c1', 't1')
+    expect(refreshed?.protectedContent).toBe(false)
+    expect(store.turns[0]?.answerText).toBe('恢复允许[1]')
+  })
+
+  it('ignores a poll started during revalidation after the revalidation completes', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'GENERATING',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    const revalidation = deferred<{ conversation: MobileQaConversationSummary, turns: MobileQaTurn[] }>()
+    mockedFetchConversation.mockReturnValueOnce(revalidation.promise)
+    const pending = store.revalidateAfterRestriction('10', 'c1')
+    expect(store.restrictionRevalidating).toBe(true)
+    mockedRefresh.mockResolvedValueOnce(
+      makeTurn({ id: 't1', executionStatus: 'GENERATING', businessResult: null, answerText: null, citations: [] }),
+    )
+    expect(await store.refreshTurn('10', 'c1', 't1')).toBeNull()
+    expect(mockedRefresh).not.toHaveBeenCalled()
+    revalidation.resolve({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          executionStatus: 'CANCELLED',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    await pending
+    expect(store.turns[0]?.executionStatus).toBe('CANCELLED')
+    expect(store.restrictionRevalidating).toBe(false)
+  })
+
+  it('does not request conversation detail revalidation when the account lacks query permission', async () => {
+    const { useAuthStore } = await import('@/store/auth')
+    const auth = useAuthStore()
+    auth.user = {
+      id: 's-ask',
+      username: 'S-ASK',
+      displayName: '仅提问学生',
+      role: 'student',
+      userType: 'student',
+      permissions: ['course:qa:ask'],
+    }
+    auth.accessToken = 'token-ask'
+    await nextTick()
+    mockedCreate.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turn: makeTurn({
+        id: 't1',
+        protectedContent: true,
+        protectionReason: 'RESTRICTED',
+        protectionMessage: '受限',
+        answerText: null,
+        citations: [{ number: 1, masked: true, versionNo: 1 }],
+      }),
+    })
+    const store = useMobileQaStore()
+    store.setCourse('10')
+    await store.createConversation('10', '问题', { type: 'ALL_COURSE' })
+    expect(mockedFetchConversation).not.toHaveBeenCalled()
+    expect(store.forbidden).toBe(false)
     expect(store.turns[0]?.protectedContent).toBe(true)
+    expect(store.turns[0]?.answerText).toBeNull()
+  })
+
+  it('uses server PURGED message when revalidation newly confirms permanent purge', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ id: 't1', answerText: 'OLD[1]' })],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          protectedContent: true,
+          protectionReason: 'PURGED',
+          protectionMessage: '部分依据已永久删除',
+          answerText: null,
+          citations: [{ number: 1, masked: true, versionNo: 1 }],
+        }),
+      ],
+    })
+    await store.revalidateAfterRestriction('10', 'c1')
+    expect(store.turns[0]?.protectionReason).toBe('PURGED')
+    expect(store.turns[0]?.protectionMessage).toBe('部分依据已永久删除')
+    expect(store.turns[0]?.answerText).toBeNull()
   })
 
   it('keeps COMPLETED/FAILED terminals, PURGED flags and newer turns while merging stale revalidation snapshots', async () => {
