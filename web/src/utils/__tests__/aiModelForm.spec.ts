@@ -133,11 +133,23 @@ describe('aiModelForm strict payload builder', () => {
     missingDims.dimensions = ''
     expect(buildAiVersionPayload(missingDims, { mode: 'create' }).error).toContain('dimensions')
 
+    const tooSmallDims = embeddingForm()
+    tooSmallDims.dimensions = '64'
+    expect(buildAiVersionPayload(tooSmallDims, { mode: 'create' }).error).toContain('128')
+
+    const tooLargeDims = embeddingForm()
+    tooLargeDims.dimensions = '8192'
+    expect(buildAiVersionPayload(tooLargeDims, { mode: 'create' }).error).toContain('4096')
+
     const missingMaxInput = embeddingForm()
     missingMaxInput.maxInputLength = ''
     expect(buildAiVersionPayload(missingMaxInput, { mode: 'create' }).error).toContain(
       'maxInputLength',
     )
+
+    const tooSmallMaxInput = embeddingForm()
+    tooSmallMaxInput.maxInputLength = '100'
+    expect(buildAiVersionPayload(tooSmallMaxInput, { mode: 'create' }).error).toContain('200')
 
     const badVersion = embeddingForm()
     badVersion.inputProcessingVersion = 'bad version!'

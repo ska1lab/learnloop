@@ -78,14 +78,19 @@ async function loadOverview(showLoading = true) {
   const controller = new AbortController()
   abortController = controller
   const token = courseToken
+  let succeeded = false
   try {
     const result = await fetchRagIndexOverviewApi(courseId, controller.signal)
     if (unmounted || token !== courseToken) return
     overview.value = result
     errorMessage.value = ''
+    succeeded = true
   } catch (error) {
     if (unmounted || token !== courseToken) return
     if (isApiError(error) && error.kind === 'canceled') return
+    if (isApiError(error) && error.kind === 'forbidden') {
+      overview.value = null
+    }
     errorMessage.value =
       error instanceof Error && error.message ? error.message : '加载索引进度失败，请重试'
   } finally {
@@ -94,7 +99,9 @@ async function loadOverview(showLoading = true) {
       if (abortController === controller) {
         abortController = null
       }
-      schedulePoll()
+      if (succeeded) {
+        schedulePoll()
+      }
     }
   }
 }
@@ -123,17 +130,21 @@ function actionErrorMessage(error: unknown, fallback: string): string {
 
 async function runAction(action: () => Promise<unknown>) {
   if (busy.value) return
+  const token = courseToken
   busy.value = true
   actionError.value = ''
   clearPoll()
   try {
     await action()
+    if (unmounted || token !== courseToken) return
     await loadOverview(false)
   } catch (error) {
+    if (unmounted || token !== courseToken) return
     actionError.value = actionErrorMessage(error, '操作失败，请重试')
   } finally {
-    busy.value = false
-    schedulePoll()
+    if (!unmounted && token === courseToken) {
+      busy.value = false
+    }
   }
 }
 

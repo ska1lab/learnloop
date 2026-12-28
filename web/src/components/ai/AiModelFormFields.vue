@@ -232,7 +232,7 @@ const retriesHint = computed(() => (isChat.value ? '0–3（默认 1）' : '0–
             placeholder="例如 1536"
             data-testid="ai-dimensions-input"
           />
-          <span class="text-[11px] text-muted-foreground">1–8192</span>
+          <span class="text-[11px] text-muted-foreground">128–4096</span>
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="ai-max-input-length">最大输入长度 maxInputLength（必填）</Label>
@@ -243,7 +243,7 @@ const retriesHint = computed(() => (isChat.value ? '0–3（默认 1）' : '0–
             placeholder="例如 8192"
             data-testid="ai-max-input-length-input"
           />
-          <span class="text-[11px] text-muted-foreground">1–1000000</span>
+          <span class="text-[11px] text-muted-foreground">200–1000000</span>
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="ai-max-batch-size">最大批量 maxBatchSize</Label>

@@ -374,4 +374,64 @@ describe('IndexProgressPanel', () => {
       '当前索引任务状态不允许执行该操作',
     )
   })
+
+  it('clears overview and stops polling on 403 or refresh error', async () => {
+    const active = overview({
+      versions: [version({ jobStatus: 'RUNNING', activeJob: true })],
+    })
+    mockedFetchOverview
+      .mockResolvedValueOnce(active)
+      .mockRejectedValueOnce(new ApiError({ kind: 'forbidden', code: 403, message: '无权查看' }))
+
+    mount()
+    await flushAsync()
+    expect(mockedFetchOverview).toHaveBeenCalledTimes(1)
+    expect(query('rag-version-3-7')).not.toBeNull()
+
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushAsync()
+    expect(mockedFetchOverview).toHaveBeenCalledTimes(2)
+    expect(query('rag-version-3-7')).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(9000)
+    await flushAsync()
+    expect(mockedFetchOverview).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores stale action completion and error after switching courseId', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { ref, defineComponent, h } = await import('vue')
+    const courseId = ref('10')
+    let rejectRebuild!: (err: unknown) => void
+    mockedFetchOverview.mockResolvedValue(
+      overview({ versions: [version({ materialName: '课程资料' })] }),
+    )
+    mockedRebuild.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectRebuild = reject
+      }),
+    )
+
+    app = createApp(
+      defineComponent({
+        setup() {
+          return () => h(IndexProgressPanel, { courseId: courseId.value })
+        },
+      }),
+    )
+    app.mount(container)
+    await flushAsync()
+
+    query('rag-rebuild-course-btn')?.click()
+    await flushAsync()
+    expect(mockedRebuild).toHaveBeenCalledTimes(1)
+
+    courseId.value = '20'
+    await flushAsync()
+    rejectRebuild(new Error('旧课程重建失败'))
+    await flushAsync()
+
+    expect(query('rag-index-action-error')).toBeNull()
+    expect(query('rag-rebuild-course-btn')?.hasAttribute('disabled')).toBe(false)
+  })
 })

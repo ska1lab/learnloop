@@ -197,7 +197,7 @@ export function buildAiVersionPayload(
     return { payload }
   }
 
-  const dimensions = parseOptionalInteger(state.dimensions, '向量维度 dimensions', 1, 8192)
+  const dimensions = parseOptionalInteger(state.dimensions, '向量维度 dimensions', 128, 4096)
   if (dimensions.error) return { error: dimensions.error }
   if (dimensions.value === undefined) return { error: '向量化模型必须填写向量维度 dimensions' }
   payload.dimensions = dimensions.value
@@ -205,7 +205,7 @@ export function buildAiVersionPayload(
   const maxInputLength = parseOptionalInteger(
     state.maxInputLength,
     '最大输入长度 maxInputLength',
-    1,
+    200,
     1_000_000,
   )
   if (maxInputLength.error) return { error: maxInputLength.error }
