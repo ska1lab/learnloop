@@ -80,6 +80,10 @@ public class AiModelAdminServiceImpl implements IAiModelAdminService {
     private static final Pattern IDEMPOTENCY_KEY_PATTERN = Pattern.compile("^[\\x21-\\x7E]{1,128}$");
     private static final Pattern INPUT_VERSION_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,32}$");
     private static final int MAX_ROWS_OUTBOX_BATCH = 50;
+    static final int MIN_EMBEDDING_DIMENSIONS = 128;
+    static final int MAX_EMBEDDING_DIMENSIONS = 4096;
+    static final int MIN_EMBEDDING_MAX_INPUT_LENGTH = 200;
+    static final int MAX_EMBEDDING_MAX_INPUT_LENGTH = 1_000_000;
 
     private final AiModelConfigMapper configMapper;
     private final AiModelConfigVersionMapper versionMapper;
@@ -634,6 +638,8 @@ public class AiModelAdminServiceImpl implements IAiModelAdminService {
             Long previousSpaceId = null;
             boolean spaceSwitched = false;
             if (type == AiModelType.EMBEDDING) {
+                // 启用前复核存量配置，避免历史/外部写入的越界参数进入 E06 索引后才发现不受支持。
+                validateEmbeddingParameters(target.getDimensions(), target.getMaxInputLength());
                 String observedRevision = target.getObservedModel();
                 if (observedRevision == null || observedRevision.isBlank()
                         || target.getDimensions() == null || target.getInputProcessingVersion() == null) {
@@ -973,13 +979,8 @@ public class AiModelAdminServiceImpl implements IAiModelAdminService {
                 throw badRequest("向量化模型不允许提交对话专用字段");
             }
             dimensions = bo.getDimensions();
-            if (dimensions == null || dimensions < 1 || dimensions > 8192) {
-                throw badRequest("dimensions 必填且需在 1 到 8192 之间");
-            }
             maxInputLength = bo.getMaxInputLength();
-            if (maxInputLength == null || maxInputLength < 1 || maxInputLength > 1_000_000) {
-                throw badRequest("maxInputLength 必填且需在 1 到 1000000 之间");
-            }
+            validateEmbeddingParameters(dimensions, maxInputLength);
             maxBatchSize = bo.maxBatchSizePresent() && bo.getMaxBatchSize() != null
                     ? bo.getMaxBatchSize() : 16;
             if (maxBatchSize < 1 || maxBatchSize > 2048) {
@@ -1010,6 +1011,21 @@ public class AiModelAdminServiceImpl implements IAiModelAdminService {
         return new ResolvedParams(provider, rawBaseUrl, modelName, action, apiKey, timeoutMs, maxRetries,
                 temperature, maxOutputTokens, contextWindow, streamEnabled, reasoningCompat,
                 dimensions, maxInputLength, maxBatchSize, outputDimensionsEnabled, inputProcessingVersion);
+    }
+
+    /**
+     * 向量模型参数需同时满足 E02 连通性测试与 E06 索引/向量存储（V027：128–4096 维，分块档位要求 maxInputLength ≥ 200）。
+     */
+    static void validateEmbeddingParameters(Integer dimensions, Integer maxInputLength) {
+        if (dimensions == null || dimensions < MIN_EMBEDDING_DIMENSIONS || dimensions > MAX_EMBEDDING_DIMENSIONS) {
+            throw badRequest("dimensions 必填且需在 " + MIN_EMBEDDING_DIMENSIONS
+                    + " 到 " + MAX_EMBEDDING_DIMENSIONS + " 之间");
+        }
+        if (maxInputLength == null || maxInputLength < MIN_EMBEDDING_MAX_INPUT_LENGTH
+                || maxInputLength > MAX_EMBEDDING_MAX_INPUT_LENGTH) {
+            throw badRequest("maxInputLength 必填且需在 " + MIN_EMBEDDING_MAX_INPUT_LENGTH
+                    + " 到 " + MAX_EMBEDDING_MAX_INPUT_LENGTH + " 之间");
+        }
     }
 
     private String validateModelName(String raw) {

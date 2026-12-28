@@ -1,6 +1,6 @@
 # 课程级 RAG 问答与引用追溯
 
-> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端、M3-E04 独立文档解析组件（#98）与 M3-E05 三端页面（#99：管理员模型配置 Web、教师资料 Web、学生资料 H5，已完成真实登录/授权/PDF Range/删除恢复联调）已实现（含上传/替换、版本与回收站、隐藏内容检测与确认、教师/学生接口、原件 Range 下载、五类文档解析分块及基础预览/下载），索引、检索、问答待开发；见[阶段、任务依赖及范围](rag-delivery.md)。
+> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端、M3-E04 独立文档解析组件（#98）、M3-E05 三端页面（#99：管理员模型配置 Web、教师资料 Web、学生资料 H5，已合入 main）与 M3-E06 索引执行、向量存储、版本切换与重建（#100）后端及独立进度组件已实现（含持久化索引任务消费、pgvector 写入、候选版本原子切换、向量空间切换暂停与手动重建、清理钩子及教师索引接口，并已在真实 PostgreSQL 17 + pgvector 下通过集成测试）；进度组件页面接入、检索与问答待开发；见[阶段、任务依赖及范围](rag-delivery.md)。
 
 ## 职责与边界
 
@@ -8,8 +8,8 @@
 
 ## 离线索引流程（资料入库）
 
-1. 教师上传课程资料并绑定 `course_id` 和可见范围，可按[教学要素关联规则](course-knowledge.md#教学要素关联)关联本课程的多个知识点。E03 已实现该步后端的文件格式与大小校验、课程配额、同课判重、幂等上传/替换、私有原件分片存储与原子切换、PPTX 隐藏页/备注检测（`CLEAR`/`HIDDEN_DETECTED`/`INDETERMINATE`，仅全课开放前须教师逐版本确认）、删除/恢复与到期永久清理；切片与向量化尚未接入 `rag_index_job`。
-2. [索引任务](../adr/0016-persistent-index-jobs-with-leases.md)异步解析 PDF、PPTX、DOCX、TXT 或 Markdown，按[原文单元分块](../adr/0015-preserve-source-boundaries-when-chunking.md)。
+1. 教师上传课程资料并绑定 `course_id` 和可见范围，可按[教学要素关联规则](course-knowledge.md#教学要素关联)关联本课程的多个知识点。E03 已实现该步后端的文件格式与大小校验、课程配额、同课判重、幂等上传/替换、私有原件分片存储与原子切换、PPTX 隐藏页/备注检测（`CLEAR`/`HIDDEN_DETECTED`/`INDETERMINATE`，仅全课开放前须教师逐版本确认）、删除/恢复与到期永久清理；E06 已实现 `rag_index_job` 消费者：`IndexJobWorker` 有界线程池认领任务，`IndexJobRunner` 在事务外调用 E04 解析器、按原文单元分块并调用激活的 Embedding 模型写入 `rag_chunk_embedding`；教师可通过 `/api/web/courses/{courseId}/rag-index` 查看索引进度、预览与维护任务。
+2. [索引任务](../adr/0016-persistent-index-jobs-with-leases.md)异步解析 PDF、PPTX、DOCX、TXT 或 Markdown，按[原文单元分块](../adr/0015-preserve-source-boundaries-when-chunking.md)。E06 实现 `SAFETY_CHECK → PARSING → EMBEDDING → PUBLISH` 阶段、租约续租与过期回收、`BLOCKED` 重检（模型恢复/隐藏确认/空间切换）、30s/120s 退避最多 2 次重试、候选版本原子切换（旧版转 `HISTORY`）与维护性重建；向量空间切换时受影响课程暂停为 `REBUILD_REQUIRED`，须教师手动逐资料或整课重建，全部完成或显式排除后恢复 `READY`。
 3. 每条切片须能定位到 `course_id`、`material_id`、`material_name`、`visibility`、`page_or_section`、`version` 和 `chunk_index`。检索时关联资料取得当前名称、可见性和知识点，引用位置取自原文，知识点路径不能替代原文位置。
 4. 生成 Embedding 向量写入 `pgvector` 表，并更新资料索引状态（`PENDING` / `INDEXING` / `READY` / `FAILED`）。
 5. 资料版本更新后，旧版本切片应退出当前有效检索范围；资料删除或权限撤销时，不得继续检索或泄露受限原文。
@@ -64,10 +64,11 @@ E05 已在系统管理实现“模型配置”（`SystemAiModelsView.vue`，独�
 
 模块分工、核心表、迁移顺序、资源路径与权限、错误与轮次状态、幂等、审计及留存见 [M3 工程契约](rag-engineering.md)。
 
-- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/`（E03 `material/` 的 `domain/{entity,bo,vo}`、`service/impl`、`storage`、`validation`、`maintenance`、`mapper`；其余子包待建）
+- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/`（E03 `material/` 的 `domain/{entity,bo,vo}`、`service/impl`、`storage`、`validation`、`maintenance`、`mapper`；E06 `indexing/` 的 `config`、`domain`、`mapper`、`service`、`support`；`retrieval/`、`qa/` 待建）
 - 已实现解析组件（M3-E04 #98）：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/parser/`。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)` 只接收已授权文件名与字节（不接收路径或 URL），输出不可变 `ParsedMaterial`（原文单元、切片、预览、覆盖、告警、Office 信号），失败抛 `MaterialParseException(ParseFailureCode)`；不访问数据库、网络或模型。
-- XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`（E03 位于 `material/`）
-- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`；E03 已实现 `WebCourseMaterialController` 与 `MobileCourseMaterialController`）
+- 已实现索引执行（M3-E06 #100）：`indexing/service/`（`IndexJobWorker`、`IndexJobClaimService`、`IndexJobRunner`、`IndexPublishService`、`IndexingEmbeddingSpaceSwitchSupport`、`IndexPurgeHook`、`RagIndexServiceImpl`、`IndexCourseStateService`）与 `indexing/support/`；`docs/subsystems/rag-engineering.md` 记录部署、配置、错误码与接口契约。
+- XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`（E03 位于 `material/`，E06 位于 `indexing/`）
+- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`；E03 已实现 `WebCourseMaterialController` 与 `MobileCourseMaterialController`，E06 已实现 `WebCourseRagIndexController`；E06 进度组件 `web/src/components/rag/IndexProgressPanel.vue` 尚未接入页面）
 - 前端（M3-E05 #99）：Web 模型配置位于 `web/src/{types/aiModel.ts,api/aiModels.ts,utils/aiModelForm.ts,components/ai/,views/SystemAiModelsView.vue}`；Web 资料位于 `web/src/{types/material.ts,api/materials.ts,utils/materialFiles.ts,utils/pdfPreview.ts,components/materials/,views/GlobalMaterialsView.vue,views/courses/CourseMaterialsView.vue}`；Mobile 资料位于 `mobile/src/{http/,api/materials.ts,store/mobileMaterials.ts,components/MobileMaterialTab.vue,pages/course/detail.vue,pages/course/material-detail.vue,utils/pdfPreview.ts}`；PDF.js 本地资源由两端 `vite.config.ts` 复制至构建产物 `vendor/pdfjs/`，无外部 CDN。
 
 ## 待补充（业务开发落地后）

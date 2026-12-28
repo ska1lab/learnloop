@@ -1,0 +1,401 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.indexing.mapper.IndexStateMapper">
+
+    <sql id="courseStateColumns">
+        course_id, state, required_space_id, required_at, required_by, resumed_at,
+        version, creator, create_time, updater, update_time
+    </sql>
+
+    <sql id="targetColumns">
+        id, course_id, space_id, material_id, version_id, state,
+        failure_code, failure_reason, excluded_at, excluded_by,
+        creator, create_time, updater, update_time
+    </sql>
+
+    <select id="selectCourseState" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseIndexState" flushCache="true">
+        SELECT <include refid="courseStateColumns"/>
+        FROM rag_course_index_state
+        WHERE course_id = #{courseId}
+    </select>
+
+    <select id="selectCourseStateForUpdate" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseIndexState" flushCache="true">
+        SELECT <include refid="courseStateColumns"/>
+        FROM rag_course_index_state
+        WHERE course_id = #{courseId}
+        FOR UPDATE
+    </select>
+
+    <insert id="upsertCoursePaused">
+        INSERT INTO rag_course_index_state (
+            course_id, state, required_space_id, required_at, required_by, resumed_at,
+            version, creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, 'REBUILD_REQUIRED', #{requiredSpaceId}, #{now}, #{requiredBy}, NULL,
+            1, #{actor}, #{now}, #{actor}, #{now}
+        )
+        ON CONFLICT (course_id) DO UPDATE SET
+            state = 'REBUILD_REQUIRED',
+            required_space_id = EXCLUDED.required_space_id,
+            required_at = EXCLUDED.required_at,
+            required_by = EXCLUDED.required_by,
+            resumed_at = NULL,
+            version = rag_course_index_state.version + 1,
+            updater = EXCLUDED.updater,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <update id="resumeCourseIfResolved">
+        UPDATE rag_course_index_state s
+        SET state = 'READY',
+            required_space_id = NULL,
+            required_at = NULL,
+            required_by = NULL,
+            resumed_at = #{now},
+            version = s.version + 1,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE s.course_id = #{courseId}
+          AND s.state = 'REBUILD_REQUIRED'
+          AND NOT EXISTS (
+              SELECT 1 FROM rag_course_rebuild_target t
+              JOIN course_material m
+                ON m.id = t.material_id
+               AND m.course_id = t.course_id
+               AND m.deleted = FALSE
+               AND m.purged_at IS NULL
+              WHERE t.course_id = s.course_id
+                AND t.space_id = s.required_space_id
+                AND t.state IN ('PENDING', 'FAILED')
+          )
+    </update>
+
+    <update id="resumeResolvedPausedCourses">
+        UPDATE rag_course_index_state s
+        SET state = 'READY',
+            required_space_id = NULL,
+            required_at = NULL,
+            required_by = NULL,
+            resumed_at = #{now},
+            version = s.version + 1,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE s.state = 'REBUILD_REQUIRED'
+          AND NOT EXISTS (
+              SELECT 1 FROM rag_course_rebuild_target t
+              JOIN course_material m
+                ON m.id = t.material_id
+               AND m.course_id = t.course_id
+               AND m.deleted = FALSE
+               AND m.purged_at IS NULL
+              WHERE t.course_id = s.course_id
+                AND t.space_id = s.required_space_id
+                AND t.state IN ('PENDING', 'FAILED')
+          )
+    </update>
+
+    <select id="countUnresolvedTargets" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_course_rebuild_target
+        WHERE course_id = #{courseId}
+          AND space_id = #{spaceId}
+          AND state IN ('PENDING', 'FAILED')
+    </select>
+
+    <select id="selectTargetsByCourseAndSpace" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseRebuildTarget" flushCache="true">
+        SELECT <include refid="targetColumns"/>
+        FROM rag_course_rebuild_target
+        WHERE course_id = #{courseId}
+          AND space_id = #{spaceId}
+        ORDER BY id
+    </select>
+
+    <select id="selectTargetsByCourse" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseRebuildTarget" flushCache="true">
+        SELECT <include refid="targetColumns"/>
+        FROM rag_course_rebuild_target
+        WHERE course_id = #{courseId}
+        ORDER BY id
+    </select>
+
+    <select id="selectUnresolvedTargetsByCourse" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseRebuildTarget" flushCache="true">
+        SELECT <include refid="targetColumns"/>
+        FROM rag_course_rebuild_target
+        WHERE course_id = #{courseId}
+          AND space_id = #{spaceId}
+          AND state IN ('PENDING', 'FAILED')
+        ORDER BY id
+    </select>
+
+    <select id="selectUnresolvedTargetsForPausedCourses" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseRebuildTarget" flushCache="true">
+        SELECT t.id, t.course_id, t.space_id, t.material_id, t.version_id, t.state,
+               t.failure_code, t.failure_reason, t.excluded_at, t.excluded_by,
+               t.creator, t.create_time, t.updater, t.update_time
+        FROM rag_course_rebuild_target t
+        JOIN rag_course_index_state s ON s.course_id = t.course_id
+        JOIN course_material m
+          ON m.id = t.material_id
+         AND m.course_id = t.course_id
+         AND m.deleted = FALSE
+         AND m.purged_at IS NULL
+        WHERE s.state = 'REBUILD_REQUIRED'
+          AND t.space_id = s.required_space_id
+          AND t.state IN ('PENDING', 'FAILED')
+        ORDER BY t.course_id, t.id
+    </select>
+
+    <select id="selectTargetById" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseRebuildTarget" flushCache="true">
+        SELECT <include refid="targetColumns"/>
+        FROM rag_course_rebuild_target
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectTargetByIdForUpdate" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseRebuildTarget" flushCache="true">
+        SELECT <include refid="targetColumns"/>
+        FROM rag_course_rebuild_target
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectTargetByScope" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagCourseRebuildTarget" flushCache="true">
+        SELECT <include refid="targetColumns"/>
+        FROM rag_course_rebuild_target
+        WHERE course_id = #{courseId}
+          AND space_id = #{spaceId}
+          AND version_id = #{versionId}
+        LIMIT 1
+    </select>
+
+    <insert id="upsertTargetPreservingResolved">
+        INSERT INTO rag_course_rebuild_target (
+            course_id, space_id, material_id, version_id, state,
+            creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{spaceId}, #{materialId}, #{versionId}, 'PENDING',
+            #{actor}, #{now}, #{actor}, #{now}
+        )
+        ON CONFLICT (course_id, space_id, version_id) DO UPDATE SET
+            state = CASE
+                WHEN rag_course_rebuild_target.state = 'FAILED' THEN 'PENDING'
+                ELSE rag_course_rebuild_target.state
+            END,
+            failure_code = CASE
+                WHEN rag_course_rebuild_target.state = 'FAILED' THEN NULL
+                ELSE rag_course_rebuild_target.failure_code
+            END,
+            failure_reason = CASE
+                WHEN rag_course_rebuild_target.state = 'FAILED' THEN NULL
+                ELSE rag_course_rebuild_target.failure_reason
+            END,
+            updater = EXCLUDED.updater,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <insert id="upsertTargetResetPending">
+        INSERT INTO rag_course_rebuild_target (
+            course_id, space_id, material_id, version_id, state,
+            creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{spaceId}, #{materialId}, #{versionId}, 'PENDING',
+            #{actor}, #{now}, #{actor}, #{now}
+        )
+        ON CONFLICT (course_id, space_id, version_id) DO UPDATE SET
+            state = 'PENDING',
+            failure_code = NULL,
+            failure_reason = NULL,
+            excluded_at = NULL,
+            excluded_by = NULL,
+            updater = EXCLUDED.updater,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <update id="resetTargetPending">
+        UPDATE rag_course_rebuild_target
+        SET state = 'PENDING',
+            failure_code = NULL,
+            failure_reason = NULL,
+            excluded_at = NULL,
+            excluded_by = NULL,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND state = 'EXCLUDED'
+    </update>
+
+    <update id="markTargetReady">
+        UPDATE rag_course_rebuild_target
+        SET state = 'READY',
+            failure_code = NULL,
+            failure_reason = NULL,
+            excluded_at = NULL,
+            excluded_by = NULL,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE course_id = #{courseId}
+          AND space_id = #{spaceId}
+          AND version_id = #{versionId}
+          AND state IN ('PENDING', 'FAILED')
+    </update>
+
+    <update id="markTargetFailed">
+        UPDATE rag_course_rebuild_target
+        SET state = 'FAILED',
+            failure_code = #{failureCode},
+            failure_reason = #{failureReason},
+            updater = #{actor},
+            update_time = #{now}
+        WHERE course_id = #{courseId}
+          AND space_id = #{spaceId}
+          AND version_id = #{versionId}
+          AND state IN ('PENDING', 'FAILED')
+    </update>
+
+    <update id="excludeTarget">
+        UPDATE rag_course_rebuild_target
+        SET state = 'EXCLUDED',
+            excluded_at = #{now},
+            excluded_by = #{actorUserId},
+            updater = #{actor},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND state = 'FAILED'
+    </update>
+
+    <delete id="deleteTargetsByMaterial">
+        DELETE FROM rag_course_rebuild_target
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+    </delete>
+
+    <delete id="deleteTargetsByVersion">
+        DELETE FROM rag_course_rebuild_target
+        WHERE course_id = #{courseId}
+          AND version_id = #{versionId}
+    </delete>
+
+    <select id="selectSearchableCurrentVersionsBySpace" resultType="cn.learnloop.system.ai.indexing.domain.vo.IndexVersionKey" flushCache="true">
+        SELECT DISTINCT e.course_id, e.material_id, e.version_id
+        FROM rag_chunk_embedding e
+        JOIN rag_chunk_set cs ON cs.id = e.chunk_set_id AND cs.course_id = e.course_id AND cs.active = TRUE
+        JOIN course_material_version v
+          ON v.id = e.version_id AND v.course_id = e.course_id AND v.material_id = e.material_id
+         AND v.state = 'CURRENT'
+        JOIN course_material m
+          ON m.id = e.material_id AND m.course_id = e.course_id
+         AND m.current_version_id = e.version_id
+         AND m.deleted = FALSE AND m.purged_at IS NULL
+        JOIN course c ON c.id = e.course_id AND c.deleted = FALSE
+        WHERE e.space_id = #{spaceId}
+        ORDER BY e.course_id, e.material_id, e.version_id
+    </select>
+
+    <select id="selectCurrentVersionsForRebuild" resultType="cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion" flushCache="true">
+        SELECT v.id, v.course_id, v.material_id, v.file_id, v.version_no, v.original_file_name,
+               v.state, v.index_status, v.hidden_content_status, v.hidden_confirmed_by, v.hidden_confirmed_at,
+               v.failure_code, v.failure_reason, v.creator, v.create_time, v.updater, v.update_time
+        FROM course_material m
+        JOIN course_material_version v
+          ON v.id = m.current_version_id AND v.material_id = m.id AND v.course_id = m.course_id
+        WHERE m.course_id = #{courseId}
+          AND m.deleted = FALSE
+          AND m.purged_at IS NULL
+          AND v.state = 'CURRENT'
+        ORDER BY m.id
+    </select>
+
+    <update id="markVersionIndexing">
+        UPDATE course_material_version
+        SET index_status = 'INDEXING',
+            failure_code = NULL,
+            failure_reason = NULL,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE id = #{versionId}
+          AND index_status IN ('PENDING', 'FAILED')
+    </update>
+
+    <update id="markVersionPending">
+        UPDATE course_material_version v
+        SET index_status = 'PENDING',
+            failure_code = NULL,
+            failure_reason = NULL,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE v.id = #{versionId}
+          AND v.index_status = 'INDEXING'
+          AND NOT EXISTS (
+              SELECT 1 FROM rag_index_job j
+              WHERE j.version_id = v.id
+                AND j.status = 'RUNNING'
+          )
+    </update>
+
+    <update id="resetIndexingVersionsByCourse">
+        UPDATE course_material_version v
+        SET index_status = 'PENDING',
+            failure_code = NULL,
+            failure_reason = NULL,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE v.course_id = #{courseId}
+          AND v.index_status = 'INDEXING'
+          AND NOT EXISTS (
+              SELECT 1 FROM rag_index_job j
+              WHERE j.version_id = v.id
+                AND j.status = 'RUNNING'
+          )
+    </update>
+
+    <update id="resetOrphanedIndexingVersions">
+        UPDATE course_material_version v
+        SET index_status = 'PENDING',
+            failure_code = NULL,
+            failure_reason = NULL,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE v.index_status = 'INDEXING'
+          AND NOT EXISTS (
+              SELECT 1 FROM rag_index_job j
+              WHERE j.version_id = v.id
+                AND j.status = 'RUNNING'
+          )
+    </update>
+
+    <update id="markVersionReady">
+        UPDATE course_material_version
+        SET index_status = 'READY',
+            failure_code = NULL,
+            failure_reason = NULL,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND id = #{versionId}
+    </update>
+
+    <update id="markVersionFailed">
+        UPDATE course_material_version
+        SET index_status = 'FAILED',
+            failure_code = #{failureCode},
+            failure_reason = #{failureReason},
+            updater = #{actor},
+            update_time = #{now}
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND id = #{versionId}
+          AND index_status &lt;&gt; 'READY'
+    </update>
+
+    <update id="switchCurrentVersion">
+        UPDATE course_material
+        SET current_version_id = #{newVersionId},
+            version = version + 1,
+            updater = #{actor},
+            update_time = #{now}
+        WHERE id = #{materialId}
+          AND course_id = #{courseId}
+          AND version = #{expectedMaterialVersion}
+          AND current_version_id IS NOT DISTINCT FROM #{expectedCurrentVersionId}
+          AND deleted = FALSE
+          AND purged_at IS NULL
+    </update>
+</mapper>

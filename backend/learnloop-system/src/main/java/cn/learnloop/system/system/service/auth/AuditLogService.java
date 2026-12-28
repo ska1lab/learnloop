@@ -48,7 +48,8 @@ public class AuditLogService {
             "source", "snapshotId", "sequenceNo", "metricVersion", "scope",
             "overviewRowCount", "studentRowCount", "taskRowCount", "knowledgeRowCount",
             "modelType", "configId", "versionNo", "changedFields", "testOutcome",
-            "failureCategory", "spaceId", "previousSpaceId", "credentialAction", "globalDisabled"
+            "failureCategory", "spaceId", "previousSpaceId", "credentialAction", "globalDisabled",
+            "jobId", "materialId", "versionId", "jobKind", "targetState"
     );
 
     private static final Object OUTBOX_FLUSH_SYNC_KEY = new Object();

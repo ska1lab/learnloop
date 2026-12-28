@@ -113,6 +113,8 @@ class CourseMaterialPostgresTest {
         registry.add("learnloop.demo.enabled", () -> "false");
         registry.add("learnloop.material.storage-dir", () -> STORAGE_DIR.toString());
         registry.add("learnloop.material.maintenance.enabled", () -> "false");
+        // E03 测试只验证任务登记为 PENDING；E06 调度器由索引集成测试显式关闭后手动驱动。
+        registry.add("learnloop.indexing.enabled", () -> "false");
     }
 
     @AfterAll

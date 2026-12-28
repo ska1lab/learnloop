@@ -13,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -63,6 +64,7 @@ class AiEmbeddingSwitchPostgresTest {
     private static final String MASTER_KEY = Base64.getEncoder()
             .encodeToString("fedcba9876543210fedcba9876543210".getBytes(StandardCharsets.UTF_8));
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final String EMBEDDING_VECTOR = "0.1,".repeat(127) + "0.1";
 
     static final List<EmbeddingSpaceSwitchContext> SWITCHES = new ArrayList<>();
     static final AtomicBoolean FAIL_SWITCH = new AtomicBoolean(false);
@@ -84,6 +86,7 @@ class AiEmbeddingSwitchPostgresTest {
     @TestConfiguration
     static class SwitchSupportConfig {
         @Bean
+        @Primary
         EmbeddingSpaceSwitchSupport testEmbeddingSpaceSwitchSupport() {
             return context -> {
                 if (FAIL_SWITCH.get()) {
@@ -159,9 +162,9 @@ class AiEmbeddingSwitchPostgresTest {
                 }
             }
             String response = """
-                    {"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.5,0.6,0.7]}],
+                    {"object":"list","data":[{"object":"embedding","index":0,"embedding":[%s]}],
                      "model":"%s-obs","usage":{"prompt_tokens":2,"total_tokens":2}}
-                    """.formatted(model);
+                    """.formatted(EMBEDDING_VECTOR, model);
             byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
@@ -192,7 +195,7 @@ class AiEmbeddingSwitchPostgresTest {
         String createBody = """
                 {"modelType":"EMBEDDING","name":"可切换向量模型","provider":"OPENAI_COMPATIBLE",
                  "baseUrl":"%s","modelName":"embed-x","credentialAction":"REPLACE","apiKey":"%s",
-                 "timeoutMs":5000,"maxRetries":0,"dimensions":3,"maxInputLength":512,
+                 "timeoutMs":5000,"maxRetries":0,"dimensions":128,"maxInputLength":512,
                  "maxBatchSize":16,"outputDimensionsEnabled":false,"inputProcessingVersion":"v1"}
                 """.formatted(embeddingBaseUrl, EMBED_SECRET_X);
         long configId = Long.parseLong(okData(send("POST", "/api/web/system/ai-models", token, createBody)).path("id").asText());
@@ -211,7 +214,7 @@ class AiEmbeddingSwitchPostgresTest {
         // 新版本改用不同模型名（同维度仍语义不同）
         String v2Body = """
                 {"expectedConfigVersion":2,"provider":"OPENAI_COMPATIBLE","baseUrl":"%s","modelName":"embed-y",
-                 "credentialAction":"REPLACE","apiKey":"%s","timeoutMs":5000,"maxRetries":0,"dimensions":3,
+                 "credentialAction":"REPLACE","apiKey":"%s","timeoutMs":5000,"maxRetries":0,"dimensions":128,
                  "maxInputLength":512,"maxBatchSize":16,"outputDimensionsEnabled":false,"inputProcessingVersion":"v1"}
                 """.formatted(embeddingBaseUrl, EMBED_SECRET_Y);
         okData(send("POST", "/api/web/system/ai-models/" + configId + "/versions", token, v2Body));
@@ -253,7 +256,7 @@ class AiEmbeddingSwitchPostgresTest {
         assertEquals("OPENAI_COMPATIBLE", ctx.provider());
         assertEquals("embed-y", ctx.modelName());
         assertEquals("embed-y-obs", ctx.observedModelRevision());
-        assertEquals(3, ctx.dimensions());
+        assertEquals(128, ctx.dimensions());
         assertEquals("v1", ctx.inputProcessingVersion());
         assertNotEquals(keyX, ctx.nextSpaceKey());
         long spaceY = ctx.nextSpaceId();
@@ -273,7 +276,7 @@ class AiEmbeddingSwitchPostgresTest {
         SWITCHES.clear();
         String v3Body = """
                 {"expectedConfigVersion":4,"provider":"OPENAI_COMPATIBLE","baseUrl":"%s","modelName":"embed-x",
-                 "credentialAction":"REPLACE","apiKey":"%s","timeoutMs":5000,"maxRetries":0,"dimensions":3,
+                 "credentialAction":"REPLACE","apiKey":"%s","timeoutMs":5000,"maxRetries":0,"dimensions":128,
                  "maxInputLength":512,"maxBatchSize":16,"outputDimensionsEnabled":false,"inputProcessingVersion":"v1"}
                 """.formatted(embeddingBaseUrl, EMBED_SECRET_X);
         okData(send("POST", "/api/web/system/ai-models/" + configId + "/versions", token, v3Body));
