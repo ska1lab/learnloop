@@ -1,6 +1,6 @@
 # M3 课程资料、模型与问答工程契约
 
-> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）、独立文档解析组件（M3-E04，#98）与三端页面（M3-E05，#99：管理员模型配置 Web、教师资料 Web、学生资料 H5）已实现；索引、检索与问答仍为待实现基线。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
+> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）、独立文档解析组件（M3-E04，#98）、三端页面（M3-E05，#99：管理员模型配置 Web、教师资料 Web、学生资料 H5）与索引执行（M3-E06，#100，`indexing` 非 parser 子包、`/api/web/courses/{courseId}/rag-index`、`V027–V028`）已实现；检索与问答仍为待实现基线。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
 
 ## 模块与数据模型
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `model` | 模型配置、凭据、客户端注册与调用 | `ai_model_config`、`ai_model_config_version`、`ai_embedding_space` |
 | `material` | 资料、版本、原件、回收站、知识点关联、配额、幂等与访问日志（E03 已实现） | `course_material`、`course_material_version`、`course_material_file`、`course_material_knowledge_point`、`course_material_quota`、`course_material_idempotency`、`course_material_access_log`（另有 E03 前置的 `rag_index_job`） |
-| `indexing` | 解析、分块、向量化和任务调度 | `rag_chunk_set`、`rag_document_chunk`、`rag_chunk_embedding`、`rag_index_job`、`rag_course_index_state` |
+| `indexing` | 解析、分块、向量化和任务调度（E06 已实现 worker/engine/管理服务/清理钩子/空间切换适配；E04 parser 已实现） | `rag_chunk_set`、`rag_document_chunk`、`rag_chunk_embedding`、`rag_index_job`、`rag_course_index_state`、`rag_course_rebuild_target` |
 | `retrieval` | 授权检索、证据选择 | 关联成员、资料、版本、切片与向量，执行[受控 SQL](../adr/0007-custom-pgvector-table-over-spring-ai-vectorstore.md) |
 | `qa` | 会话范围、轮次、回答、证据、引用与反馈 | `rag_conversation`、`rag_conversation_material`、`rag_qa_turn`、`rag_qa_evidence`、`rag_qa_citation`、`rag_qa_feedback` |
 | `monitoring` | 调用明细、运行指标和质量汇总 | `ai_invocation_log` |
@@ -38,7 +38,7 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 | 资源路径 | 操作边界 |
 | --- | --- |
 | W、M 下的 `/materials` | 教师查阅、上传、编辑、替换、删除、恢复及确认隐藏内容（`POST .../versions/{versionId}/confirm-hidden-content`）；另有 `/quota` 与 `GET .../versions/{versionId}/original`。学生仅查阅和下载获授权的资料。E03 已实现后端接口，Web/H5 页面待接入 |
-| W 下的 `/rag-index` | 本课教师维护索引 |
+| W 下的 `/rag-index` | 本课教师维护索引（E06 已实现 `GET /`、`GET /materials/{materialId}/versions/{versionId}/preview`、`POST /rebuild`、`POST /jobs/{jobId}/retry`、`POST /jobs/{jobId}/cancel`、`POST /rebuild/targets/{targetId}/exclude`、`POST /materials/{materialId}/versions/{versionId}/restore`；要求 `course:rag:{list,rebuild,retry,cancel,exclude}` 与教师课程成员，恢复版本要求 `course:material:replace`；Web `IndexProgressPanel` 组件已提供但尚未接入页面路由） |
 | W、M 下的 `/conversations` | 本人会话与历史。首问可在一次请求中原子创建会话和首轮 |
 | `/conversations/{conversationId}/turns` | 同一课程路径下本人提交、查询轮次及管理本人反馈 |
 | `/conversations/{conversationId}/turns/{turnId}/citations/{citationId}` | 同一课程路径下核对本人轮次及原文授权 |
@@ -185,7 +185,7 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 ### 向量空间门禁
 
 - 语义空间键 `AiSpaceKey.compute(provider, modelName, observedModel, dimensions, inputProcessingVersion)`；首次启用 Embedding 创建空间并绑定版本。
-- 当前存在生效 Embedding 且新版本语义键不同时：无 `EmbeddingSpaceSwitchSupport` 实现返回 `300201`（基线行为，原生效配置/版本/空间保持不变，禁止混搜）；有实现但未显式 `confirmSpaceChange=true` 返回 `300202`。
+- 当前存在生效 Embedding 且新版本语义键不同时：无 `EmbeddingSpaceSwitchSupport` 实现返回 `300201`（基线行为，原生效配置/版本/空间保持不变，禁止混搜）；有实现但未显式 `confirmSpaceChange=true` 返回 `300202`。E06 已提供 `IndexingEmbeddingSpaceSwitchSupport` 实现，因此当前运行时未确认切换返回 `300202`，确认后按下方流程切换（`300201` 仅保留为无 SPI 实现的兼容分支）。
 - 若提供 SPI 实现并通过确认：在同一启用事务内先创建/激活新空间、调用 `support.prepareSwitch(context)`（含 configId、versionNo、actorUserId、前后空间 ID/键、provider、modelName、observedRevision、dimensions、inputProcessingVersion），随后退役旧空间并切换版本；SPI 抛异常则整个事务回滚，原状态与空间均不变。
 - 语义键未变（仅更换密钥/超时/重试等）复用既有空间，无需确认，也不触发 SPI。
 
@@ -269,3 +269,23 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 - 依赖：`web/package.json`、`mobile/package.json` 与对应 `pnpm-lock.yaml` 锁定 `pdfjs-dist@6.5.438`，无其他新增运行时依赖。
 - 自动化测试位置：Web `web/src/{api,utils,config,router,components/materials,views}/**/__tests__/*.spec.ts`（含 `requestBinary.spec.ts`、`pdfPreview.spec.ts`、`SystemAiModelsView.spec.ts`、`CourseMaterialsReplaceIntegration.spec.ts`、`CourseMaterialsView.spec.ts` 等）；Mobile `mobile/src/{http,api,store,router,components,pages/course,utils}/**/__tests__/*.spec.ts`（含 `utils/__tests__/pdfjsAssets.spec.ts` 等）。
 - 结论（2026-12-28，命令退出码均为 0）：Web 经复审修复后复跑 `pnpm lint`/`pnpm format:check`/`pnpm type-check` 通过，`pnpm test:unit` 50 个文件 370 项通过，`pnpm build` 成功；Mobile `pnpm build:h5` → `pnpm type-check`/`pnpm lint`/`pnpm test:run`（25 个文件 194 项通过）→ 复跑 `pnpm build:h5` 成功；两端构建产物均含 `vendor/pdfjs/{cmaps,iccs,standard_fonts,wasm}`（约 3.6 MB）。后端无改动未运行（未运行：无后端改动）。2026-12-28 主控在真实 PostgreSQL + 本地后端 + Web/H5 服务 + 本机 Chrome 上复跑上述完整检查并完成管理员模型配置、教师资料 Web 与学生 H5 的真实登录/授权/PDF Range/删除恢复/收权恢复联调（使用本地受控 AI HTTP 替身，未调用真实或付费模型；临时脚本与证据不提交），**验收条件 1 已满足**；真实供应商、真实模型、到期清理浏览器操作与后续索引/问答场景未运行，详见 [M3 验收实施证据](rag-acceptance.md#实施证据登记)。
+
+## E06 实现位置与契约（索引执行、向量存储、版本切换与重建）
+
+- **迁移与权限**：`sql/migrations/V027__create_rag_index_tables.sql` 扩展 `rag_index_job`（`vector_space_id`、`lease_token`、`stage`、`total_chunks`、`completed_chunks`、`chunk_set_id`、`started_at`、`finished_at`；`max_retries` 默认 2 并收敛既有值）并新建 `rag_chunk_set`、`rag_document_chunk`、`rag_chunk_embedding`（维度 CHECK `128–4096` 且 `vector_dims = dimensions`）、`rag_course_index_state`、`rag_course_rebuild_target`。`V028__seed_rag_index_permissions.sql` 种子 **5 项** `course:rag:{list,rebuild,retry,cancel,exclude}`，仅授予 `teacher` 角色；学生/管理员不授予。所有时间列为 UTC 语义 `TIMESTAMP`。
+- **索引引擎**：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/` 下的 `config`、`domain`、`mapper`、`service`、`support`（保留 E04 `parser/**` 只读）。`IndexJobWorker` 使用独立有界线程池与固定延迟轮询；`IndexJobClaimService` 以 `pg_advisory_xact_lock` + 条件更新实现全局并发 2、同课程并发 1、租约 120s/续租 30s/预算 30m 与过期租约回收（`LEASE_EXPIRED`，旧令牌后续写入被拒）；`IndexJobRunner` 在事务外解析与调用模型，阶段 `SAFETY_CHECK → PARSING → EMBEDDING → PUBLISH`，短事务写切片/向量并更新进度；`IndexJobRunner.run` 成功发布时返回 `SUCCEEDED`（将 `IndexPublishService.PublishStatus.PUBLISHED` 映射为 `SUCCEEDED`）。`IndexPublishService` 发布前复核 `MaterialVersionGuard`、当前向量空间、完整性（切片数 = 向量数 = 总切片）与全课可见隐藏内容确认，成功时提交 `course → material → version → job` 短事务原子切换候选版本（旧 `CURRENT → HISTORY`、候选 `→ CURRENT`、旧 chunk set 停用、新 chunk set 激活、`index_status=READY`），失败/阻塞不改变旧可用版本。
+- **重试、阻塞与取消**：`IndexRetryPolicy` 对限流/超时/服务端错误按 30s、120s 固定退避且任务级最多 2 次；模型不可用、全局停用/缺模型、隐藏未确认/不可检测为 `BLOCKED` 不消耗重试，条件满足后由 `blockedRecheck`（默认 5s）重新认领；发布时向量空间与当前激活空间不一致则取消任务并记录 `VECTOR_SPACE_SWITCHED`（不置 `BLOCKED`）；鉴权失败、解析失败、配置/维度异常与 `LIMIT_EXCEEDED`/预算超时为终态 `FAILED` 并只记录脱敏中文原因。教师取消仅允许候选版本的在途任务（`TEACHER_CANCELLED`），同时将候选版本置为 `INVALIDATED`；归档课程拒绝候选任务但允许维护性重建/重试/排除。
+- **向量空间切换与清理**：`IndexingEmbeddingSpaceSwitchSupport` 实现 E02 `EmbeddingSpaceSwitchSupport`，在模型启用事务内暂停受影响课程（`REBUILD_REQUIRED`）、按新空间创建 `PENDING` 目标并重置当前版本索引状态、取消绑定旧空间的活动任务（`VECTOR_SPACE_SWITCHED`）；不自动入队重建，由教师显式触发。`IndexPurgeHook` 在资料永久清理同一事务内取消活动任务、清除任务 `chunk_set_id` 引用、删除目标与 chunk set（级联切片/向量）并在无未解决目标时恢复课程。`IndexingEmbeddingSpaceSwitchSupport` 不与旧空间向量混用：所有向量按 `(chunk_id, space_id)` 唯一，`IndexJobRunner` 发布前校验 `job.vector_space_id` 等于当前激活空间。
+- **错误码**：`backend/learnloop-common/src/main/java/cn/learnloop/common/exception/enums/IndexErrorCodeConstants.java` 定义 `300204`–`300210`（任务/重建目标/预览/配置冲突）并复用 `300901`–`300903` 幂等与状态冲突；预览不可用返回 `300209`，重建缺 `Idempotency-Key` 返回 `400`。
+- **教师接口**：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseRagIndexController.java`，前缀 `/api/web/courses/{courseId}/rag-index`，全部显式 `@PreAuthorize` + `CourseAccessService` 课程成员校验 + `no-store`：
+  - `GET ""`（`course:rag:list`）：课程状态、目标统计/列表、每资料版本最新任务的阶段、进度、重试、脱敏失败码/原因、隐藏确认状态与时间。
+  - `GET /materials/{materialId}/versions/{versionId}/preview`（`course:rag:list`）：优先 active chunk set，否则最新 chunk set 的脱敏结构化预览 JSON；无可用预览 `300209`。
+  - `POST /rebuild`（`course:rag:rebuild`，必填 `Idempotency-Key`，body `{"scope":"COURSE"|"MATERIAL","materialId"?}`）：暂停课程按未解决目标入队 `REBUILD`；就绪课程按当前版本维护性重建；幂等记录 `ai_idempotency_record` operation `RAG_INDEX_REBUILD` scope `courseId`，24h 保留，同键同参重放结果、异参 `300902`、处理中 `300903`。
+  - `POST /jobs/{jobId}/retry`（`course:rag:retry`）：仅最新终态 `FAILED` 或取消原因为 `VECTOR_SPACE_SWITCHED` 的 `CANCELLED` 任务，新建同类型任务并保留版本号；恢复或维护重建均不把已 `READY` 的当前版本降级。
+  - `POST /jobs/{jobId}/cancel`（`course:rag:cancel`）：仅候选版本活动任务；取消后候选版本置为 `INVALIDATED`，须替换/恢复或删除。
+  - `POST /rebuild/targets/{targetId}/exclude`（`course:rag:exclude`）：仅当前暂停空间下 `FAILED` 目标可排除，全部目标 `READY` 或 `EXCLUDED` 后课程恢复 `READY`。
+  - `POST /materials/{materialId}/versions/{versionId}/restore`（`course:material:replace`，必填 `Idempotency-Key`）：仅 `HISTORY` 且原件未清理版本可恢复为新 `CANDIDATE`（新版本号、复用物理原件与原文件名，不重复占配额；PPTX 重新检测隐藏内容且不继承旧确认），入队 `REPLACE_INDEX`；幂等操作 `RAG_INDEX_RESTORE_VERSION` scope `materialId`。
+  - 审计事件追加 `RAG_INDEX_REBUILD_REQUESTED`、`RAG_INDEX_JOB_RETRIED`、`RAG_INDEX_JOB_CANCELLED`、`RAG_INDEX_REBUILD_TARGET_EXCLUDED`（允许详情键追加 `jobId`、`materialId`、`versionId`、`jobKind`、`targetState`）。
+- **配置**：`application.yaml` 的 `learnloop.indexing.*`：`enabled`（默认 `true`，可设 `LEARNLOOP_INDEXING_ENABLED=false` 停用调度，API 与数据保留）、`poll-interval`、`lease`、`renew`、`budget`、`global-concurrency`、`per-course-concurrency`、`retry-delays[0..1]`、`max-task-retries`、`batch-size`、`worker-pool`；`blocked-recheck` 默认 5s 仅在 `IndexingProperties` 默认值中提供，未写入 yaml；`IndexingProperties` 启动校验 `renew < lease`。测试可通过 `learnloop.indexing.enabled=false` 后由 `IndexJobClaimService`/`IndexJobRunner` 手动驱动。
+- **Web 组件（独立、未接页面）**：`web/src/api/ragIndex.ts`、`web/src/types/ragIndex.ts`、`web/src/components/rag/IndexProgressPanel.vue` 与 `web/src/components/rag/__tests__/IndexProgressPanel.spec.ts`。`IndexProgressPanel` 接收 `courseId`，展示加载/错误/暂停横幅与目标计数/目标列表/版本进度、脱敏失败原因、隐藏确认状态；仅当存在活动任务时每 3s 递归轮询，切课、终态、错误与卸载均停止或作废旧响应；整课重建、单资料重建、重试、取消、排除操作经 `window.confirm` 确认，重建提交每次生成新的 `Idempotency-Key`；模板纯 mustache 插值、不使用 `v-html`。
+- **验证状态（2026-12-28，本工作区，真实 PostgreSQL 17 + pgvector + Redis）**：执行 `DB_URL=jdbc:postgresql://127.0.0.1:5434/learnloop DB_USERNAME=learnloop DB_PASSWORD=<runtime> REDIS_DATABASE=2 ./backend/mvnw.cmd -f backend/pom.xml test package` 通过，`learnloop-system` **421** 项、`learnloop-admin` **237** 项，0 失败/错误、**0 跳过**。索引相关单元 33 项（`EmbeddingInputBuilderTest` 8、`VectorLiteralValidatorTest` 3、`ChunkingProfileResolverTest` 3、`IndexRetryPolicyTest` 5、`IndexFailureMessagesTest` 3、`IndexPreviewCodecTest` 2、`IndexCourseStateServiceTest` 1、`IndexJobClaimServiceTest` 4、`IndexingPropertiesTest` 4）、`AiModelEmbeddingParamsTest` 4、`WebCourseRagIndexControllerTest` 7 与 `MigrationResourcesTest` 通过；真实 PG 中 `RagIndexPostgresTest` **17/17**、`FlywayMigrationPostgresTest` 7/7、`AiEmbeddingSwitchPostgresTest` 1/1、`CourseMaterialPostgresTest` 6/6、`AiModelAdminPostgresTest` 6/6 通过。本批修复了测试辅助 Content-Type、Embedding 替身多输入返回数量、全局停用测试夹具约束，以及实现层 `IndexJobRunner.run` 对 `PUBLISHED` 返回 `SUCCEEDED` 的契约不一致；并将旧 E02 用例的未确认切换期望由 `300201` 更新为当前实现 `300202`。Web `pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（35 文件 278 项，含 `IndexProgressPanel.spec.ts` 4 项）、`pnpm build` 均通过；Mobile 未改动。真实模型供应商/付费调用、H24 真实浏览器渲染、H27 检索侧隔离与 I02 页面接入未运行，详见 [M3 验收实施证据](rag-acceptance.md#m3-e06-索引执行向量存储版本切换与重建阶段证据)。

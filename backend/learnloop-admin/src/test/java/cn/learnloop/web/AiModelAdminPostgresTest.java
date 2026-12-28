@@ -99,6 +99,7 @@ class AiModelAdminPostgresTest {
     private static final String MASTER_KEY = Base64.getEncoder()
             .encodeToString("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final String EMBEDDING_VECTOR = "0.1,".repeat(127) + "0.1";
 
     static final AtomicBoolean FAIL_AUDIT_INSERT = new AtomicBoolean(false);
     static final AtomicBoolean FAIL_OUTBOX_INSERT = new AtomicBoolean(false);
@@ -266,9 +267,9 @@ class AiModelAdminPostgresTest {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             String model = extractModel(body);
             String response = """
-                    {"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2,0.3]}],
+                    {"object":"list","data":[{"object":"embedding","index":0,"embedding":[%s]}],
                      "model":"%s-obs","usage":{"prompt_tokens":3,"total_tokens":3}}
-                    """.formatted(model);
+                    """.formatted(EMBEDDING_VECTOR, model);
             respond(exchange, 200, response);
         } catch (IOException ignored) {
             // client disconnected
@@ -588,14 +589,27 @@ class AiModelAdminPostgresTest {
 
     @Test
     @Order(2)
-    void embeddingSpaceIsolationAndSwitchGateWithoutRebuildSupport() throws Exception {
+    void embeddingSpaceIsolationAndSwitchConfirmationGate() throws Exception {
         bootstrapUsers();
         String createBody = """
                 {"modelType":"EMBEDDING","name":"向量模型","provider":"OPENAI_COMPATIBLE",
                  "baseUrl":"%s","modelName":"embed-a","credentialAction":"REPLACE","apiKey":"%s",
-                 "timeoutMs":5000,"maxRetries":0,"dimensions":3,"maxInputLength":512,
+                 "timeoutMs":5000,"maxRetries":0,"dimensions":128,"maxInputLength":512,
                  "maxBatchSize":16,"outputDimensionsEnabled":false,"inputProcessingVersion":"v1"}
                 """.formatted(aiBaseUrl, EMBED_SECRET);
+        // E02 保存校验与 E06/V027 一致：拒绝 <128 或 >4096 维，以及 <200 的 maxInputLength。
+        HttpResponse<String> invalidLowDims = send("POST", "/api/web/system/ai-models", adminAToken,
+                createBody.replace("\"dimensions\":128", "\"dimensions\":127"), null);
+        expectCode(invalidLowDims, 200, 400);
+        assertTrue(JSON.readTree(invalidLowDims.body()).path("msg").asText().contains("dimensions"));
+        HttpResponse<String> invalidHighDims = send("POST", "/api/web/system/ai-models", adminAToken,
+                createBody.replace("\"dimensions\":128", "\"dimensions\":4097"), null);
+        expectCode(invalidHighDims, 200, 400);
+        assertTrue(JSON.readTree(invalidHighDims.body()).path("msg").asText().contains("dimensions"));
+        HttpResponse<String> invalidShortInput = send("POST", "/api/web/system/ai-models", adminAToken,
+                createBody.replace("\"maxInputLength\":512", "\"maxInputLength\":199"), null);
+        expectCode(invalidShortInput, 200, 400);
+        assertTrue(JSON.readTree(invalidShortInput.body()).path("msg").asText().contains("maxInputLength"));
         HttpResponse<String> createRes = send("POST", "/api/web/system/ai-models", adminAToken, createBody, null);
         JsonNode created = okData(createRes);
         assertFalse(createRes.body().contains(EMBED_SECRET));
@@ -605,7 +619,7 @@ class AiModelAdminPostgresTest {
         JsonNode testA = okData(send("POST", "/api/web/system/ai-models/" + configId + "/versions/1/test",
                 adminAToken, "{}", "idem-emb-a"));
         assertEquals("PASSED", testA.path("testStatus").asText());
-        assertEquals(3, testA.path("observedDimensions").asInt());
+        assertEquals(128, testA.path("observedDimensions").asInt());
         assertEquals("embed-a-obs", testA.path("observedModel").asText());
 
         okData(send("POST", "/api/web/system/ai-models/" + configId + "/versions/1/activate", adminAToken,
@@ -614,14 +628,14 @@ class AiModelAdminPostgresTest {
         try (Connection conn = jdbc(); Statement stmt = conn.createStatement()) {
             assertEquals(1, queryInt(stmt, "SELECT COUNT(*) FROM ai_embedding_space"));
             spaceA = queryLong(stmt, "SELECT id FROM ai_embedding_space WHERE space_key IS NOT NULL");
-            assertEquals(3, queryInt(stmt, "SELECT dimensions FROM ai_embedding_space WHERE id = " + spaceA));
+            assertEquals(128, queryInt(stmt, "SELECT dimensions FROM ai_embedding_space WHERE id = " + spaceA));
             assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM ai_embedding_space WHERE retired_at IS NOT NULL"));
         }
 
-        // 同维度不同模型 -> 语义键不同，无重建 SPI 时拒绝切换且原状态完全保留
+        // 同维度不同模型 -> 语义键不同，未显式确认空间切换时拒绝且原状态完全保留（确认切换由 AiEmbeddingSwitchPostgresTest 覆盖）
         String v2Body = """
                 {"expectedConfigVersion":2,"provider":"OPENAI_COMPATIBLE","baseUrl":"%s","modelName":"embed-b",
-                 "credentialAction":"REPLACE","apiKey":"%s","timeoutMs":5000,"maxRetries":0,"dimensions":3,
+                 "credentialAction":"REPLACE","apiKey":"%s","timeoutMs":5000,"maxRetries":0,"dimensions":128,
                  "maxInputLength":512,"maxBatchSize":16,"outputDimensionsEnabled":false,"inputProcessingVersion":"v1"}
                 """.formatted(aiBaseUrl, EMBED_SECRET_V2);
         JsonNode v2 = okData(send("POST", "/api/web/system/ai-models/" + configId + "/versions", adminAToken, v2Body, null));
@@ -633,9 +647,7 @@ class AiModelAdminPostgresTest {
         assertEquals("embed-b-obs", v2Test.path("observedModel").asText());
 
         expectCode(send("POST", "/api/web/system/ai-models/" + configId + "/versions/2/activate", adminAToken,
-                "{\"expectedConfigVersion\":3,\"confirmed\":true}", null), 200, 300201);
-        expectCode(send("POST", "/api/web/system/ai-models/" + configId + "/versions/2/activate", adminAToken,
-                "{\"expectedConfigVersion\":3,\"confirmed\":true,\"confirmSpaceChange\":true}", null), 200, 300201);
+                "{\"expectedConfigVersion\":3,\"confirmed\":true}", null), 200, 300202);
         JsonNode unchanged = okData(send("GET", "/api/web/system/ai-models/" + configId, adminAToken, null, null));
         assertEquals(3, unchanged.path("version").asInt());
         assertEquals(1, unchanged.path("activeVersion").path("versionNo").asInt());
@@ -650,7 +662,7 @@ class AiModelAdminPostgresTest {
         // 仅更换密钥但语义键未变（同模型/维度/输入处理版本）可复用同一空间直接启用
         String v3Body = """
                 {"expectedConfigVersion":3,"provider":"OPENAI_COMPATIBLE","baseUrl":"%s","modelName":"embed-a",
-                 "credentialAction":"REPLACE","apiKey":"%s","timeoutMs":5000,"maxRetries":0,"dimensions":3,
+                 "credentialAction":"REPLACE","apiKey":"%s","timeoutMs":5000,"maxRetries":0,"dimensions":128,
                  "maxInputLength":512,"maxBatchSize":16,"outputDimensionsEnabled":false,"inputProcessingVersion":"v1"}
                 """.formatted(aiBaseUrl, EMBED_SECRET_V3);
         JsonNode v3 = okData(send("POST", "/api/web/system/ai-models/" + configId + "/versions", adminAToken, v3Body, null));

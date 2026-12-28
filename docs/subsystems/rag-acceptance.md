@@ -1,6 +1,6 @@
 # M3 质量评测与交付验收
 
-> 设计基线。M3-E02、M3-E03、M3-E04 自动化证据与 M3-E05 前端自动化及真实浏览器联调证据已登记（见[实施证据登记](#实施证据登记)）；其余场景（真实模型、索引/问答与离线实验）未完成验收，所有数值均为目标。实现范围见[问答流程](rag-pipeline.md)和[工程契约](rag-engineering.md)。实验边界见 [ADR-0020](../adr/0020-isolate-rag-evaluation-from-course-qa.md)。
+> 设计基线。M3-E02、M3-E03、M3-E04 自动化证据、M3-E05 前端自动化及真实浏览器联调证据与 M3-E06（索引执行/进度组件及真实 PostgreSQL）证据已登记（见[实施证据登记](#实施证据登记)）；其余场景（真实模型、检索/问答与离线实验）未完成验收，所有数值均为目标。实现范围见[问答流程](rag-pipeline.md)和[工程契约](rag-engineering.md)。实验边界见 [ADR-0020](../adr/0020-isolate-rag-evaluation-from-course-qa.md)。
 
 ## 执行与登记
 
@@ -214,7 +214,7 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 
 | 编号 | 本批自动化证据与操作 | 实际结果 | 结论与缺口 |
 | --- | --- | --- | --- |
-| A01 | PG 空配置启动与空列表（`AiModelAdminPostgresTest`）；模型停用后 `registry.acquire` 返回 `MODEL_UNAVAILABLE`；本地 HTTP 替身在途调用被 `revokeAll`/单模型停用取消并记 `CANCELLED`（`AiRuntimeLocalHttpTest`）；`/disable` 端点级在途取消、失败停用不影响在途与 `CANCELLED` 调用明细（`AiModelAdminPostgresTest`）；无主密钥免密 CLEAR/KEEP 成功、REPLACE 与带旧凭据 KEEP 返回 `300306` 并回滚（`AiModelAdminKeylessPostgresTest`）；停用/恢复幂等与确认 | 新调用停止、在途取消、恢复后仅通过测试的生效配置可用；M1/M2 既有测试在全量构建中回归 | **部分**：真实模型在途取消、全局停用暂停索引与迟到结果跨检索丢弃依赖 E06/E07/E11 |
+| A01 | PG 空配置启动与空列表（`AiModelAdminPostgresTest`）；模型停用后 `registry.acquire` 返回 `MODEL_UNAVAILABLE`；本地 HTTP 替身在途调用被 `revokeAll`/单模型停用取消并记 `CANCELLED`（`AiRuntimeLocalHttpTest`）；`/disable` 端点级在途取消、失败停用不影响在途与 `CANCELLED` 调用明细（`AiModelAdminPostgresTest`）；无主密钥免密 CLEAR/KEEP 成功、REPLACE 与带旧凭据 KEEP 返回 `300306` 并回滚（`AiModelAdminKeylessPostgresTest`）；停用/恢复幂等与确认 | 新调用停止、在途取消、恢复后仅通过测试的生效配置可用；M1/M2 既有测试在全量构建中回归 | **部分**：全局停用暂停索引/恢复已由 E06 真实 PG 补证（见 M3-E06）；真实模型在途取消与迟到结果跨检索丢弃仍待 E07/E11 |
 | A02 | PG 草稿版本测试绑定版本、编辑产生新草稿后旧测试不沿用且旧版本 `DISCARDED`、未测试启用 `300308`；两管理员并发启用同一版本仅一方 `code=0`、另一方 `300901/300904`，数据库仅一条 `ACTIVE` 且生效指针正确 | 通过（受控替身 + 真实 PG） | 通过（阶段） |
 | A03 | 本地受控 HTTP 替身：热切换新请求走新版本、旧在途请求以旧密钥完成；密钥轮换后旧在途不受影响、新请求用新版本，缓存实例数正确（`AiRuntimeLocalHttpTest`） | 通过（替身阶段） | **部分**：真实模型与真实浏览器场景待 E11 |
 | A04 | 替身模拟 429→200 有限重试（`retryCount=1`）、401 不重试、连接失败、超时、异常 SSE/非法响应、流式探针与维度不符分类（`*LocalHttpTest`、`AiFailureClassifierTest`）；响应/审计/明细无原始异常与探针正文 | 通过（替身阶段） | 通过（替身阶段） |
@@ -223,13 +223,13 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 | H09 | PG：兼任管理员角色的教师直访 12 个 AI 端点全部 HTTP 403 且产生越权审计；兼管教师审计查询接口不返回任何 `AI_MODEL_*` 事件 | 后端接口阶段通过 | **部分**：Web 页面直接地址与运行概览待 E05/E08/E09 |
 | H25 | 单元/本地替身：未批准目标零请求、重定向不再发第二请求（`REDIRECT_BLOCKED`）、云元数据/私网/回环阻断；PG：未批准目标保存返回 `300303`；`ProductionIsolationTest` 校验 `prod` 禁本地目标 | 通过（受控替身） | 通过（受控服务） |
 | H26 | 单元/本地替身/PG：响应仅 `****` 掩码、数据库仅存密文/nonce/密钥版本/掩码；日志、审计详情、调用明细与响应无明文凭据、探针正文、供应商原始响应；凭据 KEEP 按新版本 AAD 重加密 | 通过 | 通过（阶段） |
-| H27 | PG 无重建 SPI：同维度不同模型语义空间切换返回 `300201`，原生效版本/空间/草稿状态不变且不产生混搜；同模型换密钥复用同一空间。`AiEmbeddingSwitchPostgresTest`：存在 SPI 时未确认 `300202`，确认后原子切换并传完整上下文、旧空间退役；SPI 异常整体回滚 | 空间隔离与门禁通过（真实 PG） | **部分**：旧空间检索隔离、在途问答失效与真实重建由 E06/E07 实现后补证 |
+| H27 | PG 无重建 SPI：同维度不同模型语义空间切换返回 `300201`，原生效版本/空间/草稿状态不变且不产生混搜；同模型换密钥复用同一空间。`AiEmbeddingSwitchPostgresTest`：存在 SPI 时未确认 `300202`，确认后原子切换并传完整上下文、旧空间退役；SPI 异常整体回滚 | 空间隔离与门禁通过（真实 PG） | **部分**：E06 已补真实 PG 下空间切换暂停、重建恢复与写入隔离（见 M3-E06）；旧空间检索隔离、在途问答失效与真实模型切换仍待 E07/E11 |
 | H29 | PG 审计/outbox 故障注入：普通 PATCH 审计失败 HTTP 503 且回滚；紧急停用 outbox 入队失败 503 且状态未变；停用提交后补偿审计失败不回滚停用、outbox 保留并可补偿；全局恢复审计失败回滚保持停用；审计失败时越权仍 403 | 通过（真实 PG） | 通过（阶段） |
 
 #### M3-E02 跨任务待补与未运行项
 
 - 真实供应商 Chat/Embedding 真模型调用与真实浏览器管理端验收（I01、E11）未运行：需另行授权目标、凭据与费用；当前仅使用本地受控 HTTP 替身。
-- 索引暂停/重建、向量空间切换后的旧空间检索隔离与在途问答失效（E06/E07）待实现后补证；本批仅完成 `EmbeddingSpaceSwitchSupport` 门禁与回滚契约。
+- 索引暂停/重建已由 E06 真实 PG 证据补证（见 [M3-E06](#m3-e06-索引执行向量存储版本切换与重建阶段证据)）；向量空间切换后的旧空间检索隔离与在途问答失效属 E07，仍待实现后补证。
 - 运行概览查询、用量/留存清理（E09）与 Web 管理页面（E05/E08）未实现；本批只交付后端 API 与持久化。
 - 其他 A–G/H 场景与本文件 J 组实验未运行。
 
@@ -241,17 +241,17 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 - 环境：JDK 21、Spring Boot 4.1.2、MyBatis-Plus 3.5.18.1、PostgreSQL 17.12 + pgvector（本地容器端口 5434）、Redis 6379；后端全量测试在隔离库与 Redis 逻辑库 2 执行，真实 PostgreSQL 零跳过；**未调用任何模型或真实供应商**。
 - 定向测试文件：`backend/learnloop-system/src/test/java/cn/learnloop/system/ai/material/**`；`backend/learnloop-admin/src/test/java/cn/learnloop/web/CourseMaterialPostgresTest.java`、`MaterialMultipartLimitContainerTest.java`、`WebCourseMaterialControllerTest.java`、`MobileCourseMaterialControllerTest.java`、`FlywayMigrationPostgresTest.java`、`MigrationResourcesTest.java`。
 - 涉及端完整检查（2026-12-28，`.\backend\mvnw.cmd -f backend/pom.xml test package`）：`BUILD SUCCESS`；`learnloop-system` 59 个测试类共 384 项测试 0 失败/0 错误/0 跳过；`learnloop-admin` 56 个测试类共 213 项测试 0 失败/0 错误/0 跳过（在隔离环境设置 `DB_URL`/`DB_PASSWORD`/`REDIS_DATABASE=2` 连接真实 PostgreSQL + pgvector 与 Redis 运行，真实 PostgreSQL 零跳过；`CourseMaterialPostgresTest` 6/6、`MaterialMultipartLimitContainerTest` 2/2、`FlywayMigrationPostgresTest` 7/7、`MigrationResourcesTest` 全部通过）。`web/`、`mobile/` 无改动未运行其检查。
-- 已知限制：Web/H5 页面、索引/切片/向量化、检索/问答与真实浏览器验证待后续交付单元；`rag_index_job` 仅建表并在上传/替换/恢复/删除事务内入队，尚无 E06 索引消费者；上传/替换为单文件接口，批量逐文件反馈由调用端或后续页面对接；全局 multipart 限额提升至单文件 50 MiB/请求 55 MiB，由业务层按格式执行更严格上限。
+- 已知限制：Web/H5 页面、索引/切片/向量化、检索/问答与真实浏览器验证待后续交付单元；`rag_index_job` 仅建表并在上传/替换/恢复/删除事务内入队，E06 索引消费者已在后续工作区实现（见 [M3-E06](#m3-e06-索引执行向量存储版本切换与重建阶段证据)）；上传/替换为单文件接口，批量逐文件反馈由调用端或后续页面对接；全局 multipart 限额提升至单文件 50 MiB/请求 55 MiB，由业务层按格式执行更严格上限。
 
 | 编号 | 本批自动化证据与操作 | 实际结果 | 结论与缺口 |
 | --- | --- | --- | --- |
 | B01 | `CourseMaterialPostgresTest#teacherUploadEditVisibilityAndStudentAuthorizedReadWithRange`：上传、同内容判重 `300103`、缺少幂等键 `300903`、幂等重放同结果/不同载荷 `300902`、编辑与乐观锁 `300901`、可见范围授权；`#quotaFailureCompensationCrossCourseTeacherAndArchiveRestoreGuard`：配额不足 `300102` 时无数据库/物理对象残留；`MaterialFileValidatorTest` 与 `MaterialMultipartLimitContainerTest` 覆盖格式/大小与容器限额映射 `300004` | 通过（真实 PG + 文件；控制器与容器限额测试） | **部分**：批量上传逐文件中间失败属于调用端/页面交互，待 Web/H5 页面与 E05/E08 接入后补证 |
-| B02 | `CourseMaterialPostgresTest#hiddenPptxConfirmationReplacementCandidateDeleteRestoreRecheckAndPurge`：首版 `indexStatus=PENDING`；替换生成 `CANDIDATE` 版本且旧版仍为 `CURRENT`、重放幂等同版本、已存在候选再替换 `300104`；删除使候选 `INVALIDATED` 并取消未完成索引任务 | 通过（真实 PG + 文件） | **部分**：候选激活/索引完成后的原子切换、恢复旧版为新版本与失败重试依赖 E06/E07；本批覆盖候选创建、幂等、冲突与失效 |
+| B02 | `CourseMaterialPostgresTest#hiddenPptxConfirmationReplacementCandidateDeleteRestoreRecheckAndPurge`：首版 `indexStatus=PENDING`；替换生成 `CANDIDATE` 版本且旧版仍为 `CURRENT`、重放幂等同版本、已存在候选再替换 `300104`；删除使候选 `INVALIDATED` 并取消未完成索引任务 | 通过（真实 PG + 文件） | **部分**：E06 真实 PG 已补候选原子切换、取消后重试与旧版恢复重新检测（见 M3-E06）；E07 检索可见性待补；本批覆盖候选创建、幂等、冲突与失效 |
 | B03 | `CourseMaterialPostgresTest#hiddenPptxConfirmationReplacementCandidateDeleteRestoreRecheckAndPurge`：删除后列表/回收站切换、下载返回 `300105`；恢复后 `TEACHER_ONLY` 且隐藏内容需重新确认（升级 `300008`）、旧确认不继承；再次删除并将 `deleted_at` 推进 31 天后执行 `MaterialMaintenanceService.runOnce()`：版本/文件 `PURGED`、物理对象删除、配额归零、审计 `MATERIAL_PURGED`/`MATERIAL_RESTORED`，恢复/下载已清理资料返回 `300108` | 通过（真实 PG + 注入 31 天时间戳 + 文件） | **部分**：定时调度器实际触发与 Web/H5 回收站展示待 E05/E08/E11；核心事务、收权与到期清理已验证 |
-| B04 | `CourseMaterialPostgresTest#postCommitIndexJobFailureRollsBackAndDeletesCommittedPhysicalFile`：在物理对象提交后注入 `rag_index_job` 插入失败，返回 HTTP 503 且资料/文件/版本/任务/幂等/配额行全部回滚、物理对象与暂存目录无残留，同一幂等键重试成功；`#hiddenPptx...`：孤立对象与过期暂存文件被维护清理；`WebCourseMaterialControllerTest#missingPhysicalObjectBeforeHeadersBecomesOriginalMissingError`：原件缺失映射 `300109` | 通过（真实 PG + 文件；控制器） | **部分**：清理失败重试/故障注入未单独覆盖，待 E06/E11 异常恢复演练补充 |
+| B04 | `CourseMaterialPostgresTest#postCommitIndexJobFailureRollsBackAndDeletesCommittedPhysicalFile`：在物理对象提交后注入 `rag_index_job` 插入失败，返回 HTTP 503 且资料/文件/版本/任务/幂等/配额行全部回滚、物理对象与暂存目录无残留，同一幂等键重试成功；`#hiddenPptx...`：孤立对象与过期暂存文件被维护清理；`WebCourseMaterialControllerTest#missingPhysicalObjectBeforeHeadersBecomesOriginalMissingError`：原件缺失映射 `300109` | 通过（真实 PG + 文件；控制器） | **部分**：E06 已覆盖 `purge` 钩子级联清理与恢复（见 M3-E06）；清理本身失败重试/故障注入待 E11 异常恢复演练补充 |
 | B05 | `CourseMaterialPostgresTest#knowledgePointReferenceCourseDeleteAndArchiveCandidateHooks`：资料引用知识点时删除知识点 `200303` 保留、删除课程 `200003` 保留；归档课程使正在创建的替换候选 `INVALIDATED` 且索引任务 `CANCELLED`，旧版仍为唯一 `CURRENT` | 通过（真实 PG） | **部分**：私人会话引用知识点的保护依赖 E07/E08 会话表与钩子，尚未实现 |
-| C02 | E03：`CourseMaterialPostgresTest#hiddenPptx...` 上传逐版本检测 `HIDDEN_DETECTED`、未确认禁止全课开放 `300008`、确认幂等生效后开放、干净替换候选 `CLEAR`；`#indeterminatePptxCannotBeConfirmedOrOpenedAndStaysHiddenFromStudents` 检测 `INDETERMINATE` 禁止确认 `300010`、禁止开放 `300009`、学生列表/详情/下载均不可见；`WebCourseMaterialControllerTest`/`MobileCourseMaterialControllerTest` 覆盖接口映射。E04：`PptxMaterialParserTest` 验证隐藏页/备注默认排除 | 通过（真实 PG + 控制器；解析层解析测试） | **部分**：Web 页面样本操作与真实浏览器验证待 E05/E08/E11；索引层默认排除证据待 E06/E07 |
-| D03 | E03：`CourseMaterialPostgresTest#knowledgePointReferenceCourseDeleteAndArchiveCandidateHooks` 验证候选执行前归档即失效并取消 `rag_index_job`；`#quotaFailureCompensationCrossCourseTeacherAndArchiveRestoreGuard` 验证归档课程拒绝恢复回收站资料 `200002` 且状态不变 | 通过（真实 PG） | **部分**：候选执行中的迟到结果丢弃、恢复课程后的维护重建与快照不变性依赖 E06/E08 |
+| C02 | E03：`CourseMaterialPostgresTest#hiddenPptx...` 上传逐版本检测 `HIDDEN_DETECTED`、未确认禁止全课开放 `300008`、确认幂等生效后开放、干净替换候选 `CLEAR`；`#indeterminatePptxCannotBeConfirmedOrOpenedAndStaysHiddenFromStudents` 检测 `INDETERMINATE` 禁止确认 `300010`、禁止开放 `300009`、学生列表/详情/下载均不可见；`WebCourseMaterialControllerTest`/`MobileCourseMaterialControllerTest` 覆盖接口映射。E04：`PptxMaterialParserTest` 验证隐藏页/备注默认排除 | 通过（真实 PG + 控制器；解析层解析测试） | **部分**：E06 真实 PG 已补隐藏内容未确认阻断候选发布（见 M3-E06）；Web 页面样本操作与真实浏览器验证待 E05/E08/E11，检索层证据待 E07 |
+| D03 | E03：`CourseMaterialPostgresTest#knowledgePointReferenceCourseDeleteAndArchiveCandidateHooks` 验证候选执行前归档即失效并取消 `rag_index_job`；`#quotaFailureCompensationCrossCourseTeacherAndArchiveRestoreGuard` 验证归档课程拒绝恢复回收站资料 `200002` 且状态不变 | 通过（真实 PG） | **部分**：E06 已补归档取消候选、迟到发布门禁与清理钩子恢复（见 M3-E06）；恢复课程后的维护重建快照不变性与 E08 页面仍待补 |
 | H05 | 真实 PG：教师专属资料在学生 Mobile 列表 `total=0`、详情 `403`，授权 `ALL_COURSE` 后 `total=1`；非成员学生列表/详情/下载均 `403` 并产生 `COURSE_ACCESS_DENIED`；`MobileCourseMaterialControllerTest` 覆盖关键字/分类/知识点参数传递与过长关键字拒绝 | 通过（真实 PG + 控制器） | **部分**：真实 PG 未对关键字搜索逐词断言过滤；H5 页面与真实浏览器验证待 E08/E11 |
 | H06 | 真实 PG：学生直访教师专属资料详情 `403`、授权后每次请求重新校验成员与可见性；教师专属/非成员原件下载均 `403`；授权学生完整下载返回附件头与 `no-store`，Range `bytes=0-4` 返回 `206` 与 `Content-Range`，越界返回 `416`/`300110`；`WebCourseMaterialControllerTest` 与 `MobileCourseMaterialControllerTest` 覆盖完整/分段/416 响应头 | 通过（真实 PG + 控制器） | **部分**：浏览器直链下载与 H5 播放/预览待 E08/E11 |
 | H07 | `FlywayMigrationPostgresTest` 校验权限种子：教师 8 项 `course:material:*`、学生仅 `list/query/download`、管理员 0 项；`WebCourseMaterialControllerTest#declaresExplicitPreAuthorizeOnEveryEndpoint` 与 `MobileCourseMaterialControllerTest#declaresExplicitPreAuthorizeOnEveryEndpoint` 校验每个控制器端点显式 `@PreAuthorize` | 通过（迁移种子 + 控制器反射） | **部分**：缺少真实 PG 下“已入课但角色缺少具体操作权限”的请求级 RBAC 拒绝用例，待 E11 安全回归补齐 |
@@ -308,3 +308,46 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 - 未运行：真实模型供应商与付费调用（仅使用本地受控 HTTP 替身 `300201`/连通性测试结果）；真实浏览器触发到期清理（由 E03 注入时间戳 PG 测试覆盖）；`300105/300108/300109` 真实浏览器触发（正常路径已删除资料对学生返回 403；三者由前端自动化与 E03 后端测试覆盖）；真实设备键盘/安全区与 H5 全量设备矩阵；真实管理员双浏览器并发切换（E02 真实 PG 覆盖）与真实在途热切换/密钥轮换（E11 真实模型验收）。
 - 未实现/待后续：索引任务消费者、索引进度/失败重试、候选激活与原子切换、结构化预览（PPTX/DOCX 文本/Markdown 渲染）、课程问答/引用、问答质量汇总、AI 运行概览与反馈治理（E06/E07/E08/E09）。这些不属于 Issue #99，不能作为本任务失败项，也不能由本轮证据宣称通过。
 - 已知限制：Web 构建仅有 PDF chunk 体积提示（约 501 kB），不影响构建通过；E2E 临时目录与本地临时库数据不提交；前端证据不替代 E03 后端真实 PG 权限/并发/到期清理证据，A02/A03/B01–B03/C02/H05/H06/H08/H09/I01–I03 的最终 M3 整体验收仍需 E11 联合复验。
+
+### M3-E06 索引执行、向量存储、版本切换与重建阶段证据
+
+> 范围：Issue #100（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)）索引任务执行引擎、pgvector 向量写入、候选版本原子发布、向量空间切换暂停与手动重建/排除/重试/取消、清理钩子、教师索引进度/预览接口与独立进度组件。证据覆盖后端实现、迁移脚本、控制器、单元测试、Web 组件单测与**真实 PostgreSQL 17 + pgvector、Redis 下的后端集成测试**；不代表 M3 整体验收通过，也不替代检索问答、真实模型供应商、页面真实浏览器或 E11 证据。
+
+- 基线提交：`fa9eafec67dd4cadb5234f1a9a3e9864862d849f`（分支 `issue-100-slot-2`，含本批未提交实现及验证修复）。
+- 真实 PostgreSQL/Redis 环境：本机 Docker `learnloop-postgres`（`jdbc:postgresql://127.0.0.1:5434/learnloop`，PostgreSQL 17 + pgvector）与 `learnloop-redis`（6379，测试库 `REDIS_DATABASE=2`）；数据库口令运行时从容器环境读取，未写入仓库、日志或本文档。测试不调用真实/付费模型供应商，Embedding 使用测试内本地 HTTP 替身（按请求 `input` 数量返回同数量向量）。
+- 真实 PG 执行命令（2026-12-28，`issue-100-slot-2` 工作区）：`DB_URL=jdbc:postgresql://127.0.0.1:5434/learnloop DB_USERNAME=learnloop DB_PASSWORD=<runtime> REDIS_DATABASE=2 ./backend/mvnw.cmd -f backend/pom.xml test package`。
+- 后端实现与定向测试文件：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/{config,domain,mapper,service,support}/**`、`backend/learnloop-system/src/main/resources/mapper/ai/indexing/*.xml`、`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseRagIndexController.java`、`IndexErrorCodeConstants`、`V027`/`V028`。
+  - 索引相关单元测试共 33 项通过：`EmbeddingInputBuilderTest`（8）、`VectorLiteralValidatorTest`（3）、`ChunkingProfileResolverTest`（3）、`IndexRetryPolicyTest`（5）、`IndexFailureMessagesTest`（3）、`IndexPreviewCodecTest`（2）、`IndexCourseStateServiceTest`（1）、`IndexJobClaimServiceTest`（4）、`IndexingPropertiesTest`（4）；另有 E02 `AiModelEmbeddingParamsTest`（4，含 Embedding 维度 128–4096 / 输入上限校验）通过。
+  - 控制器与迁移资源：`WebCourseRagIndexControllerTest`（7 项，显式 `@PreAuthorize` 注解核查、`no-store`、`300209` 映射、参数校验、全局异常映射）与 `MigrationResourcesTest` 通过。
+  - 真实 PostgreSQL（零跳过，全部通过）：`RagIndexPostgresTest` **17/17**、`FlywayMigrationPostgresTest` 7/7、`AiEmbeddingSwitchPostgresTest` 1/1、`CourseMaterialPostgresTest` 6/6、`AiModelAdminPostgresTest` 6/6。
+    - `RagIndexPostgresTest` 17 项覆盖：完整主链路 `indexesMaterialIntoPgvectorSwitchesReplacementAtomicallyAndServesOverviewAndPreview`（入库、pgvector 写入、候选替换原子切换、概览与预览）；`spaceSwitchPausesCourseCreatesTargetAndManualRebuildResumesReady`、`partialTargetFailureCanBeExcludedToResumePausedCourse`、`repeatedSpaceSwitchResetsRecycledTargetBeforeResuming`、`deletingMaterialOnPausedCourseResolvesWhenNoEffectiveTargetsRemain`、`pausedCourseWithOnlyDeletedPendingTargetReconcilesToReady`（空间切换/目标继承/排除/删除目标恢复）；`pendingHiddenContentCandidateBlocksUntilTeacherConfirmation`、`archiveCourseCancelsCandidateJobClearingLeaseAndInvalidatesCandidate`、`purgeHookDeletesTargetsChunksAndResumesPausedCourse`、`materialDeleteCancellationClearsLeaseMetadataAndWritesFinishedAt`（隐藏确认、归档取消、清理钩子与删除取消）；`expiredLeaseReclaimPreservesAttemptStartAndRestoresVersionPending`、`repeatedLeaseExpiryCannotResetCumulativeExecutionBudget`、`blockedWaitDoesNotConsumeExecutionBudgetAndTransitionsVersionStatus`（租约回收与累计执行预算）；`globalEmergencyDisableBlocksJobUntilRecovery`（全局紧急停用/恢复）；`teacherCancelInvalidatesCandidateVersionAndAllowsNewReplacement`、`spaceSwitchCancelledCandidateJobCanBeRetriedAndPublished`（教师取消与空间切换取消后重试）；`ragIndexEndpointsEnforcePermissionsCourseMembershipAndCrossCourseOwnership`（权限、课程成员与跨课归属）。
+  - 全量后端检查（2026-12-28，同上环境，`./backend/mvnw.cmd -f backend/pom.xml test package`）：`BUILD SUCCESS`，`learnloop-system` **421** 项、`learnloop-admin` **237** 项，0 失败/错误、**0 跳过**；V027/V028 维度 CHECK、JSONB、`CAST(... AS vector)` 写入、Flyway 从 V022 升级与 `AI` 模型启用事务内空间切换均已在真实 PostgreSQL 执行。
+  - **本批真实执行发现与修复记录（保留原始失败，不删历史）**：
+    1. 首次真实 PG 运行 `RagIndexPostgresTest`：15/17 失败，测试辅助 `send()` 的 POST 未带 `Content-Type`，被真实后端 `ClientTypeEnforcementFilter` 以 HTTP 500 拒绝。修复测试辅助默认补 `application/json`（非生产实现缺陷）。
+    2. 第二次运行：13 失败 +1 error。其中 12 项断言 `IndexJobRunner.run` 返回 `SUCCEEDED` 实际返回 `PUBLISHED`，与 Javadoc 及测试契约不符，修复实现新增 `runResult(...)` 将 `PUBLISHED` 映射为 `SUCCEEDED`；主链路因测试 Embedding 替身对多输入只返回单向量导致 `RETRY_WAIT`，修复替身按输入数量返回对应向量；`globalEmergencyDisableBlocksJobUntilRecovery` 直接更新停用字段违反 `chk_ai_runtime_control_disabled_fields`，修复测试夹具同时写入 `disabled_by`/`disabled_at` 并在恢复时清空。
+    3. 修复后 `RagIndexPostgresTest` 17/17 通过；首次全量测试 `AiModelAdminPostgresTest` 1 项失败：旧用例仍按无重建能力期望切换返回 `300201`，而 E06 已提供 `EmbeddingSpaceSwitchSupport` 实现，未确认切换实际返回 `300202`。更新用例名与断言后 6/6 通过，最终全量 0 失败/0 跳过。
+- Web 检查（2026-12-28，本工作区）：`pnpm lint` 通过、`pnpm format:check` 通过、`pnpm type-check` 通过、`pnpm test:unit` **35 个文件 278 项**全部通过（含 `IndexProgressPanel.spec.ts` 4 项）、`pnpm build` 通过。Mobile 未改动，未运行。
+
+| 编号 | 本批自动化证据与操作 | 实际结果 | 结论与缺口 |
+| --- | --- | --- | --- |
+| A01 | `IndexJobRunner`/`IndexPublishService` 对缺模型、全局停用、模型停用转 `BLOCKED`（不耗重试）并由 worker 按 `blocked-recheck` 重检；真实 PG `globalEmergencyDisableBlocksJobUntilRecovery` 验证全局停用暂停任务、恢复后继续；E02 真实 PG/替身覆盖单模型停用与在途取消；E06 未编写“单模型停用后队列内在途任务取消”专用集成用例 | 真实 PG 全局停用/恢复通过；单模型在途取代由 E02 替身证据覆盖 | **部分**：检索问答跨链路迟到结果丢弃待 E07/E11；真实模型供应商未授权运行 |
+| A04 | `IndexRetryPolicyTest` 覆盖限流/超时/服务端错误 30s/120s 固定退避、最多 2 次及鉴权失败/配置错误不重试；`IndexFailureMessagesTest` 验证脱敏文案不含供应商细节；真实 PG 覆盖部分目标失败后排除、阻塞等待不耗预算与累计执行预算不因租约回收重置；HTTP 429/超时端到端未接真实供应商 | 单元与真实 PG 失败/预算路径通过 | **部分**：真实模型异常响应端到端待 E11 单独授权；重试延迟时间推进以策略单测验证 |
+| B02 | 真实 PG `indexesMaterialIntoPgvector...` 验证初始入库、候选替换、`CURRENT/HISTORY` 原子切换与 chunk set 切换；`teacherCancelInvalidates...AllowsNewReplacement`/`spaceSwitchCancelled...RetriedAndPublished` 验证候选取消/失效、替换及空间切换取消后重试发布；E03 `CourseMaterialPostgresTest#hiddenPptx...` 验证恢复旧版为新 `CANDIDATE` 且重新检测隐藏内容 | 通过（真实 PG + 文件；旧版恢复与原子切换） | **部分**：`FAILED` 后同任务重试成功与旧版引用的端到端单测场景仍由“取消后重试+空间切换重试+E03 恢复”组合覆盖；初始未就绪下载的真实浏览器场景见 E05 |
+| C02 | 真实 PG `pendingHiddenContentCandidateBlocksUntilTeacherConfirmation` 验证全课可见 `HIDDEN_DETECTED` 未确认候选发布为 `BLOCKED`、确认后继续；E03 真实 PG 验证逐版本检测、`INDETERMINATE` 阻断、恢复旧版重新检测且不继承旧确认；E04 解析器默认排除隐藏页/备注 | 通过（真实 PG + 文件 + E04 解析证据） | 通过（本批范围）；页面样本操作与 E05 真实浏览器确认流程见 E05 证据，真实浏览器渲染安全见 H24/E11 |
+| D01 | 真实 PG 验证租约过期回收保留首次尝试时间并恢复版本 `PENDING`、重复过期不重置累计执行预算、候选与删除取消清理租约并写 `finished_at`、`purge` 钩子清理目标/切片并恢复课程；短事务批量写入与原子发布在主链路用例执行 | 通过（真实 PG + 本地替身） | **部分**：worker 进程重启/`shutdownNow` 中断恢复与同空间向量复用计数无专门断言；租约并发争用由既有服务单测与真实 PG 回收覆盖 |
+| D02 | 真实 PG 验证空间切换暂停课程、创建 `PENDING` 目标、手动重建至 `READY`（含重建幂等重放）、部分目标失败后排除恢复、连续切换复用/重置 `RECYCLED` 目标、删除目标后无有效目标自动恢复；`AiEmbeddingSwitchPostgresTest` 真实 PG 验证确认后事务内切换与旧空间退役；E02 `AiModelAdminPostgresTest` 未确认切换 `300202` | 通过（真实 PG + 替身） | **部分**：真实模型供应商切换与真实检索隔离待 E07/E11；旧空间向量清理/增长策略未单独测试 |
+| D03 | 真实 PG 验证归档课程取消候选任务并清理租约、候选版本置 `INVALIDATED`；`purgeHookDeletesTargetsChunksAndResumesPausedCourse` 验证同事务取消任务、解除引用、删除目标与 chunk set 并在无未解决目标时恢复课程；E03 归档拒绝恢复回收站资料 | 通过（真实 PG） | **部分**：归档后恢复课程再执行维护重建及教学快照不变性无专门新测；迟到发布者由发布前归档复核与 `VECTOR_SPACE_SWITCHED` 取消覆盖 |
+| H24 | `IndexProgressPanel.spec.ts`：渲染含 `<img src=x onerror=...>` 的资料名时作为文本展示、不生成 `img` 元素；模板无 `v-html`；全部失败/阻塞原因来自后端脱敏字段 | 组件单测通过（jsdom，非浏览器） | **部分**：结构化预览/回答中不可信 HTML 的真正浏览器渲染安全待 E08/E11 |
+| H27 | 真实 PG `IndexPublishService` 发布前校验 `job.vector_space_id` 必须等于当前激活且未退役空间，否则取消 `VECTOR_SPACE_SWITCHED`；向量按 `(chunk_id, space_id)` 隔离写入与计数由空间切换与主链路断言覆盖；检索侧旧空间不参与新检索属 E07 | 真实 PG 写入隔离与发布门禁通过 | **部分**：E07 检索隔离、在途/迟到结果丢弃与真实检索未运行 |
+| I02 | 仅实现独立 `IndexProgressPanel` 组件及其测试（加载/错误/暂停横幅与目标计数/目标与版本进度/脱敏失败原因/按钮确认与错误提示/轮询启停），无页面接入、路由、侧栏、检索诊断与完整试问；`fetchRagIndexPreviewApi` 已提供但组件未展示预览 UI | 组件单测通过；页面未实现 | **未完成**：E05/E08 页面接入、E07 检索问答与 E11 真实浏览器演练待补 |
+
+#### M3-E06 跨任务待补与未运行项
+
+- **真实环境已补跑**：真实 PostgreSQL 17 + pgvector、Redis 下 `RagIndexPostgresTest` 17/17、`FlywayMigrationPostgresTest` 7/7、`AiEmbeddingSwitchPostgresTest` 1/1、`CourseMaterialPostgresTest` 6/6、`AiModelAdminPostgresTest` 6/6 与全量后端测试（421 + 237，0 跳过）均通过；执行命令、失败与修复记录见上。
+- **真实模型供应商与付费调用未运行**：Embedding 使用本地 HTTP 替身，未调用真实模型；真实模型下的空间切换、限流/超时/异常响应、维度不符与真实检索问答待 E11 单独授权后补证。
+- **仍未覆盖的项目**：
+  - worker 进程重启与 `shutdownNow` 中断时终态写入的可靠性、重复认领/重复发布并发争用、同空间向量复用计数无专门集成断言；`learnloop.indexing.enabled=false` 时恢复依赖重新启用调度。
+  - 空间切换后旧空间向量清理、呈现一致性与增长策略；`maxInputLength` 按 UTF-16 字符数而非 token 计数。
+  - `IndexProgressPanel` 在刷新失败后轮询停止；预览 API 未接入组件；`IndexProgressPanel` 的错误/取消确认仍依赖 `window.confirm`。
+  - H24 真实浏览器渲染安全、H27 检索侧旧空间隔离、I02 页面接入与浏览器验收待 E07/E08/E11；Mobile 未改动，未运行。
+- **配置与共享文件**：`AuditEventType`、`AuditLogService`、`application.yaml` 为最小追加，合并时由主控与并行分支核对；`CourseMaterialPostgresTest` 增加测试隔离属性 `learnloop.indexing.enabled=false`，`IndexingProperties` 校验 `renew < lease`，`blockedRecheck` 默认 5s 仅在代码默认值、未写入 yaml。

@@ -1,0 +1,415 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.indexing.mapper.IndexJobMapper">
+
+    <sql id="jobColumns">
+        id, course_id, material_id, version_id, job_kind, status,
+        retry_count, max_retries, next_attempt_at, lease_owner, lease_expires_at,
+        last_failure_code, last_failure_reason, version,
+        creator, create_time, updater, update_time,
+        vector_space_id, lease_token, stage, total_chunks, completed_chunks,
+        chunk_set_id, started_at, finished_at
+    </sql>
+
+    <insert id="insertJob" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO rag_index_job (
+            course_id, material_id, version_id, job_kind, status,
+            retry_count, max_retries, next_attempt_at, lease_owner, lease_expires_at,
+            last_failure_code, last_failure_reason, version,
+            creator, create_time, updater, update_time,
+            vector_space_id, lease_token, stage, total_chunks, completed_chunks,
+            chunk_set_id, started_at, finished_at
+        ) VALUES (
+            #{courseId}, #{materialId}, #{versionId}, #{jobKind}, #{status},
+            #{retryCount}, #{maxRetries}, #{nextAttemptAt}, #{leaseOwner}, #{leaseExpiresAt},
+            #{lastFailureCode}, #{lastFailureReason}, #{version},
+            #{creator}, #{createTime}, #{updater}, #{updateTime},
+            #{vectorSpaceId}, #{leaseToken}, #{stage}, #{totalChunks}, #{completedChunks},
+            #{chunkSetId}, #{startedAt}, #{finishedAt}
+        )
+    </insert>
+
+    <select id="selectById" resultType="cn.learnloop.system.ai.indexing.domain.entity.IndexJob" flushCache="true">
+        SELECT <include refid="jobColumns"/> FROM rag_index_job WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="cn.learnloop.system.ai.indexing.domain.entity.IndexJob" flushCache="true">
+        SELECT <include refid="jobColumns"/> FROM rag_index_job WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectLatestByVersion" resultType="cn.learnloop.system.ai.indexing.domain.entity.IndexJob" flushCache="true">
+        SELECT <include refid="jobColumns"/>
+        FROM rag_index_job
+        WHERE version_id = #{versionId}
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectActiveByVersion" resultType="cn.learnloop.system.ai.indexing.domain.entity.IndexJob" flushCache="true">
+        SELECT <include refid="jobColumns"/>
+        FROM rag_index_job
+        WHERE version_id = #{versionId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectExpiredRunning" resultType="cn.learnloop.system.ai.indexing.domain.entity.IndexJob" flushCache="true">
+        SELECT <include refid="jobColumns"/>
+        FROM rag_index_job
+        WHERE status = 'RUNNING'
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &lt;= #{now}
+        ORDER BY id
+        LIMIT #{limit}
+    </select>
+
+    <update id="reclaimExpiredLease">
+        UPDATE rag_index_job
+        SET status = 'PENDING',
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            next_attempt_at = #{now},
+            last_failure_code = 'LEASE_EXPIRED',
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &lt;= #{now}
+    </update>
+
+    <select id="acquireClaimLock" resultType="int" flushCache="true">
+        SELECT 1 FROM (SELECT pg_advisory_xact_lock(732001)) AS claim_lock
+    </select>
+
+    <select id="selectClaimCandidates" resultType="cn.learnloop.system.ai.indexing.domain.entity.IndexJob" flushCache="true">
+        SELECT <include refid="jobColumns"/>
+        FROM rag_index_job
+        WHERE status IN ('PENDING', 'BLOCKED', 'RETRY_WAIT')
+          AND (next_attempt_at IS NULL OR next_attempt_at &lt;= #{now})
+        ORDER BY id
+        LIMIT #{limit}
+    </select>
+
+    <select id="countRunningGlobal" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_index_job WHERE status = 'RUNNING'
+    </select>
+
+    <select id="countRunningByCourse" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_index_job WHERE course_id = #{courseId} AND status = 'RUNNING'
+    </select>
+
+    <update id="claimJob">
+        UPDATE rag_index_job
+        SET status = 'RUNNING',
+            lease_owner = #{leaseOwner},
+            lease_token = #{leaseToken},
+            lease_expires_at = #{leaseExpiresAt},
+            started_at = COALESCE(started_at, #{now}),
+            finished_at = NULL,
+            next_attempt_at = NULL,
+            last_failure_code = NULL,
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{leaseOwner},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND version = #{expectedVersion}
+          AND status IN ('PENDING', 'BLOCKED', 'RETRY_WAIT')
+          AND (next_attempt_at IS NULL OR next_attempt_at &lt;= #{now})
+    </update>
+
+    <update id="renewLease">
+        UPDATE rag_index_job
+        SET lease_expires_at = #{leaseExpiresAt},
+            version = version + 1,
+            updater = lease_owner,
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_token = #{leaseToken}
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &gt; #{now}
+    </update>
+
+    <update id="updateStage">
+        UPDATE rag_index_job
+        SET stage = #{stage},
+            version = version + 1,
+            updater = lease_owner,
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_token = #{leaseToken}
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &gt; #{now}
+    </update>
+
+    <update id="updateProgress">
+        UPDATE rag_index_job
+        SET vector_space_id = COALESCE(#{vectorSpaceId}, vector_space_id),
+            chunk_set_id = COALESCE(#{chunkSetId}, chunk_set_id),
+            total_chunks = COALESCE(#{totalChunks}, total_chunks),
+            completed_chunks = COALESCE(#{completedChunks}, completed_chunks),
+            stage = COALESCE(#{stage}, stage),
+            version = version + 1,
+            updater = lease_owner,
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_token = #{leaseToken}
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &gt; #{now}
+    </update>
+
+    <update id="markSuccess">
+        UPDATE rag_index_job
+        SET status = 'SUCCEEDED',
+            stage = 'PUBLISH',
+            completed_chunks = total_chunks,
+            finished_at = #{now},
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            next_attempt_at = NULL,
+            last_failure_code = NULL,
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = 'index-worker',
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_token = #{leaseToken}
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &gt; #{now}
+    </update>
+
+    <update id="markFailed">
+        UPDATE rag_index_job
+        SET status = 'FAILED',
+            finished_at = #{now},
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            next_attempt_at = NULL,
+            last_failure_code = #{failureCode},
+            last_failure_reason = #{failureReason},
+            version = version + 1,
+            updater = 'index-worker',
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_token = #{leaseToken}
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &gt; #{now}
+    </update>
+
+    <update id="markRetryWait">
+        UPDATE rag_index_job
+        SET status = 'RETRY_WAIT',
+            retry_count = #{retryCount},
+            next_attempt_at = #{nextAttemptAt},
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            started_at = NULL,
+            last_failure_code = #{failureCode},
+            last_failure_reason = #{failureReason},
+            version = version + 1,
+            updater = 'index-worker',
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_token = #{leaseToken}
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &gt; #{now}
+    </update>
+
+    <update id="markBlocked">
+        UPDATE rag_index_job
+        SET status = 'BLOCKED',
+            next_attempt_at = #{nextAttemptAt},
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            started_at = NULL,
+            last_failure_code = #{failureCode},
+            last_failure_reason = #{failureReason},
+            version = version + 1,
+            updater = 'index-worker',
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_token = #{leaseToken}
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &gt; #{now}
+    </update>
+
+    <update id="markCancelledByLease">
+        UPDATE rag_index_job
+        SET status = 'CANCELLED',
+            finished_at = #{now},
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            next_attempt_at = NULL,
+            last_failure_code = #{failureCode},
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = 'index-worker',
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+          AND lease_token = #{leaseToken}
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &gt; #{now}
+    </update>
+
+    <update id="cancelActiveByMaterial">
+        UPDATE rag_index_job
+        SET status = 'CANCELLED',
+            finished_at = COALESCE(finished_at, #{now}),
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            next_attempt_at = NULL,
+            last_failure_code = #{failureCode},
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE material_id = #{materialId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </update>
+
+    <update id="cancelActiveByVersion">
+        UPDATE rag_index_job
+        SET status = 'CANCELLED',
+            finished_at = COALESCE(finished_at, #{now}),
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            next_attempt_at = NULL,
+            last_failure_code = #{failureCode},
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE version_id = #{versionId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </update>
+
+    <update id="cancelActiveBySpaceMismatch">
+        UPDATE rag_index_job
+        SET status = 'CANCELLED',
+            finished_at = COALESCE(finished_at, #{now}),
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            next_attempt_at = NULL,
+            last_failure_code = #{failureCode},
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE course_id = #{courseId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+          AND vector_space_id IS NOT NULL
+          AND vector_space_id &lt;&gt; #{expectedSpaceId}
+    </update>
+
+    <update id="cancelActiveById">
+        UPDATE rag_index_job
+        SET status = 'CANCELLED',
+            finished_at = COALESCE(finished_at, #{now}),
+            lease_owner = NULL,
+            lease_token = NULL,
+            lease_expires_at = NULL,
+            next_attempt_at = NULL,
+            last_failure_code = #{failureCode},
+            last_failure_reason = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </update>
+
+    <select id="countActiveByCourse" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_index_job
+        WHERE course_id = #{courseId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </select>
+
+    <select id="countActiveByVersion" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_index_job
+        WHERE version_id = #{versionId}
+          AND status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')
+    </select>
+
+    <select id="selectOverviewRows" resultType="cn.learnloop.system.ai.indexing.domain.vo.IndexVersionRow" flushCache="true">
+        SELECT m.id AS material_id,
+               m.name AS material_name,
+               m.visibility,
+               v.id AS version_id,
+               v.version_no,
+               v.state AS version_state,
+               v.index_status,
+               v.hidden_content_status,
+               v.hidden_confirmed_by,
+               v.hidden_confirmed_at,
+               v.failure_code AS version_failure_code,
+               v.failure_reason AS version_failure_reason,
+               j.id AS job_id,
+               j.job_kind,
+               j.status AS job_status,
+               j.stage,
+               j.total_chunks,
+               j.completed_chunks,
+               j.retry_count,
+               j.max_retries,
+               j.last_failure_code AS job_failure_code,
+               j.last_failure_reason AS job_failure_reason,
+               j.vector_space_id,
+               j.next_attempt_at,
+               j.create_time AS job_create_time,
+               j.started_at AS job_started_at,
+               j.update_time AS job_update_time,
+               j.finished_at AS job_finished_at
+        FROM course_material m
+        JOIN course_material_version v
+          ON v.material_id = m.id AND v.course_id = m.course_id
+        LEFT JOIN LATERAL (
+            SELECT id, job_kind, status, stage, total_chunks, completed_chunks,
+                   retry_count, max_retries, last_failure_code, last_failure_reason,
+                   vector_space_id, next_attempt_at,
+                   create_time, started_at, update_time, finished_at
+            FROM rag_index_job
+            WHERE version_id = v.id
+            ORDER BY id DESC
+            LIMIT 1
+        ) j ON TRUE
+        WHERE m.course_id = #{courseId}
+          AND m.deleted = FALSE
+          AND m.purged_at IS NULL
+          AND v.state IN ('CURRENT', 'CANDIDATE')
+        ORDER BY m.id, v.id DESC
+    </select>
+
+    <update id="clearChunkSetReferenceByMaterial">
+        UPDATE rag_index_job
+        SET chunk_set_id = NULL,
+            version = version + 1,
+            updater = 'index-purge',
+            update_time = CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND chunk_set_id IS NOT NULL
+    </update>
+</mapper>

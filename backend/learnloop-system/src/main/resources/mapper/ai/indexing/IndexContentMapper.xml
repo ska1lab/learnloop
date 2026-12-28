@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.indexing.mapper.IndexContentMapper">
+
+    <sql id="chunkSetColumns">
+        id, course_id, material_id, version_id, source_file_sha256,
+        parser_version, chunking_profile, embedding_input_version, total_chunks,
+        coverage::text AS coverage, warnings::text AS warnings,
+        office_signals::text AS office_signals, preview::text AS preview,
+        active, creator, create_time, updater, update_time
+    </sql>
+
+    <insert id="insertChunkSet" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO rag_chunk_set (
+            course_id, material_id, version_id, source_file_sha256,
+            parser_version, chunking_profile, embedding_input_version, total_chunks,
+            coverage, warnings, office_signals, preview, active,
+            creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{materialId}, #{versionId}, #{sourceFileSha256},
+            #{parserVersion}, #{chunkingProfile}, #{embeddingInputVersion}, #{totalChunks},
+            CAST(#{coverage} AS jsonb), CAST(#{warnings} AS jsonb),
+            CAST(#{officeSignals} AS jsonb), CAST(#{preview} AS jsonb), #{active},
+            #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+    </insert>
+
+    <select id="selectChunkSetById" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagChunkSet" flushCache="true">
+        SELECT <include refid="chunkSetColumns"/>
+        FROM rag_chunk_set
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectReusableChunkSet" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagChunkSet" flushCache="true">
+        SELECT <include refid="chunkSetColumns"/>
+        FROM rag_chunk_set
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND version_id = #{versionId}
+          AND source_file_sha256 = #{sha256}
+          AND parser_version = #{parserVersion}
+          AND chunking_profile = #{chunkingProfile}
+          AND embedding_input_version = #{embeddingInputVersion}
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectLatestChunkSetByVersion" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagChunkSet" flushCache="true">
+        SELECT <include refid="chunkSetColumns"/>
+        FROM rag_chunk_set
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND version_id = #{versionId}
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectActiveChunkSetByVersion" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagChunkSet" flushCache="true">
+        SELECT <include refid="chunkSetColumns"/>
+        FROM rag_chunk_set
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND version_id = #{versionId}
+          AND active = TRUE
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <insert id="insertChunks">
+        INSERT INTO rag_document_chunk (
+            course_id, material_id, version_id, chunk_set_id, chunk_index, unit_index,
+            content, start_offset, end_offset, display_location, location, context_prefix, create_time
+        ) VALUES
+        <foreach collection="chunks" item="item" separator=",">
+            (
+                #{item.courseId}, #{item.materialId}, #{item.versionId}, #{item.chunkSetId},
+                #{item.chunkIndex}, #{item.unitIndex}, #{item.content},
+                #{item.startOffset}, #{item.endOffset}, #{item.displayLocation},
+                CAST(#{item.location} AS jsonb), #{item.contextPrefix}, #{item.createTime}
+            )
+        </foreach>
+    </insert>
+
+    <select id="selectChunksMissingEmbedding" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagDocumentChunk" flushCache="true">
+        SELECT c.id, c.course_id, c.material_id, c.version_id, c.chunk_set_id,
+               c.chunk_index, c.unit_index, c.content, c.start_offset, c.end_offset,
+               c.display_location, c.location::text AS location, c.context_prefix, c.create_time
+        FROM rag_document_chunk c
+        WHERE c.chunk_set_id = #{chunkSetId}
+          AND NOT EXISTS (
+              SELECT 1 FROM rag_chunk_embedding e
+              WHERE e.chunk_id = c.id AND e.space_id = #{spaceId}
+          )
+        ORDER BY c.chunk_index
+    </select>
+
+    <select id="countChunksBySetId" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_document_chunk WHERE chunk_set_id = #{chunkSetId}
+    </select>
+
+    <select id="countEmbeddingsBySetAndSpace" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_chunk_embedding
+        WHERE chunk_set_id = #{chunkSetId} AND space_id = #{spaceId}
+    </select>
+
+    <select id="countEmbeddingsByVersionAndSpace" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_chunk_embedding
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND version_id = #{versionId}
+          AND space_id = #{spaceId}
+    </select>
+
+    <insert id="insertEmbeddings">
+        INSERT INTO rag_chunk_embedding (
+            course_id, material_id, version_id, chunk_set_id, chunk_id,
+            space_id, dimensions, embedding, create_time
+        ) VALUES
+        <foreach collection="rows" item="item" separator=",">
+            (
+                #{item.courseId}, #{item.materialId}, #{item.versionId}, #{item.chunkSetId},
+                #{item.chunkId}, #{item.spaceId}, #{item.dimensions},
+                CAST(#{item.embeddingLiteral} AS vector), #{item.createTime}
+            )
+        </foreach>
+        ON CONFLICT (chunk_id, space_id) DO NOTHING
+    </insert>
+
+    <update id="deactivateChunkSetsByVersion">
+        UPDATE rag_chunk_set
+        SET active = FALSE,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND version_id = #{versionId}
+          AND active = TRUE
+    </update>
+
+    <update id="activateChunkSet">
+        UPDATE rag_chunk_set
+        SET active = TRUE,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteChunkSetsByMaterial">
+        DELETE FROM rag_chunk_set
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+    </delete>
+
+    <delete id="deleteChunkSetsExcluding">
+        DELETE FROM rag_chunk_set
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND version_id = #{versionId}
+          AND id &lt;&gt; #{keepChunkSetId}
+    </delete>
+</mapper>
