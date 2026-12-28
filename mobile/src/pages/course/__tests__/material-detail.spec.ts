@@ -182,7 +182,9 @@ describe('materialDetail page', () => {
 
     await vi.waitFor(() => expect(mockedBinary).toHaveBeenCalledTimes(1))
     expect(mockedDetail).toHaveBeenCalledWith('101', 'm1')
-    expect(mockedBinary).toHaveBeenCalledWith('101', 'm1', 'v1')
+    expect(mockedBinary).toHaveBeenCalledWith('101', 'm1', 'v1', {
+      signal: expect.any(AbortSignal),
+    })
     await vi.waitFor(() => expect(unref(page.previewMode)).toBe('text'))
     await vi.waitFor(() => expect(unref(page.previewLoading)).toBe(false))
     expect(unref(page.previewError)).toBe('')
@@ -576,5 +578,44 @@ describe('materialDetail page', () => {
     await vi.waitFor(() => expect(late.destroy).toHaveBeenCalledTimes(1))
     expect(late.renderPage).not.toHaveBeenCalled()
     expect(unref(page.previewMode)).toBe('none')
+  })
+
+  it('aborts an in-flight text preview request on closePreview/unload', async () => {
+    mockedDetail.mockResolvedValueOnce(makeDetail({
+      fileFormat: 'TXT',
+      originalFileName: 'notes.txt',
+    }))
+    let capturedSignal: AbortSignal | undefined
+    mockedBinary.mockImplementationOnce((_c, _m, _v, options) => {
+      capturedSignal = options?.signal
+      return new Promise(() => undefined)
+    })
+    setupPage({ courseId: '101', materialId: 'm1' })
+    await vi.waitFor(() => expect(mockedBinary).toHaveBeenCalledTimes(1))
+    expect(capturedSignal).toBeInstanceOf(AbortSignal)
+    expect(capturedSignal?.aborted).toBe(false)
+
+    hooks.onUnload.mock.calls.at(-1)![0]()
+    expect(capturedSignal?.aborted).toBe(true)
+  })
+
+  it('clears pageForbidden and restarts preview when refresh succeeds after access is restored', async () => {
+    mockedDetail
+      .mockResolvedValueOnce(makeDetail({ fileFormat: 'TXT', originalFileName: 'notes.txt' }))
+      .mockResolvedValueOnce(makeDetail({ fileFormat: 'TXT', originalFileName: 'notes.txt' }))
+    mockedBinary
+      .mockRejectedValueOnce(createHttpError({ type: 'http', statusCode: 403, code: 403, message: '无权访问' }))
+      .mockResolvedValueOnce({
+        statusCode: 200,
+        data: bytesOf('恢复后的内容'),
+        header: { 'content-type': 'text/plain' },
+      })
+
+    const page = setupPage({ courseId: '101', materialId: 'm1' })
+    await vi.waitFor(() => expect(unref(page.isForbidden)).toBe(true))
+
+    await page.refresh()
+    await vi.waitFor(() => expect(unref(page.isForbidden)).toBe(false))
+    await vi.waitFor(() => expect(unref(page.textContent)).toBe('恢复后的内容'))
   })
 })

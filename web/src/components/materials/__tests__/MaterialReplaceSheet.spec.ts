@@ -302,4 +302,51 @@ describe('MaterialReplaceSheet', () => {
     expect(byTestId<HTMLButtonElement>('material-replace-submit').disabled).toBe(true)
     expect(maybeTestId('material-replace-file-info')).toBeNull()
   })
+
+  it('unlocks awaitingRefresh when parent refreshing finishes with an unchanged version', async () => {
+    const refreshing = ref(false)
+    vi.mocked(replaceMaterialApi).mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300901,
+        businessCode: 300901,
+        httpStatus: 409,
+        message: '版本冲突',
+      }),
+    )
+    app = createApp(
+      defineComponent({
+        setup() {
+          return () =>
+            h(MaterialReplaceSheet, {
+              open: true,
+              courseId: '42',
+              materialId: 'm1',
+              materialName: '第一章课件',
+              expectedVersion: 5,
+              readOnlyCourse: false,
+              refreshing: refreshing.value,
+              onReplaced: vi.fn(),
+              onRefresh: () => {
+                refreshing.value = true
+              },
+              onForbidden: vi.fn(),
+              'onUpdate:open': vi.fn(),
+            })
+        },
+      }),
+    )
+    app.mount(container!)
+    await flushAsync()
+    chooseFile(new File(['%PDF-1.7'], 'v5.pdf'))
+    await flushAsync()
+    byTestId('material-replace-submit').click()
+    await flushAsync()
+    expect(refreshing.value).toBe(true)
+    expect(byTestId<HTMLInputElement>('material-replace-file-input').disabled).toBe(true)
+
+    refreshing.value = false
+    await flushAsync()
+    expect(byTestId<HTMLInputElement>('material-replace-file-input').disabled).toBe(false)
+  })
 })

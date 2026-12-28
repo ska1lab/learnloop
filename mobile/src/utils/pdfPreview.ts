@@ -87,13 +87,35 @@ export async function openMobilePdfPreview(
   options: OpenMobilePdfPreviewOptions = {},
 ): Promise<MobilePdfPreviewController> {
   const abortController = new AbortController()
+  let loadingTask: PDFDocumentLoadingTask | null = null
+  let pdfDocument: PDFDocumentProxy | null = null
+  let destroyed = false
+  let lastRangeError: unknown = null
+  let activeRenderTask: RenderTask | null = null
+  let rejectRangeFailure: ((error: Error) => void) | null = null
+  const rangeFailurePromise = new Promise<never>((_, reject) => {
+    rejectRangeFailure = reject
+  })
+  rangeFailurePromise.catch(() => undefined)
+
+  const destroyLoadingTask = () => {
+    const task = loadingTask
+    loadingTask = null
+    if (task) {
+      void task.destroy().catch(() => undefined)
+    }
+  }
+
   let detachExternalAbort = () => {}
   if (options.signal) {
     if (options.signal.aborted) {
       abortController.abort()
     }
     else {
-      const onExternalAbort = () => abortController.abort()
+      const onExternalAbort = () => {
+        abortController.abort()
+        destroyLoadingTask()
+      }
       options.signal.addEventListener('abort', onExternalAbort, { once: true })
       detachExternalAbort = () => options.signal?.removeEventListener('abort', onExternalAbort)
     }
@@ -109,9 +131,15 @@ export async function openMobilePdfPreview(
       signal: abortController.signal,
     }))
 
-  let destroyed = false
-  let lastRangeError: unknown = null
-  let activeRenderTask: RenderTask | null = null
+  const failRange = (error: unknown) => {
+    if (lastRangeError === null) {
+      lastRangeError = error
+    }
+    const described = describeMobilePdfError(lastRangeError, lastRangeError)
+    abortController.abort()
+    destroyLoadingTask()
+    rejectRangeFailure?.(described)
+  }
 
   let totalLength: number | null
   let initialData: Uint8Array
@@ -143,6 +171,9 @@ export async function openMobilePdfPreview(
   let pdfjs: typeof import('pdfjs-dist')
   try {
     pdfjs = await import('pdfjs-dist')
+    if (abortController.signal.aborted) {
+      throw canceledPreviewError()
+    }
   }
   catch (error) {
     detachExternalAbort()
@@ -164,7 +195,7 @@ export async function openMobilePdfPreview(
       }
       fetchRange(buildMobilePdfRangeHeader(begin, end))
         .then((response) => {
-          if (destroyed) {
+          if (destroyed || abortController.signal.aborted) {
             return
           }
           let bytes = new Uint8Array(response.data)
@@ -177,9 +208,10 @@ export async function openMobilePdfPreview(
           this.onDataRange(begin, bytes)
         })
         .catch((error: unknown) => {
-          lastRangeError = error
           if (!destroyed) {
-            this.onDataRange(begin, new Uint8Array(0))
+            // PDFDataRangeTransport 没有错误回调，传空分片会挂起 ChunkedStreamManager；
+            // 直接终止 loadingTask 并让挂起中的 Promise 立即返回原始错误。
+            failRange(error)
           }
         })
     }
@@ -187,22 +219,24 @@ export async function openMobilePdfPreview(
 
   const transport = new MobileAuthenticatedRangeTransport(totalLength, initialData, false, undefined)
 
-  let loadingTask: PDFDocumentLoadingTask | null = null
-  let pdfDocument: PDFDocumentProxy | null = null
-
   try {
     loadingTask = pdfjs.getDocument({
       range: transport,
+      disableAutoFetch: true,
+      disableStream: true,
       cMapUrl: vendorAssetUrl('cmaps/'),
       cMapPacked: true,
       standardFontDataUrl: vendorAssetUrl('standard_fonts/'),
       wasmUrl: vendorAssetUrl('wasm/'),
       iccUrl: vendorAssetUrl('iccs/'),
     })
-    pdfDocument = await loadingTask.promise
+    pdfDocument = await Promise.race([loadingTask.promise, rangeFailurePromise])
+    if (abortController.signal.aborted && lastRangeError === null) {
+      throw canceledPreviewError()
+    }
   }
   catch (error) {
-    void loadingTask?.destroy().catch(() => undefined)
+    destroyLoadingTask()
     detachExternalAbort()
     throw describeMobilePdfError(error, lastRangeError)
   }
@@ -214,12 +248,12 @@ export async function openMobilePdfPreview(
   }
 
   const checkReady = () => {
-    if (destroyed) {
-      throw createHttpError({ type: 'canceled', message: '预览已取消' })
-    }
     const rangeError = takeRangeError()
     if (rangeError) {
       throw describeMobilePdfError(rangeError, rangeError)
+    }
+    if (destroyed || abortController.signal.aborted) {
+      throw createHttpError({ type: 'canceled', message: '预览已取消' })
     }
   }
 
@@ -243,7 +277,7 @@ export async function openMobilePdfPreview(
       let page: PDFPageProxy | null = null
       let renderTask: RenderTask | null = null
       try {
-        page = await pdfDocument.getPage(pageNumber)
+        page = await Promise.race([pdfDocument.getPage(pageNumber), rangeFailurePromise])
         checkReady()
         const baseViewport = page.getViewport({ scale: 1 })
         const maxWidth = renderOptions.maxWidth && renderOptions.maxWidth > 0 ? renderOptions.maxWidth : null
@@ -262,7 +296,7 @@ export async function openMobilePdfPreview(
           transform: pixelRatio !== 1 ? [pixelRatio, 0, 0, pixelRatio, 0, 0] : undefined,
         })
         activeRenderTask = renderTask
-        await renderTask.promise
+        await Promise.race([renderTask.promise, rangeFailurePromise])
         checkReady()
         return { width: canvas.width, height: canvas.height }
       }
@@ -297,12 +331,8 @@ export async function openMobilePdfPreview(
         activeRenderTask.cancel()
         activeRenderTask = null
       }
-      const task = loadingTask
-      loadingTask = null
       pdfDocument = null
-      if (task) {
-        void task.destroy().catch(() => undefined)
-      }
+      destroyLoadingTask()
     },
   }
 

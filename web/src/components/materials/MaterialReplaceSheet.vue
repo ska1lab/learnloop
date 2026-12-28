@@ -103,22 +103,40 @@ async function submit() {
   if (!idempotencyKey.value) {
     idempotencyKey.value = generateIdempotencyKey('material-replace')
   }
+  const targetCourseId = props.courseId
+  const targetMaterialId = props.materialId
   const controller = new AbortController()
   submitAbort = controller
   submitting.value = true
   try {
     await replaceMaterialApi(
-      props.courseId,
-      props.materialId,
+      targetCourseId,
+      targetMaterialId,
       { file: file.value, expectedVersion: props.expectedVersion },
       idempotencyKey.value,
       controller.signal,
     )
-    if (unmounted) return
+    if (
+      unmounted ||
+      submitAbort !== controller ||
+      !props.open ||
+      props.courseId !== targetCourseId ||
+      props.materialId !== targetMaterialId
+    ) {
+      return
+    }
     emit('replaced')
     emit('update:open', false)
   } catch (err) {
-    if (unmounted) return
+    if (
+      unmounted ||
+      submitAbort !== controller ||
+      !props.open ||
+      props.courseId !== targetCourseId ||
+      props.materialId !== targetMaterialId
+    ) {
+      return
+    }
     if (isApiError(err) && err.kind === 'canceled') return
     if (isApiError(err) && err.kind === 'forbidden') {
       formError.value = err.message || '无权替换该课程资料（403）'
@@ -163,6 +181,15 @@ watch(
   () => [props.open, props.materialId, props.expectedVersion],
   () => {
     if (!props.open) resetState()
+  },
+)
+
+watch(
+  () => props.refreshing,
+  (next, prev) => {
+    if (prev && !next && awaitingRefresh.value) {
+      awaitingRefresh.value = false
+    }
   },
 )
 

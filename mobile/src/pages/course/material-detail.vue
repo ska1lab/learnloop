@@ -60,6 +60,7 @@ let pdfRenderSeq = 0
 let downloadSeq = 0
 let downloadAbort: AbortController | null = null
 let pdfOpenAbort: AbortController | null = null
+let textPreviewAbort: AbortController | null = null
 let pdfController: MobilePdfPreviewController | null = null
 
 const detail = computed(() => {
@@ -159,6 +160,10 @@ function closePreview() {
   if (pdfOpenAbort) {
     pdfOpenAbort.abort()
     pdfOpenAbort = null
+  }
+  if (textPreviewAbort) {
+    textPreviewAbort.abort()
+    textPreviewAbort = null
   }
   if (pdfController) {
     pdfController.destroy()
@@ -338,13 +343,17 @@ async function loadTextPreview() {
   const contextMaterial = materialId.value
   const versionId = current.currentVersionId
   const seq = ++previewSeq
+  const abortController = new AbortController()
+  textPreviewAbort = abortController
   previewMode.value = 'text'
   previewLoading.value = true
   previewError.value = ''
   textContent.value = ''
   try {
-    const response = await fetchMobileMaterialOriginalBinaryApi(contextCourse, contextMaterial, versionId)
-    if (seq !== previewSeq) {
+    const response = await fetchMobileMaterialOriginalBinaryApi(contextCourse, contextMaterial, versionId, {
+      signal: abortController.signal,
+    })
+    if (seq !== previewSeq || textPreviewAbort !== abortController) {
       return
     }
     textContent.value = decodeMobileMaterialText(response.data)
@@ -354,11 +363,19 @@ async function loadTextPreview() {
     if (seq !== previewSeq) {
       return
     }
+    if (isMobileApiError(err) && err.type === 'canceled') {
+      return
+    }
     previewLoading.value = false
     if (handlePreviewError(err)) {
       return
     }
     previewError.value = describeMobileMaterialError(err, '文本资料预览失败，请重试')
+  }
+  finally {
+    if (textPreviewAbort === abortController) {
+      textPreviewAbort = null
+    }
   }
 }
 
@@ -480,8 +497,18 @@ async function handleDownload() {
 async function refresh() {
   const contextCourse = courseId.value
   const contextMaterial = materialId.value
-  await materialsStore.loadDetail(contextCourse, contextMaterial)
+  const wasBlockedBefore = pageForbidden.value || pageUnavailable.value
+  const loaded = await materialsStore.loadDetail(contextCourse, contextMaterial)
   if (courseId.value !== contextCourse || materialId.value !== contextMaterial) {
+    return
+  }
+  if (loaded) {
+    if (wasBlockedBefore) {
+      pageForbidden.value = false
+      pageForbiddenMessage.value = ''
+      pageUnavailable.value = false
+      pageUnavailableMessage.value = ''
+    }
     return
   }
   if (materialsStore.detailErrorType === 'forbidden') {

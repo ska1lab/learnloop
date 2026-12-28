@@ -13,7 +13,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { useCourseContextStore } from '@/stores/courseContext'
 import type { CourseDetail } from '@/types/course'
-import type { MaterialListItem, MaterialQuota } from '@/types/material'
+import type { MaterialDetail, MaterialListItem, MaterialQuota } from '@/types/material'
 import { triggerBlobDownload } from '@/utils/materialFiles'
 import { ApiError } from '@/utils/request'
 import CourseMaterialsView from '@/views/courses/CourseMaterialsView.vue'
@@ -459,5 +459,29 @@ describe('CourseMaterialsView', () => {
     expect(maybeTestId('material-delete-btn-m1')).toBeNull()
     expect(byTestId('material-detail-btn-m1')).toBeTruthy()
     expect(byTestId('material-download-btn-m1')).toBeTruthy()
+  })
+
+  it('ignores late confirm 403 error after switching to another course', async () => {
+    let rejectDelete!: (err: unknown) => void
+    const pendingDelete = new Promise<MaterialDetail>((_resolve, reject) => {
+      rejectDelete = reject
+    })
+    vi.mocked(deleteMaterialApi).mockReturnValueOnce(pendingDelete)
+    mountView()
+    await flushAsync()
+
+    byTestId('material-delete-btn-m1').click()
+    await flushAsync()
+    byTestId('material-confirm-submit').click()
+    await flushAsync()
+    expect(deleteMaterialApi).toHaveBeenCalledWith('42', 'm1', 4)
+
+    routeState.route!.params.courseId = '43'
+    await flushAsync()
+    rejectDelete(apiError(403, '旧课程无权删除', 'forbidden'))
+    await flushAsync()
+
+    expect(maybeTestId('material-forbidden-state')).toBeNull()
+    expect(document.body.textContent).not.toContain('旧课程无权删除')
   })
 })

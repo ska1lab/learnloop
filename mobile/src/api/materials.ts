@@ -200,7 +200,7 @@ export function describeMobileMaterialError(err: unknown, fallback = '操作失�
       return '资料不存在或不可用（300101）'
     }
     const label = MATERIAL_ERROR_LABELS[code]
-    return err.message && err.message !== label ? `${label}（${code}）` : `${label}（${code}）`
+    return `${label}（${code}）`
   }
   return err.message || fallback
 }

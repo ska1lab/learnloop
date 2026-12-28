@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, nextTick, type App } from 'vue'
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue'
 import { fetchMaterialDetailApi, updateMaterialApi } from '@/api/materials'
 import { ApiError } from '@/utils/request'
 import type { MaterialDetail } from '@/types/material'
@@ -240,5 +240,59 @@ describe('MaterialEditSheet', () => {
     await flushAsync()
     expect(onForbidden).toHaveBeenCalledWith('无权编辑')
     expect(onUpdateOpen).toHaveBeenCalledWith(false)
+  })
+
+  it('does not leak 300901 conflict message onto another material switched during reload', async () => {
+    const materialId = ref<string | null>('m1')
+    let resolveReload!: (value: MaterialDetail) => void
+    vi.mocked(fetchMaterialDetailApi)
+      .mockResolvedValueOnce(makeDetail({ id: 'm1', name: '旧资料', version: 3 }))
+      .mockReturnValueOnce(
+        new Promise<MaterialDetail>((resolve) => {
+          resolveReload = resolve
+        }),
+      )
+      .mockResolvedValueOnce(makeDetail({ id: 'm2', name: '新资料', version: 1 }))
+    vi.mocked(updateMaterialApi).mockRejectedValueOnce(
+      new ApiError({
+        kind: 'business',
+        code: 300901,
+        businessCode: 300901,
+        httpStatus: 409,
+        message: '旧资料版本冲突（300901）',
+      }),
+    )
+    app = createApp(
+      defineComponent({
+        setup() {
+          return () =>
+            h(MaterialEditSheet, {
+              open: true,
+              courseId: '42',
+              materialId: materialId.value,
+              readOnlyCourse: false,
+              canUpdate: true,
+              allNodesFlat: [],
+              onUpdated: vi.fn(),
+              onRefresh: vi.fn(),
+              onForbidden: vi.fn(),
+              'onUpdate:open': vi.fn(),
+            })
+        },
+      }),
+    )
+    app.mount(container!)
+    await flushAsync()
+    setValue('material-edit-name-input', '修改旧资料')
+    byTestId('material-edit-submit').click()
+    await flushAsync()
+
+    materialId.value = 'm2'
+    await flushAsync()
+    resolveReload(makeDetail({ id: 'm1', name: '旧资料', version: 4 }))
+    await flushAsync()
+
+    expect(byTestId<HTMLInputElement>('material-edit-name-input').value).toBe('新资料')
+    expect(document.body.textContent).not.toContain('旧资料版本冲突')
   })
 })

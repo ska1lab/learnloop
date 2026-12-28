@@ -197,13 +197,27 @@ async function submitConfirmHidden() {
   confirmingHidden.value = true
   try {
     const updated = await confirmHiddenContentApi(targetCourseId, targetMaterialId, targetVersionId)
-    if (unmounted || props.courseId !== targetCourseId) return
+    if (
+      unmounted ||
+      !props.open ||
+      props.courseId !== targetCourseId ||
+      props.materialId !== targetMaterialId
+    ) {
+      return
+    }
     detail.value = updated
     showHiddenConfirm.value = false
     notice.value = '已确认隐藏内容，当前版本满足对全课开放条件'
     emit('changed')
   } catch (err) {
-    if (unmounted || props.courseId !== targetCourseId) return
+    if (
+      unmounted ||
+      !props.open ||
+      props.courseId !== targetCourseId ||
+      props.materialId !== targetMaterialId
+    ) {
+      return
+    }
     if (isApiError(err) && err.kind === 'forbidden') {
       actionError.value = err.message || '无权确认隐藏内容（403）'
       emit('forbidden', actionError.value)
@@ -214,7 +228,13 @@ async function submitConfirmHidden() {
     if (isApiError(err) && err.businessCode === MATERIAL_ERROR_CODES.VERSION_CONFLICT) {
       emit('changed')
       await loadDetail()
-      if (!unmounted && !error.value) {
+      if (
+        !unmounted &&
+        props.open &&
+        props.courseId === targetCourseId &&
+        props.materialId === targetMaterialId &&
+        !error.value
+      ) {
         actionError.value = message
       }
     }

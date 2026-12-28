@@ -528,44 +528,53 @@ function closeConfirm() {
 async function submitConfirm() {
   const state = confirmState.value
   if (!state || state.busy) return
+  const targetCourseId = courseId.value
   state.busy = true
   state.error = ''
   try {
     if (state.kind === 'delete') {
-      await deleteMaterialApi(courseId.value, state.item.id, state.item.version)
+      await deleteMaterialApi(targetCourseId, state.item.id, state.item.version)
     } else if (state.kind === 'restore') {
-      await restoreMaterialApi(courseId.value, state.item.id)
+      await restoreMaterialApi(targetCourseId, state.item.id)
     } else {
       const versionId = state.item.currentVersion?.id
       if (!versionId) {
         state.error = '当前资料没有可确认隐藏内容的版本'
         return
       }
-      await confirmHiddenContentApi(courseId.value, state.item.id, versionId)
+      await confirmHiddenContentApi(targetCourseId, state.item.id, versionId)
     }
+    if (unmounted || courseId.value !== targetCourseId) return
     const message =
       state.kind === 'delete'
         ? '资料已移入回收站'
         : state.kind === 'restore'
           ? '资料已恢复，隐藏内容检测与索引状态将重新计算'
           : '已确认隐藏内容，当前版本满足对全课开放条件'
-    confirmState.value = null
+    if (confirmState.value === state) {
+      confirmState.value = null
+    }
     listActionError.value = ''
     listNotice.value = message
     await reloadAll()
   } catch (err) {
+    if (unmounted || courseId.value !== targetCourseId) return
     if (isApiError(err) && err.kind === 'forbidden') {
       handleForbidden(err.message)
       return
     }
     if (isApiError(err) && err.businessCode === MATERIAL_ERROR_CODES.VERSION_CONFLICT) {
-      confirmState.value = null
+      if (confirmState.value === state) {
+        confirmState.value = null
+      }
       listActionError.value = ''
       listNotice.value = '数据已被其他操作修改，已刷新列表，请核对后重试（300901）'
       await reloadAll()
       return
     }
-    state.error = describeMaterialError(err, '操作失败')
+    if (confirmState.value === state) {
+      state.error = describeMaterialError(err, '操作失败')
+    }
     if (isApiError(err) && isMaterialInvalidationCode(err.businessCode)) {
       await reloadAll()
     }

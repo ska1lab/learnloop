@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, nextTick, type App } from 'vue'
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue'
 import {
   confirmHiddenContentApi,
   fetchMaterialDetailApi,
@@ -341,5 +341,54 @@ describe('MaterialDetailSheet', () => {
     await flushAsync()
     expect(onChanged).not.toHaveBeenCalled()
     expect(onForbidden).not.toHaveBeenCalled()
+  })
+
+  it('ignores late confirm-hidden response after switching materialId in the same course', async () => {
+    const materialId = ref<string | null>('m1')
+    vi.mocked(fetchMaterialDetailApi).mockImplementation(async (_courseId, id) =>
+      makeDetail({ id, name: id === 'm1' ? '旧资料' : '新资料' }),
+    )
+    let resolveConfirm!: (value: MaterialDetail) => void
+    vi.mocked(confirmHiddenContentApi).mockReturnValueOnce(
+      new Promise<MaterialDetail>((resolve) => {
+        resolveConfirm = resolve
+      }),
+    )
+    const onChanged = vi.fn()
+    app = createApp(
+      defineComponent({
+        setup() {
+          return () =>
+            h(MaterialDetailSheet, {
+              open: true,
+              courseId: '42',
+              materialId: materialId.value,
+              readOnlyCourse: false,
+              canUpdate: true,
+              canDownload: true,
+              onChanged,
+              onForbidden: vi.fn(),
+              'onUpdate:open': vi.fn(),
+            })
+        },
+      }),
+    )
+    app.mount(container!)
+    await flushAsync()
+
+    byTestId<HTMLButtonElement>('material-confirm-hidden-btn').click()
+    await flushAsync()
+    byTestId<HTMLButtonElement>('material-confirm-hidden-submit').click()
+    await flushAsync()
+
+    materialId.value = 'm2'
+    await flushAsync()
+    resolveConfirm(
+      makeDetail({ id: 'm1', name: '旧资料', versions: [makeVersion({ hiddenConfirmed: true })] }),
+    )
+    await flushAsync()
+
+    expect(byTestId('material-detail-name').textContent).toContain('新资料')
+    expect(onChanged).not.toHaveBeenCalled()
   })
 })

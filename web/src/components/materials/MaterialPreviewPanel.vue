@@ -113,6 +113,10 @@ async function renderCurrentPdfPage() {
     if (seq !== renderSeq) return
     if (isApiError(err) && err.kind === 'canceled') return
     if (notifyForbidden(err, '无权预览该资料原件（403）')) return
+    if (pdfController.value === controller) {
+      controller.destroy()
+      pdfController.value = null
+    }
     error.value = describePreviewError(err)
   } finally {
     if (seq === renderSeq) {
@@ -121,7 +125,7 @@ async function renderCurrentPdfPage() {
   }
 }
 
-async function loadPdf(seq: number) {
+async function loadPdf(seq: number, initialPage = 1) {
   const controller = new AbortController()
   abortController = controller
   const url = materialOriginalUrl(props.courseId, props.materialId, props.versionId)
@@ -132,7 +136,7 @@ async function loadPdf(seq: number) {
   }
   pdfController.value = pdf
   pdfPageCount.value = pdf.pageCount
-  pdfPageNo.value = 1
+  pdfPageNo.value = Math.min(Math.max(initialPage, 1), Math.max(pdf.pageCount, 1))
   await nextTick()
   if (seq !== loadSeq) return
   await renderCurrentPdfPage()
@@ -148,13 +152,13 @@ async function loadText(seq: number) {
   textContent.value = decodeMaterialText(res.data)
 }
 
-async function loadPreview() {
+async function loadPreview(initialPage = 1) {
   const seq = ++loadSeq
   disposePdf()
   loading.value = false
   error.value = ''
   pdfPageCount.value = 0
-  pdfPageNo.value = 1
+  pdfPageNo.value = initialPage
   textContent.value = ''
   if (!props.courseId || !props.materialId || !props.versionId || !props.fileFormat) {
     return
@@ -165,7 +169,7 @@ async function loadPreview() {
   loading.value = true
   try {
     if (isPdf.value) {
-      await loadPdf(seq)
+      await loadPdf(seq, initialPage)
     } else {
       await loadText(seq)
     }
@@ -183,13 +187,23 @@ async function loadPreview() {
 
 function goPrevPage() {
   if (pdfPageNo.value <= 1 || pdfRendering.value) return
-  pdfPageNo.value -= 1
+  const targetPage = pdfPageNo.value - 1
+  if (!pdfController.value) {
+    void loadPreview(targetPage)
+    return
+  }
+  pdfPageNo.value = targetPage
   void renderCurrentPdfPage()
 }
 
 function goNextPage() {
   if (pdfPageNo.value >= pdfPageCount.value || pdfRendering.value) return
-  pdfPageNo.value += 1
+  const targetPage = pdfPageNo.value + 1
+  if (!pdfController.value) {
+    void loadPreview(targetPage)
+    return
+  }
+  pdfPageNo.value = targetPage
   void renderCurrentPdfPage()
 }
 

@@ -214,7 +214,13 @@ async function submit() {
       const message = describeMaterialError(err, '保存失败')
       emit('refresh')
       await loadDetail()
-      if (!loadError.value) {
+      if (
+        !unmounted &&
+        props.open &&
+        props.courseId === targetCourseId &&
+        props.materialId === targetMaterialId &&
+        !loadError.value
+      ) {
         formError.value = message
       }
       return

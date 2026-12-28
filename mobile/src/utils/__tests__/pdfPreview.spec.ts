@@ -167,6 +167,8 @@ describe('mobile pdfPreview', () => {
     expect(requested).toEqual(['bytes=0-65535'])
     expect(pdfjsMock.state.workerSrc).toBe('/assets/pdf.worker.min.js')
     expect(pdfjsMock.state.loadingTasks[0].options).toMatchObject({
+      disableAutoFetch: true,
+      disableStream: true,
       cMapUrl: '/vendor/pdfjs/cmaps/',
       cMapPacked: true,
       standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
@@ -229,7 +231,54 @@ describe('mobile pdfPreview', () => {
     expect(error.type).toBe('invalid_response')
   })
 
-  it('surfaces original range API errors and failed range fetches instead of silent retries', async () => {
+  it('destroys loadingTask and rejects pending getPage promptly when a Range fetch fails with 403', async () => {
+    const pendingPage = new Promise<any>(() => undefined)
+    let failNext = false
+    const fetcher = vi.fn(async () => {
+      if (failNext) {
+        throw createHttpError({
+          type: 'http',
+          statusCode: 403,
+          code: 403,
+          message: '无权访问该课程资料',
+        })
+      }
+      return binaryResponse()
+    })
+    pdfjsMock.module.getDocument.mockImplementationOnce((options: Record<string, any>) => {
+      if (options.range) {
+        pdfjsMock.state.transports.push(options.range)
+      }
+      const task = {
+        options,
+        destroy: vi.fn(async () => undefined),
+        promise: Promise.resolve({
+          numPages: 2,
+          getPage: vi.fn(() => pendingPage),
+        }),
+      }
+      pdfjsMock.state.loadingTasks.push(task)
+      return task
+    })
+
+    const controller = await openMobilePdfPreview('101', '7', '9', { fetcher })
+    const transport = pdfjsMock.state.transports[0]
+    const task = pdfjsMock.state.loadingTasks[0]
+
+    const renderPromise = controller.renderPage(2, makeCanvas()).catch(err => err)
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+    failNext = true
+    transport.requestDataRange(64, 128)
+
+    const error = await renderPromise
+    expect(isMobileApiError(error)).toBe(true)
+    expect((error as any).statusCode).toBe(403)
+    expect(transport.ranges).toHaveLength(0)
+    expect(task.destroy).toHaveBeenCalledTimes(1)
+    controller.destroy()
+  })
+
+  it('aborts loadingTask and surfaces original range API errors instead of passing empty chunks', async () => {
     makePage()
     let failNext = false
     const fetcher = vi.fn(async () => {
@@ -245,11 +294,11 @@ describe('mobile pdfPreview', () => {
     })
     const controller = await openMobilePdfPreview('101', '7', '9', { fetcher })
     const transport = pdfjsMock.state.transports[0]
+    const task = pdfjsMock.state.loadingTasks[0]
     failNext = true
     transport.requestDataRange(64, 128)
-    await vi.waitFor(() => expect(transport.ranges.length).toBe(1))
-    expect(transport.ranges[0].begin).toBe(64)
-    expect(transport.ranges[0].chunk.byteLength).toBe(0)
+    await vi.waitFor(() => expect(task.destroy).toHaveBeenCalledTimes(1))
+    expect(transport.ranges).toHaveLength(0)
 
     const canvas = makeCanvas()
     const error = await controller.renderPage(1, canvas).catch(err => err)
@@ -300,7 +349,7 @@ describe('mobile pdfPreview', () => {
     expect(transport.ranges).toHaveLength(0)
   })
 
-  it('clears a failed range error after surfacing it so later reads can recover on the same controller', async () => {
+  it('rejects subsequent renders as canceled after a failed range destroys the controller', async () => {
     makePage()
     let failNext = false
     const fetcher = vi.fn(async () => {
@@ -316,9 +365,10 @@ describe('mobile pdfPreview', () => {
     })
     const controller = await openMobilePdfPreview('101', '7', '9', { fetcher })
     const transport = pdfjsMock.state.transports[0]
+    const task = pdfjsMock.state.loadingTasks[0]
     failNext = true
     transport.requestDataRange(64, 128)
-    await vi.waitFor(() => expect(transport.ranges.length).toBe(1))
+    await vi.waitFor(() => expect(task.destroy).toHaveBeenCalledTimes(1))
     failNext = false
 
     const canvas = makeCanvas()
@@ -326,8 +376,9 @@ describe('mobile pdfPreview', () => {
     expect(isMobileApiError(firstError)).toBe(true)
     expect((firstError as any).code).toBe(300110)
 
-    const recovered = await controller.renderPage(1, canvas)
-    expect(recovered).toEqual({ width: 600, height: 800 })
+    const secondError = await controller.renderPage(1, canvas).catch(err => err)
+    expect(isMobileApiError(secondError)).toBe(true)
+    expect((secondError as any).type).toBe('canceled')
     controller.destroy()
   })
 

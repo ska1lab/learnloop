@@ -367,8 +367,13 @@ rawClient.interceptors.response.use(
     const httpStatus = response.status
     if (response.config?.binaryResponse === true && response.data instanceof ArrayBuffer) {
       const binaryContentType = String(response.headers['content-type'] ?? '').toLowerCase()
-      // 非 JSON 的二进制成功响应（如原件 200/206）直接返回；JSON 错误体继续按统一契约解析
-      if (!binaryContentType.includes('json')) {
+      // 仅将 200/206 且非 JSON/HTML 的响应视为有效二进制原件；其他响应继续按统一契约解析或报错
+      if (
+        (httpStatus === 200 || httpStatus === 206) &&
+        binaryContentType.length > 0 &&
+        !binaryContentType.includes('json') &&
+        !binaryContentType.includes('text/html')
+      ) {
         return response
       }
     }

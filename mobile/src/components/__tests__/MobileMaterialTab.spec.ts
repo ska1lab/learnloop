@@ -418,4 +418,30 @@ describe('mobileMaterialTab', () => {
       scope.stop()
     }
   })
+
+  it('reloads list when an applied knowledge point filter disappears from the tree', async () => {
+    mockedList
+      .mockResolvedValueOnce({ list: [makeItem()], total: 1 })
+      .mockResolvedValueOnce({ list: [makeItem()], total: 1 })
+      .mockResolvedValueOnce({ list: [makeItem(), makeItem({ id: 'm2', name: '全部资料' })], total: 2 })
+    const emptyTree = makeKnowledgeTree()
+    emptyTree.nodes = []
+    mockedKnowledgeTree.mockResolvedValueOnce(emptyTree)
+
+    const { page, scope } = setupComponent('101')
+    try {
+      const store = useMobileMaterialsStore()
+      await page.load()
+      store.knowledgePointId = 'kp-1'
+      await page.load()
+      expect(store.appliedKnowledgePointId).toBe('kp-1')
+      await page.loadKnowledgePoints()
+      await vi.waitFor(() => expect(mockedList).toHaveBeenCalledTimes(3))
+      expect(store.knowledgePointId).toBe('')
+      expect(store.appliedKnowledgePointId).toBe('')
+    }
+    finally {
+      scope.stop()
+    }
+  })
 })

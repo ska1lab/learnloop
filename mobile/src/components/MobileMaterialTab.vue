@@ -103,7 +103,11 @@ async function loadKnowledgePoints() {
       materialsStore.knowledgePointId
       && !points.some(point => point.id === materialsStore.knowledgePointId)
     ) {
+      const vanishedId = materialsStore.knowledgePointId
       materialsStore.knowledgePointId = ''
+      if (materialsStore.appliedKnowledgePointId === vanishedId) {
+        void load()
+      }
     }
   }
   catch (err) {
@@ -170,7 +174,10 @@ async function handleLoadMore() {
   const cid = props.courseId
   if (!cid)
     return
+  const token = loadToken
   const result = await materialsStore.loadMore(cid)
+  if (token !== loadToken || props.courseId !== cid)
+    return
   if (!result && materialsStore.listCourseId === cid && materialsStore.listErrorType === 'forbidden') {
     emit('forbidden', materialsStore.listError || '无权访问该课程资料')
   }
@@ -224,7 +231,7 @@ onMounted(() => {
           @confirm="handleSearch"
         >
         <button
-          v-if="hasDraftFilters"
+          v-if="hasDraftFilters || hasActiveFilters"
           class="m-0 h-36px border border-[#cfd8d4] rounded-10px bg-white px-2.5 text-12px text-[#5a6663] leading-36px"
           data-testid="material-clear-btn"
           @click="handleClearFilters"

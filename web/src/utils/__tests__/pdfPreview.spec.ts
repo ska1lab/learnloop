@@ -21,6 +21,9 @@ const pdfState = vi.hoisted(() => ({
   docNumPages: 2,
   renderedViewport: { width: 400, height: 600 },
   renderImpl: null as null | (() => Promise<void>),
+  getPageImpl: null as null | ((pageNumber: number) => Promise<unknown>),
+  renderTaskImpl: null as
+    null | ((pageNumber: number) => { promise: Promise<void>; cancel: () => void }),
   initialData: [] as Uint8Array[],
   contentDisposition: [] as Array<string | undefined>,
   progressive: [] as boolean[],
@@ -78,6 +81,7 @@ vi.mock('pdfjs-dist', () => {
         promise: Promise.resolve({
           numPages: pdfState.docNumPages,
           getPage: async (pageNumber: number) => {
+            if (pdfState.getPageImpl) return pdfState.getPageImpl(pageNumber)
             if (pageNumber === 99) throw new Error('page missing')
             return {
               getViewport: ({ scale }: { scale: number }) => ({
@@ -87,6 +91,7 @@ vi.mock('pdfjs-dist', () => {
               render: (args: Record<string, unknown>) => {
                 pdfState.renderCalls.push(args)
                 exits.push('render')
+                if (pdfState.renderTaskImpl) return pdfState.renderTaskImpl(pageNumber)
                 return {
                   promise: pdfState.renderImpl ? pdfState.renderImpl() : Promise.resolve(),
                   cancel: () => {
@@ -168,6 +173,8 @@ describe('pdfPreview authenticated range PDF.js controller', () => {
     pdfState.docNumPages = 2
     pdfState.renderedViewport = { width: 400, height: 600 }
     pdfState.renderImpl = null
+    pdfState.getPageImpl = null
+    pdfState.renderTaskImpl = null
     pdfState.initialData.length = 0
     pdfState.contentDisposition.length = 0
     pdfState.progressive.length = 0
@@ -188,6 +195,8 @@ describe('pdfPreview authenticated range PDF.js controller', () => {
     })
     expect(pdfState.workerSrc).toBe('/assets/pdf.worker.min.mjs')
     expect(pdfState.getDocumentOptions[0]).toMatchObject({
+      disableAutoFetch: true,
+      disableStream: true,
       cMapUrl: '/vendor/pdfjs/cmaps/',
       cMapPacked: true,
       standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
@@ -273,7 +282,35 @@ describe('pdfPreview authenticated range PDF.js controller', () => {
     await expect(controller.renderPage(1, canvas)).rejects.toMatchObject({ kind: 'canceled' })
   })
 
-  it('propagates range API error on render and cleans up render errors', async () => {
+  it('destroys loadingTask and rejects pending getPage promptly when a Range fetch fails with 403', async () => {
+    pdfState.getPageImpl = () => new Promise(() => undefined)
+    let failNext = false
+    const fetcher = makeFetcher(async () => {
+      if (failNext) {
+        throw new ApiError({
+          kind: 'forbidden',
+          code: 403,
+          httpStatus: 403,
+          message: '无权访问该课程资料',
+        })
+      }
+      return binaryResponse(206, new Uint8Array(4), 'bytes 0-3/10')
+    })
+    const controller = await openPdfPreview('/api/doc', { fetcher })
+    const renderPromise = controller
+      .renderPage(2, document.createElement('canvas'))
+      .catch((err) => err)
+    failNext = true
+    pdfState.transports[0]!.requestDataRange(65536, 131072)
+
+    const error = await renderPromise
+    expect(error).toMatchObject({ kind: 'forbidden', code: 403 })
+    expect(rangeResults).toHaveLength(0)
+    expect(pdfState.taskDestroy).toBe(1)
+    controller.destroy()
+  })
+
+  it('propagates range API error without sending empty chunk and cleans up on subsequent read', async () => {
     let failNext = false
     const fetcher = makeFetcher(async () => {
       if (failNext) {
@@ -290,15 +327,66 @@ describe('pdfPreview authenticated range PDF.js controller', () => {
     const controller = await openPdfPreview('/api/doc', { fetcher })
     failNext = true
     pdfState.transports[0]!.requestDataRange(65536, 131072)
-    await vi.waitFor(() => expect(rangeResults.length).toBe(1))
+    await vi.waitFor(() => expect(pdfState.taskDestroy).toBe(1))
+    expect(rangeResults).toHaveLength(0)
 
     const canvas = document.createElement('canvas')
     await expect(controller.renderPage(1, canvas)).rejects.toMatchObject({
       code: 300110,
       message: '请求的字节范围无效',
     })
+    await expect(controller.renderPage(1, canvas)).rejects.toMatchObject({
+      kind: 'canceled',
+    })
     expect(pdfState.pageCleanup).toBe(0)
     controller.destroy()
+  })
+
+  it('detaches external abort listener on early failure and keeps newer renderTask cancellable', async () => {
+    const external = new AbortController()
+    const removeSpy = vi.spyOn(external.signal, 'removeEventListener')
+    await expect(
+      openPdfPreview('/api/bad-early', {
+        signal: external.signal,
+        fetcher: async () => binaryResponse(206, new Uint8Array(4), null),
+      }),
+    ).rejects.toMatchObject({ kind: 'invalid_response' })
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+
+    const cancelFirst = vi.fn()
+    const cancelSecond = vi.fn()
+    let rejectFirst!: (reason: unknown) => void
+    let resolveSecond!: () => void
+    pdfState.renderTaskImpl = (pageNumber) => {
+      if (pageNumber === 1) {
+        return {
+          promise: new Promise<void>((_, reject) => {
+            rejectFirst = reject
+          }),
+          cancel: cancelFirst,
+        }
+      }
+      return {
+        promise: new Promise<void>((resolve) => {
+          resolveSecond = resolve
+        }),
+        cancel: cancelSecond,
+      }
+    }
+    const controller = await openPdfPreview('/api/overlap', { fetcher: makeFetcher() })
+    const firstRender = controller.renderPage(1, document.createElement('canvas')).catch((e) => e)
+    await vi.waitFor(() => expect(pdfState.renderCalls).toHaveLength(1))
+    const secondRender = controller.renderPage(2, document.createElement('canvas')).catch((e) => e)
+    await vi.waitFor(() => expect(pdfState.renderCalls).toHaveLength(2))
+    expect(cancelFirst).toHaveBeenCalledTimes(1)
+
+    rejectFirst(Object.assign(new Error('cancelled'), { name: 'RenderingCancelledException' }))
+    await expect(firstRender).resolves.toMatchObject({ kind: 'canceled' })
+
+    controller.destroy()
+    expect(cancelSecond).toHaveBeenCalledTimes(1)
+    resolveSecond()
+    await expect(secondRender).resolves.toMatchObject({ kind: 'canceled' })
   })
 
   it('rejects with original fetch error and cancellation status when aborted', async () => {

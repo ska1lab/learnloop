@@ -679,4 +679,48 @@ describe('mobile http recovery, retry, error contract, and interceptor integrati
     expect((err as MobileApiError).type).toBe('canceled')
     expect(requestSpy).not.toHaveBeenCalled()
   })
+
+  it('stops retry/toast when cancelSignal aborts while waiting for single-flight refresh', async () => {
+    const auth = useAuthStore()
+    auth.setSession('mob-expired-token', {
+      id: '101',
+      username: 's1',
+      displayName: '学生',
+      role: 'student',
+      userType: 'student',
+      roles: ['student'],
+      permissions: [],
+    })
+    let resolveRefresh!: (result: { status: 'ok', accessToken: string }) => void
+    setMobileRefreshHandler(() => new Promise((resolve) => {
+      resolveRefresh = resolve
+    }))
+    const toastSpy = vi.spyOn(uni, 'showToast')
+    let capturedOptions: any
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      capturedOptions = options
+      return { abort: vi.fn() } as any
+    })
+    const controller = new AbortController()
+    const promise = http({
+      url: '/refresh-abort',
+      method: 'GET',
+      cancelSignal: controller.signal,
+      header: { Authorization: 'Bearer mob-expired-token' },
+    }).catch((e: MobileApiError) => e)
+
+    capturedOptions.success({
+      statusCode: 200,
+      data: { code: 100001, data: null, msg: 'expired', success: false },
+    })
+    await vi.waitFor(() => expect(resolveRefresh).toBeTypeOf('function'))
+    controller.abort()
+    resolveRefresh({ status: 'ok', accessToken: 'mob-new-token' })
+
+    const err = await promise
+    expect(err).toBeInstanceOf(MobileApiError)
+    expect((err as MobileApiError).type).toBe('canceled')
+    expect(uni.request).toHaveBeenCalledTimes(1)
+    expect(toastSpy).not.toHaveBeenCalled()
+  })
 })
