@@ -139,7 +139,7 @@ function schedulePoll(turn: MobileQaTurn, attempt = 0) {
     if (updated && isActiveMobileQaTurn(updated)) {
       schedulePoll(updated, attempt + 1)
     }
-    else if (!updated && !qaStore.forbidden) {
+    else if (!updated && qaStore.lastRefreshTransient && !qaStore.forbidden) {
       const current = qaStore.turns.find(item => item.id === turn.id)
       if (current && isActiveMobileQaTurn(current))
         schedulePoll(current, attempt + 1)

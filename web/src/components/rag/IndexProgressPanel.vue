@@ -12,9 +12,16 @@ import type { RagIndexOverview, RagIndexVersionProgress } from '@/types/ragIndex
 import { formatDateTime } from '@/utils/date'
 import { isApiError } from '@/utils/request'
 
-const props = defineProps<{
-  courseId: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    courseId: string
+    canRebuild?: boolean
+    canRetry?: boolean
+    canCancel?: boolean
+    canExclude?: boolean
+  }>(),
+  { canRebuild: true, canRetry: true, canCancel: true, canExclude: true },
+)
 
 const emit = defineEmits<{ forbidden: [message?: string] }>()
 
@@ -143,6 +150,11 @@ async function runAction(action: () => Promise<unknown>) {
     await loadOverview(false)
   } catch (error) {
     if (unmounted || token !== courseToken) return
+    if (isApiError(error) && error.kind === 'forbidden') {
+      overview.value = null
+      emit('forbidden', error.message)
+      return
+    }
     actionError.value = actionErrorMessage(error, '操作失败，请重试')
   } finally {
     if (!unmounted && token === courseToken) {
@@ -354,6 +366,7 @@ onBeforeUnmount(() => {
 
       <div class="flex flex-wrap items-center gap-2">
         <Button
+          v-if="props.canRebuild"
           type="button"
           size="sm"
           :disabled="busy || loading"
@@ -396,7 +409,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="flex flex-wrap gap-2">
               <Button
-                v-if="target.state === 'PENDING' || target.state === 'FAILED'"
+                v-if="props.canRebuild && (target.state === 'PENDING' || target.state === 'FAILED')"
                 type="button"
                 variant="outline"
                 size="sm"
@@ -412,7 +425,7 @@ onBeforeUnmount(() => {
                 重建该资料
               </Button>
               <Button
-                v-if="target.state === 'FAILED'"
+                v-if="props.canExclude && target.state === 'FAILED'"
                 type="button"
                 variant="outline"
                 size="sm"
@@ -453,7 +466,9 @@ onBeforeUnmount(() => {
               </div>
               <div class="flex flex-wrap gap-2">
                 <Button
-                  v-if="version.versionState === 'CURRENT' && !version.activeJob"
+                  v-if="
+                    props.canRebuild && version.versionState === 'CURRENT' && !version.activeJob
+                  "
                   type="button"
                   variant="outline"
                   size="sm"
@@ -464,7 +479,7 @@ onBeforeUnmount(() => {
                   重建该资料
                 </Button>
                 <Button
-                  v-if="canRetryJob(version)"
+                  v-if="props.canRetry && canRetryJob(version)"
                   type="button"
                   variant="outline"
                   size="sm"
@@ -475,7 +490,12 @@ onBeforeUnmount(() => {
                   重试任务
                 </Button>
                 <Button
-                  v-if="version.jobId && version.versionState === 'CANDIDATE' && version.activeJob"
+                  v-if="
+                    props.canCancel &&
+                    version.jobId &&
+                    version.versionState === 'CANDIDATE' &&
+                    version.activeJob
+                  "
                   type="button"
                   variant="outline"
                   size="sm"

@@ -463,7 +463,7 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 - Web（`web/`，退出码均为 0）：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（57 个文件 **404** 项通过）、`pnpm build`。
 - Mobile（`mobile/`，退出码均为 0）：首次及收尾 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（29 个文件 **212** 项通过）。
 - Backend：本轮未改动后端，未运行 `backend/mvnw.cmd`；E07 既有 707 项证据见上文。
-- 外部只读审查（基于 `391894d`）成立问题已修复并复测：拒答非空 `answerText` 改为引导分支、受保护轮次渲染 `[n] vX` 占位并保留重试、复制来源含版本号及无剪贴板报错、Web/Citation/Legacy 403 传播与索引组件 403 传播、Web/Mobile 刷新恢复与 Hash 路由 query 修复、瞬时轮询错误继续退避、Mobile 会话重命名/登出切号与退课清理缓存/分页追加/范围选项按课程隔离、Web 知识点范围不暴露内部 ID 与缺失权限隐藏按钮、Web 异步操作跨课程/会话守卫与重试幂等键保持。
+- 外部只读审查（基于 `391894d`）成立问题已处理并复测自动化检查：拒答非空 `answerText` 改为引导分支、受保护轮次渲染 `[n] vX` 占位并保留重试、复制来源含版本号及无剪贴板报错、Web/Citation/Legacy 403 传播与索引组件 403 传播、Web/Mobile 刷新恢复与 Hash 路由 query 修复、瞬时轮询错误继续退避、Mobile 会话重命名/登出切号与退课清理缓存/分页追加/范围选项按课程隔离、Web 知识点范围不暴露内部 ID 与索引/重命名权限裁剪、Web 异步操作跨课程/会话守卫与重试幂等键保持。上述修复以两端完整静态检查与既有/新增单测复测；Mobile 页面/Hash/计时器及组件 403 事件等场景仍无直接单测，真实浏览器与真实模型冒烟未运行（见上表与下方未运行项）。
 
 #### M3-E08 跨任务待补与未运行项
 

@@ -40,6 +40,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
   const turns = ref<MobileQaTurn[]>([])
   const activeLoading = ref(false)
   const activeError = ref('')
+  const lastRefreshTransient = ref(false)
   const submitting = ref(false)
   const busyTurnId = ref('')
   const actionError = ref('')
@@ -202,6 +203,9 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     if (courseId.value !== targetCourse)
       setCourse(targetCourse)
     const seq = ++activeSeq
+    submitSeq += 1
+    submitting.value = false
+    busyTurnId.value = ''
     clearKeys()
     activeConversation.value = { id: conversationId } as MobileQaConversationSummary
     turns.value = []
@@ -339,6 +343,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
 
   async function refreshTurn(cid: string, conversationId: string, turnId: string): Promise<MobileQaTurn | null> {
     const targetCourse = cid.trim()
+    lastRefreshTransient.value = false
     try {
       const updated = await fetchMobileQaTurnApi(targetCourse, conversationId, turnId)
       if (courseId.value !== targetCourse || activeConversation.value?.id !== conversationId)
@@ -356,6 +361,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       }
       if (!(isMobileApiError(err) && err.type === 'canceled')) {
         activeError.value = describeMobileQaError(err, '刷新问答状态失败')
+        lastRefreshTransient.value = isMobileApiError(err)
+          && ['network', 'timeout', 'service_unavailable', 'http', 'invalid_response'].includes(err.type)
       }
       return null
     }
@@ -459,6 +466,12 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
   }
 
   function reset() {
+    try {
+      uni.removeStorageSync('learnloop-mobile-qa-course')
+    }
+    catch {
+      // 忽略本地清理失败
+    }
     listSeq += 1
     clearActive()
     courseId.value = ''
@@ -509,6 +522,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     turns,
     activeLoading,
     activeError,
+    lastRefreshTransient,
     activeTurn,
     lastTurn,
     submitting,

@@ -9,6 +9,7 @@ import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { fetchMobileQaMaterialOptionsApi } from '@/api/qaOptions'
 import QaScopeSheet from '@/components/QaScopeSheet.vue'
 import { isMobileApiError } from '@/http/tools/enum'
+import { useAuthStore } from '@/store/auth'
 import { useMobileQaStore } from '@/store/mobileQa'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 import { describeMobileQaError, mobileQaScopeLabel } from '@/utils/qaFormat'
@@ -22,6 +23,7 @@ definePage({
 
 const LAST_COURSE_KEY = 'learnloop-mobile-qa-course'
 const qaStore = useMobileQaStore()
+const authStore = useAuthStore()
 
 const courses = ref<MobileCourseCard[]>([])
 const coursesLoading = ref(false)
@@ -74,6 +76,11 @@ async function loadCourses() {
   try {
     const res = await fetchMobileCoursesApi({ pageNo: 1, pageSize: 50 })
     courses.value = res.list
+    if (qaStore.forbidden && qaStore.forbiddenCourseId) {
+      courses.value = courses.value.filter(item => item.id !== qaStore.forbiddenCourseId)
+      selectedCourseId.value = ''
+      return
+    }
     const remembered = readStoredCourse()
     const rememberedValid = courses.value.some(item => item.id === remembered)
     if (remembered && !rememberedValid) {
@@ -168,7 +175,6 @@ function handleForbiddenState() {
       // 忽略本地清理失败
     }
     selectedCourseId.value = ''
-    void loadCourses()
   }
 }
 
@@ -323,6 +329,19 @@ watch(
   (isForbidden) => {
     if (isForbidden)
       handleForbiddenState()
+  },
+)
+
+watch(
+  () => [authStore.loginEpoch, authStore.accessToken, authStore.user?.id ?? authStore.user?.username ?? ''],
+  () => {
+    selectedCourseId.value = ''
+    pendingDeleteId.value = ''
+    pendingRenameId.value = ''
+    renameTitle.value = ''
+    scopeSheetOpen.value = false
+    clearScopeOptions()
+    courses.value = []
   },
 )
 

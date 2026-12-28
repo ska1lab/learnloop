@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   AlertCircle,
   CheckCircle2,
@@ -52,6 +52,7 @@ import {
 import { isApiError } from '@/utils/request'
 
 const route = useRoute()
+const router = useRouter()
 const courseContext = useCourseContextStore()
 const { hasPermission } = usePermission()
 
@@ -152,15 +153,23 @@ function readRouteConversationId(): string {
 }
 
 function syncConversationQuery(conversationId: string | null) {
-  if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return
-  try {
-    const url = new URL(window.location.href)
-    if (conversationId) url.searchParams.set('conversationId', conversationId)
-    else url.searchParams.delete('conversationId')
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
-  } catch {
-    // URL 同步失败不影响当前操作
+  const rawQuery = (route as { query?: Record<string, unknown> }).query ?? {}
+  const current = typeof rawQuery.conversationId === 'string' ? rawQuery.conversationId : ''
+  if (conversationId && current === conversationId) return
+  if (!conversationId && !current) return
+  const query: Record<string, string | string[]> = {
+    ...(rawQuery as Record<string, string | string[]>),
   }
+  if (conversationId) query.conversationId = conversationId
+  else delete query.conversationId
+  const path =
+    typeof (route as { path?: unknown }).path === 'string'
+      ? (route as { path: string }).path
+      : typeof window !== 'undefined'
+        ? window.location.pathname
+        : ''
+  if (!path) return
+  void router.replace({ path, query })
 }
 
 function clearPoll() {
@@ -182,12 +191,18 @@ function abortActive() {
 function handleForbidden(message?: string) {
   forbidden.value = true
   forbiddenMessage.value = message || '无权访问该课程问答，或已不再是该课程成员（403）'
+  listSeq += 1
+  optionSeq += 1
   resetInFlightState()
   conversations.value = []
+  total.value = 0
+  materials.value = []
+  knowledgePoints.value = []
   activeConversation.value = null
   turns.value = []
   selectedCitation.value = null
   listLoading.value = false
+  optionsLoading.value = false
   activeLoading.value = false
   syncConversationQuery(null)
 }
@@ -198,6 +213,8 @@ function resetInFlightState() {
   submitSeq += 1
   submitting.value = false
   busyTurnId.value = ''
+  activeLoading.value = false
+  activeError.value = ''
 }
 
 function replaceTurn(updated: QaTurnVO) {
@@ -267,9 +284,16 @@ function schedulePoll(turn: QaTurnVO, attempt = 0) {
           return
         }
         activeError.value = describeQaError(err, '刷新问答状态失败，请稍后重试')
-        const current = turns.value.find((item) => item.id === turn.id)
-        if (current && isActiveQaTurn(current)) {
-          schedulePoll(current, attempt + 1)
+        const transient =
+          isApiError(err) &&
+          ['network', 'timeout', 'service_unavailable', 'http', 'invalid_response'].includes(
+            err.kind,
+          )
+        if (transient) {
+          const current = turns.value.find((item) => item.id === turn.id)
+          if (current && isActiveQaTurn(current)) {
+            schedulePoll(current, attempt + 1)
+          }
         }
       }
     }, qaPollDelayMs(attempt))
@@ -287,7 +311,7 @@ async function loadConversations(showLoading = true) {
       pageNo: pageNo.value,
       pageSize,
     })
-    if (seq !== listSeq) return
+    if (seq !== listSeq || forbidden.value) return
     conversations.value = res.list
     total.value = res.total
   } catch (err) {
@@ -330,7 +354,7 @@ async function loadOptions() {
       fetchMaterialsApi(targetCourse, { view: 'all', pageNo: 1, pageSize: 100 }),
       fetchKnowledgeTreeApi(targetCourse, { includeArchived: true }),
     ])
-    if (seq !== optionSeq || courseId.value !== targetCourse) return
+    if (seq !== optionSeq || courseId.value !== targetCourse || forbidden.value) return
     materials.value = materialRes.list
     knowledgePoints.value = flattenKnowledgeTree(tree.nodes)
   } catch (err) {
@@ -579,6 +603,7 @@ async function removeConversation(item: QaConversationSummary) {
 }
 
 async function renameConversation(item: QaConversationSummary) {
+  if (!canUpdate.value) return
   const title =
     typeof window === 'undefined' || typeof window.prompt !== 'function'
       ? item.title
@@ -713,11 +738,6 @@ watch(
     }
   },
 )
-
-watch(question, () => {
-  createKeyState.value = null
-  turnKeyState.value = null
-})
 
 onBeforeUnmount(() => {
   unmounted = true

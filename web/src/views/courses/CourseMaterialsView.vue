@@ -91,6 +91,10 @@ const canDelete = computed(() => hasPermission('course:material:delete'))
 const canRestore = computed(() => hasPermission('course:material:restore'))
 const canDownload = computed(() => hasPermission('course:material:download'))
 const canViewIndex = computed(() => hasPermission('course:rag:list'))
+const canRebuildIndex = computed(() => hasPermission('course:rag:rebuild'))
+const canRetryIndex = computed(() => hasPermission('course:rag:retry'))
+const canCancelIndex = computed(() => hasPermission('course:rag:cancel'))
+const canExcludeIndex = computed(() => hasPermission('course:rag:exclude'))
 
 const viewTabs: Array<{ value: MaterialView; label: string }> = [
   { value: 'all', label: '全部' },
@@ -737,7 +741,15 @@ onBeforeUnmount(() => {
     </Alert>
 
     <template v-else>
-      <IndexProgressPanel v-if="canViewIndex" :course-id="courseId" @forbidden="handleForbidden" />
+      <IndexProgressPanel
+        v-if="canViewIndex"
+        :course-id="courseId"
+        :can-rebuild="canRebuildIndex"
+        :can-retry="canRetryIndex"
+        :can-cancel="canCancelIndex"
+        :can-exclude="canExcludeIndex"
+        @forbidden="handleForbidden"
+      />
 
       <!-- 配额条 -->
       <section class="rounded-xl border border-border bg-card p-4" data-testid="material-quota-bar">

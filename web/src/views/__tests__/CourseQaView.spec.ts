@@ -21,10 +21,25 @@ import CourseQaView from '@/views/courses/CourseQaView.vue'
 const routeState = vi.hoisted(() => ({ courseId: '10' }))
 vi.mock('vue-router', async () => {
   const { reactive } = await import('vue')
-  const route = reactive({ params: { courseId: '10' } })
+  const route: {
+    path: string
+    params: { courseId: string }
+    query: Record<string, unknown>
+  } = reactive({ path: '/courses/10/qa', params: { courseId: '10' }, query: {} })
   return {
     useRoute: () => route,
+    useRouter: () => ({
+      replace: async (to: { path: string; query?: Record<string, unknown> }) => {
+        route.path = to.path
+        route.query = to.query ?? {}
+      },
+    }),
     __route: route,
+    __resetRoute: () => {
+      route.path = '/courses/10/qa'
+      route.params.courseId = '10'
+      route.query = {}
+    },
     __setCourse: (id: string) => {
       routeState.courseId = id
       route.params.courseId = id
@@ -134,9 +149,13 @@ describe('CourseQaView', () => {
   let app: App | null = null
   let container: HTMLDivElement
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
     window.history.replaceState({}, '', '/')
+    const routerMock = (await import('vue-router')) as unknown as {
+      __resetRoute: () => void
+    }
+    routerMock.__resetRoute()
     setActivePinia(createPinia())
     const auth = useAuthStore()
     auth.setSession('token', {
