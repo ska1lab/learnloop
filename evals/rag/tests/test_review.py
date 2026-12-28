@@ -151,6 +151,18 @@ class FreezeTest(unittest.TestCase):
                 verify_freeze(dataset, out)
             self.assertIn("dataset_fingerprint", str(ctx.exception))
 
+    def test_freeze_rejects_empty_parameters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir()
+            (data_dir / "questions.jsonl").write_text("{}\n", encoding="utf-8")
+            dataset = self._dataset(data_dir)
+            out = Path(tmp) / "empty-frozen.json"
+            with self.assertRaises(DatasetError) as ctx:
+                freeze_parameters(dataset, {}, out)
+            self.assertIn("non-empty", str(ctx.exception))
+            self.assertFalse(out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

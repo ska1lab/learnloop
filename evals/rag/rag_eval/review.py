@@ -209,8 +209,8 @@ def freeze_parameters(
     output_path: str | Path,
 ) -> dict[str, Any]:
     """Write an idempotent freeze record; different parameters are rejected."""
-    if not isinstance(parameters, dict):
-        raise DatasetError("parameters must be an object")
+    if not isinstance(parameters, dict) or not parameters:
+        raise DatasetError("parameters must be a non-empty object")
     snapshot = _core_snapshot(dataset, parameters)
     path = Path(output_path)
     if path.exists():

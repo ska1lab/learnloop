@@ -303,6 +303,35 @@ class AnswerScoringTest(unittest.TestCase):
         self.assertGreaterEqual(diagnostics["unmatched_observations"], 1)
         self.assertIn("T-Q1", diagnostics["unmatched_question_ids"])
 
+    def test_fabricated_or_invalid_only_citations_do_not_count_as_cited(self):
+        dataset = mini_dataset()
+        runs = deepcopy(base_runs())
+        runs[0]["citations"] = [
+            {
+                "material_id": "TEST-M1",
+                "version": "v1",
+                "structural_valid": False,
+                "location_verified": False,
+                "fabricated": True,
+            }
+        ]
+        runs[3]["business_result"] = "PARTIALLY_ANSWERED"
+        runs[3]["answer"]["discloses_evidence_gap"] = True
+        runs[3]["citations"] = [
+            {
+                "material_id": "TEST-M2",
+                "version": "v1",
+                "structural_valid": True,
+                "location_verified": False,
+                "fabricated": True,
+            }
+        ]
+        report = score_runs(dataset, runs, split="tuning")
+        answer = report["answer"]
+        self.assertIn("T-Q1", answer["substantive_answer_citation_rate"]["failures"])
+        self.assertIn("T-Q4", answer["partial_evidence_correct_rate"]["failures"])
+        self.assertEqual(answer["partial_evidence_correct_rate"]["numerator"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

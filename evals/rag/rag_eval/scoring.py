@@ -623,7 +623,7 @@ def score_runs(
                     fabricated_failures.append(qid)
         if answer["is_substantive"]:
             substantive_total += 1
-            if citations:
+            if any(c["structural_valid"] and not c["fabricated"] for c in citations):
                 substantive_with_citation += 1
             else:
                 citation_substantive_failures.append(qid)
@@ -683,7 +683,10 @@ def score_runs(
                 answer = record.get("answer", {})
                 if (
                     result == "PARTIALLY_ANSWERED"
-                    and len(record.get("citations", [])) > 0
+                    and any(
+                        c["structural_valid"] and not c["fabricated"]
+                        for c in record.get("citations", [])
+                    )
                     and answer.get("discloses_evidence_gap") is True
                 ):
                     partial_correct += 1
