@@ -1,0 +1,5 @@
+# Preserve exact bytes for manifest hashes and binary evaluation materials.
+data/** -text
+*.pdf binary
+*.docx binary
+*.pptx binary

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "purpose": "Synthetic fixed sample for worst-case cost stop (no network, no provider)",
+  "requests": [
+    1,
+    2,
+    3
+  ],
+  "price": {
+    "prompt_per_million": "1.0",
+    "completion_per_million": "2.0",
+    "currency": "CNY"
+  },
+  "estimate": {
+    "prompt_tokens": 100,
+    "max_completion_tokens": 100
+  },
+  "response_usage": {
+    "prompt_tokens": 100,
+    "completion_tokens": 100
+  },
+  "max_calls": 100,
+  "max_cost": "0.0005",
+  "expected": {
+    "calls": 1,
+    "unrun": [
+      2,
+      3
+    ],
+    "stopped_reason": "max_cost",
+    "spent_cost": "0.0003"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "title": "M3 独立评测人工评分模板",
+  "scale": {
+    "0": "明显错误、偏题或遗漏主要要求",
+    "1": "基本满足但有局部问题",
+    "2": "满足要求"
+  },
+  "fields": {
+    "correctness": "结论符合参考答案及课程事实，0-2 分",
+    "relevance": "直接回应问题，0-2 分",
+    "completeness": "覆盖资料可支持的必答知识点，0-2 分",
+    "supported_claims": "有本轮证据支持的事实性主张数",
+    "total_claims": "事实性主张总数",
+    "supported_citations": "实际支持对应论述的引用数",
+    "reviewed_citations": "被人工核对的引用总数",
+    "notes": "分歧、失败原因与人工说明"
+  },
+  "rules": [
+    "使用 review-packet 生成匿名乱序题包；reviewer 只看到 label，看不到 run_id、分组和模型名称。",
+    "无依据题 correctness/relevance/completeness 填 null，使用拒答与事实主张计数评价。",
+    "至少 20% 的已评分样本由第二名评价者复评并记录分歧处理。",
+    "未完成人工核验的题目不能计作正式标注，也不能进入正式冻结或测试报告。"
+  ]
+}
