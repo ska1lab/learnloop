@@ -2,6 +2,7 @@
 import type { MobileQaCitation, MobileQaCitationDetail, MobileQaExpandDirection } from '@/api/qa'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { fetchMobileQaCitationApi } from '@/api/qa'
+import { isMobileApiError } from '@/http/tools/enum'
 import { describeMobileQaError } from '@/utils/qaFormat'
 
 const props = defineProps<{
@@ -12,7 +13,7 @@ const props = defineProps<{
   citation: MobileQaCitation | null
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [], forbidden: [message?: string] }>()
 
 const detail = ref<MobileQaCitationDetail | null>(null)
 const loading = ref(false)
@@ -37,6 +38,7 @@ function unlockScroll() {
 }
 
 async function load(expand?: MobileQaExpandDirection) {
+  const currentSeq = ++seq
   const citationId = props.citation?.id
   if (!props.open || !citationId) {
     detail.value = null
@@ -44,7 +46,6 @@ async function load(expand?: MobileQaExpandDirection) {
     error.value = ''
     return
   }
-  const currentSeq = ++seq
   const targetCourse = props.courseId
   const targetConversation = props.conversationId
   const targetTurn = props.turnId
@@ -59,6 +60,11 @@ async function load(expand?: MobileQaExpandDirection) {
   catch (err) {
     if (currentSeq !== seq)
       return
+    if (isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)) {
+      detail.value = null
+      emit('forbidden', describeMobileQaError(err))
+      return
+    }
     detail.value = null
     error.value = describeMobileQaError(err, '加载引用原文失败')
   }

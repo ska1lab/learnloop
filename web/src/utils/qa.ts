@@ -169,7 +169,8 @@ export function buildQaCopyText(turn: QaTurnVO, withSources: boolean): string {
     .filter((c) => !c.masked)
     .map((c) => {
       const location = c.displayLocation ? ` ${c.displayLocation}` : ''
-      return `[${c.number}] ${c.materialName ?? ''}${location}`
+      const version = c.versionNo != null ? ` v${c.versionNo}` : ''
+      return `[${c.number}] ${c.materialName ?? ''}${version}${location}`
     })
   return sources.length > 0
     ? `${turn.answerText}\n\n来源：\n${sources.join('\n')}`
@@ -180,11 +181,18 @@ export function qaPollDelayMs(attempt: number): number {
   return Math.min(1500 * Math.max(1, attempt), 5000)
 }
 
-export function qaScopeLabel(scope: QaScope, materialNames: Record<string, string> = {}): string {
+export function qaScopeLabel(
+  scope: QaScope,
+  materialNames: Record<string, string> = {},
+  knowledgeNames: Record<string, string> = {},
+): string {
   if (scope.type === 'ALL_COURSE') return QA_SCOPE_TYPE_LABELS.ALL_COURSE
   if (scope.type === 'MATERIALS') {
-    const names = (scope.materialIds ?? []).map((id) => materialNames[id] ?? `资料 ${id}`)
+    const names = (scope.materialIds ?? []).map((id) => materialNames[id] ?? '指定资料')
     return `${QA_SCOPE_TYPE_LABELS.MATERIALS}：${names.join('、')}`
   }
-  return `${QA_SCOPE_TYPE_LABELS.KNOWLEDGE_POINT}：${scope.knowledgePointId ?? ''}`
+  const name = knowledgeNames[scope.knowledgePointId ?? ''] ?? ''
+  return name
+    ? `${QA_SCOPE_TYPE_LABELS.KNOWLEDGE_POINT}：${name}`
+    : QA_SCOPE_TYPE_LABELS.KNOWLEDGE_POINT
 }

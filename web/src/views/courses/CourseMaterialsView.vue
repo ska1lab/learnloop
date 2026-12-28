@@ -90,6 +90,7 @@ const canReplace = computed(() => hasPermission('course:material:replace'))
 const canDelete = computed(() => hasPermission('course:material:delete'))
 const canRestore = computed(() => hasPermission('course:material:restore'))
 const canDownload = computed(() => hasPermission('course:material:download'))
+const canViewIndex = computed(() => hasPermission('course:rag:list'))
 
 const viewTabs: Array<{ value: MaterialView; label: string }> = [
   { value: 'all', label: '全部' },
@@ -736,7 +737,7 @@ onBeforeUnmount(() => {
     </Alert>
 
     <template v-else>
-      <IndexProgressPanel :course-id="courseId" />
+      <IndexProgressPanel v-if="canViewIndex" :course-id="courseId" @forbidden="handleForbidden" />
 
       <!-- 配额条 -->
       <section class="rounded-xl border border-border bg-card p-4" data-testid="material-quota-bar">
@@ -1225,6 +1226,7 @@ onBeforeUnmount(() => {
       :can-update="canUpdate"
       :can-download="canDownload"
       :read-only-course="!isCourseWritable"
+      :can-view-index="canViewIndex"
       @update:open="detailOpen = $event"
       @changed="handleDetailChanged"
       @forbidden="handleForbidden"

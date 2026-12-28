@@ -26,7 +26,14 @@ function turn(overrides: Partial<QaTurnVO> = {}): QaTurnVO {
     startedAt: null,
     completedAt: null,
     citations: [
-      { id: '11', number: 1, materialName: '课件', displayLocation: '第 1 页', snippet: '原文' },
+      {
+        id: '11',
+        number: 1,
+        materialName: '课件',
+        versionNo: 1,
+        displayLocation: '第 1 页',
+        snippet: '原文',
+      },
       {
         id: '12',
         number: 2,
@@ -52,7 +59,7 @@ describe('qa utils', () => {
 
   it('builds copy text and refuses protected content', () => {
     expect(buildQaCopyText(turn(), false)).toBe('索引用于加速查询[99]。[1]')
-    expect(buildQaCopyText(turn(), true)).toContain('[1] 课件 第 1 页')
+    expect(buildQaCopyText(turn(), true)).toContain('[1] 课件 v1 第 1 页')
     expect(buildQaCopyText(turn({ protectedContent: true }), false)).toBe('')
   })
 

@@ -193,6 +193,9 @@ export function buildMobileQaCopyText(turn: MobileQaTurn, withSources: boolean):
     return turn.answerText
   const sources = turn.citations
     .filter(c => !c.masked)
-    .map(c => `[${c.number}] ${c.materialName ?? ''} ${c.displayLocation ?? ''}`.trim())
+    .map((c) => {
+      const version = c.versionNo != null ? ` v${c.versionNo}` : ''
+      return `[${c.number}] ${c.materialName ?? ''}${version} ${c.displayLocation ?? ''}`.trim()
+    })
   return sources.length > 0 ? `${turn.answerText}\n\n来源：\n${sources.join('\n')}` : turn.answerText
 }

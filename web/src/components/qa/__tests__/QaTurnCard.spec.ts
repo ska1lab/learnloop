@@ -71,17 +71,20 @@ describe('QaTurnCard', () => {
     expect(container.querySelector('[data-testid="qa-protected-banner"]')?.textContent).toContain(
       '部分依据当前不可访问',
     )
+    expect(
+      container.querySelector('[data-testid="qa-protected-citations"]')?.textContent,
+    ).toContain('[1] v1')
     expect(container.textContent).not.toContain('SECRET_ANSWER_SHOULD_NOT_RENDER')
     expect(container.querySelector('[data-testid="qa-copy-answer-btn"]')).toBeNull()
     expect(container.querySelector('[data-testid="qa-citation-chip-1"]')).toBeNull()
     app.unmount()
   })
 
-  it('shows refusal guidance and retry action for non-active failed turns', () => {
+  it('shows refusal guidance instead of answer controls for real backend refusal payload', () => {
     const { container, app } = mount(
       makeTurn({
         businessResult: 'INSUFFICIENT_EVIDENCE',
-        answerText: null,
+        answerText: '当前课程资料依据不足',
         citations: [],
       }),
       true,
@@ -89,6 +92,8 @@ describe('QaTurnCard', () => {
     expect(container.querySelector('[data-testid="qa-business-message"]')?.textContent).toContain(
       '依据不足',
     )
+    expect(container.querySelector('[data-testid="qa-answer-body"]')).toBeNull()
+    expect(container.querySelector('[data-testid="qa-copy-answer-btn"]')).toBeNull()
     expect(container.querySelector('[data-testid="qa-retry-btn"]')).toBeTruthy()
     app.unmount()
   })

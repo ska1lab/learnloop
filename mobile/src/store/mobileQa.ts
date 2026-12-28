@@ -1,4 +1,5 @@
-import { computed, ref } from 'vue'
+import type { MobileQaConversationSummary, MobileQaScope, MobileQaTurn } from '@/api/qa'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   cancelMobileQaTurnApi,
@@ -7,11 +8,11 @@ import {
   fetchMobileQaConversationApi,
   fetchMobileQaTurnApi,
   listMobileQaConversationsApi,
-
+  renameMobileQaConversationApi,
   submitMobileQaTurnApi,
 } from '@/api/qa'
-import type { MobileQaConversationSummary, MobileQaScope, MobileQaTurn } from '@/api/qa'
 import { isMobileApiError } from '@/http/tools/enum'
+import { useAuthStore } from '@/store/auth'
 import {
   createMobileQaIdempotencyKey,
   describeMobileQaError,
@@ -51,6 +52,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
 
   let listSeq = 0
   let activeSeq = 0
+  let submitSeq = 0
   let createKeyState: { fingerprint: string, key: string } | null = null
   let turnKeyState: { fingerprint: string, key: string } | null = null
 
@@ -65,11 +67,13 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
 
   function clearActive() {
     activeSeq += 1
+    submitSeq += 1
     activeConversation.value = null
     turns.value = []
     activeError.value = ''
     activeLoading.value = false
     busyTurnId.value = ''
+    submitting.value = false
     clearKeys()
   }
 
@@ -80,17 +84,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
   }
 
   function clearCourseCache(targetCourseId?: string) {
-    if (targetCourseId && forbiddenCourseId.value && forbiddenCourseId.value !== targetCourseId) {
-      // 仅清理目标课程缓存，其他课程不受影响
-      if (courseId.value === targetCourseId) {
-        conversations.value = []
-        total.value = 0
-        listError.value = ''
-        clearActive()
-      }
-      return
-    }
-    if (targetCourseId && courseId.value && courseId.value !== targetCourseId)
+    const target = targetCourseId?.trim()
+    if (target && courseId.value && courseId.value !== target)
       return
     listSeq += 1
     conversations.value = []
@@ -100,15 +95,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     listLoading.value = false
     actionError.value = ''
     notice.value = ''
-    submissionErrorReset()
     clearActive()
-    if (targetCourseId) {
-      forbiddenCourseId.value = targetCourseId
-    }
-  }
-
-  function submissionErrorReset() {
-    actionError.value = ''
   }
 
   function handleForbidden(message?: string, targetCourseId?: string) {
@@ -270,6 +257,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return null
     const trimmed = question.trim()
     const normalized = normalizeMobileQaScope(scope)
+    const seq = ++submitSeq
     submitting.value = true
     actionError.value = ''
     notice.value = ''
@@ -278,7 +266,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       const key = createKeyState?.fingerprint === fingerprint ? createKeyState.key : createMobileQaIdempotencyKey('qa-create')
       createKeyState = { fingerprint, key }
       const started = await createMobileQaConversationApi(targetCourse, { question: trimmed, scope: normalized }, key)
-      if (courseId.value !== targetCourse)
+      if (courseId.value !== targetCourse || seq !== submitSeq)
         return null
       createKeyState = null
       turnKeyState = null
@@ -289,7 +277,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return started.turn
     }
     catch (err) {
-      if (courseId.value !== targetCourse)
+      if (courseId.value !== targetCourse || seq !== submitSeq)
         return null
       if (isForbiddenError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
@@ -299,7 +287,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return null
     }
     finally {
-      submitting.value = false
+      if (seq === submitSeq)
+        submitting.value = false
     }
   }
 
@@ -316,6 +305,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     if (submitting.value)
       return null
     const trimmed = question.trim()
+    const seq = ++submitSeq
     submitting.value = true
     actionError.value = ''
     notice.value = ''
@@ -324,7 +314,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       const key = turnKeyState?.fingerprint === fingerprint ? turnKeyState.key : createMobileQaIdempotencyKey('qa-turn')
       turnKeyState = { fingerprint, key }
       const created = await submitMobileQaTurnApi(targetCourse, conversation.id, trimmed, key)
-      if (courseId.value !== targetCourse || activeConversation.value?.id !== conversation.id)
+      if (courseId.value !== targetCourse || activeConversation.value?.id !== conversation.id || seq !== submitSeq)
         return null
       turnKeyState = null
       replaceTurn(created)
@@ -332,7 +322,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return created
     }
     catch (err) {
-      if (courseId.value !== targetCourse)
+      if (courseId.value !== targetCourse || activeConversation.value?.id !== conversation.id || seq !== submitSeq)
         return null
       if (isForbiddenError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
@@ -342,7 +332,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return null
     }
     finally {
-      submitting.value = false
+      if (seq === submitSeq)
+        submitting.value = false
     }
   }
 
@@ -352,10 +343,13 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       const updated = await fetchMobileQaTurnApi(targetCourse, conversationId, turnId)
       if (courseId.value !== targetCourse || activeConversation.value?.id !== conversationId)
         return null
+      activeError.value = ''
       replaceTurn(updated)
       return updated
     }
     catch (err) {
+      if (courseId.value !== targetCourse || activeConversation.value?.id !== conversationId)
+        return null
       if (isForbiddenError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
@@ -383,6 +377,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return updated
     }
     catch (err) {
+      if (courseId.value !== targetCourse || activeConversation.value?.id !== conversation.id)
+        return null
       if (isForbiddenError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
@@ -391,7 +387,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return null
     }
     finally {
-      busyTurnId.value = ''
+      if (courseId.value === targetCourse && activeConversation.value?.id === conversation.id)
+        busyTurnId.value = ''
     }
   }
 
@@ -412,11 +409,51 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return true
     }
     catch (err) {
+      if (courseId.value !== targetCourse)
+        return false
       if (isForbiddenError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return false
       }
       actionError.value = describeMobileQaError(err, '删除会话失败')
+      return false
+    }
+  }
+
+  async function renameConversation(
+    cid: string,
+    conversationId: string,
+    title: string,
+  ): Promise<boolean> {
+    const targetCourse = cid.trim()
+    const trimmed = title.trim()
+    if (!targetCourse || !conversationId || trimmed.length < 1 || trimmed.length > 50) {
+      actionError.value = '会话标题需为 1–50 个字符'
+      return false
+    }
+    if (courseId.value !== targetCourse && courseId.value)
+      return false
+    actionError.value = ''
+    try {
+      const updated = await renameMobileQaConversationApi(targetCourse, conversationId, trimmed)
+      if (courseId.value !== targetCourse)
+        return false
+      conversations.value = conversations.value.map(item =>
+        item.id === conversationId ? updated : item,
+      )
+      if (activeConversation.value?.id === conversationId)
+        activeConversation.value = updated
+      notice.value = '会话已重命名'
+      return true
+    }
+    catch (err) {
+      if (courseId.value !== targetCourse)
+        return false
+      if (isForbiddenError(err)) {
+        handleForbidden(describeMobileQaError(err), targetCourse)
+        return false
+      }
+      actionError.value = describeMobileQaError(err, '重命名会话失败')
       return false
     }
   }
@@ -436,6 +473,27 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     pendingScope.value = { type: 'ALL_COURSE' }
     clearForbidden()
   }
+
+  const authStore = useAuthStore()
+  watch(
+    () => authStore.loginEpoch,
+    () => {
+      reset()
+    },
+  )
+  watch(
+    () => authStore.accessToken,
+    (nextToken, previousToken) => {
+      if (!nextToken || (previousToken && !nextToken))
+        reset()
+    },
+  )
+  watch(
+    () => authStore.user?.id ?? authStore.user?.username ?? '',
+    () => {
+      reset()
+    },
+  )
 
   return {
     courseId,
@@ -470,6 +528,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     refreshTurn,
     stopTurn,
     deleteConversation,
+    renameConversation,
     clearCourseCache,
     clearForbidden,
     handleForbidden,

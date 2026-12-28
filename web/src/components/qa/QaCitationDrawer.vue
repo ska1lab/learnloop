@@ -16,7 +16,7 @@ const props = defineProps<{
   citation: QaCitationVO | null
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; forbidden: [message?: string] }>()
 
 const detail = ref<QaCitationDetail | null>(null)
 const loading = ref(false)
@@ -35,12 +35,14 @@ function abort() {
 }
 
 async function load(expand?: QaExpandDirection) {
+  abort()
   const citationId = props.citation?.id
   if (!props.open || !citationId) {
     detail.value = null
+    loading.value = false
+    error.value = ''
     return
   }
-  abort()
   const currentSeq = seq
   const abortController = new AbortController()
   controller = abortController
@@ -69,6 +71,11 @@ async function load(expand?: QaExpandDirection) {
   } catch (err) {
     if (currentSeq !== seq) return
     if (isApiError(err) && err.kind === 'canceled') return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      detail.value = null
+      emit('forbidden', err.message)
+      return
+    }
     detail.value = null
     error.value = describeQaError(err, '加载引用原文失败')
   } finally {

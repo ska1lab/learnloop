@@ -16,6 +16,8 @@ const props = defineProps<{
   courseId: string
 }>()
 
+const emit = defineEmits<{ forbidden: [message?: string] }>()
+
 const POLL_INTERVAL_MS = 3000
 
 const overview = ref<RagIndexOverview | null>(null)
@@ -90,6 +92,7 @@ async function loadOverview(showLoading = true) {
     if (isApiError(error) && error.kind === 'canceled') return
     if (isApiError(error) && error.kind === 'forbidden') {
       overview.value = null
+      emit('forbidden', error.message)
     }
     errorMessage.value =
       error instanceof Error && error.message ? error.message : '加载索引进度失败，请重试'

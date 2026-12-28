@@ -2,7 +2,7 @@
 import type { MobileQaCitation, MobileQaScope, MobileQaScopeType, MobileQaTurn } from '@/api/qa'
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, nextTick, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import QaCitationSheet from '@/components/QaCitationSheet.vue'
 import QaTurnCard from '@/components/QaTurnCard.vue'
 import { useMobileQaStore } from '@/store/mobileQa'
@@ -24,6 +24,7 @@ definePage({
 
 const qaStore = useMobileQaStore()
 const route = useRoute()
+const router = useRouter()
 const routePath = route.path
 
 const courseId = ref('')
@@ -107,18 +108,13 @@ function clearPoll() {
 
 function updateConversationQuery(nextConversationId: string) {
   conversationId.value = nextConversationId
-  if (typeof window === 'undefined' || !window.history?.replaceState)
-    return
-  try {
-    const params = new URLSearchParams(window.location.search)
-    params.set('courseId', courseId.value)
-    params.set('conversationId', nextConversationId)
-    params.delete('fresh')
-    window.history.replaceState(null, '', `${routePath}?${params.toString()}`)
+  const nextQuery: Record<string, string | string[]> = {
+    ...(route.query as Record<string, string | string[]>),
+    courseId: courseId.value,
+    conversationId: nextConversationId,
   }
-  catch {
-    // 仅影响刷新恢复，不影响当前问答
-  }
+  delete nextQuery.fresh
+  void router.replace({ path: routePath, query: nextQuery })
 }
 
 function schedulePoll(turn: MobileQaTurn, attempt = 0) {
@@ -142,6 +138,11 @@ function schedulePoll(turn: MobileQaTurn, attempt = 0) {
     }
     if (updated && isActiveMobileQaTurn(updated)) {
       schedulePoll(updated, attempt + 1)
+    }
+    else if (!updated && !qaStore.forbidden) {
+      const current = qaStore.turns.find(item => item.id === turn.id)
+      if (current && isActiveMobileQaTurn(current))
+        schedulePoll(current, attempt + 1)
     }
   }, mobileQaPollDelayMs(attempt))
 }
@@ -259,14 +260,20 @@ async function retryLastTurn() {
   if (!target || qaStore.submitting)
     return
   question.value = target.question
+  await nextTick()
   await sendQuestion()
 }
 
 async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
   copyError.value = ''
-  if (!courseId.value || !conversationId.value)
+  qaStore.notice = ''
+  const targetCourse = courseId.value
+  const targetConversation = conversationId.value
+  if (!targetCourse || !targetConversation)
     return
-  const latest = await qaStore.refreshTurn(courseId.value, conversationId.value, turn.id)
+  const latest = await qaStore.refreshTurn(targetCourse, targetConversation, turn.id)
+  if (courseId.value !== targetCourse || conversationId.value !== targetConversation)
+    return
   if (!latest) {
     copyError.value = qaStore.activeError || '复核当前回答失败，请重试'
     return
@@ -280,8 +287,14 @@ async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
     copyError.value = '当前回答没有可复制的内容'
     return
   }
+  const hasUniClipboard = typeof uni.setClipboardData === 'function'
+  const hasNavigatorClipboard = typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.writeText)
+  if (!hasUniClipboard && !hasNavigatorClipboard) {
+    copyError.value = '当前环境不支持剪贴板，请手动复制'
+    return
+  }
   try {
-    if (typeof uni.setClipboardData === 'function') {
+    if (hasUniClipboard) {
       await new Promise<void>((resolve, reject) => {
         uni.setClipboardData({
           data: text,
@@ -290,14 +303,23 @@ async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
         })
       })
     }
-    else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    else {
       await navigator.clipboard.writeText(text)
+    }
+    if (courseId.value !== targetCourse || conversationId.value !== targetConversation) {
+      return
     }
     qaStore.notice = '已复制到剪贴板'
   }
   catch (err) {
     copyError.value = describeMobileQaError(err, '复制失败，请重试')
   }
+}
+
+function handleCitationForbidden(message?: string) {
+  selectedCitation.value = null
+  clearPoll()
+  qaStore.handleForbidden(message, courseId.value)
 }
 
 function openCitation(turn: MobileQaTurn, citation: MobileQaCitation) {
@@ -504,6 +526,7 @@ defineExpose({
         :turn-id="selectedCitation?.turn.id ?? ''"
         :citation="selectedCitation?.citation ?? null"
         @close="closeCitation"
+        @forbidden="handleCitationForbidden"
       />
     </template>
   </view>

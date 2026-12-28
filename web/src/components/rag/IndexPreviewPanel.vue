@@ -10,6 +10,8 @@ const props = defineProps<{
   versionId: string
 }>()
 
+const emit = defineEmits<{ forbidden: [message?: string] }>()
+
 const NO_PREVIEW_CODE = 300209
 const preview = ref<RagIndexPreview | null>(null)
 const loading = ref(false)
@@ -65,6 +67,11 @@ async function load() {
     if (isApiError(err) && err.kind === 'canceled') return
     if (isApiError(err) && err.businessCode === NO_PREVIEW_CODE) {
       empty.value = true
+      return
+    }
+    if (isApiError(err) && err.kind === 'forbidden') {
+      preview.value = null
+      emit('forbidden', err.message)
       return
     }
     preview.value = null

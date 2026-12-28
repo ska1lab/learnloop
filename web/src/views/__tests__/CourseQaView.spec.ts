@@ -8,6 +8,7 @@ import {
   fetchQaConversationApi,
   fetchQaTurnApi,
   listQaConversationsApi,
+  submitQaTurnApi,
 } from '@/api/qa'
 import { useAuthStore } from '@/stores/auth'
 import type { KnowledgeTree } from '@/types/courseKnowledge'
@@ -50,6 +51,7 @@ const mockedList = vi.mocked(listQaConversationsApi)
 const mockedCreate = vi.mocked(createQaConversationApi)
 const mockedFetchConversation = vi.mocked(fetchQaConversationApi)
 const mockedFetchTurn = vi.mocked(fetchQaTurnApi)
+const mockedSubmit = vi.mocked(submitQaTurnApi)
 const mockedFetchMaterials = vi.mocked(fetchMaterialsApi)
 const mockedFetchTree = vi.mocked(fetchKnowledgeTreeApi)
 
@@ -134,6 +136,7 @@ describe('CourseQaView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    window.history.replaceState({}, '', '/')
     setActivePinia(createPinia())
     const auth = useAuthStore()
     auth.setSession('token', {
@@ -279,5 +282,33 @@ describe('CourseQaView', () => {
     expect(mockedFetchTurn).toHaveBeenCalledWith('10', 'c1', 't1')
     expect(query('qa-action-error')?.textContent).toContain('受保护')
     expect(query('qa-protected-banner')).toBeTruthy()
+  })
+
+  it('keeps the same Idempotency-Key when retrying a failed turn twice', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation,
+      turns: [
+        makeTurn({
+          executionStatus: 'FAILED',
+          businessResult: null,
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    mockedSubmit
+      .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
+      .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-retry-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-retry-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedSubmit).toHaveBeenCalledTimes(2)
+    expect(mockedSubmit.mock.calls[0]?.[3]).toBe(mockedSubmit.mock.calls[1]?.[3])
+    expect(mockedSubmit.mock.calls[0]?.[3]).toMatch(/^qa-turn-/)
   })
 })

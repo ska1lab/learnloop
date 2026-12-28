@@ -25,7 +25,11 @@ const emit = defineEmits<{
 
 const active = computed(() => isActiveMobileQaTurn(props.turn))
 const hasAnswer = computed(
-  () => !props.turn.protectedContent && props.turn.executionStatus === 'COMPLETED' && Boolean(props.turn.answerText),
+  () =>
+    !props.turn.protectedContent
+    && props.turn.executionStatus === 'COMPLETED'
+    && (props.turn.businessResult === 'ANSWERED' || props.turn.businessResult === 'PARTIALLY_ANSWERED')
+    && Boolean(props.turn.answerText),
 )
 const businessLabel = computed(() =>
   props.turn.businessResult ? MOBILE_QA_BUSINESS_RESULT_LABELS[props.turn.businessResult] : '',
@@ -111,6 +115,15 @@ const failureText = computed(() => {
       <view class="mt-1">
         回答正文、原文片段与展开操作均不可用；复制与追问不会携带该轮受限内容。
       </view>
+      <view v-if="turn.citations.length > 0" class="mt-1 flex flex-wrap gap-1.5" data-testid="qa-chat-protected-citations">
+        <text
+          v-for="c in turn.citations"
+          :key="c.number"
+          class="border border-[#9a5b13]/40 rounded px-1.5 py-0.5 text-11px"
+        >
+          [{{ c.number }}] v{{ c.versionNo ?? '?' }}
+        </text>
+      </view>
     </view>
 
     <template v-else>
@@ -165,16 +178,16 @@ const failureText = computed(() => {
       <view v-if="failureText" class="mt-2 text-12px text-[#b43e32]" data-testid="qa-chat-turn-failure">
         {{ failureText }}
       </view>
-
-      <button
-        v-if="canRetry && !active"
-        class="m-0 mt-2 h-32px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]"
-        :disabled="busy"
-        data-testid="qa-chat-retry-btn"
-        @click="emit('retry')"
-      >
-        重试
-      </button>
     </template>
+
+    <button
+      v-if="canRetry && !active"
+      class="m-0 mt-2 h-32px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]"
+      :disabled="busy"
+      data-testid="qa-chat-retry-btn"
+      @click="emit('retry')"
+    >
+      重试
+    </button>
   </view>
 </template>

@@ -57,14 +57,22 @@ describe('mobile QaTurnCard', () => {
     }))
     expect(html).toContain('qa-chat-protected-banner')
     expect(html).toContain('部分依据当前不可访问')
+    expect(html).toContain('qa-chat-protected-citations')
+    expect(html).toContain('[1] v1')
     expect(html).not.toContain('SECRET_ANSWER')
     expect(html).not.toContain('qa-chat-copy-btn')
   })
 
-  it('renders refusal guidance and retry action', async () => {
-    const html = await render(makeTurn({ businessResult: 'INSUFFICIENT_EVIDENCE', answerText: null, citations: [] }), { canRetry: true })
+  it('renders refusal guidance instead of answer controls for real backend refusal payload', async () => {
+    const html = await render(makeTurn({
+      businessResult: 'INSUFFICIENT_EVIDENCE',
+      answerText: '当前课程资料依据不足',
+      citations: [],
+    }), { canRetry: true })
     expect(html).toContain('qa-chat-business-message')
     expect(html).toContain('依据不足')
+    expect(html).not.toContain('qa-chat-answer-body')
+    expect(html).not.toContain('qa-chat-copy-btn')
     expect(html).toContain('qa-chat-retry-btn')
   })
 })

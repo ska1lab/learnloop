@@ -2,12 +2,13 @@
 import type { MobileCourseCard } from '@/api/courses'
 import type { MobileQaConversationSummary, MobileQaMaterialOption, MobileQaScope } from '@/api/qa'
 import { onShow } from '@dcloudio/uni-app'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { fetchMobileCoursesApi } from '@/api/courses'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { fetchMobileQaMaterialOptionsApi } from '@/api/qaOptions'
 import QaScopeSheet from '@/components/QaScopeSheet.vue'
+import { isMobileApiError } from '@/http/tools/enum'
 import { useMobileQaStore } from '@/store/mobileQa'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 import { describeMobileQaError, mobileQaScopeLabel } from '@/utils/qaFormat'
@@ -32,7 +33,9 @@ const materialOptions = ref<MobileQaMaterialOption[]>([])
 const knowledgeOptions = ref<Array<{ id: string, name: string, fullPath: string }>>([])
 const optionsError = ref('')
 const pendingDeleteId = ref('')
-let coursesLoaded = false
+const pendingRenameId = ref('')
+const renameTitle = ref('')
+const renaming = ref(false)
 
 const selectedCourse = computed(() => courses.value.find(item => item.id === selectedCourseId.value) ?? null)
 const optionsLoadingFor = ref('')
@@ -72,7 +75,16 @@ async function loadCourses() {
     const res = await fetchMobileCoursesApi({ pageNo: 1, pageSize: 50 })
     courses.value = res.list
     const remembered = readStoredCourse()
-    const nextId = courses.value.some(item => item.id === remembered)
+    const rememberedValid = courses.value.some(item => item.id === remembered)
+    if (remembered && !rememberedValid) {
+      try {
+        uni.removeStorageSync(LAST_COURSE_KEY)
+      }
+      catch {
+        // 忽略本地清理失败
+      }
+    }
+    const nextId = rememberedValid
       ? remembered
       : selectedCourseId.value && courses.value.some(item => item.id === selectedCourseId.value)
         ? selectedCourseId.value
@@ -81,6 +93,7 @@ async function loadCourses() {
       await selectCourse(nextId)
     }
     else if (nextId) {
+      qaStore.pageNo = 1
       await qaStore.loadConversations(nextId)
     }
   }
@@ -96,6 +109,8 @@ async function loadCourses() {
 async function selectCourse(courseId: string) {
   selectedCourseId.value = courseId
   pendingDeleteId.value = ''
+  pendingRenameId.value = ''
+  renameTitle.value = ''
   scopeSheetOpen.value = false
   clearScopeOptions()
   if (!courseId) {
@@ -115,16 +130,53 @@ async function searchConversations() {
 }
 
 async function loadMoreConversations() {
-  if (!selectedCourseId.value || qaStore.pageNo >= qaStore.totalPages)
+  if (!selectedCourseId.value || qaStore.listLoading || qaStore.pageNo >= qaStore.totalPages)
     return
   qaStore.pageNo += 1
   await qaStore.loadConversations(selectedCourseId.value)
+}
+
+function resetCourseSelection() {
+  try {
+    uni.removeStorageSync(LAST_COURSE_KEY)
+  }
+  catch {
+    // 忽略本地清理失败
+  }
+  selectedCourseId.value = ''
+  pendingDeleteId.value = ''
+  pendingRenameId.value = ''
+  scopeSheetOpen.value = false
+  clearScopeOptions()
+  qaStore.reset()
+  void loadCourses()
+}
+
+function handleForbiddenState() {
+  const forbiddenCourse = qaStore.forbiddenCourseId
+  pendingDeleteId.value = ''
+  pendingRenameId.value = ''
+  scopeSheetOpen.value = false
+  clearScopeOptions()
+  courses.value = courses.value.filter(item => item.id !== forbiddenCourse)
+  if (selectedCourseId.value === forbiddenCourse) {
+    try {
+      if (uni.getStorageSync(LAST_COURSE_KEY) === forbiddenCourse)
+        uni.removeStorageSync(LAST_COURSE_KEY)
+    }
+    catch {
+      // 忽略本地清理失败
+    }
+    selectedCourseId.value = ''
+    void loadCourses()
+  }
 }
 
 async function openScopeSheet() {
   if (!selectedCourseId.value || qaStore.forbidden)
     return
   pendingDeleteId.value = ''
+  pendingRenameId.value = ''
   optionsError.value = ''
   scopeSheetOpen.value = true
   const targetCourse = selectedCourseId.value
@@ -158,6 +210,11 @@ async function openScopeSheet() {
       return
     materialOptions.value = []
     knowledgeOptions.value = []
+    if (isMobileApiError(err) && (err.statusCode === 403 || err.code === 403)) {
+      scopeSheetOpen.value = false
+      qaStore.handleForbidden(describeMobileQaError(err), targetCourse)
+      return
+    }
     optionsError.value = describeMobileQaError(err, '加载提问范围选项失败')
   }
   finally {
@@ -219,6 +276,40 @@ async function confirmDelete(item: MobileQaConversationSummary) {
     pendingDeleteId.value = ''
 }
 
+function startRename(item: MobileQaConversationSummary) {
+  if (qaStore.forbidden)
+    return
+  pendingDeleteId.value = ''
+  pendingRenameId.value = item.id
+  renameTitle.value = item.title
+}
+
+function cancelRename() {
+  pendingRenameId.value = ''
+  renameTitle.value = ''
+}
+
+async function confirmRename(item: MobileQaConversationSummary) {
+  if (!selectedCourseId.value || renaming.value)
+    return
+  const trimmed = renameTitle.value.trim()
+  if (trimmed.length < 1 || trimmed.length > 50) {
+    qaStore.actionError = '会话标题需为 1–50 个字符'
+    return
+  }
+  renaming.value = true
+  try {
+    const ok = await qaStore.renameConversation(selectedCourseId.value, item.id, trimmed)
+    if (ok) {
+      pendingRenameId.value = ''
+      renameTitle.value = ''
+    }
+  }
+  finally {
+    renaming.value = false
+  }
+}
+
 function scopeLabel(item: MobileQaConversationSummary): string {
   return mobileQaScopeLabel({
     type: item.scopeType,
@@ -227,14 +318,16 @@ function scopeLabel(item: MobileQaConversationSummary): string {
   })
 }
 
+watch(
+  () => qaStore.forbidden,
+  (isForbidden) => {
+    if (isForbidden)
+      handleForbiddenState()
+  },
+)
+
 onShow(() => {
-  if (!coursesLoaded) {
-    coursesLoaded = true
-    void loadCourses()
-  }
-  else if (selectedCourseId.value) {
-    void qaStore.loadConversations(selectedCourseId.value)
-  }
+  void loadCourses()
 })
 </script>
 
@@ -297,7 +390,7 @@ onShow(() => {
       <view class="mt-2 text-12px text-[#5a6663] leading-relaxed">
         {{ qaStore.forbiddenMessage }}；本课程问答缓存已清空，其他课程不受影响。
       </view>
-      <button class="m-0 mt-3 h-36px rounded-10px border-none bg-[#1f5e5b] px-3 text-12px text-white" @click="selectCourse('')">
+      <button class="m-0 mt-3 h-36px rounded-10px border-none bg-[#1f5e5b] px-3 text-12px text-white" @click="resetCourseSelection">
         重新选择课程
       </button>
     </view>
@@ -364,6 +457,20 @@ onShow(() => {
               </view>
               <text class="shrink-0 text-12px text-[#1f5e5b]">进入 →</text>
             </view>
+            <view v-if="pendingRenameId === item.id" class="mt-1.5 flex items-center gap-2">
+              <input
+                v-model="renameTitle"
+                class="h-28px min-w-0 flex-1 rounded-8px bg-[#f7f8f6] px-2 text-12px text-[#17211f]"
+                :maxlength="50"
+                data-testid="qa-rename-input"
+              >
+              <button class="m-0 h-28px rounded-8px border-none bg-[#1f5e5b] px-2.5 text-11px text-white" :disabled="renaming" :data-testid="`qa-rename-confirm-${item.id}`" @click="confirmRename(item)">
+                保存
+              </button>
+              <button class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#17211f]" data-testid="qa-rename-cancel" @click="cancelRename">
+                取消
+              </button>
+            </view>
             <view class="mt-1.5 flex items-center gap-2">
               <button
                 v-if="pendingDeleteId !== item.id"
@@ -382,6 +489,14 @@ onShow(() => {
                   取消
                 </button>
               </template>
+              <button
+                v-if="pendingRenameId !== item.id"
+                class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#1f5e5b]"
+                :data-testid="`qa-rename-conversation-${item.id}`"
+                @click="startRename(item)"
+              >
+                重命名
+              </button>
             </view>
           </view>
         </view>
@@ -396,6 +511,9 @@ onShow(() => {
       </view>
     </template>
 
+    <view v-if="optionsError" class="fixed left-4 right-4 top-4 z-60 rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-scope-options-error">
+      {{ optionsError }}
+    </view>
     <QaScopeSheet
       :open="scopeSheetOpen"
       :materials="materialOptions"
@@ -404,8 +522,5 @@ onShow(() => {
       @close="scopeSheetOpen = false"
       @confirm="handleScopeConfirm"
     />
-    <view v-if="optionsError" class="mt-2 text-12px text-[#b43e32]" data-testid="qa-scope-options-error">
-      {{ optionsError }}
-    </view>
   </view>
 </template>

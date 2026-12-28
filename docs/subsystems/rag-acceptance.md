@@ -438,31 +438,32 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 
 ### M3-E08 教师 Web 与学生 H5 问答闭环阶段证据
 
-> 范围：Issue #102（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)）教师 Web 与学生 H5 问答闭环、提问范围、历史、追问、停止/重试、引用定位、检索诊断、索引进度与结构化预览接线。后端复用 E07，不改接口、权限或迁移；后端检查本轮未改动未运行。以下为本轮已运行的自动化证据，真实模型与真实浏览器冒烟未运行。
+> 范围：Issue #102（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)）教师 Web 与学生 H5 问答闭环、提问范围、历史、追问、停止/重试、引用定位、检索诊断、索引进度与结构化预览接线。后端复用 E07，不改接口、权限或迁移；后端检查本轮未改动未运行。以下自动化证据已按外部只读审查报告逐项收窄为实际断言覆盖范围，真实模型与真实浏览器冒烟未运行。
 
 - **改动范围**：`web/src/{types/qa.ts,api/qa.ts,utils/qa.ts,components/qa/,components/rag/IndexPreviewPanel.vue,views/GlobalQaView.vue,views/courses/CourseQaView.vue,config/pages.ts,config/navigation.ts,router/index.ts,views/courses/CourseWorkspaceLayout.vue,views/courses/CourseMaterialsView.vue,components/materials/MaterialDetailSheet.vue}` 及其单测；`mobile/src/{api/qa.ts,api/qaOptions.ts,utils/qaFormat.ts,store/mobileQa.ts,components/Qa*.vue,pages/qa/index.vue,pages/qa/chat.vue,pages/course/material-detail.vue,pages/course/knowledge-detail.vue}` 及其单测；本文档与 `rag-pipeline.md`、`rag-engineering.md`、`rag-delivery.md`、`subsystems/README.md`。
 - **接口与迁移**：无新增/修改后端接口或 Flyway 迁移；仅消费 E07 `conversations/turns/cancel/citations/retrieval-tests` 与 E06 `rag-index/preview`。
 
 | 验收编号 | 本轮可自动验证证据 | 结论 | 真实联调 / 跨任务待补 |
 | --- | --- | --- | --- |
-| E01 | `CourseQaView.spec.ts` 验证历史加载、全课/指定资料/知识点范围选择与创建提交（1–5 资料校验在 `qa.spec.ts`/`qaFormat.spec.ts`）；`QaRetrievalDiagnosticPanel` 渲染状态/拒答原因/阈值/得分/候选入选；后端 PG/真实模型验证见 E07 | Web/Mobile 组件与单测通过 | 真实模型下多资料阈值与召回质量、真实浏览器检索诊断属 E08 冒烟/E11 |
-| E02 | `mobileQa.spec.ts` 与 `CourseQaView.spec.ts` 验证新建会话后追问复用会话、追加轮次与固定范围；`QaTurnCard.spec.ts` 渲染历史轮次；E07 PG 验证每轮重检/前文 | 单测通过 | 50 轮真实边界与真实模型指代消解质量属 E08 冒烟/E11 |
-| E03 | `QaTurnCard.spec.ts`（Web/Mobile）覆盖已拒答引导、引用/正文与受保护遮罩、失败重试；`utils/qa` 覆盖 8 种业务结果与 3004xx 文案映射；E07 PG 覆盖状态机 | 单测通过 | 完整/部分/拒答进入反馈统计属 E09；真实模型输出质量 E11 |
-| E04 | `qa.spec.ts`、`mobileQa.spec.ts` 验证 `Idempotency-Key` 失败复用/成功后更换、`httpRaw`/`requestRaw` 删除、403 清缓存；`CourseQaView.vue`/`chat.vue` 实现 1.5s→5s 轮询、停止、重试、刷新恢复；`QaCitationDrawer.spec.ts`/组件覆盖取消与错误态 | 单测通过 | 真实浏览器断网恢复与分钟/自然日额度长时推进属 E08 冒烟/E11 |
-| F01 | `QaAnswerBody`/`QaTurnCard`（Web/Mobile）与 `splitQaAnswerCitations` 单测验证仅按服务端 `citations` 渲染编号，缺失/越界编号保留文本；复制前 `fetchQaTurnApi`/`refreshTurn` 复核，受保护内容不展示不可复制；E07 后端证据 | 单测通过 | 回答忠实度与引用准确率正式评测 E11 |
-| F02 | `QaCitationDrawer.spec.ts` 验证只传 `citationId`、旧版标识、原文位置、`PREV`/`NEXT` 透传与 `300408` 错误；Mobile `QaCitationSheet` 同类实现；E07 PG + 本地真实模型冒烟已验证引用详情 | 单测通过 | 真实浏览器旧版引用展示与同单元前后片段边界属 E08 冒烟/E11 |
-| F03 | `QaTurnCard` 单测验证 `protectedContent` 遮罩、隐藏正文/引用/复制/展开；`QaCitationSheet`/`QaCitationDrawer` 展示 `RESTRICTED/PURGED` 与 `300408`；E07 PG 验证删除恢复与永久清理 | 单测通过 | 时钟推进永久清理浏览器展示与二次清理属 E11 |
-| H10 | `mobileQa.spec.ts` 与 `CourseQaView.spec.ts` 验证 403 清空当前课程问答缓存并保留会话，`chat.vue` 失权态展示与返回；E07 PG 验证成员移除/恢复 | 单测通过 | 真实浏览器退课/重入与 M1/M2 回归属 E08 冒烟/E11 |
-| H18–H21 | `QaCitationDrawer`/`QaTurnCard` 与 `mobileQa` 单测覆盖受保护历史、引用遮罩、仅 `citationId` 接口与错误映射；E07 PG 覆盖归属校验与跨轮引用 `300407` | 单测通过 | 他人引用详情/跨课 ID/旧版完整下载尝试的真实浏览器验收属 E11 |
-| H24 | Web/Mobile 安全 tokenizer 与组件单测验证 `<script>`/`<img onerror>` 文本化、不生成可执行节点；模板无 `v-html`、无外部 CDN/图片请求；`IndexPreviewPanel.spec.ts` 同样验证预览块与告警转义 | 单测通过（jsdom/SSR） | 真实浏览器注入样本验收属 E08 冒烟/E11 |
-| I01–I02 | `IndexPreviewPanel.spec.ts` 验证结构化预览、表格、覆盖率、告警与 `300209` 空态；`CourseMaterialsView.spec.ts`/`MaterialDetailSheet.spec.ts` 验证接入后回归；`CourseQaView.spec.ts` 覆盖教师完整试问与提交 | 组件/页面单测通过 | 管理员配置、上传→索引进度→预览→试问→检索诊断→引用核对真实浏览器闭环待 E08 真实冒烟/E11；质量汇总 E09 未运行 |
-| I03–I05 | `QaTurnCard`/`QaCitationDrawer`/`QaCitationSheet`、`mobileQa` 单测覆盖 H5 范围入口参数、引用弹层展开与关闭、失权清理、刷新恢复；`material-detail`/`knowledge-detail` 增加入口按钮；归档课程 QA 只读提示由 `CourseQaView` 展示 | 单测通过 | 真实浏览器 H5 入口→追问→引用→返回恢复滚动、归档数据核对、真实设备键盘/安全区与全量回归属 E08 冒烟/E11 |
+| E01 | `CourseQaView.spec.ts` 验证历史加载与 `MATERIALS` 范围创建提交；`qa.spec.ts`/`qaFormat.spec.ts` 验证 1–5 资料与知识点范围校验；`QaRetrievalDiagnosticPanel` 已实现但无单测；后端 PG/真实模型证据见 E07 | 部分自动化覆盖 | 全课/知识点页面提交流程、诊断面板渲染、真实模型多资料阈值与质量未运行 |
+| E02 | `mobileQa.spec.ts` 验证新建会话后追问复用会话并追加轮次；`QaTurnCard.spec.ts` 渲染历史轮次；E07 PG 验证每轮重检/前文；Web 追问无直接单测 | 部分自动化覆盖 | Web 追问交互、50 轮真实边界与真实模型指代消解质量未运行 |
+| E03 | Web/Mobile `QaTurnCard.spec.ts` 覆盖真实拒答载荷（非空 `answerText`）展示拒答引导并隐藏复制、受保护遮罩与占位、重试按钮存在；E07 PG 覆盖状态机；业务结果/错误码文案仅实现与类型约束，未做 8×文案矩阵断言 | 部分自动化覆盖 | 完整/部分/拒答反馈统计属 E09；真实模型输出质量 E11 |
+| E04 | 两端 API 单测验证 `Idempotency-Key` 透传与 `requestRaw`/`httpRaw` 删除；`mobileQa.spec.ts` 验证失败后复用键，`CourseQaView.spec.ts` 验证失败重试复用键；停止/轮询/刷新恢复/额度流程已实现，离散单位测试未覆盖、无计时器级轮询测试 | 部分自动化覆盖 | 成功后换键、真实浏览器断网/刷新恢复与分钟/自然日额度属 E08 冒烟/E11 |
+| F01 | Web/Mobile tokenizer 与 `QaTurnCard` 单测验证仅按服务端 `citations` 渲染、未知编号/HTML 文本化；复制前 `fetchQaTurnApi`/`refreshTurn` 复核与受保护拒绝由实现及 `CourseQaView.spec.ts` 覆盖；E07 后端证据 | 部分自动化覆盖 | 复制成功/剪贴板缺失分支与回答忠实度正式评测 E11 |
+| F02 | `QaCitationDrawer.spec.ts` 验证只传 `citationId`、旧版标识、`PREV` 展开与 `300408` 错误；Mobile `QaCitationSheet` 已实现但无单测；E07 PG + 本地真实模型冒烟已验证引用详情 | 部分自动化覆盖 | Mobile 弹层、NEXT/关闭恢复滚动、真实浏览器旧版引用展示待 E08 冒烟/E11 |
+| F03 | Web/Mobile `QaTurnCard` 单测验证 `protectedContent` 隐藏正文/复制并展示 `[n] vX` 引用占位；E07 PG 验证删除恢复与永久清理；`QaCitationSheet` 无独立单测 | 部分自动化覆盖 | 时钟推进永久清理浏览器展示与二次清理属 E11 |
+| H10 | `CourseQaView.spec.ts` 验证列表 403 展示无权限态并清空当前列表；`mobileQa.spec.ts` 验证 403 置失权并清理当前课程状态；E07 PG 验证成员移除/恢复；已加载正文后由引用/诊断 403 触发整页清理的用例未覆盖 | 部分自动化覆盖 | 真实浏览器退课/重入、登出切号与 M1/M2 回归属 E08 冒烟/E11 |
+| H18–H21 | `QaTurnCard` 单测验证受保护历史/引用占位；引用只传 `citationId` 与错误映射由 Web 单测覆盖；E07 PG 覆盖归属校验与跨轮引用 `300407` | 部分自动化覆盖 | 他人引用详情/跨课 ID/旧版完整下载尝试的真实浏览器验收属 E11 |
+| H24 | Web/Mobile tokenizer 与组件单测验证 `<script>`/`<img onerror>` 文本化且不生成可执行节点；`IndexPreviewPanel.spec.ts` 验证预览块与告警转义；模板无 `v-html` | jsdom/SSR 单测通过 | 真实浏览器注入样本验收属 E08 冒烟/E11 |
+| I01–I02 | `IndexPreviewPanel.spec.ts` 验证结构化预览、表格、覆盖率、告警与 `300209` 空态；`CourseMaterialsView.spec.ts`/`MaterialDetailSheet.spec.ts` 验证接入后回归（预览/进度子组件在既有测试中 stub）；`CourseQaView.spec.ts` 验证资料范围试问提交 | 部分自动化覆盖 | 管理员配置、上传→索引进度→预览→试问→检索诊断→引用核对真实浏览器闭环待 E08 冒烟/E11；质量汇总 E09 未运行 |
+| I03–I05 | `mobileQa.spec.ts` 验证 H5 Store 的创建、追问、停止、删除、重命名、失权状态与鉴权切换清理；`material-detail`/`knowledge-detail` 已增加入口按钮但无新增页面测试；`pages/qa/index.vue`/`chat.vue`/`QaCitationSheet`/`QaScopeSheet` 无页面级单测 | 部分实现、页面自动化不足 | 真实浏览器 H5 入口→追问→引用弹层→返回恢复滚动、归档数据核对、真实设备键盘/安全区与全量回归属 E08 冒烟/E11 |
 
 #### M3-E08 已运行命令与结果
 
-- Web（`web/`，退出码均为 0）：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（57 个文件 **403** 项通过）、`pnpm build`。
-- Mobile（`mobile/`，退出码均为 0）：首次及收尾 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（29 个文件 **210** 项通过）。
+- Web（`web/`，退出码均为 0）：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（57 个文件 **404** 项通过）、`pnpm build`。
+- Mobile（`mobile/`，退出码均为 0）：首次及收尾 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（29 个文件 **212** 项通过）。
 - Backend：本轮未改动后端，未运行 `backend/mvnw.cmd`；E07 既有 707 项证据见上文。
+- 外部只读审查（基于 `391894d`）成立问题已修复并复测：拒答非空 `answerText` 改为引导分支、受保护轮次渲染 `[n] vX` 占位并保留重试、复制来源含版本号及无剪贴板报错、Web/Citation/Legacy 403 传播与索引组件 403 传播、Web/Mobile 刷新恢复与 Hash 路由 query 修复、瞬时轮询错误继续退避、Mobile 会话重命名/登出切号与退课清理缓存/分页追加/范围选项按课程隔离、Web 知识点范围不暴露内部 ID 与缺失权限隐藏按钮、Web 异步操作跨课程/会话守卫与重试幂等键保持。
 
 #### M3-E08 跨任务待补与未运行项
 

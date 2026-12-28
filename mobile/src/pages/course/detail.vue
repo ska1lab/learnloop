@@ -23,6 +23,7 @@ import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { useMobileMaterialsStore } from '@/store/mobileMaterials'
+import { useMobileQaStore } from '@/store/mobileQa'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 
@@ -38,6 +39,8 @@ const courseStore = useMobileCourseStore()
 const knowledgeStore = useMobileKnowledgeStore()
 const materialsStore = useMobileMaterialsStore()
 const analyticsStore = useMobileAnalyticsStore()
+const qaStore = useMobileQaStore()
+const QA_LAST_COURSE_KEY = 'learnloop-mobile-qa-course'
 const tasksStore = useMobileTasksStore()
 const courseId = ref('')
 const activeTab = ref<DetailTab>('overview')
@@ -107,10 +110,22 @@ watch(() => tasksStore.loadingList, (loading) => {
   }
 }, { flush: 'post' })
 
+function clearQaCourseCache() {
+  qaStore.clearCourseCache(courseId.value)
+  try {
+    if (uni.getStorageSync(QA_LAST_COURSE_KEY) === courseId.value)
+      uni.removeStorageSync(QA_LAST_COURSE_KEY)
+  }
+  catch {
+    // 忽略本地清理失败
+  }
+}
+
 function goBackToCourseList() {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
   materialsStore.clearCourseCache(courseId.value)
+  clearQaCourseCache()
   courseStore.clearCourseDetail(courseId.value)
   uni.switchTab({
     url: '/pages/course/index',
@@ -121,6 +136,7 @@ function handleForbidden(message: string) {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
   materialsStore.clearCourseCache(courseId.value)
+  clearQaCourseCache()
   analyticsStore.clearCache(courseId.value)
   tasksStore.clearCourseCache(courseId.value)
   courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
@@ -219,6 +235,7 @@ function clearCourseView() {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
   materialsStore.clearCourseCache(courseId.value)
+  clearQaCourseCache()
   analyticsStore.clearCache(courseId.value)
   tasksStore.clearList(courseId.value)
   tasksStore.clearRecentTasks(courseId.value)

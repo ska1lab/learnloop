@@ -31,6 +31,8 @@ const hasAnswer = computed(
   () =>
     !props.turn.protectedContent &&
     props.turn.executionStatus === 'COMPLETED' &&
+    (props.turn.businessResult === 'ANSWERED' ||
+      props.turn.businessResult === 'PARTIALLY_ANSWERED') &&
     Boolean(props.turn.answerText),
 )
 const businessLabel = computed(() =>
@@ -112,6 +114,19 @@ const refusalHint = computed(() => {
         <span class="font-medium">受保护的历史回答</span>
         <span>{{ protectionText }}</span>
         <span>回答正文、原文片段与展开操作均不可用；复制与追问不会携带该轮受限内容。</span>
+        <span
+          v-if="turn.citations.length > 0"
+          class="flex flex-wrap gap-1.5 pt-1"
+          data-testid="qa-protected-citations"
+        >
+          <span
+            v-for="c in turn.citations"
+            :key="c.number"
+            class="rounded border border-amber-500/40 px-1.5 py-0.5 font-mono text-[11px]"
+          >
+            [{{ c.number }}] v{{ c.versionNo ?? '?' }}
+          </span>
+        </span>
       </div>
     </div>
 
@@ -188,20 +203,20 @@ const refusalHint = computed(() => {
       <p v-if="failureText" class="text-xs text-destructive" data-testid="qa-turn-failure">
         {{ failureText }}
       </p>
-
-      <div v-if="canRetry && !active" class="flex">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          :disabled="busy"
-          data-testid="qa-retry-btn"
-          @click="emit('retry')"
-        >
-          <RefreshCw class="size-3.5" />
-          <span>重试</span>
-        </Button>
-      </div>
     </template>
+
+    <div v-if="canRetry && !active" class="flex">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        :disabled="busy"
+        data-testid="qa-retry-btn"
+        @click="emit('retry')"
+      >
+        <RefreshCw class="size-3.5" />
+        <span>重试</span>
+      </Button>
+    </div>
   </article>
 </template>

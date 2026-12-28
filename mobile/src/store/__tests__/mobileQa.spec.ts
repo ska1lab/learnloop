@@ -2,6 +2,7 @@
 import type { MobileQaConversationSummary, MobileQaTurn } from '@/api/qa'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import * as qaApi from '@/api/qa'
 import { createHttpError, HttpErrorType } from '@/http/tools/enum'
 import { useMobileQaStore } from '@/store/mobileQa'
@@ -17,6 +18,7 @@ vi.mock('@/api/qa', async (importOriginal) => {
     fetchMobileQaTurnApi: vi.fn(),
     cancelMobileQaTurnApi: vi.fn(),
     deleteMobileQaConversationApi: vi.fn(),
+    renameMobileQaConversationApi: vi.fn(),
   }
 })
 
@@ -27,6 +29,7 @@ const mockedSubmit = vi.mocked(qaApi.submitMobileQaTurnApi)
 const mockedRefresh = vi.mocked(qaApi.fetchMobileQaTurnApi)
 const mockedStop = vi.mocked(qaApi.cancelMobileQaTurnApi)
 const mockedDelete = vi.mocked(qaApi.deleteMobileQaConversationApi)
+const mockedRename = vi.mocked(qaApi.renameMobileQaConversationApi)
 
 function makeConversation(overrides: Partial<MobileQaConversationSummary> = {}): MobileQaConversationSummary {
   return {
@@ -129,5 +132,32 @@ describe('useMobileQaStore', () => {
     expect(await store.deleteConversation('10', 'c1')).toBe(true)
     expect(store.conversations).toHaveLength(0)
     expect(store.activeConversation).toBeNull()
+  })
+
+  it('validates and applies conversation rename to list and active conversation', async () => {
+    const store = useMobileQaStore()
+    store.setCourse('10')
+    store.conversations = [makeConversation()]
+    expect(await store.renameConversation('10', 'c1', 'x'.repeat(51))).toBe(false)
+    expect(store.actionError).toContain('1–50')
+    expect(mockedRename).not.toHaveBeenCalled()
+
+    mockedRename.mockResolvedValueOnce(makeConversation({ title: '新标题' }))
+    expect(await store.renameConversation('10', 'c1', '  新标题  ')).toBe(true)
+    expect(mockedRename).toHaveBeenCalledWith('10', 'c1', '新标题')
+    expect(store.conversations[0]?.title).toBe('新标题')
+    expect(store.notice).toContain('重命名')
+  })
+
+  it('resets cached QA state when auth identity changes', async () => {
+    const store = useMobileQaStore()
+    const { useAuthStore } = await import('@/store/auth')
+    const auth = useAuthStore()
+    store.setCourse('10')
+    store.conversations = [makeConversation()]
+    auth.loginEpoch += 1
+    await nextTick()
+    expect(store.courseId).toBe('')
+    expect(store.conversations).toHaveLength(0)
   })
 })

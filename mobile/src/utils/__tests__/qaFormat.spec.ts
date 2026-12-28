@@ -53,8 +53,8 @@ describe('mobile qaFormat', () => {
       acceptedAt: null,
       startedAt: null,
       completedAt: null,
-      citations: [{ id: 'c', number: 1, masked: false, materialName: '课件', displayLocation: '第1页' }],
-    }, true)).toContain('[1] 课件 第1页')
+      citations: [{ id: 'c', number: 1, masked: false, materialName: '课件', versionNo: 2, displayLocation: '第1页' }],
+    }, true)).toContain('[1] 课件 v2 第1页')
     expect(buildMobileQaCopyText({
       id: '1',
       conversationId: '2',
