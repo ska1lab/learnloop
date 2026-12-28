@@ -385,3 +385,42 @@ Chat 支持 OpenAI 兼容 Chat Completions，能稳定处理中文指令、问�
 - **真实预算与费用**：费用守卫仅用固定样例验证；真实供应商价格、用量回执、预算授权与实际停止记录待 E11 授权后补充。
 - **涉及端完整检查**：本任务只涉及新增离线评测目录与验收文档；`backend/`、`web/`、`mobile/` 无改动，因此未运行三端全量检查、迁移、服务或浏览器验收，未产生真实 PostgreSQL/Redis/浏览器/CI 运行记录。仓库根目录的既有 CI 门禁不包含此离线目录，本次按 `evals/rag` 定向测试、编译检查与数据校验为准。
 - **范围边界**：本批资料与题目为自编候选演示资产，不包含冒烟集 5 份资料/20 用例，未上传到业务数据库，也不声称线上问答、索引检索或真实浏览器场景通过。
+
+### M3-E07 授权检索、异步问答、拒答与引用保护阶段证据
+
+> 范围：Issue #101（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)）授权检索、教师检索诊断、异步轮次队列、八种业务结果与拒答、引用校验与一次性交付、会话幂等/额度、直接及递归历史证据保护、知识/课程删除保护、资料永久清理钩子及会话 30 天清理。证据覆盖后端实现、迁移 `V029/V030`、单元/控制器/真实 PostgreSQL 17 + pgvector + Redis 集成测试；本地受控 Embedding/Chat HTTP 替身不替代真实模型验收，本批不包含 Web/Mobile 页面接线（E08）、反馈/质量/运行治理（E09）与真实浏览器（E11）。
+
+- 基线提交：`0affc26c51b387c6015e65a81d5a4da21fc893b6`（`issue-101` 独立工作区，起始 HEAD 与 `origin/main` 一致）。实现/迁移/测试位置：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/{retrieval,qa}/**`、`backend/learnloop-system/src/main/resources/mapper/ai/{retrieval,qa}/*.xml`、`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web/WebCourseQaController,mobile/MobileCourseQaController}.java`、`QaErrorCodeConstants`、`AiCallControl`/`AiCallTrace`/`RestrictedHttpClient`/`AiCallExecutor` 单次调用取消扩展、`CourseDeletedHook` 与 `CourseServiceImpl` 清理挂接、`V029__create_rag_qa_tables.sql`、`V030__seed_rag_qa_permissions.sql`、`application.yaml` 的 `learnloop.qa.*`。
+- 真实环境：本机 `learnloop-postgres`（`pgvector/pgvector:pg17`，`127.0.0.1:5434`）与 `learnloop-redis`（`127.0.0.1:6379`，测试 `REDIS_DATABASE=3`）及受控本地 HTTP 模型替身；口令运行时通过环境变量读取，不写入仓库、日志或文档。
+- 定向证据（全部退出码 0；真实 PostgreSQL 零跳过）：
+  - 纯规则单元测试 13 项：`CitationValidatorTest` 5、`QaPromptBuilderTest` 2、`QaTurnStateMachineTest` 2、`QaQuotaRulesTest` 2、`EvidenceSelectorTest` 2。
+  - 控制器测试：`WebCourseQaControllerTest` 5、`MobileCourseQaControllerTest` 3（全部端点显式 `@PreAuthorize`、`no-store`、幂等头与参数透传、错误映射、Mobile 无检索诊断）。
+  - 真实 PostgreSQL/Redis：`RagQaPostgresTest` **6/6**、`FlywayMigrationPostgresTest` **7/7**、`MigrationResourcesTest` 通过；覆盖真实 pgvector 余弦检索与阈值/无命中跳过 Chat、引用映射与修正一次、八种业务结果及技术失败/取消/超时/重启恢复、同键异参 `300902` 与重新授权后才重放、会话在途占用与用户额度 HTTP `429`、在途撤权/移除成员/撤销会话/全局紧急停用、生成中删除资料/候选版本切换/解除知识点关联均 `EVIDENCE_CHANGED` 不交付、直接与间接历史依赖整轮遮罩及永久清理、删除知识点与筹备课程清理保护、教师纯检索诊断与权限/跨课/知识点范围拒绝。
+- 涉及端完整检查（2026-12-28，同上环境）：`DB_PASSWORD=<runtime> REDIS_DATABASE=3 ./backend/mvnw.cmd -f backend/pom.xml -B test package` 通过（`BUILD SUCCESS`，约 4 分 14 秒），`learnloop-common` 4 项、`learnloop-framework` 11 项、`learnloop-system` 434 项、`learnloop-admin` 251 项（总计 **700** 项，0 失败/错误、**0 跳过**；44 个 `*PostgresTest` 类 154 项），含 `RagQaPostgresTest` 6/6、`FlywayMigrationPostgresTest` 7/7、`WebCourseQaControllerTest` 5/5、`MobileCourseQaControllerTest` 3/3、`MigrationResourcesTest` 通过；`web/`、`mobile/` 无改动，未运行前端检查；真实模型供应商/付费调用、真实浏览器 E08/E11 未运行。
+
+| 编号 | 本批可复核证据 | 实际结果 | 结论与缺口 |
+| --- | --- | --- | --- |
+| A01 | `RagQaPostgresTest#cancellation...` 在途全局紧急停用取消 Chat、丢弃迟到结果并落 `MODEL_UNAVAILABLE`；E02 覆盖单模型停用/恢复与在途取消；模型不可用/未配置在检索前落 `MODEL_UNAVAILABLE`；`RagQaPostgresTest#businessResults...` 覆盖全局停用检索 | 本地替身 + 真实 PG 通过 | **部分**：真实供应商单/全局停用、在途取消与恢复待 E11 真实验收 |
+| B05 | `RagQaPostgresTest#accessControl...` 未永久清理会话引用知识点时删除返回 `200303`“存在关联学习记录”；删除会话并推进 31 天由 `QaMaintenanceService.runOnce()` 清理轮次后释放；E03 资料知识点引用规则保持 | 真实 PG 通过 | 页面提示与长期清理浏览器验证属 E08/E11 |
+| E01 | 全课/指定资料/指定知识点范围创建校验与检索 SQL 过滤；`NOHIT` 无合格命中跳过 Chat 并返回 `INSUFFICIENT_EVIDENCE`；教师 `POST /retrieval-tests` 仅调用 Embedding、展示候选/阈值/入选与耗时 | 真实 pgvector 通过 | 真实召回质量与真实模型回答属 E11 |
+| E02 | 追问重新检索、仅授权前文最多 3 轮/1500 token、实际使用前文写入 `rag_qa_turn_history`、轮次上限 50 与历史保留（规则+DB 约束/测试） | 真实 PG 多轮/前文依赖通过 | 指代消解与真实模型质量属 E11 |
+| E03 | 八种业务结果（`ANSWERED`/`PARTIALLY_ANSWERED`/`INSUFFICIENT_EVIDENCE`/`NO_AVAILABLE_MATERIAL`/`INDEX_NOT_READY`/`INDEX_REBUILD_REQUIRED`/`EVIDENCE_CHANGED`/`MODEL_UNAVAILABLE`）及 `FAILED`/`CANCELLED`/`TIMED_OUT` 状态机与接口测试；缺失引用、修复一次、仍失败 `CITATION_VALIDATION_FAILED` 不交付正文 | 真实 PG + 替身通过 | 仅前三种业务结果可进入后续反馈的数据语义已落库，反馈接口属 E09；真实模型输出质量属 E11 |
+| E04 | 同键同参幂等重放、异参 `300902`、未受理不扣额度；会话同时 1 轮 `300404`、每用户同时 2 轮/全局队列容量 HTTP `429`；取消、350ms 预算超时 `TIMED_OUT`；重启后 `GENERATING` 标 `PROCESS_RESTARTED` 不重发、`RETRIEVING` 恢复 `PENDING` | 真实 PG 通过 | 多实例/真实网络分区与分钟/日额度端到端长时测试未运行（规则单测覆盖） |
+| F01 | `CitationValidatorTest` 与 `RagQaPostgresTest#businessResults...` 覆盖缺引用、越界/零/负编号、重复去重、虚构位置忽略、一次 `CITATION_REPAIR` 成功与仍失败不交付 | 真实 PG + 替身通过 | 忠实度/引用准确率评测属 E11 |
+| F02 | 引用详情返回原版本/原位置/片段与 `currentVersion/oldVersion`；旧版快照按当前权限展示、展开限制同原文单元前后各一片；学生完整旧版入口不存在 | 真实 PG + 替身检索路径通过（同单元展开边界由代码约束） | 浏览器页面与旧版 PDF/HTML 渲染安全属 E08/E11 |
+| F03 | 资料删除→整轮 `RESTRICTED`；恢复且重新开放→自动恢复；到期永久清理→`PURGED`/“部分依据已永久删除”、证据片段/名称/位置清零、依赖轮次正文清除且重传不解锁 | 真实 PG + 维护任务通过 | 真实浏览器与时钟推进展示属 E08/E11 |
+| H01–H04 | 非成员 403 且零 Embedding/Chat/轮次；跨课资料混合范围整体 403；跨课知识点 403；检索 SQL 强制 `course_id`、活动成员、学生 `ALL_COURSE` 可见性与同课知识点关联；学生指定教师专属资料 `300406` | 真实 PG 通过 | 同名跨班 C1/C2 独立数据实体路径由课程/资料归属与 SQL 约束覆盖，真实浏览器隔离提示属 E08 |
+| H07–H08 | 服务层数据库复核具体权限码，临时移除学生 `course:qa:ask` 返回 403；独立管理员访问课程问答 403；控制器全部端点显式 `@PreAuthorize` | 真实 PG + 控制器测试通过 | 真实浏览器直访属 E08 |
+| H10–H13 | 移除成员/撤销登录会话发生在生成期间时不交付正文（`FAILED/ACCESS_REVOKED`、`AUTH_SESSION_REVOKED`），会话撤销不级联删除轮次；退课/重入后的访问由成员复核与历史行保留路径覆盖 | 真实 PG 部分通过 | 退课后整课历史不可见、重新加入恢复与注销会话清理边界在 E08/E11 浏览器与 M1 回归中复核 |
+| H14–H17 | 检索后发送 Chat 前复核切片授权并在变化时落 `EVIDENCE_CHANGED` 不发送受限证据；`RagQaPostgresTest#evidenceChangesDuringGenerationYieldEvidenceChanged` 在 Chat 在途期间分别解绑知识点、发布候选新版本、删除资料，均在交付前落 `EVIDENCE_CHANGED` 且不交付正文/引用 | 真实 PG + 替身 3/3 场景通过（H14 发送前窗口由代码复核） | **部分**：H14 并发中间窗口无独立集成用例；真实浏览器展示与 E11 全量复验待后续任务 |
+| H18 | `RagQaPostgresTest#authorizedAnswer...` 第 1 轮证据含未引用 A、仅引用 B；第 2 轮仅检索 B 且使用第 1 轮前文；A 转为仅教师可见后两轮正文均隐藏、引用遮罩、引用接口 `300408`；A 永久清理后两轮正文清空并永久 `PURGED` | 真实 PG + 替身通过 | 复制拦截与浏览器“部分依据已永久删除”展示属 E08/E11 |
+| H19–H21 | 他人/跨课会话、轮次、引用按归属拒绝（`403`/`300401`/`300402`/`300407`）；引用详情只接受 `citationId` 并校验课程/会话/轮次/本人归属，不接受任意 `chunkId` | 真实 PG 通过 | 学生历史版本仅相关片段/不可下载的完整浏览器验证属 E08/E11 |
+| H22–H23 | `QaPromptBuilderTest` 校验系统指令与问题/资料证据分区、资料内指令无执行权；问答无工具/联网/数据库写入口，不把系统提示词/配置写入响应；真实 PG 本地替身记录请求边界 | 单元 + 真实 PG 替身通过 | 真实模型注入对抗与浏览器渲染属 E11 |
+| H27 | 检索前检查 `rag_course_index_state=REBUILD_REQUIRED` → `INDEX_REBUILD_REQUIRED`；交付前核对活动向量空间与轮次空间，不一致丢弃旧空间结果；E06 覆盖旧空间退役与重建 | 真实 PG 范围/空间暂停路径通过（在途切空间独立用例未运行） | 真实模型切换与在途迟到结果端到端待 E11 |
+| H30 | 重放前先重新校验成员/会话/具体权限；撤销 `course:qa:list` 后重放请求 403 不返回旧结果；依赖异常 fail-closed 映射 503；引用/轮次/证据归属复核 | 真实 PG 权限重放通过 | 真实数据库/Redis 长时间故障与真实依赖故障注入待 E11 |
+
+#### M3-E07 跨任务待补与未运行项
+
+- **真实模型验收未运行**：本批所有 Embedding/Chat 调用均指向测试内本地受控 HTTP 替身；未提供真实供应商地址/密钥/费用授权，未运行真实模型“首条有据回答与拒答”及 A01/F01/H22/H27 真模型表现，不能宣告真实闭环通过。
+- **未运行端与场景**：`web/`、`mobile/` 无改动，前端检查未运行；E08 页面接线（教师 Web/学生 H5）、E09 反馈/质量汇总/运行治理、E11 真实浏览器 H10/H18–H21/H24、H14–H17 中间窗口独立用例与真实模型注入/拒绝场景待后续任务；分钟/日额度长时推进、多实例队列/网络分区与真实依赖故障注入未运行。
+- **已知实现边界**：`QaEvidenceAuthorizer` 与交付复核采用保守整轮遮罩；`QaMaterialPurgeHook` 仅清洗被永久清理资料自身的证据副本并清除受影响轮次正文，依赖链由递归查询保持永久保护；`/retrieval-tests` 限频为单实例内存窗口，多实例部署需后续集中化；教师检索诊断与问答只保存受控证据/引用与调用元数据，不保存系统提示词、密钥、内部地址或供应商原始响应。

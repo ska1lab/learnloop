@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.retrieval.mapper.RetrievalMapper">
+
+    <sql id="visibilityFilter">
+        (
+            #{memberRole} = 'TEACHER'
+            OR (
+                m.visibility = 'ALL_COURSE'
+                AND (
+                    v.hidden_content_status = 'CLEAR'
+                    OR (
+                        v.hidden_content_status = 'HIDDEN_DETECTED'
+                        AND v.hidden_confirmed_by IS NOT NULL
+                        AND v.hidden_confirmed_at IS NOT NULL
+                    )
+                )
+            )
+        )
+    </sql>
+
+    <sql id="scopeFilter">
+        <choose>
+            <when test="scopeType == 'ALL_COURSE'">
+            </when>
+            <when test="scopeType == 'MATERIALS'">
+                <choose>
+                    <when test="materialIds != null and materialIds.size() > 0">
+                        AND m.id IN
+                        <foreach collection="materialIds" item="mid" open="(" separator="," close=")">
+                            #{mid}
+                        </foreach>
+                    </when>
+                    <otherwise>
+                        AND 1 = 0
+                    </otherwise>
+                </choose>
+            </when>
+            <when test="scopeType == 'KNOWLEDGE_POINT'">
+                AND EXISTS (
+                    SELECT 1 FROM knowledge_point kp
+                    WHERE kp.id = #{knowledgePointId}
+                      AND kp.course_id = m.course_id
+                      AND kp.deleted = FALSE
+                      AND kp.status = 'ACTIVE'
+                )
+                AND EXISTS (
+                    SELECT 1 FROM course_material_knowledge_point link
+                    WHERE link.course_id = m.course_id
+                      AND link.material_id = m.id
+                      AND link.knowledge_point_id = #{knowledgePointId}
+                )
+            </when>
+            <otherwise>
+                AND 1 = 0
+            </otherwise>
+        </choose>
+    </sql>
+
+    <sql id="accessJoins">
+        JOIN course co ON co.id = m.course_id AND co.deleted = FALSE
+        JOIN course_member cm
+          ON cm.course_id = m.course_id
+         AND cm.user_id = #{actorUserId}
+         AND cm.member_status = 'ACTIVE'
+         AND cm.member_role = #{memberRole}
+        JOIN sys_user u ON u.id = cm.user_id AND u.deleted = FALSE AND u.status = 'ENABLED'
+    </sql>
+
+    <sql id="chunkJoins">
+        FROM rag_chunk_embedding e
+        JOIN rag_document_chunk c
+          ON c.id = e.chunk_id
+         AND c.course_id = e.course_id
+         AND c.material_id = e.material_id
+         AND c.version_id = e.version_id
+         AND c.chunk_set_id = e.chunk_set_id
+        JOIN rag_chunk_set cs
+          ON cs.id = e.chunk_set_id
+         AND cs.course_id = e.course_id
+         AND cs.material_id = e.material_id
+         AND cs.version_id = e.version_id
+         AND cs.active = TRUE
+        JOIN course_material_version v
+          ON v.id = e.version_id
+         AND v.course_id = e.course_id
+         AND v.material_id = e.material_id
+         AND v.state = 'CURRENT'
+         AND v.index_status = 'READY'
+        JOIN course_material m
+          ON m.id = e.material_id
+         AND m.course_id = e.course_id
+         AND m.current_version_id = e.version_id
+         AND m.deleted = FALSE
+         AND m.purged_at IS NULL
+        <include refid="accessJoins"/>
+        WHERE e.course_id = #{courseId}
+          AND e.space_id = #{spaceId}
+          AND e.dimensions = #{dimensions}
+          AND <include refid="visibilityFilter"/>
+          <include refid="scopeFilter"/>
+    </sql>
+
+    <select id="countAccessibleScopeMaterials" resultType="long" flushCache="true">
+        SELECT COUNT(DISTINCT m.id)
+        FROM course_material m
+        JOIN course_material_version v
+          ON v.id = m.current_version_id
+         AND v.course_id = m.course_id
+         AND v.material_id = m.id
+         AND v.state = 'CURRENT'
+        <include refid="accessJoins"/>
+        WHERE m.course_id = #{courseId}
+          AND m.deleted = FALSE
+          AND m.purged_at IS NULL
+          AND <include refid="visibilityFilter"/>
+          <include refid="scopeFilter"/>
+    </select>
+
+    <select id="countReadyChunks" resultType="long" flushCache="true">
+        SELECT COUNT(e.id)
+        <include refid="chunkJoins"/>
+    </select>
+
+    <select id="searchTopK" resultType="cn.learnloop.system.ai.retrieval.domain.vo.RetrievedChunk" flushCache="true">
+        SELECT c.id AS chunk_id,
+               e.course_id,
+               e.material_id,
+               e.version_id,
+               e.chunk_set_id,
+               e.space_id,
+               m.name AS material_name,
+               v.version_no,
+               c.chunk_index,
+               c.unit_index,
+               c.display_location,
+               c.location::text AS location,
+               c.content,
+               1 - (e.embedding &lt;=&gt; CAST(#{vectorLiteral} AS vector)) AS similarity
+        <include refid="chunkJoins"/>
+        ORDER BY e.embedding &lt;=&gt; CAST(#{vectorLiteral} AS vector) ASC, e.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectAuthorizedChunkIds" resultType="long" flushCache="true">
+        SELECT e.chunk_id
+        <include refid="chunkJoins"/>
+          AND e.chunk_id IN
+          <foreach collection="chunkIds" item="cid" open="(" separator="," close=")">
+              #{cid}
+          </foreach>
+        ORDER BY e.chunk_id ASC
+    </select>
+</mapper>

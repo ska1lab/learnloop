@@ -1,0 +1,582 @@
+package cn.learnloop.system.ai.qa.service;
+
+import cn.learnloop.common.exception.ServiceException;
+import cn.learnloop.common.exception.enums.QaErrorCodeConstants;
+import cn.learnloop.system.ai.domain.entity.AiModelConfigVersion;
+import cn.learnloop.system.ai.domain.entity.AiRuntimeControl;
+import cn.learnloop.system.ai.domain.enums.AiCallPurpose;
+import cn.learnloop.system.ai.domain.enums.AiFailureCategory;
+import cn.learnloop.system.ai.domain.enums.AiModelType;
+import cn.learnloop.system.ai.mapper.AiModelConfigVersionMapper;
+import cn.learnloop.system.ai.mapper.AiRuntimeControlMapper;
+import cn.learnloop.system.ai.qa.config.QaProperties;
+import cn.learnloop.system.ai.qa.domain.entity.RagConversation;
+import cn.learnloop.system.ai.qa.domain.entity.RagQaEvidence;
+import cn.learnloop.system.ai.qa.domain.entity.RagQaTurn;
+import cn.learnloop.system.ai.qa.domain.enums.QaBusinessResult;
+import cn.learnloop.system.ai.qa.domain.enums.QaExecutionStatus;
+import cn.learnloop.system.ai.qa.mapper.QaConversationMapper;
+import cn.learnloop.system.ai.qa.mapper.QaEvidenceMapper;
+import cn.learnloop.system.ai.qa.mapper.QaTurnMapper;
+import cn.learnloop.system.ai.qa.service.QaAccessGuard.TurnPrincipalCheck;
+import cn.learnloop.system.ai.qa.support.CitationValidator;
+import cn.learnloop.system.ai.qa.support.QaPromptBuilder;
+import cn.learnloop.system.ai.qa.support.QaTokenEstimator;
+import cn.learnloop.system.ai.qa.support.QaTurnStateMachine;
+import cn.learnloop.system.ai.retrieval.domain.RetrievalOutcome;
+import cn.learnloop.system.ai.retrieval.domain.RetrievalPrincipal;
+import cn.learnloop.system.ai.retrieval.domain.RetrievalRequest;
+import cn.learnloop.system.ai.retrieval.domain.RetrievalScope;
+import cn.learnloop.system.ai.retrieval.domain.vo.RetrievedChunk;
+import cn.learnloop.system.ai.retrieval.service.RetrievalService;
+import cn.learnloop.system.ai.retrieval.support.EvidenceSelector;
+import cn.learnloop.system.ai.service.model.AiCallControl;
+import cn.learnloop.system.ai.service.model.AiCallResult;
+import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 单轮异步问答执行：授权复核 → 检索诊断/证据选择/历史前文 → 生成与引用校验（最多修正一次）
+ * → 交付前完整复核与一次性交付。所有失败仅落安全状态与脱敏原因，不保存未通过校验的正文。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class QaTurnRunner {
+
+    private final QaTurnMapper turnMapper;
+    private final QaConversationMapper conversationMapper;
+    private final QaEvidenceMapper evidenceMapper;
+    private final QaAccessGuard accessGuard;
+    private final QaScopeService scopeService;
+    private final QaEvidenceAuthorizer evidenceAuthorizer;
+    private final RetrievalService retrievalService;
+    private final EvidenceSelector evidenceSelector;
+    private final QaPromptBuilder promptBuilder;
+    private final CitationValidator citationValidator;
+    private final QaChatGateway chatGateway;
+    private final QaDeliveryService deliveryService;
+    private final QaTurnControlRegistry controlRegistry;
+    private final AiRuntimeControlMapper runtimeControlMapper;
+    private final AiModelConfigVersionMapper aiVersionMapper;
+    private final QaProperties properties;
+    private final PlatformTransactionManager transactionManager;
+    private final Clock clock;
+
+    private final ScheduledExecutorService deadlineScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "qa-turn-deadline");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    public void run(RagQaTurn claimed) {
+        if (claimed == null || claimed.getId() == null) {
+            return;
+        }
+        Long turnId = claimed.getId();
+        AiCallControl control = controlRegistry.register(turnId);
+        ScheduledFuture<?> deadlineTask = null;
+        try {
+            RagQaTurn turn = turnMapper.selectTurnById(turnId);
+            if (turn == null || isTerminal(turn)) {
+                return;
+            }
+            LocalDateTime now = nowUtc();
+            long delayMs = Duration.between(now, turn.getDeadlineAt()).toMillis();
+            if (delayMs <= 0) {
+                turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
+                return;
+            }
+            deadlineTask = deadlineScheduler.schedule(control::cancel, delayMs, TimeUnit.MILLISECONDS);
+            execute(turn, control);
+        } catch (ServiceException ex) {
+            if (ex.getCode() != null && ex.getCode() == 503) {
+                log.warn("[qa][turn worker dependency unavailable turnId={}]", turnId);
+                return;
+            }
+            log.warn("[qa][turn service exception turnId={} code={}]", turnId, ex.getCode());
+            markFailedQuietly(turnId, "QA_INTERNAL_ERROR", null);
+        } catch (DataAccessException ex) {
+            log.warn("[qa][turn database error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
+        } catch (RuntimeException ex) {
+            log.warn("[qa][turn unexpected error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
+            markFailedQuietly(turnId, "QA_INTERNAL_ERROR", null);
+        } finally {
+            if (deadlineTask != null) {
+                deadlineTask.cancel(false);
+            }
+            controlRegistry.unregister(turnId, control);
+        }
+    }
+
+    private void execute(RagQaTurn turn, AiCallControl control) {
+        Long turnId = turn.getId();
+        if (!stillActiveBeforeStage(turnId)) {
+            return;
+        }
+        TurnPrincipalCheck principalCheck = accessGuard.checkTurnPrincipal(
+                turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId());
+        if (!principalCheck.valid()) {
+            markFailedQuietly(turnId, principalCheck.failureCode(), null);
+            return;
+        }
+        String memberRole = principalCheck.memberRole();
+        RagConversation conversation = conversationMapper.selectById(turn.getConversationId());
+        if (conversation == null
+                || !Objects.equals(conversation.getCourseId(), turn.getCourseId())
+                || !Objects.equals(conversation.getUserId(), turn.getUserId())
+                || Boolean.TRUE.equals(conversation.getDeleted())
+                || conversation.getPurgedAt() != null) {
+            markFailedQuietly(turnId, "ACCESS_REVOKED", null);
+            return;
+        }
+        RetrievalScope retrievalScope = scopeService.snapshotForConversation(conversation);
+        RetrievalPrincipal principal = new RetrievalPrincipal(turn.getCourseId(), turn.getUserId(), memberRole);
+        List<RagQaTurn> history = selectAuthorizedHistory(turn, memberRole);
+        String retrievalText = buildRetrievalText(turn.getQuestion(), history);
+        RetrievalOutcome retrieval = retrievalService.retrieve(
+                new RetrievalRequest(principal, retrievalScope, retrievalText, String.valueOf(turnId)),
+                AiCallPurpose.EMBEDDING,
+                control);
+        if (handleTerminalOrTimeout(turnId, control)) {
+            return;
+        }
+        Long spaceId = retrieval.spaceId();
+        Double threshold = retrieval.threshold();
+        Double topSimilarity = clampSimilarity(retrieval.topSimilarity());
+        Integer retrievalMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, retrieval.durationMs()));
+        switch (retrieval.status()) {
+            case NO_AVAILABLE_MATERIAL -> {
+                completeBusiness(turnId, QaBusinessResult.NO_AVAILABLE_MATERIAL, null,
+                        spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            case INDEX_NOT_READY -> {
+                completeBusiness(turnId, QaBusinessResult.INDEX_NOT_READY, null,
+                        spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            case INDEX_REBUILD_REQUIRED -> {
+                completeBusiness(turnId, QaBusinessResult.INDEX_REBUILD_REQUIRED, null,
+                        spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            case MODEL_UNAVAILABLE -> {
+                completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                        spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            case ACCESS_DENIED -> {
+                markFailedQuietly(turnId, "ACCESS_REVOKED", null);
+                return;
+            }
+            case FAILED -> {
+                handleRetrievalFailure(turnId, control, retrieval, spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            case READY -> {
+                // continue below
+            }
+        }
+        List<RetrievedChunk> candidates = retrieval.candidates();
+        if (candidates == null || candidates.isEmpty()) {
+            completeBusiness(turnId, QaBusinessResult.INSUFFICIENT_EVIDENCE,
+                    CitationValidator.INSUFFICIENT_ANSWER, spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        boolean singleMaterial = retrievalScope.type() == cn.learnloop.system.ai.retrieval.domain.enums.RetrievalScopeType.MATERIALS
+                && retrievalScope.materialIds() != null && retrievalScope.materialIds().size() == 1;
+        int maxPerMaterial = singleMaterial
+                ? properties.getSingleMaterialMaxEvidence() : properties.getMaxEvidencePerMaterial();
+        double effectiveThreshold = threshold == null ? properties.getDefaultThreshold() : threshold;
+        EvidenceSelector.SelectionResult selection = evidenceSelector.select(
+                candidates, effectiveThreshold, properties.getMaxEvidence(), maxPerMaterial,
+                properties.getEvidenceTokenBudget());
+        List<RetrievedChunk> selected = selection.selected();
+        if (selected.isEmpty()) {
+            completeBusiness(turnId, QaBusinessResult.INSUFFICIENT_EVIDENCE,
+                    CitationValidator.INSUFFICIENT_ANSWER, spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        if (retrieval.dimensions() == null || spaceId == null) {
+            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                    spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        List<Long> chunkIds = selected.stream().map(RetrievedChunk::getChunkId).filter(Objects::nonNull).toList();
+        List<Long> authorized = retrievalService.authorizedChunkIds(
+                principal, retrievalScope, spaceId, retrieval.dimensions(), chunkIds);
+        if (authorized == null || authorized.size() != chunkIds.size() || !authorized.containsAll(chunkIds)) {
+            completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null,
+                    spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        AiModelConfigVersion chatVersion = activeChatVersion();
+        if (chatVersion == null) {
+            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                    spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        List<QaPromptBuilder.PromptEvidence> promptEvidence = new ArrayList<>();
+        for (int i = 0; i < selected.size(); i++) {
+            RetrievedChunk chunk = selected.get(i);
+            promptEvidence.add(new QaPromptBuilder.PromptEvidence(
+                    i + 1,
+                    chunk.getMaterialName(),
+                    chunk.getVersionNo() == null ? 1 : chunk.getVersionNo(),
+                    chunk.getDisplayLocation(),
+                    chunk.getContent()));
+        }
+        List<QaPromptBuilder.PromptHistory> promptHistory = new ArrayList<>();
+        for (RagQaTurn historyTurn : history) {
+            promptHistory.add(new QaPromptBuilder.PromptHistory(
+                    historyTurn.getQuestion(), historyTurn.getAnswerText()));
+        }
+        QaPromptBuilder.PromptSpec promptSpec = promptBuilder.build(turn.getQuestion(), promptEvidence, promptHistory);
+        if (!beginGeneration(turn, selected, history, spaceId, effectiveThreshold,
+                topSimilarity, retrievalMs, chatVersion)) {
+            handleTerminalOrTimeout(turnId, control);
+            return;
+        }
+        long generationStartNanos = System.nanoTime();
+        AiCallResult<String> rawResult = chatGateway.generate(
+                promptSpec, AiCallPurpose.ANSWER_GENERATION, String.valueOf(turnId), control);
+        if (!rawResult.success()) {
+            long generationMs = elapsedMs(generationStartNanos);
+            handleChatFailure(turnId, control, rawResult, false, spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        Integer inputTokens = rawResult.inputTokens();
+        Integer outputTokens = rawResult.outputTokens();
+        Integer totalTokens = rawResult.totalTokens();
+        CitationValidator.ValidationResult parsed = citationValidator.validate(
+                rawResult.value(), selected.size());
+        boolean repairUsed = false;
+        if (!parsed.valid()) {
+            if (handleTerminalOrTimeout(turnId, control)) {
+                return;
+            }
+            QaPromptBuilder.PromptSpec repairSpec = promptBuilder.buildRepair(promptSpec, parsed.errorCode());
+            AiCallResult<String> repairResult = chatGateway.generate(
+                    repairSpec, AiCallPurpose.CITATION_REPAIR, String.valueOf(turnId), control);
+            repairUsed = true;
+            if (!repairResult.success()) {
+                handleChatFailure(turnId, control, repairResult, true, spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            inputTokens = addNullable(inputTokens, repairResult.inputTokens());
+            outputTokens = addNullable(outputTokens, repairResult.outputTokens());
+            totalTokens = addNullable(totalTokens, repairResult.totalTokens());
+            parsed = citationValidator.validate(repairResult.value(), selected.size());
+            if (!parsed.valid()) {
+                markFailedQuietly(turnId, "CITATION_VALIDATION_FAILED", parsed.errorCode());
+                return;
+            }
+        }
+        long generationMs = elapsedMs(generationStartNanos);
+        if (handleTerminalOrTimeout(turnId, control)) {
+            return;
+        }
+        LocalDateTime now = nowUtc();
+        int validating = turnMapper.markValidating(turnId, "qa-worker", now);
+        if (validating != 1) {
+            handleTerminalOrTimeout(turnId, control);
+            return;
+        }
+        if (parsed.result() == QaBusinessResult.INSUFFICIENT_EVIDENCE) {
+            deliveryService.completeBusinessWithAccessCheck(
+                    turnId, QaBusinessResult.INSUFFICIENT_EVIDENCE,
+                    CitationValidator.INSUFFICIENT_ANSWER,
+                    spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        deliveryService.deliverAnswered(turnId, parsed, repairUsed,
+                inputTokens, outputTokens, totalTokens, generationMs);
+    }
+
+    private List<RagQaTurn> selectAuthorizedHistory(RagQaTurn turn, String memberRole) {
+        if (properties.getMaxHistoryTurns() <= 0) {
+            return List.of();
+        }
+        List<RagQaTurn> candidates = turnMapper.selectHistoryCandidates(
+                turn.getConversationId(), turn.getCourseId(), turn.getId(), 12);
+        List<RagQaTurn> selected = new ArrayList<>();
+        int usedTokens = 0;
+        for (RagQaTurn candidate : candidates) {
+            if (selected.size() >= properties.getMaxHistoryTurns()) {
+                break;
+            }
+            if (!evidenceAuthorizer.isHistoryEligible(candidate, memberRole)) {
+                continue;
+            }
+            int tokens = QaTokenEstimator.estimate(candidate.getQuestion())
+                    + QaTokenEstimator.estimate(candidate.getAnswerText());
+            if (usedTokens + tokens > properties.getHistoryTokenBudget()) {
+                continue;
+            }
+            selected.add(candidate);
+            usedTokens += tokens;
+        }
+        Collections.reverse(selected);
+        return selected;
+    }
+
+    private String buildRetrievalText(String question, List<RagQaTurn> history) {
+        String current = question == null ? "" : question.strip();
+        if (history == null || history.isEmpty()) {
+            return current;
+        }
+        RagQaTurn latest = history.get(history.size() - 1);
+        String prior = latest.getQuestion() == null ? "" : latest.getQuestion().strip();
+        if (prior.length() > 500) {
+            prior = prior.substring(0, 500);
+        }
+        String combined = prior.isEmpty() ? current : prior + "\n" + current;
+        return combined.length() > 2000 ? combined.substring(0, 2000) : combined;
+    }
+
+    private boolean beginGeneration(RagQaTurn turn,
+                                    List<RetrievedChunk> selected,
+                                    List<RagQaTurn> history,
+                                    Long spaceId,
+                                    double threshold,
+                                    Double topSimilarity,
+                                    Integer retrievalMs,
+                                    AiModelConfigVersion chatVersion) {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        Boolean result = tx.execute(status -> {
+            LocalDateTime now = nowUtc();
+            int updated = turnMapper.beginGeneration(
+                    turn.getId(), spaceId, threshold, clampSimilarity(topSimilarity), retrievalMs,
+                    chatVersion.getConfigId(), chatVersion.getId(), "qa-worker", now);
+            if (updated != 1) {
+                return false;
+            }
+            for (int i = 0; i < selected.size(); i++) {
+                RetrievedChunk chunk = selected.get(i);
+                RagQaEvidence evidence = new RagQaEvidence();
+                evidence.setTurnId(turn.getId());
+                evidence.setCourseId(turn.getCourseId());
+                evidence.setConversationId(turn.getConversationId());
+                evidence.setMaterialId(chunk.getMaterialId());
+                evidence.setVersionId(chunk.getVersionId());
+                evidence.setChunkSetId(chunk.getChunkSetId());
+                evidence.setChunkId(chunk.getChunkId());
+                evidence.setSpaceId(spaceId);
+                evidence.setMaterialName(chunk.getMaterialName() == null ? "" : chunk.getMaterialName());
+                evidence.setVersionNo(chunk.getVersionNo() == null ? 1 : chunk.getVersionNo());
+                evidence.setChunkIndex(chunk.getChunkIndex() == null ? 0 : chunk.getChunkIndex());
+                evidence.setUnitIndex(chunk.getUnitIndex() == null ? 0 : chunk.getUnitIndex());
+                evidence.setDisplayLocation(chunk.getDisplayLocation() == null ? "" : chunk.getDisplayLocation());
+                evidence.setLocation(chunk.getLocation() == null || chunk.getLocation().isBlank()
+                        ? "{}" : chunk.getLocation());
+                evidence.setSnippet(chunk.getContent() == null ? "" : chunk.getContent());
+                evidence.setSimilarity(clampSimilarity(chunk.getSimilarity() == null ? 0.0 : chunk.getSimilarity()));
+                evidence.setEvidenceRank(i + 1);
+                evidence.setCreateTime(now);
+                evidenceMapper.insertEvidence(evidence);
+            }
+            for (int i = 0; i < history.size(); i++) {
+                turnMapper.insertTurnHistory(turn.getId(), history.get(i).getId(), i + 1);
+            }
+            return true;
+        });
+        return Boolean.TRUE.equals(result);
+    }
+
+    private void handleRetrievalFailure(Long turnId,
+                                        AiCallControl control,
+                                        RetrievalOutcome retrieval,
+                                        Long spaceId,
+                                        Double threshold,
+                                        Double topSimilarity,
+                                        Integer retrievalMs) {
+        AiFailureCategory category = retrieval.failureCategory();
+        if (category == AiFailureCategory.CANCELLED) {
+            if (handleTerminalOrTimeout(turnId, control)) {
+                return;
+            }
+            if (activeEmbeddingUnavailable()) {
+                completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                        spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            markFailedQuietly(turnId, "RETRIEVAL_FAILED", "CANCELLED");
+            return;
+        }
+        markFailedQuietly(turnId, "RETRIEVAL_FAILED", category == null ? null : category.name());
+    }
+
+    private void handleChatFailure(Long turnId,
+                                   AiCallControl control,
+                                   AiCallResult<String> rawResult,
+                                   boolean repair,
+                                   Long spaceId,
+                                   Double threshold,
+                                   Double topSimilarity,
+                                   Integer retrievalMs) {
+        AiFailureCategory category = rawResult.failureCategory() == null
+                ? AiFailureCategory.UNKNOWN : rawResult.failureCategory();
+        if (category == AiFailureCategory.CANCELLED) {
+            if (handleTerminalOrTimeout(turnId, control)) {
+                return;
+            }
+            if (!chatModelAvailable()) {
+                completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                        spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            markFailedQuietly(turnId, repair ? "CITATION_REPAIR_FAILED" : "GENERATION_FAILED", "CANCELLED");
+            return;
+        }
+        if (category == AiFailureCategory.MODEL_UNAVAILABLE
+                || category == AiFailureCategory.CREDENTIAL_UNAVAILABLE) {
+            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                    spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        markFailedQuietly(turnId, repair ? "CITATION_REPAIR_FAILED" : "GENERATION_FAILED", category.name());
+    }
+
+    private void completeBusiness(Long turnId,
+                                  QaBusinessResult result,
+                                  String answerText,
+                                  Long spaceId,
+                                  Double threshold,
+                                  Double topSimilarity,
+                                  Integer retrievalMs) {
+        if (handleTerminalOrTimeout(turnId, null)) {
+            return;
+        }
+        deliveryService.completeBusinessWithAccessCheck(
+                turnId, result, answerText, spaceId, threshold,
+                clampSimilarity(topSimilarity), retrievalMs);
+    }
+
+    private boolean handleTerminalOrTimeout(Long turnId, AiCallControl control) {
+        RagQaTurn fresh = turnMapper.selectTurnById(turnId);
+        if (fresh == null) {
+            return true;
+        }
+        if (isTerminal(fresh)) {
+            return true;
+        }
+        LocalDateTime now = nowUtc();
+        if (!now.isBefore(fresh.getDeadlineAt())) {
+            turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
+            return true;
+        }
+        if (control != null && control.isCancelled()) {
+            turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean stillActiveBeforeStage(Long turnId) {
+        RagQaTurn fresh = turnMapper.selectTurnById(turnId);
+        if (fresh == null || isTerminal(fresh)) {
+            return false;
+        }
+        LocalDateTime now = nowUtc();
+        if (now.isAfter(fresh.getDeadlineAt()) || now.isEqual(fresh.getDeadlineAt())) {
+            turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
+            return false;
+        }
+        return true;
+    }
+
+    private AiModelConfigVersion activeChatVersion() {
+        AiRuntimeControl control = runtimeControlMapper.selectControl();
+        if (control == null || Boolean.TRUE.equals(control.getGlobalDisabled())) {
+            return null;
+        }
+        return aiVersionMapper.selectActiveByModelType(AiModelType.CHAT.name());
+    }
+
+    private boolean activeEmbeddingUnavailable() {
+        AiRuntimeControl control = runtimeControlMapper.selectControl();
+        if (control == null || Boolean.TRUE.equals(control.getGlobalDisabled())) {
+            return true;
+        }
+        AiModelConfigVersion embedding = aiVersionMapper.selectActiveByModelType(AiModelType.EMBEDDING.name());
+        return embedding == null || embedding.getEmbeddingSpaceId() == null;
+    }
+
+    private boolean chatModelAvailable() {
+        return activeChatVersion() != null;
+    }
+
+    private void markFailedQuietly(Long turnId, String failureCode, String failureReason) {
+        try {
+            turnMapper.markFailed(turnId, failureCode, truncateReason(failureReason), "qa-worker", nowUtc());
+        } catch (RuntimeException ex) {
+            log.warn("[qa][failed to mark turn failure turnId={} err={}]", turnId, ex.getClass().getSimpleName());
+        }
+    }
+
+    private static String truncateReason(String reason) {
+        if (reason == null) {
+            return null;
+        }
+        return reason.length() <= 500 ? reason : reason.substring(0, 500);
+    }
+
+    private static boolean isTerminal(RagQaTurn turn) {
+        return QaTurnStateMachine.isTerminal(QaExecutionStatus.fromCode(turn.getExecutionStatus()));
+    }
+
+    private static Double clampSimilarity(Double value) {
+        if (value == null) {
+            return null;
+        }
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return 0.0;
+        }
+        return Math.max(-1.0, Math.min(1.0, value));
+    }
+
+    private static Integer addNullable(Integer left, Integer right) {
+        if (left == null && right == null) {
+            return null;
+        }
+        int sum = (left == null ? 0 : Math.max(0, left)) + (right == null ? 0 : Math.max(0, right));
+        return Math.min(Integer.MAX_VALUE, sum);
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+    }
+
+    private LocalDateTime nowUtc() {
+        return LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        try {
+            deadlineScheduler.shutdownNow();
+        } catch (RuntimeException ignored) {
+            // ignore shutdown race
+        }
+    }
+}

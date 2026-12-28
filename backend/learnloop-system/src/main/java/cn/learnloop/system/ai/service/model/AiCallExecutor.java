@@ -37,6 +37,16 @@ public class AiCallExecutor {
                                        String turnRef,
                                        LeaseProvider leaseProvider,
                                        Function<ModelLease, AiCallOutput<T>> call) {
+        return execute(expectedType, purpose, taskRef, turnRef, leaseProvider, call, null);
+    }
+
+    public <T> AiCallResult<T> execute(AiModelType expectedType,
+                                       AiCallPurpose purpose,
+                                       String taskRef,
+                                       String turnRef,
+                                       LeaseProvider leaseProvider,
+                                       Function<ModelLease, AiCallOutput<T>> call,
+                                       AiCallControl control) {
         String traceId = UUID.randomUUID().toString();
         LocalDateTime startedAt = LocalDateTime.now(ZoneOffset.UTC);
         long startNanos = System.nanoTime();
@@ -46,6 +56,10 @@ public class AiCallExecutor {
         Long versionId = null;
         AiModelType modelType = expectedType;
         try {
+            if (control != null && control.isCancelled()) {
+                return AiCallResult.failure(AiFailureCategory.CANCELLED, traceId, 0, null, 0L,
+                        expectedType, null, null);
+            }
             try {
                 lease = leaseProvider.acquire();
             } catch (AiLeaseUnavailableException ex) {
@@ -79,16 +93,22 @@ public class AiCallExecutor {
             RestrictedHttpClient transport = lease.transport();
             transport.registerActiveTrace(trace);
             RestrictedHttpClient.bindTrace(trace);
+            if (control != null) {
+                final AiCallTrace currentTrace = trace;
+                final RestrictedHttpClient currentTransport = transport;
+                control.attach(() -> currentTransport.cancelTrace(currentTrace));
+            }
             boolean success = false;
             AiFailureCategory failure = null;
             AiCallOutput<T> output = null;
             T value = null;
             try {
-                if (!lease.isDeliverable()) {
+                if (!lease.isDeliverable() || (control != null && control.isCancelled())) {
                     failure = AiFailureCategory.CANCELLED;
                 } else {
                     AiCallOutput<T> candidate = call.apply(lease);
-                    if (!lease.isDeliverable() || transport.isRevoked()) {
+                    if (!lease.isDeliverable() || transport.isRevoked()
+                            || (control != null && control.isCancelled())) {
                         failure = AiFailureCategory.CANCELLED;
                     } else {
                         success = true;
@@ -97,7 +117,9 @@ public class AiCallExecutor {
                     }
                 }
             } catch (RuntimeException ex) {
-                if (!lease.isDeliverable() || transport.isRevoked() || ex instanceof AiCallCancelledException) {
+                if (!lease.isDeliverable() || transport.isRevoked()
+                        || (control != null && control.isCancelled())
+                        || ex instanceof AiCallCancelledException) {
                     failure = AiFailureCategory.CANCELLED;
                 } else {
                     failure = AiFailureClassifier.classify(ex);

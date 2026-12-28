@@ -1,0 +1,240 @@
+package cn.learnloop.system.ai.qa.service;
+
+import cn.learnloop.common.exception.ServiceException;
+import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
+import cn.learnloop.common.exception.enums.QaErrorCodeConstants;
+import cn.learnloop.framework.security.LoginUser;
+import cn.learnloop.system.ai.material.domain.entity.CourseMaterial;
+import cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion;
+import cn.learnloop.system.ai.material.domain.enums.MaterialVersionState;
+import cn.learnloop.system.ai.material.domain.enums.MaterialVisibility;
+import cn.learnloop.system.ai.material.mapper.CourseMaterialMapper;
+import cn.learnloop.system.ai.material.mapper.CourseMaterialVersionMapper;
+import cn.learnloop.system.ai.material.service.MaterialVersionGuard;
+import cn.learnloop.system.ai.qa.domain.bo.QaScopeBO;
+import cn.learnloop.system.ai.qa.domain.entity.RagConversation;
+import cn.learnloop.system.ai.qa.domain.enums.QaScopeType;
+import cn.learnloop.system.ai.qa.mapper.QaConversationMapper;
+import cn.learnloop.system.ai.retrieval.domain.RetrievalScope;
+import cn.learnloop.system.ai.retrieval.domain.enums.RetrievalScopeType;
+import cn.learnloop.system.course.domain.entity.KnowledgePoint;
+import cn.learnloop.system.course.domain.enums.CourseMemberRole;
+import cn.learnloop.system.course.domain.enums.KnowledgeNodeType;
+import cn.learnloop.system.course.domain.enums.KnowledgePointStatus;
+import cn.learnloop.system.course.mapper.KnowledgePointMapper;
+import cn.learnloop.system.course.service.access.CourseAccessService;
+import cn.learnloop.system.system.service.auth.HttpRequestMeta;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+
+/**
+ * 问答范围校验与规范化：会话范围固定，仅允许全课、同课 1–5 份资料或同课单个启用知识点；
+ * 资料知识点不扩大访问范围，跨课标识整体拒绝。
+ */
+@Component
+@RequiredArgsConstructor
+public class QaScopeService {
+
+    public record ResolvedScope(QaScopeType type, List<Long> materialIds, Long knowledgePointId) {
+    }
+
+    private final CourseMaterialMapper materialMapper;
+    private final CourseMaterialVersionMapper versionMapper;
+    private final KnowledgePointMapper knowledgePointMapper;
+    private final QaConversationMapper conversationMapper;
+    private final CourseAccessService courseAccessService;
+
+    public ResolvedScope resolveForCreate(LoginUser actor,
+                                          QaAccessGuard.QaPrincipal principal,
+                                          QaScopeBO bo,
+                                          String action,
+                                          HttpRequestMeta meta,
+                                          String requestPath) {
+        if (bo == null) {
+            return new ResolvedScope(QaScopeType.ALL_COURSE, List.of(), null);
+        }
+        if (bo.hasUnknownFields()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求包含不支持的字段");
+        }
+        String rawType = bo.getType() == null ? "" : bo.getType().strip().toUpperCase(Locale.ROOT);
+        QaScopeType type = QaScopeType.fromCode(rawType);
+        if (type == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
+                    "scope.type 仅支持 ALL_COURSE、MATERIALS 或 KNOWLEDGE_POINT");
+        }
+        List<Long> materialIds = bo.getMaterialIds();
+        Long knowledgePointId = bo.getKnowledgePointId();
+        return switch (type) {
+            case ALL_COURSE -> {
+                if (materialIds != null || knowledgePointId != null) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
+                            "全课范围不允许传入 materialIds 或 knowledgePointId");
+                }
+                yield new ResolvedScope(type, List.of(), null);
+            }
+            case MATERIALS -> {
+                if (knowledgePointId != null) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
+                            "资料范围不允许同时指定知识点");
+                }
+                if (materialIds == null || materialIds.isEmpty() || materialIds.size() > 5) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
+                            "资料范围需要指定 1 到 5 份资料");
+                }
+                List<Long> normalized = normalizeMaterialIds(materialIds);
+                for (Long materialId : normalized) {
+                    validateScopedMaterial(actor, principal, materialId, action, meta, requestPath, true);
+                }
+                yield new ResolvedScope(type, normalized, null);
+            }
+            case KNOWLEDGE_POINT -> {
+                if (materialIds != null && !materialIds.isEmpty()) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
+                            "知识点范围不允许同时指定资料");
+                }
+                if (knowledgePointId == null || knowledgePointId <= 0) {
+                    throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
+                            "知识点范围需要提供有效的 knowledgePointId");
+                }
+                KnowledgePoint point = knowledgePointMapper.selectAnyById(knowledgePointId);
+                courseAccessService.verifyResourceBelongsToCourse(
+                        principal.courseId(),
+                        point != null ? point.getCourseId() : null,
+                        actor,
+                        "KNOWLEDGE_POINT",
+                        action,
+                        meta,
+                        requestPath
+                );
+                validateKnowledgePointUsable(point);
+                yield new ResolvedScope(type, List.of(), knowledgePointId);
+            }
+        };
+    }
+
+    public ResolvedScope resolveForExisting(LoginUser actor,
+                                            QaAccessGuard.QaPrincipal principal,
+                                            RagConversation conversation,
+                                            String action,
+                                            HttpRequestMeta meta,
+                                            String requestPath) {
+        QaScopeType type = QaScopeType.fromCode(conversation.getScopeType());
+        if (type == null) {
+            throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_INVALID);
+        }
+        return switch (type) {
+            case ALL_COURSE -> new ResolvedScope(type, List.of(), null);
+            case MATERIALS -> {
+                List<Long> ids = conversationMapper.selectConversationMaterialIds(
+                        principal.courseId(), conversation.getId());
+                if (ids == null || ids.isEmpty()) {
+                    throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+                }
+                List<Long> normalized = normalizeMaterialIds(ids);
+                for (Long materialId : normalized) {
+                    validateScopedMaterial(actor, principal, materialId, action, meta, requestPath, false);
+                }
+                yield new ResolvedScope(type, normalized, null);
+            }
+            case KNOWLEDGE_POINT -> {
+                Long kpId = conversation.getScopeKnowledgePointId();
+                if (kpId == null || kpId <= 0) {
+                    throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+                }
+                KnowledgePoint point = knowledgePointMapper.selectAnyById(kpId);
+                if (point == null || !Objects.equals(point.getCourseId(), principal.courseId())) {
+                    throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+                }
+                validateKnowledgePointUsable(point);
+                yield new ResolvedScope(type, List.of(), kpId);
+            }
+        };
+    }
+
+    public RetrievalScope snapshotForConversation(RagConversation conversation) {
+        QaScopeType type = QaScopeType.fromCode(conversation.getScopeType());
+        if (type == null) {
+            type = QaScopeType.ALL_COURSE;
+        }
+        List<Long> ids = type == QaScopeType.MATERIALS
+                ? conversationMapper.selectConversationMaterialIds(conversation.getCourseId(), conversation.getId())
+                : List.of();
+        Long kpId = type == QaScopeType.KNOWLEDGE_POINT ? conversation.getScopeKnowledgePointId() : null;
+        RetrievalScopeType retrievalType = switch (type) {
+            case ALL_COURSE -> RetrievalScopeType.ALL_COURSE;
+            case MATERIALS -> RetrievalScopeType.MATERIALS;
+            case KNOWLEDGE_POINT -> RetrievalScopeType.KNOWLEDGE_POINT;
+        };
+        return new RetrievalScope(retrievalType, ids, kpId);
+    }
+
+    public List<Long> normalizeMaterialIds(List<Long> materialIds) {
+        LinkedHashSet<Long> unique = new LinkedHashSet<>();
+        for (Long id : materialIds) {
+            if (id == null || id <= 0) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "materialIds 必须为正整数");
+            }
+            if (!unique.add(id)) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "资料不能重复指定");
+            }
+        }
+        List<Long> sorted = new ArrayList<>(unique);
+        sorted.sort(Long::compareTo);
+        return List.copyOf(sorted);
+    }
+
+    private void validateScopedMaterial(LoginUser actor,
+                                        QaAccessGuard.QaPrincipal principal,
+                                        Long materialId,
+                                        String action,
+                                        HttpRequestMeta meta,
+                                        String requestPath,
+                                        boolean auditCrossCourse) {
+        CourseMaterial material = materialMapper.selectByIdAny(materialId);
+        if (material == null || !Objects.equals(material.getCourseId(), principal.courseId())) {
+            if (auditCrossCourse) {
+                courseAccessService.verifyResourceBelongsToCourse(
+                        principal.courseId(),
+                        material != null ? material.getCourseId() : null,
+                        actor,
+                        "MATERIAL",
+                        action,
+                        meta,
+                        requestPath
+                );
+            }
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        }
+        if (Boolean.TRUE.equals(material.getDeleted()) || material.getPurgedAt() != null
+                || material.getCurrentVersionId() == null) {
+            throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+        }
+        CourseMaterialVersion version = versionMapper.selectById(material.getCurrentVersionId());
+        if (version == null || !Objects.equals(version.getCourseId(), principal.courseId())
+                || !Objects.equals(version.getMaterialId(), materialId)
+                || !MaterialVersionState.CURRENT.name().equals(version.getState())) {
+            throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+        }
+        if (CourseMemberRole.STUDENT.name().equals(principal.memberRole())) {
+            if (!MaterialVisibility.ALL_COURSE.name().equals(material.getVisibility())
+                    || !MaterialVersionGuard.isOpenableForStudents(version)) {
+                throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+            }
+        }
+    }
+
+    private void validateKnowledgePointUsable(KnowledgePoint point) {
+        if (point == null
+                || Boolean.TRUE.equals(point.getDeleted())
+                || !KnowledgeNodeType.POINT.name().equals(point.getNodeType())
+                || !KnowledgePointStatus.ACTIVE.name().equals(point.getStatus())) {
+            throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+        }
+    }
+}

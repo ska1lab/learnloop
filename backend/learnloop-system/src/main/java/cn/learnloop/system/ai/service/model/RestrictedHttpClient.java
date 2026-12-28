@@ -121,7 +121,17 @@ public class RestrictedHttpClient implements HttpClient {
      * 取消所有在途请求并拒绝新请求；底层连接池保留至关闭时释放。
      */
     public void revoke() {
+        for (AiCallTrace trace : activeTraces) {
+            trace.markCancelled();
+        }
         tracker.revoke();
+    }
+
+    /**
+     * 仅取消指定追踪下的在途请求，不影响同一客户端上的其他调用。
+     */
+    public void cancelTrace(AiCallTrace trace) {
+        tracker.cancelTrace(trace);
     }
 
     @Override
@@ -129,13 +139,13 @@ public class RestrictedHttpClient implements HttpClient {
         AiCallTrace trace = traceFor(request);
         Prepared prepared = prepare(request, requestOptions, trace);
         Call call = prepared.client().newCall(prepared.request());
-        tracker.register(call);
+        tracker.register(call, trace);
         try {
             Response response = call.execute();
             return handleResponse(call, response, trace);
         } catch (IOException ex) {
             tracker.unregister(call);
-            if (tracker.isRevoked()) {
+            if (tracker.isRevoked() || trace.isCancelled()) {
                 throw new AiCallCancelledException();
             }
             AiOutboundBlockedException blocked = findCause(ex, AiOutboundBlockedException.class);
@@ -165,7 +175,7 @@ public class RestrictedHttpClient implements HttpClient {
         }
         Call call = prepared.client().newCall(prepared.request());
         try {
-            tracker.register(call);
+            tracker.register(call, trace);
         } catch (RuntimeException ex) {
             future.completeExceptionally(ex);
             return future;
@@ -181,7 +191,7 @@ public class RestrictedHttpClient implements HttpClient {
             public void onFailure(Call c, IOException e) {
                 tracker.unregister(c);
                 AiOutboundBlockedException blocked = findCause(e, AiOutboundBlockedException.class);
-                if (tracker.isRevoked()) {
+                if (tracker.isRevoked() || trace.isCancelled()) {
                     future.completeExceptionally(new AiCallCancelledException());
                 } else if (blocked != null) {
                     future.completeExceptionally(blocked);
@@ -208,7 +218,7 @@ public class RestrictedHttpClient implements HttpClient {
     }
 
     private Prepared prepare(HttpRequest request, RequestOptions requestOptions, AiCallTrace trace) {
-        if (tracker.isRevoked() || closed.get()) {
+        if (tracker.isRevoked() || closed.get() || (trace != null && trace.isCancelled())) {
             throw new AiCallCancelledException();
         }
         String url = request.url();
@@ -338,6 +348,9 @@ public class RestrictedHttpClient implements HttpClient {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        for (AiCallTrace trace : activeTraces) {
+            trace.markCancelled();
+        }
         tracker.close();
         try {
             baseClient.connectionPool().evictAll();
@@ -379,16 +392,18 @@ public class RestrictedHttpClient implements HttpClient {
      * 追踪在途 OkHttp Call，支持 revoke 时全部取消并防止撤销后登记新请求。
      */
     static final class CallTracker {
-        private final Set<Call> activeCalls = ConcurrentHashMap.newKeySet();
+        private final Map<Call, AiCallTrace> activeCalls = new ConcurrentHashMap<>();
         private volatile boolean revoked;
 
-        void register(Call call) {
-            if (revoked) {
+        void register(Call call, AiCallTrace trace) {
+            if (revoked || (trace != null && trace.isCancelled())) {
                 call.cancel();
                 throw new AiCallCancelledException();
             }
-            activeCalls.add(call);
-            if (revoked) {
+            if (trace != null) {
+                activeCalls.put(call, trace);
+            }
+            if (revoked || (trace != null && trace.isCancelled())) {
                 activeCalls.remove(call);
                 call.cancel();
                 throw new AiCallCancelledException();
@@ -397,6 +412,22 @@ public class RestrictedHttpClient implements HttpClient {
 
         void unregister(Call call) {
             activeCalls.remove(call);
+        }
+
+        void cancelTrace(AiCallTrace trace) {
+            if (trace == null) {
+                return;
+            }
+            trace.markCancelled();
+            for (Map.Entry<Call, AiCallTrace> entry : activeCalls.entrySet()) {
+                if (entry.getValue() == trace) {
+                    try {
+                        entry.getKey().cancel();
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
+                }
+            }
         }
 
         boolean isRevoked() {
@@ -415,7 +446,7 @@ public class RestrictedHttpClient implements HttpClient {
         }
 
         private void cancelActive() {
-            for (Call call : activeCalls) {
+            for (Call call : activeCalls.keySet()) {
                 try {
                     call.cancel();
                 } catch (Exception ignored) {

@@ -1,6 +1,6 @@
 # 课程级 RAG 问答与引用追溯
 
-> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端、M3-E04 独立文档解析组件（#98）、M3-E05 三端页面（#99：管理员模型配置 Web、教师资料 Web、学生资料 H5，已合入 main）与 M3-E06 索引执行、向量存储、版本切换与重建（#100）后端及独立进度组件已实现（含持久化索引任务消费、pgvector 写入、候选版本原子切换、向量空间切换暂停与手动重建、清理钩子及教师索引接口，并已在真实 PostgreSQL 17 + pgvector 下通过集成测试）；进度组件页面接入、检索与问答待开发；见[阶段、任务依赖及范围](rag-delivery.md)。
+> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端、M3-E04 独立文档解析组件（#98）、M3-E05 三端页面（#99：管理员模型配置 Web、教师资料 Web、学生资料 H5，已合入 main）、M3-E06 索引执行、向量存储、版本切换与重建（#100）与 M3-E07 授权检索、异步问答、拒答与引用保护（#101）后端已实现（含持久化轮次队列与有界工作线程、授权 pgvector 检索、证据选择、引用校验与一次性交付、历史直接/间接依赖保护、永久清理与教师纯检索诊断，并已在真实 PostgreSQL 17 + pgvector、Redis 与本地受控模型 HTTP 替身下通过集成测试）；Web/Mobile 问答页面接线属 E08，反馈/质量/运行治理属 E09，真实模型与浏览器验收属 E11；见[阶段、任务依赖及范围](rag-delivery.md)。
 
 ## 职责与边界
 
@@ -44,7 +44,7 @@
 
 ### 教师 Web
 
-E05 已把[分组入口](../../web/src/config/pages.ts)更名为“课程资源与答疑”并提供全局“课程资料”（`GlobalMaterialsView.vue`，选课后进入课程工作区）与工作区“教学资料”页签；课程问答、问答质量与检索测试/引用审计仍为待实现占位，不提供假入口。
+E05 已把[分组入口](../../web/src/config/pages.ts)更名为“课程资源与答疑”并提供全局“课程资料”（`GlobalMaterialsView.vue`，选课后进入课程工作区）与工作区“教学资料”页签；课程问答、问答质量与检索测试/引用审计仍为待实现占位，不提供假入口。E07 已提供 `POST /api/web/courses/{courseId}/retrieval-tests` 纯检索诊断与完整试问所需的 Web QA 接口，待 E08 接线。
 
 已实现资料页：配额与可筛选表格，设全部资料、处理中、索引失败、回收站四个视图；详情抽屉展示基本信息、知识点、版本历史及当前版本原件的基础预览/下载，并提供编辑、替换、隐藏内容确认、删除/恢复操作（批量上传并发 2、逐文件反馈，不提供索引重试或候选激活按钮）。索引进度、结构化预览与重试按钮随 E06/E08 接入。问答页分为历史、对话与输入、证据与诊断三栏，窄屏用抽屉收纳侧栏（待 E08）。
 
@@ -64,11 +64,12 @@ E05 已在系统管理实现“模型配置”（`SystemAiModelsView.vue`，独�
 
 模块分工、核心表、迁移顺序、资源路径与权限、错误与轮次状态、幂等、审计及留存见 [M3 工程契约](rag-engineering.md)。
 
-- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/`（E03 `material/` 的 `domain/{entity,bo,vo}`、`service/impl`、`storage`、`validation`、`maintenance`、`mapper`；E06 `indexing/` 的 `config`、`domain`、`mapper`、`service`、`support`；`retrieval/`、`qa/` 待建）
+- 业务代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/`（E03 `material/` 的 `domain/{entity,bo,vo}`、`service/impl`、`storage`、`validation`、`maintenance`、`mapper`；E06 `indexing/` 的 `config`、`domain`、`mapper`、`service`、`support`；E07 `retrieval/`（`RetrievalService`、`RetrievalMapper`、`EvidenceSelector`）与 `qa/`（`config`、`domain/{entity,bo,vo,enums}`、`mapper`、`service`、`maintenance`、`support`））
+- 已实现问答后端（M3-E07 #101）：`qa/service/`（`QaServiceImpl`、`QaAccessGuard`、`QaScopeService`、`QaEvidenceAuthorizer`、`QaDeliveryService`、`QaTurnClaimService`、`QaTurnRunner`、`QaTurnWorker`、`QaChatGateway`、`QaTurnControlRegistry`、`QaMaterialPurgeHook`、`QaKnowledgePointReferenceChecker`、`QaCourseDeletableChecker`、`QaCourseDeletedHook`）与 `retrieval/service/RetrievalService`、`retrieval/support/EvidenceSelector`、`qa/support/{CitationValidator,QaPromptBuilder,QaTurnStateMachine,QaQuotaRules,QaTokenEstimator}`；`docs/subsystems/rag-engineering.md` 记录迁移 `V029/V030`、接口、状态、配置与安全契约。E08 仅做页面接线与安全渲染，不改变后端授权、证据或引用规则；E09 复用 `COMPLETED` 业务结果口径扩展反馈与统计。
 - 已实现解析组件（M3-E04 #98）：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/parser/`。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)` 只接收已授权文件名与字节（不接收路径或 URL），输出不可变 `ParsedMaterial`（原文单元、切片、预览、覆盖、告警、Office 信号），失败抛 `MaterialParseException(ParseFailureCode)`；不访问数据库、网络或模型。
 - 已实现索引执行（M3-E06 #100）：`indexing/service/`（`IndexJobWorker`、`IndexJobClaimService`、`IndexJobRunner`、`IndexPublishService`、`IndexingEmbeddingSpaceSwitchSupport`、`IndexPurgeHook`、`RagIndexServiceImpl`、`IndexCourseStateService`）与 `indexing/support/`；`docs/subsystems/rag-engineering.md` 记录部署、配置、错误码与接口契约。
-- XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`（E03 位于 `material/`，E06 位于 `indexing/`）
-- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`；E03 已实现 `WebCourseMaterialController` 与 `MobileCourseMaterialController`，E06 已实现 `WebCourseRagIndexController`；E06 进度组件 `web/src/components/rag/IndexProgressPanel.vue` 尚未接入页面）
+- XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`（E03 位于 `material/`，E06 位于 `indexing/`，E07 位于 `retrieval/` 与 `qa/`）
+- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`；E03 已实现 `WebCourseMaterialController` 与 `MobileCourseMaterialController`，E06 已实现 `WebCourseRagIndexController`，E07 已实现 `WebCourseQaController` 与 `MobileCourseQaController`；E06 进度组件 `web/src/components/rag/IndexProgressPanel.vue` 尚未接入页面，E07 问答 API 尚未接入 Web/H5 页面）
 - 前端（M3-E05 #99）：Web 模型配置位于 `web/src/{types/aiModel.ts,api/aiModels.ts,utils/aiModelForm.ts,components/ai/,views/SystemAiModelsView.vue}`；Web 资料位于 `web/src/{types/material.ts,api/materials.ts,utils/materialFiles.ts,utils/pdfPreview.ts,components/materials/,views/GlobalMaterialsView.vue,views/courses/CourseMaterialsView.vue}`；Mobile 资料位于 `mobile/src/{http/,api/materials.ts,store/mobileMaterials.ts,components/MobileMaterialTab.vue,pages/course/detail.vue,pages/course/material-detail.vue,utils/pdfPreview.ts}`；PDF.js 本地资源由两端 `vite.config.ts` 复制至构建产物 `vendor/pdfjs/`，无外部 CDN。
 
 ## 待补充（业务开发落地后）
