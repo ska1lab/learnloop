@@ -5,6 +5,7 @@ import {
   BookOpen,
   Bot,
   ClipboardCheck,
+  Cpu,
   FileSearch,
   FileText,
   LayoutDashboard,
@@ -105,7 +106,7 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: '知识库与 RAG',
+    label: '课程资源与答疑',
     items: [
       createNavItem(ROUTE_NAMES.materials, FileText),
       createNavItem(ROUTE_NAMES.ragSandbox, FileSearch),
@@ -126,6 +127,7 @@ export const NAV_GROUPS: NavGroup[] = [
       createNavItem(ROUTE_NAMES.systemSessions, MonitorSmartphone),
       createNavItem(ROUTE_NAMES.systemAudit, ShieldCheck),
       createNavItem(ROUTE_NAMES.systemCourseHandovers, ArrowLeftRight),
+      createNavItem(ROUTE_NAMES.systemAiModels, Cpu),
     ],
   },
 ]
@@ -176,6 +178,13 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
     '课程异常交接',
     '仅限独立管理员处理原负责人已禁用课程的受限交接。',
     ArrowLeftRight,
+    true,
+  ),
+  createShortcut(
+    ROUTE_NAMES.systemAiModels,
+    '模型配置',
+    '管理对话与向量化模型版本、连通性测试与全局紧急停用，凭据仅显示掩码。',
+    Cpu,
     true,
   ),
 ]

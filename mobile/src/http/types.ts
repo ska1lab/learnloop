@@ -5,6 +5,8 @@ export type CustomRequestOptions = Omit<UniApp.RequestOptions, 'method'> & {
   method?: UniApp.RequestOptions['method'] | 'PATCH'
   uploadFile?: File
   query?: Record<string, any>
+  /** 可选取消信号：中止在途请求并以 canceled 错误结束 */
+  cancelSignal?: AbortSignal
   /** 出错时是否隐藏默认 Toast 提示 */
   hideErrorToast?: boolean
   /** 跳过 401 自动清理登录态并跳转登录页（仅极少数特殊场景使用） */
@@ -13,6 +15,8 @@ export type CustomRequestOptions = Omit<UniApp.RequestOptions, 'method'> & {
   withCredentials?: boolean
   /** 跳过 100001 自动续期（用于登录/刷新/退出等认证接口自身） */
   skipAuthRefresh?: boolean
+  /** 受保护二进制文件响应（如课程资料原件）：200/206 且非 JSON 时原样返回字节 */
+  binaryResponse?: boolean
   /** 写请求明确具备幂等保障时才允许续期后自动重试一次 */
   idempotentRetry?: boolean
   /** 内部重试标记，保证最多重试一次 */
@@ -47,6 +51,13 @@ export type MobileRefreshResult
   = | { status: 'ok', accessToken: string }
     | { status: 'invalid' }
     | { status: 'transient', error: unknown }
+
+/** 受保护二进制响应（HTTP 200/206），保留状态码与小写归一化响应头 */
+export interface HttpBinaryResponse {
+  statusCode: number
+  data: ArrayBuffer
+  header: Record<string, string>
+}
 
 /**
  * 对齐 docs/subsystems/api-contract.md 的统一响应结构

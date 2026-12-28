@@ -364,4 +364,74 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
     expect(await router.push('/courses/42/analytics?admin=1')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
   })
+
+  it('blocks dual-role teacher from independent admin model config route and preserves session', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession(
+      {
+        username: 'T10002',
+        role: 'admin',
+        userType: 'teacher',
+        roles: ['admin', 'teacher'],
+        permissions: ['course:course:list', 'system:ai-model:list', 'system:ai-model:query'],
+      },
+      'dual-token',
+    )
+
+    expect(await router.push('/system/ai-models?from=dual')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(router.currentRoute.value.query.from).toBe('/system/ai-models?from=dual')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('dual-token')
+  })
+
+  it('allows independent admin with ai-model permission into model config and denies teaching material route', async () => {
+    setActivePinia(createPinia())
+    seedAuthenticatedSession(
+      {
+        username: 'demo_admin',
+        role: 'admin',
+        userType: 'admin',
+        roles: ['admin'],
+        permissions: ['system:ai-model:list', 'system:ai-model:query'],
+      },
+      'admin-token',
+    )
+
+    expect(await router.push('/system/ai-models?allowed=1')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.systemAiModels)
+    expect(await router.push('/courses/42/materials?admin=1')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+  })
+
+  it('requires course:material:list permission for teacher course materials route', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession(
+      {
+        username: 'T10001',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions: ['course:course:list', 'course:course:query'],
+      },
+      'teacher-token',
+    )
+
+    expect(await router.push('/courses/42/materials?from=no-perm')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(auth.isAuthenticated).toBe(true)
+
+    setActivePinia(createPinia())
+    seedAuthenticatedSession(
+      {
+        username: 'T10001',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions: ['course:course:list', 'course:course:query', 'course:material:list'],
+      },
+      'teacher-token-2',
+    )
+
+    expect(await router.push('/courses/42/materials?allowed=1')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courseMaterials)
+  })
 })

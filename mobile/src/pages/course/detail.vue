@@ -14,6 +14,7 @@ import {
   resolveMobileCoverGradient,
 } from '@/api/courses'
 import MobileKnowledgeTab from '@/components/MobileKnowledgeTab.vue'
+import MobileMaterialTab from '@/components/MobileMaterialTab.vue'
 import MobileProgressTab from '@/components/MobileProgressTab.vue'
 import MobileTaskTab from '@/components/MobileTaskTab.vue'
 import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
@@ -21,6 +22,7 @@ import { useCoursePage } from '@/composables/useCoursePage'
 import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
+import { useMobileMaterialsStore } from '@/store/mobileMaterials'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 
@@ -30,14 +32,16 @@ definePage({
   },
 })
 
-type DetailTab = 'overview' | 'tasks' | 'knowledge' | 'progress'
+type DetailTab = 'overview' | 'tasks' | 'knowledge' | 'materials' | 'progress'
 
 const courseStore = useMobileCourseStore()
 const knowledgeStore = useMobileKnowledgeStore()
+const materialsStore = useMobileMaterialsStore()
 const analyticsStore = useMobileAnalyticsStore()
 const tasksStore = useMobileTasksStore()
 const courseId = ref('')
 const activeTab = ref<DetailTab>('overview')
+const materialsReloadKey = ref(0)
 let restoreTop = 0
 
 const isVisible = useCoursePage(null, (course) => {
@@ -51,6 +55,7 @@ const tabs: Array<{ key: DetailTab, label: string }> = [
   { key: 'overview', label: '概览' },
   { key: 'tasks', label: '任务' },
   { key: 'knowledge', label: '知识点' },
+  { key: 'materials', label: '资料' },
   { key: 'progress', label: '进度' },
 ]
 
@@ -105,6 +110,7 @@ watch(() => tasksStore.loadingList, (loading) => {
 function goBackToCourseList() {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
+  materialsStore.clearCourseCache(courseId.value)
   courseStore.clearCourseDetail(courseId.value)
   uni.switchTab({
     url: '/pages/course/index',
@@ -114,6 +120,7 @@ function goBackToCourseList() {
 function handleForbidden(message: string) {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
+  materialsStore.clearCourseCache(courseId.value)
   analyticsStore.clearCache(courseId.value)
   tasksStore.clearCourseCache(courseId.value)
   courseStore.courses = courseStore.courses.filter(item => item.id !== courseId.value)
@@ -187,6 +194,8 @@ async function refreshActiveView() {
   }
   if (result && activeTab.value === 'overview')
     void tasksStore.loadRecentTasks(cid)
+  if (result && activeTab.value === 'materials')
+    materialsReloadKey.value += 1
   if (result && activeTab.value === 'progress')
     void refreshProgressAnalytics(cid)
 }
@@ -209,6 +218,7 @@ onBeforeRouteLeave(() => {
 function clearCourseView() {
   knowledgeStore.clearTree(courseId.value)
   knowledgeStore.clearDetail(courseId.value)
+  materialsStore.clearCourseCache(courseId.value)
   analyticsStore.clearCache(courseId.value)
   tasksStore.clearList(courseId.value)
   tasksStore.clearRecentTasks(courseId.value)
@@ -459,6 +469,13 @@ function clearCourseView() {
         v-else-if="activeTab === 'knowledge'"
         :course-id="course.id"
         :read-only="course.readOnly"
+        @forbidden="handleForbidden"
+      />
+
+      <MobileMaterialTab
+        v-else-if="activeTab === 'materials'"
+        :key="`materials-${materialsReloadKey}`"
+        :course-id="course.id"
         @forbidden="handleForbidden"
       />
 

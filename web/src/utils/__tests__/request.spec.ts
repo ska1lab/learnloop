@@ -959,6 +959,90 @@ describe('request authentication invalidation lifecycle', () => {
     expect(attempts).toBe(2)
   })
 
+  it('retries POST with Idempotency-Key after refresh preserving the header', async () => {
+    setRefreshHandler(async (): Promise<RefreshResult> => {
+      authStore.setSession('token-rotated-idempotency', {
+        username: 'teacher_1',
+        displayName: '教师1',
+        role: 'teacher',
+      })
+      return { status: 'ok', accessToken: 'token-rotated-idempotency' }
+    })
+
+    let attempts = 0
+    const seenKeys: unknown[] = []
+    const adapter: AxiosAdapter = async (config) => {
+      attempts += 1
+      seenKeys.push(config.headers['Idempotency-Key'] ?? config.headers['idempotency-key'])
+      if (attempts === 1) {
+        throw makeHttpError(config, 401, {
+          code: 100001,
+          data: null,
+          msg: '访问令牌已过期',
+          success: false,
+        })
+      }
+      return makeResponse(config, {
+        code: 0,
+        data: { ok: true },
+        msg: '',
+        success: true,
+      })
+    }
+
+    const res = await request<{ ok: boolean }>({
+      url: '/idempotency-header-write',
+      method: 'post',
+      headers: { 'Idempotency-Key': 'key-material-1' },
+      adapter,
+    })
+    expect(res.ok).toBe(true)
+    expect(attempts).toBe(2)
+    expect(seenKeys).toEqual(['key-material-1', 'key-material-1'])
+  })
+
+  it('retries POST with lowercase idempotency-key header after refresh preserving the header', async () => {
+    setRefreshHandler(async (): Promise<RefreshResult> => {
+      authStore.setSession('token-rotated-idempotency-lower', {
+        username: 'teacher_1',
+        displayName: '教师1',
+        role: 'teacher',
+      })
+      return { status: 'ok', accessToken: 'token-rotated-idempotency-lower' }
+    })
+
+    let attempts = 0
+    const seenKeys: unknown[] = []
+    const adapter: AxiosAdapter = async (config) => {
+      attempts += 1
+      seenKeys.push(config.headers['Idempotency-Key'] ?? config.headers['idempotency-key'])
+      if (attempts === 1) {
+        throw makeHttpError(config, 401, {
+          code: 100001,
+          data: null,
+          msg: '访问令牌已过期',
+          success: false,
+        })
+      }
+      return makeResponse(config, {
+        code: 0,
+        data: { ok: true },
+        msg: '',
+        success: true,
+      })
+    }
+
+    const res = await request<{ ok: boolean }>({
+      url: '/idempotency-lower-header-write',
+      method: 'post',
+      headers: { 'idempotency-key': 'key-material-lower' },
+      adapter,
+    })
+    expect(res.ok).toBe(true)
+    expect(attempts).toBe(2)
+    expect(seenKeys).toEqual(['key-material-lower', 'key-material-lower'])
+  })
+
   it('does not trigger refresh for 100002 invalid or 100003 revoked tokens', async () => {
     const refreshSpy = vi.fn(async (): Promise<RefreshResult> => ({
       status: 'ok',
