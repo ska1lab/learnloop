@@ -1,6 +1,6 @@
 # M3 课程资料、模型与问答工程契约
 
-> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）与独立文档解析组件（M3-E04，#98）已实现；索引、检索与问答仍为待实现基线。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
+> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）、独立文档解析组件（M3-E04，#98）与三端页面（M3-E05，#99：管理员模型配置 Web、教师资料 Web、学生资料 H5）已实现；索引、检索与问答仍为待实现基线。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
 
 ## 模块与数据模型
 
@@ -240,3 +240,32 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 - 接口：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/web/WebCourseMaterialController.java` 与 `.../mobile/MobileCourseMaterialController.java`；私有原件存储、配额、留存与 multipart 限额配置在 `backend/learnloop-admin/src/main/resources/application.yaml` 的 `learnloop.material.*` 与 `spring.servlet.multipart.*`（单文件 50 MiB/请求 55 MiB，业务层按格式保留更严格上限）。
 - 维护与钩子：`MaterialMaintenanceService`/`MaterialMaintenanceScheduler` 处理到期回收站清理、幂等与访问日志留存、孤立原件与暂存区清理；`MaterialArchiveHook`、`MaterialVersionGuard`、`MaterialKnowledgePointReferenceChecker`、`MaterialCourseDeletableChecker` 供归档、索引、知识点与课程删除调用。
 - 已验证（2026-12-28，含 #98/#96 合入后）：单元/控制器 `PptxHiddenContentInspectorTest`、`MaterialFileValidatorTest`、`MaterialRulesTest`、`MaterialFileStorageTest`、`WebCourseMaterialControllerTest`、`MobileCourseMaterialControllerTest`、`MigrationResourcesTest`、`MaterialMultipartLimitContainerTest`（2 项，容器层单文件/请求超限均映射 `300004` 且不暴露旧 2 MB 文案）通过；真实 PostgreSQL `CourseMaterialPostgresTest` 6 项与 `FlywayMigrationPostgresTest` 的 E03 迁移/权限/约束用例通过、零跳过；全量测试统计见 [M3 验收实施证据](rag-acceptance.md#实施证据登记)。Web/H5 页面、`rag_index_job` 消费、索引、检索与问答未实现。
+
+## 前端页面与接口封装（M3-E05）
+
+> 对应 Issue #99（父规格 #94），仅新增/修改 `web/`、`mobile/` 与文档；复用 E02/E03 已实现契约，不改后端接口、权限种子或迁移；不调用真实模型或付费供应商，不包含索引执行、候选激活、结构化预览、问答与运行概览（E06/E08/E09）。
+
+### Web 管理员模型配置
+
+- 路由与导航：`web/src/config/pages.ts`、`navigation.ts`、`router/index.ts` 新增 `systemAiModels`（路径 `system/ai-models`，标题「模型配置」，`allowedUserTypes: ['admin']`、`requiredPermission: 'system:ai-model:list'`，归入「系统管理」）。`usePermission().isIndependentAdmin` 仅辅助显隐，路由守卫与后端为准；兼任管理员角色的教师不显示入口，直接访问被守卫送至 `/403`。
+- 类型与接口：`web/src/types/aiModel.ts`、`web/src/api/aiModels.ts` 封装列表/详情/新增/元信息 PATCH/新建版本/连通性测试（强制 `Idempotency-Key`，参数键由 `crypto.randomUUID()` 生成）/启用/删除/停用/全局紧急停用与恢复；所有写操作提交对应 `expectedConfigVersion` 或 `expectedGlobalVersion`，启用/恢复提交 `confirmed: true`，向量空间切换按 `300202` 二次确认后提交 `confirmSpaceChange: true`。
+- 页面与组件：`web/src/utils/aiModelForm.ts` 负责按 `CHAT`/`EMBEDDING` 只构建对应类型白名单字段（不含未变更字段；`baseUrl` 变更时拒绝 `KEEP`；`populateFormFromVersion` 始终清空 `apiKey` 且不落盘），`web/src/components/ai/AiModelFormFields.vue` 与 `web/src/views/SystemAiModelsView.vue` 只展示后端 `credentialMask`，`apiKey` 输入为 `type="password"` 且提交/关闭后立即清空，不写入状态持久化、日志或快照。`300901`/`300904`/`300308` 等冲突提示后刷新；403 清空数据并显示无权态；版本历史只读，不提供重建/回调假入口。
+
+### Web 教师课程资料
+
+- 路由与导航：分组「知识库与 RAG」更名为「课程资源与答疑」；全局 `materials` 指向 `web/src/views/GlobalMaterialsView.vue`（选课后进入课程工作区 `courseMaterials`）；课程工作区新增路由 `materials`（「教学资料」，`course:material:list`），`web/src/views/courses/CourseWorkspaceLayout.vue` 增加「教学资料」页签；「检索测试/引用审计」继续占位，不提前开放假入口。
+- 接口与工具：`web/src/types/material.ts`、`web/src/api/materials.ts` 封装列表（`view=all|processing|failed|trash`、关键词/分类/可见性/索引状态/知识点/分页）、配额、详情、multipart 上传（`Idempotency-Key`、120 秒超时、重复 `knowledgePointIds`）、编辑（PATCH 仅变更字段 + `expectedVersion`）、替换（multipart + `expectedVersion` + 幂等键）、隐藏内容确认、删除/恢复、原件完整/分段下载；`web/src/utils/request.ts` 新增 `fetchProtectedBinary`（`responseType: 'arraybuffer'`、放行受控 `200/206` 非 JSON 二进制、`416/4xx` JSON 体解析为 `ApiError`、401 刷新重试保留 Range、配置及 `Idempotency-Key`/`idempotency-key` 请求头、绝不把令牌放入 URL）；`web/src/utils/materialFiles.ts` 负责扩展名/大小客户端校验、`Content-Disposition` 文件名解析、Blob 下载与对象 URL 释放；`decodeMaterialText` 识别 UTF-8/UTF-16 BOM、无 BOM UTF-16 特征并在严格 UTF-8 失败时回退 GB18030。
+- 页面与组件：`web/src/views/courses/CourseMaterialsView.vue` 展示配额、四视图、筛选、分页与权限化操作，不显示索引重试/候选激活按钮，并负责资料行下载的课程切换/卸载中止与 403 清理；`web/src/components/materials/MaterialUploadSheet.vue` 最多 10 份、并发 2、逐文件状态与重试（同文件同参数复用同一幂等键，取消或结果不明先刷新列表再决定重试），通过批次取消令牌在取消/403/关闭/卸载时中止在途请求并停止后续队列，重启后忽略旧队列晚到结果；`MaterialDetailSheet.vue` 展示基本信息、知识点、版本历史，隐藏内容仅当前版本 `HIDDEN_DETECTED` 且未确认时可确认，`INDETERMINATE` 禁用并说明，`300901` 刷新后保留提示，预览 403 时清空受限详情并关闭；`MaterialEditSheet.vue`、`MaterialReplaceSheet.vue` 覆盖冲突 `300901`、重复替换 `300104`、隐藏内容 `300008`/`300009` 等提示与归档只读态，其中替换冲突后进入刷新等待并禁用文件选择/提交，由父组件刷新列表并在成功后同步新 `expectedVersion` 再允许操作，刷新失败则关闭面板并提示手动刷新；`CourseMaterialsView.vue` 以 `replaceRefreshSeq` 及目标 `(courseId, materialId, version)` 隔离在途刷新，打开/关闭/切换目标、403、课程初始化、替换成功与卸载都会使其失效，旧刷新响应或失败（非 403）不修改新面板的 `replaceRefreshing`/`replaceOpen`/`replaceTarget`/`listActionError`/`listError`（403 仍统一走失权清理）；`loadMaterials` 自动纠页时递归重载并等待最终结果，父组件仅在完整重载完成后同步目标版本；`MaterialPreviewPanel.vue` 使用 `web/src/utils/pdfPreview.ts`（`pdfjs-dist@6.5.438`，本地 worker 与 `/vendor/pdfjs/{cmaps,standard_fonts,wasm,iccs}` 资源，不引用外部 CDN）通过鉴权 Range `1..end` 分页请求并按页渲染，403 发出 `forbidden` 并清空已加载内容；TXT/MD 用编码回退解码后以转义纯文本显示，不使用 `v-html`、不加载外部资源；PPTX/DOCX 仅说明暂不支持在线预览并提供下载。
+- 构建资源：`web/vite.config.ts` 增加 `learnloop-pdfjs-local-assets` 插件，开发期由中间件从 `pdfjs-dist` 读取，构建期复制到 `dist/vendor/pdfjs/`（无额外依赖）。
+
+### Mobile 学生资料 H5
+
+- 请求与接口：`mobile/src/http/types.ts`、`http.ts` 追加 `binaryResponse`/`httpBinary` 支持（`200/206` 且非 JSON 返回字节、状态码与响应头；`4xx` 继续走既有 JSON 错误与刷新/失权链；不改变既有 JSON 请求行为），并支持 `cancelSignal: AbortSignal` 取消链路（提交前已中止立即返回 canceled、监听外部中止后 abort 请求任务并移除监听、忽略晚到回调，401 刷新重试保留取消信号）；`mobile/src/api/materials.ts` 只调用 `/api/mobile/courses/{courseId}/materials/{list,detail,original}`，原件读取/下载显式设置 `timeout: 120000`（普通接口保持 15 秒默认），支持 Range 与取消信号。
+- 缓存与失权：`mobile/src/store/mobileMaterials.ts` 按课程与资料键缓存列表/详情，请求序列编号防迟到覆盖，支持 `knowledgePointId` 筛选并在 `loadList`/`loadMore` 中传入；403 类型与 `300105/300108/300109/300110` 分类处理；`clear` 接口在 `pages/course/detail.vue` 的 `handleForbidden`/`clearCourseView` 中同步清理资料缓存，并监听认证登出/账号切换/登录 epoch 变化重置列表、筛选与详情缓存。
+- 页面：`mobile/src/components/MobileMaterialTab.vue` 提供搜索、分类筛选、知识点选择器、分页加载、空态/错误重试，条目展示资料名/分类/格式/大小/版本/更新时间；切换课程时先自增 `knowledgeToken` 并重置 `knowledgeLoading` 再重新加载知识点树与列表，避免旧课程在途请求拦截新课程下拉，旧响应按 token/课程校验丢弃；`pages/course/detail.vue` 在「知识点」与「进度」之间新增「资料」页签并接入组件；`pages/course/material-detail.vue` 展示元数据与关联知识点、预览与下载。预览使用 `mobile/src/utils/pdfPreview.ts`（同样本地 PDF.js 资源与鉴权 Range 分页，`mobile/vite.config.ts` 仅 H5 平台启用同一本地资源插件，`mobile/src/utils/pdfjsAssets.ts` 将 `.js/.mjs` 模块返回 `text/javascript; charset=utf-8`、`.wasm` 返回 `application/wasm`，避免浏览器模块加载失败），支持外部取消信号串联初始 Range 请求、分片与销毁；Range 错误在抛出时消费并清空 `lastRangeError`，失败后可重试，渲染失败时页面销毁旧控制器并按目标页重建、旧渲染任务不覆盖新的 `activeRenderTask`；TXT/MD 使用与 Web 相同的编码回退解码（UTF-8/UTF-16 BOM、无 BOM UTF-16、GB18030）后纯文本安全显示，PPTX/DOCX 仅说明与下载；下载在 H5 侧取回 Blob 后触发保存，并在点击后延迟 1000ms 释放对象 URL；每次预览/下载重新鉴权，403 清缓存并上报失权，`300105/300108/300109` 清详情缓存并提示失效，离开页面或切换课程/参数时中止在途下载与 PDF 打开，不持久化 `no-store` 受保护数据。
+
+### 验证与边界
+
+- 依赖：`web/package.json`、`mobile/package.json` 与对应 `pnpm-lock.yaml` 锁定 `pdfjs-dist@6.5.438`，无其他新增运行时依赖。
+- 自动化测试位置：Web `web/src/{api,utils,config,router,components/materials,views}/**/__tests__/*.spec.ts`（含 `requestBinary.spec.ts`、`pdfPreview.spec.ts`、`SystemAiModelsView.spec.ts`、`CourseMaterialsReplaceIntegration.spec.ts`、`CourseMaterialsView.spec.ts` 等）；Mobile `mobile/src/{http,api,store,router,components,pages/course,utils}/**/__tests__/*.spec.ts`（含 `utils/__tests__/pdfjsAssets.spec.ts` 等）。
+- 结论（2026-12-28，命令退出码均为 0）：Web 经复审修复后复跑 `pnpm lint`/`pnpm format:check`/`pnpm type-check` 通过，`pnpm test:unit` 50 个文件 370 项通过，`pnpm build` 成功；Mobile `pnpm build:h5` → `pnpm type-check`/`pnpm lint`/`pnpm test:run`（25 个文件 194 项通过）→ 复跑 `pnpm build:h5` 成功；两端构建产物均含 `vendor/pdfjs/{cmaps,iccs,standard_fonts,wasm}`（约 3.6 MB）。后端无改动未运行（未运行：无后端改动）。2026-12-28 主控在真实 PostgreSQL + 本地后端 + Web/H5 服务 + 本机 Chrome 上复跑上述完整检查并完成管理员模型配置、教师资料 Web 与学生 H5 的真实登录/授权/PDF Range/删除恢复/收权恢复联调（使用本地受控 AI HTTP 替身，未调用真实或付费模型；临时脚本与证据不提交），**验收条件 1 已满足**；真实供应商、真实模型、到期清理浏览器操作与后续索引/问答场景未运行，详见 [M3 验收实施证据](rag-acceptance.md#实施证据登记)。

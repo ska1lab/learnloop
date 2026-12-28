@@ -60,6 +60,12 @@ const routes: RouteRecordRaw[] = [
             meta: toRouteMeta(ROUTE_NAMES.courseKnowledge),
           },
           {
+            path: APP_PAGES[ROUTE_NAMES.courseMaterials].path,
+            name: ROUTE_NAMES.courseMaterials,
+            component: () => import('@/views/courses/CourseMaterialsView.vue'),
+            meta: toRouteMeta(ROUTE_NAMES.courseMaterials),
+          },
+          {
             path: APP_PAGES[ROUTE_NAMES.courseTasks].path,
             name: ROUTE_NAMES.courseTasks,
             component: () => import('@/views/courses/CourseTasksView.vue'),
@@ -112,7 +118,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: APP_PAGES[ROUTE_NAMES.materials].path,
         name: ROUTE_NAMES.materials,
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/GlobalMaterialsView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.materials),
       },
       {
@@ -162,6 +168,12 @@ const routes: RouteRecordRaw[] = [
         name: ROUTE_NAMES.systemCourseHandovers,
         component: () => import('@/views/SystemCourseHandoversView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.systemCourseHandovers),
+      },
+      {
+        path: APP_PAGES[ROUTE_NAMES.systemAiModels].path,
+        name: ROUTE_NAMES.systemAiModels,
+        component: () => import('@/views/SystemAiModelsView.vue'),
+        meta: toRouteMeta(ROUTE_NAMES.systemAiModels),
       },
       {
         path: APP_PAGES[ROUTE_NAMES.profile].path,

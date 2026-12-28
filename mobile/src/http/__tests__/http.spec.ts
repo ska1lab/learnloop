@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick } from 'vue'
 import { useAvatar } from '@/api/avatar'
-import { http, httpRaw, setMobileRefreshHandler } from '@/http/http'
+import { http, httpBinary, httpRaw, setMobileRefreshHandler } from '@/http/http'
 import { requestInterceptor } from '@/http/interceptor'
 import { isMobileApiError, MobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
@@ -508,5 +508,219 @@ describe('mobile http recovery, retry, error contract, and interceptor integrati
     }).catch(e => e)
     expect(errRelogin).toBeInstanceOf(MobileApiError)
     expect(attempts).toBe(1)
+  })
+  it('returns protected binary bytes and normalized headers for 200/206 without touching JSON envelopes', async () => {
+    const pdfBytes = new Uint8Array([37, 80, 68, 70]).buffer
+    const request = vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      expect(options.method).toBe('GET')
+      expect(options.responseType).toBe('arraybuffer')
+      expect(options.dataType).toBe('other')
+      if (options.url === '/partial') {
+        options.success({
+          statusCode: 206,
+          header: { 'Content-Type': 'application/pdf', 'Content-Range': 'bytes 0-3/12', 'Content-Length': '4' },
+          data: pdfBytes,
+        })
+        return
+      }
+      if (options.url === '/full') {
+        options.success({
+          statusCode: 200,
+          header: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="a.txt"' },
+          data: new TextEncoder().encode('hello').buffer,
+        })
+        return
+      }
+      if (options.url === '/json-error') {
+        options.success({
+          statusCode: 200,
+          header: { 'Content-Type': 'application/json' },
+          data: new TextEncoder().encode(JSON.stringify({ code: 300105, msg: '资料不可用', data: null, success: false })).buffer,
+        })
+        return
+      }
+      options.success({
+        statusCode: 416,
+        header: { 'Content-Type': 'application/json' },
+        data: new TextEncoder().encode(JSON.stringify({ code: 300110, msg: '请求的字节范围无效', data: null, success: false })).buffer,
+      })
+    })
+
+    const partial = await httpBinary({
+      url: '/partial',
+      header: { Range: 'bytes=0-3' },
+      hideErrorToast: true,
+    })
+    expect(request.mock.calls[0][0].header).toEqual({ Range: 'bytes=0-3' })
+    expect(partial.statusCode).toBe(206)
+    expect(partial.header['content-type']).toBe('application/pdf')
+    expect(partial.header['content-range']).toBe('bytes 0-3/12')
+    expect(new Uint8Array(partial.data)).toEqual(new Uint8Array([37, 80, 68, 70]))
+    expect('code' in partial).toBe(false)
+
+    const full = await httpBinary({ url: '/full', hideErrorToast: true })
+    expect(full.statusCode).toBe(200)
+    expect(full.header['content-disposition']).toBe('attachment; filename="a.txt"')
+    expect(new TextDecoder().decode(full.data)).toBe('hello')
+
+    const jsonBusinessErr = await httpBinary({ url: '/json-error', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(jsonBusinessErr).toBeInstanceOf(MobileApiError)
+    expect((jsonBusinessErr as MobileApiError).type).toBe('business')
+    expect((jsonBusinessErr as MobileApiError).code).toBe(300105)
+
+    const rangeErr = await httpBinary({ url: '/range-err', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(rangeErr).toBeInstanceOf(MobileApiError)
+    expect((rangeErr as MobileApiError).statusCode).toBe(416)
+    expect((rangeErr as MobileApiError).code).toBe(300110)
+  })
+
+  it('refreshes and retries a binary Range request while preserving 403 session semantics', async () => {
+    const auth = useAuthStore()
+    let attempts = 0
+    setMobileRefreshHandler(async () => {
+      auth.setSession('mob-binary-refreshed', auth.user!)
+      return { status: 'ok', accessToken: 'mob-binary-refreshed' }
+    })
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      attempts += 1
+      if (options.url === '/binary-403') {
+        options.success({
+          statusCode: 403,
+          header: { 'Content-Type': 'application/json' },
+          data: new TextEncoder().encode(JSON.stringify({ code: 403, msg: '无权访问该资料', data: null, success: false })).buffer,
+        })
+        return
+      }
+      if (attempts === 1) {
+        expect(options.header.Authorization).toBe('Bearer mob-token-1')
+        expect(options.header.Range).toBe('bytes=0-3')
+        options.success({
+          statusCode: 401,
+          header: { 'Content-Type': 'application/json' },
+          data: new TextEncoder().encode(JSON.stringify({ code: 100001, msg: '访问令牌已过期', data: null, success: false })).buffer,
+        })
+        return
+      }
+      expect(options.header.Authorization).toBe('Bearer mob-binary-refreshed')
+      expect(options.header.Range).toBe('bytes=0-3')
+      expect(options.responseType).toBe('arraybuffer')
+      options.success({
+        statusCode: 206,
+        header: { 'Content-Type': 'application/pdf', 'Content-Range': 'bytes 0-3/12' },
+        data: new Uint8Array([1, 2, 3, 4]).buffer,
+      })
+    })
+
+    const refreshed = await httpBinary({
+      url: '/binary-range',
+      header: {
+        Authorization: 'Bearer mob-token-1',
+        Range: 'bytes=0-3',
+      },
+      hideErrorToast: true,
+    })
+    expect(attempts).toBe(2)
+    expect(refreshed.statusCode).toBe(206)
+    expect(refreshed.header['content-range']).toBe('bytes 0-3/12')
+    expect(auth.accessToken).toBe('mob-binary-refreshed')
+
+    const forbidden = await httpBinary({ url: '/binary-403', hideErrorToast: true }).catch((e: MobileApiError) => e)
+    expect(forbidden).toBeInstanceOf(MobileApiError)
+    expect((forbidden as MobileApiError).statusCode).toBe(403)
+    expect((forbidden as MobileApiError).code).toBe(403)
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.accessToken).toBe('mob-binary-refreshed')
+  })
+
+  it('aborts an in-flight request via cancelSignal, removes its listener, and ignores late callbacks', async () => {
+    const auth = useAuthStore()
+    const abortSpy = vi.fn()
+    let capturedOptions: any
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      capturedOptions = options
+      return { abort: abortSpy } as any
+    })
+    const controller = new AbortController()
+    const removeSpy = vi.spyOn(controller.signal, 'removeEventListener')
+    const pending = http({
+      url: '/slow-binary',
+      method: 'GET',
+      cancelSignal: controller.signal,
+      hideErrorToast: true,
+    }).catch((e: MobileApiError) => e)
+
+    controller.abort()
+    const err = await pending
+    expect(err).toBeInstanceOf(MobileApiError)
+    expect((err as MobileApiError).type).toBe('canceled')
+    expect(abortSpy).toHaveBeenCalledTimes(1)
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+    expect(auth.isAuthenticated).toBe(true)
+
+    // 迟到回调不得再次改变结果或抛出异常
+    capturedOptions.success({
+      statusCode: 200,
+      data: { code: 0, data: { ok: true }, msg: '', success: true },
+    })
+    await Promise.resolve()
+  })
+
+  it('rejects immediately with canceled when cancelSignal is already aborted without sending a request', async () => {
+    const requestSpy = vi.spyOn(uni, 'request')
+    const controller = new AbortController()
+    controller.abort()
+    const err = await http({
+      url: '/never-sent',
+      method: 'GET',
+      cancelSignal: controller.signal,
+      hideErrorToast: true,
+    }).catch((e: MobileApiError) => e)
+    expect(err).toBeInstanceOf(MobileApiError)
+    expect((err as MobileApiError).type).toBe('canceled')
+    expect(requestSpy).not.toHaveBeenCalled()
+  })
+
+  it('stops retry/toast when cancelSignal aborts while waiting for single-flight refresh', async () => {
+    const auth = useAuthStore()
+    auth.setSession('mob-expired-token', {
+      id: '101',
+      username: 's1',
+      displayName: '学生',
+      role: 'student',
+      userType: 'student',
+      roles: ['student'],
+      permissions: [],
+    })
+    let resolveRefresh!: (result: { status: 'ok', accessToken: string }) => void
+    setMobileRefreshHandler(() => new Promise((resolve) => {
+      resolveRefresh = resolve
+    }))
+    const toastSpy = vi.spyOn(uni, 'showToast')
+    let capturedOptions: any
+    vi.spyOn(uni, 'request').mockImplementation((options: any) => {
+      capturedOptions = options
+      return { abort: vi.fn() } as any
+    })
+    const controller = new AbortController()
+    const promise = http({
+      url: '/refresh-abort',
+      method: 'GET',
+      cancelSignal: controller.signal,
+      header: { Authorization: 'Bearer mob-expired-token' },
+    }).catch((e: MobileApiError) => e)
+
+    capturedOptions.success({
+      statusCode: 200,
+      data: { code: 100001, data: null, msg: 'expired', success: false },
+    })
+    await vi.waitFor(() => expect(resolveRefresh).toBeTypeOf('function'))
+    controller.abort()
+    resolveRefresh({ status: 'ok', accessToken: 'mob-new-token' })
+
+    const err = await promise
+    expect(err).toBeInstanceOf(MobileApiError)
+    expect((err as MobileApiError).type).toBe('canceled')
+    expect(uni.request).toHaveBeenCalledTimes(1)
+    expect(toastSpy).not.toHaveBeenCalled()
   })
 })

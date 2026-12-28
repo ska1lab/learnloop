@@ -8,6 +8,7 @@ import {
   BookOpen,
   CalendarClock,
   ClipboardList,
+  FileText,
   GitFork,
   RefreshCw,
   Settings,
@@ -33,6 +34,7 @@ const workspaceTabs: Array<{ name: AppRouteName; label: string; icon: typeof Boo
   { name: ROUTE_NAMES.courseOverview, label: '概览', icon: BookOpen },
   { name: ROUTE_NAMES.courseMembers, label: '成员管理', icon: Users },
   { name: ROUTE_NAMES.courseKnowledge, label: '知识点', icon: GitFork },
+  { name: ROUTE_NAMES.courseMaterials, label: '教学资料', icon: FileText },
   { name: ROUTE_NAMES.courseTasks, label: '教学任务', icon: ClipboardList },
   { name: ROUTE_NAMES.courseAnalytics, label: '学情分析', icon: BarChart3 },
   { name: ROUTE_NAMES.courseSettings, label: '课程设置', icon: Settings },
@@ -228,7 +230,7 @@ onBeforeUnmount(() => {
           </Alert>
         </div>
 
-        <!-- 6 Workspace navigation tabs -->
+        <!-- 7 Workspace navigation tabs -->
         <nav
           aria-label="课程工作空间导航"
           class="flex items-center gap-1 overflow-x-auto border-t border-border bg-muted/30 px-3 py-1.5"

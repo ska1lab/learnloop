@@ -1,4 +1,4 @@
-import type { CommonResult, CustomRequestOptions, HttpErrorTypeName, MobileRefreshResult } from '@/http/types'
+import type { CommonResult, CustomRequestOptions, HttpBinaryResponse, HttpErrorTypeName, MobileRefreshResult } from '@/http/types'
 import { useAuthStore } from '@/store/auth'
 import { toLoginPage } from '@/utils/toLoginPage'
 import {
@@ -122,10 +122,56 @@ function createTransientRefreshError(error: unknown) {
   })
 }
 
-function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>> {
-  return new Promise<CommonResult<T>>((resolve, reject) => {
+function normalizeResponseHeader(header?: Record<string, any>): Record<string, string> {
+  const normalized: Record<string, string> = {}
+  if (header) {
+    for (const [key, value] of Object.entries(header)) {
+      normalized[key.toLowerCase()] = String(value)
+    }
+  }
+  return normalized
+}
+
+function isBinaryResponse<T>(value: CommonResult<T> | HttpBinaryResponse): value is HttpBinaryResponse {
+  return 'statusCode' in value && 'header' in value
+}
+
+function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T> | HttpBinaryResponse> {
+  return new Promise<CommonResult<T> | HttpBinaryResponse>((resolve, reject) => {
     const initialToken = options._dispatchedToken ?? extractBearerToken(options.header as Record<string, any> | undefined)
     let dispatchedToken: string | undefined = initialToken || undefined
+    const cancelError = () => createHttpError({
+      type: HttpErrorType.Canceled,
+      message: '请求已取消',
+    })
+    if (options.cancelSignal?.aborted) {
+      reject(cancelError())
+      return
+    }
+    let settled = false
+    const settleResolve = (value: any) => {
+      if (settled)
+        return
+      settled = true
+      cleanupAbort()
+      resolve(value)
+    }
+    const settleReject = (reason: unknown) => {
+      if (settled)
+        return
+      settled = true
+      cleanupAbort()
+      reject(reason)
+    }
+
+    let requestTask: { abort?: () => void } | null = null
+    let abortListener: (() => void) | null = null
+    function cleanupAbort() {
+      if (options.cancelSignal && abortListener) {
+        options.cancelSignal.removeEventListener('abort', abortListener)
+        abortListener = null
+      }
+    }
 
     const requestOptions: CustomRequestOptions = {
       ...options,
@@ -135,13 +181,36 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
       },
     }
 
+    if (options.cancelSignal) {
+      abortListener = () => {
+        if (settled)
+          return
+        cleanupAbort()
+        requestTask?.abort?.()
+        settleReject(cancelError())
+      }
+      options.cancelSignal.addEventListener('abort', abortListener, { once: true })
+    }
+
     const callbacks = {
       async success(res: { statusCode: number, data: unknown, header?: Record<string, string> }) {
+        if (settled)
+          return
+        cleanupAbort()
         let payload = res.data
+        const normalizedHeader = normalizeResponseHeader(res.header)
+        if (
+          options.binaryResponse === true
+          && (res.statusCode === 200 || res.statusCode === 206)
+          && payload instanceof ArrayBuffer
+          && !(normalizedHeader['content-type'] ?? '').toLowerCase().includes('json')
+        ) {
+          return settleResolve({ statusCode: res.statusCode, data: payload, header: normalizedHeader })
+        }
         if (options.responseType === 'arraybuffer' && payload instanceof ArrayBuffer) {
           const mime = res.header?.['content-type'] ?? res.header?.['Content-Type']
           if (res.statusCode === 200 && mime === 'image/png') {
-            return resolve({ code: 0, data: payload as T, msg: '', success: true })
+            return settleResolve({ code: 0, data: payload as T, msg: '', success: true })
           }
           payload = new TextDecoder().decode(payload)
         }
@@ -183,6 +252,9 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
             const usernameBefore = authStore.user?.username
             const loginEpochBefore = authStore.loginEpoch
             const refreshResult = await runSingleFlightRefresh()
+            if (settled || options.cancelSignal?.aborted) {
+              return settleReject(cancelError())
+            }
 
             if (refreshResult.status === 'ok') {
               const newToken = refreshResult.accessToken
@@ -208,7 +280,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
                     Authorization: `Bearer ${newToken}`,
                   },
                 }
-                return sendRequest<T>(retryOptions).then(resolve, reject)
+                return sendRequest<T>(retryOptions).then(settleResolve, settleReject)
               }
 
               const httpError = createHttpError({
@@ -222,7 +294,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
               if (!options.hideErrorToast) {
                 uni.showToast({ icon: 'none', title: httpError.message })
               }
-              return reject(httpError)
+              return settleReject(httpError)
             }
 
             if (refreshResult.status === 'transient') {
@@ -231,7 +303,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
               if (!options.hideErrorToast) {
                 uni.showToast({ icon: 'none', title: transientError.message })
               }
-              return reject(transientError)
+              return settleReject(transientError)
             }
 
             // refreshResult.status === 'invalid'
@@ -247,7 +319,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
             if (!options.hideErrorToast) {
               uni.showToast({ icon: 'none', title: httpError.message })
             }
-            return reject(httpError)
+            return settleReject(httpError)
           }
 
           handleUnauthorized(requestToken, options)
@@ -262,7 +334,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
           if (!options.hideErrorToast) {
             uni.showToast({ icon: 'none', title: httpError.message })
           }
-          return reject(httpError)
+          return settleReject(httpError)
         }
 
         // 429 限流与 503 服务暂不可用均保留当前会话
@@ -278,7 +350,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
           if (!options.hideErrorToast) {
             uni.showToast({ icon: 'none', title: httpError.message })
           }
-          return reject(httpError)
+          return settleReject(httpError)
         }
 
         if (res.statusCode === 503 || code === 503) {
@@ -293,7 +365,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
           if (!options.hideErrorToast) {
             uni.showToast({ icon: 'none', title: httpError.message })
           }
-          return reject(httpError)
+          return settleReject(httpError)
         }
 
         if (res.statusCode >= 200 && res.statusCode < 300) {
@@ -307,7 +379,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
             if (!options.hideErrorToast) {
               uni.showToast({ icon: 'none', title: httpError.message })
             }
-            return reject(httpError)
+            return settleReject(httpError)
           }
 
           if (!isSuccessResultCode(responseData.code)) {
@@ -322,10 +394,10 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
             if (!options.hideErrorToast) {
               uni.showToast({ icon: 'none', title: httpError.message })
             }
-            return reject(httpError)
+            return settleReject(httpError)
           }
 
-          return resolve({
+          return settleResolve({
             code: responseData.code,
             data: responseData.data,
             msg: responseData.msg,
@@ -344,9 +416,12 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
         if (!options.hideErrorToast) {
           uni.showToast({ icon: 'none', title: httpError.message })
         }
-        return reject(httpError)
+        return settleReject(httpError)
       },
       fail(err: unknown) {
+        if (settled)
+          return
+        cleanupAbort()
         const failure = classifyNetworkFailure(err)
         const httpError = createHttpError({
           type: failure.type,
@@ -356,19 +431,20 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
         if (!options.hideErrorToast) {
           uni.showToast({ icon: 'none', title: httpError.message })
         }
-        return reject(httpError)
+        return settleReject(httpError)
       },
     }
     if (options.uploadFile) {
-      uni.uploadFile({
+      const uploadTask = uni.uploadFile({
         ...requestOptions,
         files: [{ name: 'file', file: options.uploadFile }],
         ...callbacks,
         complete: undefined,
       })
+      requestTask = uploadTask as unknown as { abort?: () => void } | null
       return
     }
-    uni.request({
+    const requestResult = uni.request({
       ...(requestOptions as UniApp.RequestOptions),
       dataType: options.responseType === 'arraybuffer' ? 'other' : 'json',
       // #ifndef MP-WEIXIN
@@ -376,6 +452,7 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
       // #endif
       ...callbacks,
     })
+    requestTask = requestResult as unknown as { abort?: () => void } | null
   })
 }
 
@@ -384,6 +461,13 @@ function sendRequest<T>(options: CustomRequestOptions): Promise<CommonResult<T>>
  */
 export async function http<T>(options: CustomRequestOptions): Promise<T> {
   const result = await sendRequest<T>(options)
+  if (isBinaryResponse(result)) {
+    throw createHttpError({
+      type: HttpErrorType.InvalidResponse,
+      statusCode: result.statusCode,
+      message: '服务返回格式不符合统一契约',
+    })
+  }
   if (result.data === null || result.data === undefined) {
     throw createHttpError({
       type: HttpErrorType.InvalidResponse,
@@ -397,8 +481,39 @@ export async function http<T>(options: CustomRequestOptions): Promise<T> {
 /**
  * 发起请求并保留完整 CommonResult<T>（允许合法 data: null 成功响应）
  */
-export function httpRaw<T>(options: CustomRequestOptions): Promise<CommonResult<T>> {
-  return sendRequest<T>(options)
+export async function httpRaw<T>(options: CustomRequestOptions): Promise<CommonResult<T>> {
+  const result = await sendRequest<T>(options)
+  if (isBinaryResponse(result)) {
+    throw createHttpError({
+      type: HttpErrorType.InvalidResponse,
+      statusCode: result.statusCode,
+      message: '服务返回格式不符合统一契约',
+    })
+  }
+  return result
+}
+
+/**
+ * 发起受保护的二进制请求（如课程资料原件、PDF 分段 Range 读取）。
+ * 仅在 HTTP 200/206 且响应非 JSON 时返回原始字节；401 复用刷新/失权流程，
+ * 4xx/5xx 或 JSON 业务错误按统一错误模型抛出，绝不把令牌放入 URL。
+ */
+export async function httpBinary(options: CustomRequestOptions): Promise<HttpBinaryResponse> {
+  const result = await sendRequest<never>({
+    ...options,
+    method: options.method ?? 'GET',
+    responseType: 'arraybuffer',
+    binaryResponse: true,
+    hideErrorToast: options.hideErrorToast ?? true,
+  })
+  if (!isBinaryResponse(result)) {
+    throw createHttpError({
+      type: HttpErrorType.InvalidResponse,
+      statusCode: 200,
+      message: '文件响应格式无效',
+    })
+  }
+  return result
 }
 
 export function httpGet<T>(

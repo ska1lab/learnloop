@@ -1,6 +1,6 @@
 # 课程级 RAG 问答与引用追溯
 
-> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端与 M3-E04 独立文档解析组件（#98）已实现（含上传/替换、版本与回收站、隐藏内容检测与确认、教师/学生接口、原件 Range 下载及五类文档解析分块），Web/H5 页面及索引、检索、问答待开发；见[阶段、任务依赖及范围](rag-delivery.md)。
+> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端、M3-E04 独立文档解析组件（#98）与 M3-E05 三端页面（#99：管理员模型配置 Web、教师资料 Web、学生资料 H5，已完成真实登录/授权/PDF Range/删除恢复联调）已实现（含上传/替换、版本与回收站、隐藏内容检测与确认、教师/学生接口、原件 Range 下载、五类文档解析分块及基础预览/下载），索引、检索、问答待开发；见[阶段、任务依赖及范围](rag-delivery.md)。
 
 ## 职责与边界
 
@@ -35,7 +35,7 @@
   - 历史引用应能够识别对应的资料版本及原始片段。
   - 历史引用展示仍须遵守当前访问权限；资料删除或权限撤销后，不得继续泄露受限原文。
 
-## 师生共用交互（待实现）
+## 师生共用交互（E05 已实现基础资料页面，问答待实现）
 
 - **会话历史**。首问受理后取问题前 30 字作标题，手动改名最多 50 字，不调用模型拟题，也不从回答或受限资料取名。本人可按课程筛选、搜标题、按最近活动倒序分页（每页 20 条）、继续提问和确认删除单个会话。首版不提供置顶、收藏、分组、公开分享或导出。
 - **异步问答**。按[轮次执行规则](../adr/0018-asynchronous-course-qa-turns.md)提交，初始每 1.5 秒轮询一次，随后逐步降低频率，不接 SSE 或 WebSocket。离页或结束时停止轮询，返回时重新鉴权并恢复进度。只向匹配当前课程、会话和轮次的页面展示结果，丢弃迟到的旧页面响应。
@@ -44,21 +44,21 @@
 
 ### 教师 Web
 
-将[现有占位入口](../../web/src/config/pages.ts)“课程资料、检索测试、引用审计”调整为“课程资源与答疑”下的“课程资料、课程问答、问答质量”。全局入口先选课，课程工作区增加“教学资料”和“课程问答”。[问答质量](../adr/0019-private-qa-history-and-aggregate-reporting.md)只展示汇总。
+E05 已把[分组入口](../../web/src/config/pages.ts)更名为“课程资源与答疑”并提供全局“课程资料”（`GlobalMaterialsView.vue`，选课后进入课程工作区）与工作区“教学资料”页签；课程问答、问答质量与检索测试/引用审计仍为待实现占位，不提供假入口。
 
-资料页展示配额和可筛选表格，设全部资料、处理中、索引失败、回收站四个视图。详情抽屉展示基本信息、预览、历史版本、索引进度及失败原因，提供编辑、替换、重试、删除操作。问答页分为历史、对话与输入、证据与诊断三栏，窄屏用抽屉收纳侧栏。
+已实现资料页：配额与可筛选表格，设全部资料、处理中、索引失败、回收站四个视图；详情抽屉展示基本信息、知识点、版本历史及当前版本原件的基础预览/下载，并提供编辑、替换、隐藏内容确认、删除/恢复操作（批量上传并发 2、逐文件反馈，不提供索引重试或候选激活按钮）。索引进度、结构化预览与重试按钮随 E06/E08 接入。问答页分为历史、对话与输入、证据与诊断三栏，窄屏用抽屉收纳侧栏（待 E08）。
 
 检索诊断和引用核对仅面向本人试问。仅检索模式调用向量化与检索，跳过对话模型。完整试问走正式问答链路。两者沿用相同授权和阈值，展示实际检索文本、范围、来源、版本、命中原文、位置、分数、阈值、最终入选情况、耗时及适用的拒答原因。不展示密钥、内部地址、完整系统提示词或他人问答。
 
 ### 学生 H5
 
-保留首页、课程、[答疑](../../mobile/src/pages/qa/index.vue)、我的四个 Tab。首次进入答疑先选有权访问的课程，之后记住最近有效课程，提供新建、最近会话和全部历史。失权时清除所选课程及相关缓存。课程详情在知识点与进度之间增加“资料”，从资料或知识点详情可直接按相应范围提问。
+保留首页、课程、[答疑](../../mobile/src/pages/qa/index.vue)、我的四个 Tab。首次进入答疑先选有权访问的课程，之后记住最近有效课程，提供新建、最近会话和全部历史。失权时清除所选课程及相关缓存。E05 已在课程详情知识点与进度之间实现“资料”页签（搜索、分类筛选、分页列表、详情、PDF Range 分页预览、TXT/MD 纯文本预览、原件下载；403/`300105`/`300108`/`300109` 清缓存并提示失权/失效）。从资料或知识点详情按范围提问仍待 E08。
 
-独立对话页持续显示提问范围，安全渲染 Markdown、公式和代码。引用使用底部弹层，关闭后恢复滚动位置，输入区适配软键盘与安全区。支持停止、重试和追问，拒答时引导调整问题或查阅资料。隐藏向量距离、内部标识和技术诊断信息。
+独立对话页持续显示提问范围，安全渲染 Markdown、公式和代码。引用使用底部弹层，关闭后恢复滚动位置，输入区适配软键盘与安全区。支持停止、重试和追问，拒答时引导调整问题或查阅资料。隐藏向量距离、内部标识和技术诊断信息（待 E08）。
 
 ### 独立管理员 Web
 
-系统管理增加“模型配置”和“AI 运行概览”，复用 M1 审计事件类型筛选。配置按模型类型展示生效项与版本，支持新增、编辑、测试、启停和删除。凭据掩码展示并可替换，切换向量空间前须确认[重建影响范围](../adr/0008-runtime-openai-client-registry-and-embedding-isolation.md)。提供指定模型及全局紧急停用，运行概览展示脱敏故障和恢复建议。入口与数据遵守[独立管理员边界](../adr/0019-private-qa-history-and-aggregate-reporting.md)。
+E05 已在系统管理实现“模型配置”（`SystemAiModelsView.vue`，独立管理员专属，兼任管理员教师不可见且直访 `/403`）：按类型展示生效项与版本，支持新增、编辑元信息、新建草稿版本、连通性测试（强制幂等键）、启用/切换（`300202` 空间切换二次确认，`300201` 如实提示）、单模型停用、删除及全局紧急停用/恢复；仅展示掩码凭据，`apiKey` 输入为密码框并在提交/关闭后清空；版本历史只读。AI 运行概览、审计事件筛选与运行故障/恢复建议待 E09，入口与数据遵守[独立管理员边界](../adr/0019-private-qa-history-and-aggregate-reporting.md)。
 
 ## 工程契约与预留位置
 
@@ -68,6 +68,7 @@
 - 已实现解析组件（M3-E04 #98）：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/parser/`。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)` 只接收已授权文件名与字节（不接收路径或 URL），输出不可变 `ParsedMaterial`（原文单元、切片、预览、覆盖、告警、Office 信号），失败抛 `MaterialParseException(ParseFailureCode)`；不访问数据库、网络或模型。
 - XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`（E03 位于 `material/`）
 - 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`；E03 已实现 `WebCourseMaterialController` 与 `MobileCourseMaterialController`）
+- 前端（M3-E05 #99）：Web 模型配置位于 `web/src/{types/aiModel.ts,api/aiModels.ts,utils/aiModelForm.ts,components/ai/,views/SystemAiModelsView.vue}`；Web 资料位于 `web/src/{types/material.ts,api/materials.ts,utils/materialFiles.ts,utils/pdfPreview.ts,components/materials/,views/GlobalMaterialsView.vue,views/courses/CourseMaterialsView.vue}`；Mobile 资料位于 `mobile/src/{http/,api/materials.ts,store/mobileMaterials.ts,components/MobileMaterialTab.vue,pages/course/detail.vue,pages/course/material-detail.vue,utils/pdfPreview.ts}`；PDF.js 本地资源由两端 `vite.config.ts` 复制至构建产物 `vendor/pdfjs/`，无外部 CDN。
 
 ## 待补充（业务开发落地后）
 

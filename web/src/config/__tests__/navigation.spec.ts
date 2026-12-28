@@ -182,4 +182,51 @@ describe('multi-role workbench navigation and identity', () => {
     )
     expect(formatIdentityLabel(demotedTeacher)).toBe('教师')
   })
+
+  it('shows model config only to independent admin and materials only with material permission', () => {
+    const admin: UserInfo = {
+      id: '1',
+      username: 'demo_admin',
+      realName: '平台管理员',
+      displayName: '平台管理员',
+      role: 'admin',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:ai-model:list'],
+    }
+    const adminRoutes = routeNames(getVisibleNavGroups(admin))
+    expect(adminRoutes).toContain(ROUTE_NAMES.systemAiModels)
+    expect(adminRoutes).not.toContain(ROUTE_NAMES.materials)
+
+    const dualTeacher: UserInfo = {
+      id: '3',
+      username: 'T10002',
+      realName: '李老师',
+      displayName: '李老师',
+      role: 'admin',
+      userType: 'teacher',
+      roles: ['admin', 'teacher'],
+      permissions: ['course:course:list', 'course:course:query', 'system:ai-model:list'],
+    }
+    const dualRoutes = routeNames(getVisibleNavGroups(dualTeacher))
+    expect(dualRoutes).toContain(ROUTE_NAMES.courses)
+    expect(dualRoutes).not.toContain(ROUTE_NAMES.systemAiModels)
+    expect(dualRoutes).not.toContain(ROUTE_NAMES.materials)
+
+    const teacherWithMaterials: UserInfo = {
+      id: '2',
+      username: 'T10001',
+      realName: '张老师',
+      displayName: '张老师',
+      role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:list', 'course:course:query', 'course:material:list'],
+    }
+    expect(routeNames(getVisibleNavGroups(teacherWithMaterials))).toContain(ROUTE_NAMES.materials)
+    const materialsGroup = getVisibleNavGroups(teacherWithMaterials).find((group) =>
+      group.items.some((item) => item.routeName === ROUTE_NAMES.materials),
+    )
+    expect(materialsGroup?.label).toBe('课程资源与答疑')
+  })
 })

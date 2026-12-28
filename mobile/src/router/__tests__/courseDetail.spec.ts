@@ -12,6 +12,7 @@ import TaskDetail from '@/pages/course/task-detail.vue'
 import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
+import { useMobileMaterialsStore } from '@/store/mobileMaterials'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 
 const hooks = vi.hoisted(() => ({
@@ -248,4 +249,45 @@ it('reloads for point-only and course changes but preserves the hidden knowledge
   await changeQuery({ courseId: '202', pointId: '8' })
   hooks.onShow.mock.calls[0][0]()
   expect(load.mock.calls).toEqual([['101', '7'], ['101', '8'], ['202', '8'], ['202', '8']])
+})
+
+it('places the materials tab between knowledge and progress and clears material caches on forbidden and unload', async () => {
+  vi.spyOn(courseApi, 'fetchMobileCourseDetailApi').mockResolvedValue({ id: '101', teachers: [], readOnly: false } as MobileCourseDetail)
+  vi.spyOn(useMobileTasksStore(), 'loadRecentTasks').mockResolvedValue([])
+  const coursesStore = useMobileCourseStore()
+  const materialsStore = useMobileMaterialsStore()
+  coursesStore.courses = [{ id: '101' }, { id: '202' }] as any
+  materialsStore.listCourseId = '101'
+  materialsStore.items = [{ id: 'm1', name: '课件' }] as any
+  materialsStore.total = 1
+  materialsStore.detailCache = { '101:m1': { id: 'm1' } as any }
+
+  const page = setupPage(CourseDetail, { courseId: '101' }) as {
+    tabs: Array<{ key: string, label: string }>
+    switchTab: (tab: string) => void
+    handleForbidden: (message: string) => void
+  }
+  await vi.waitFor(() => expect(coursesStore.currentCourse?.id).toBe('101'))
+  expect(page.tabs.map(tab => tab.key)).toEqual(['overview', 'tasks', 'knowledge', 'materials', 'progress'])
+  expect(page.tabs.find(tab => tab.key === 'materials')?.label).toBe('资料')
+
+  page.switchTab('materials')
+  page.handleForbidden('无权访问该课程')
+  expect(materialsStore.listCourseId).toBe('')
+  expect(materialsStore.items).toEqual([])
+  expect(materialsStore.total).toBe(0)
+  expect(materialsStore.detailCache).toEqual({})
+  expect(coursesStore.currentCourse).toBeNull()
+  expect(coursesStore.detailErrorType).toBe('forbidden')
+  expect(coursesStore.courses.map(item => item.id)).toEqual(['202'])
+
+  // 重新建立缓存后卸载页面，同样应清理资料缓存
+  materialsStore.listCourseId = '101'
+  materialsStore.items = [{ id: 'm1' }] as any
+  materialsStore.total = 1
+  materialsStore.detailCache = { '101:m1': { id: 'm1' } as any, '202:m2': { id: 'm2' } as any }
+  hooks.onUnload.mock.calls.at(-1)![0]()
+  expect(materialsStore.listCourseId).toBe('')
+  expect(materialsStore.items).toEqual([])
+  expect(materialsStore.detailCache).toEqual({ '202:m2': { id: 'm2' } })
 })

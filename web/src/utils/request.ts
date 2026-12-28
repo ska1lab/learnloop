@@ -36,6 +36,8 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     skipAuthRefresh?: boolean
     idempotentRetry?: boolean
+    /** 受保护二进制文件响应（如课程资料原件）：仅在非 JSON 成功响应时原样返回字节 */
+    binaryResponse?: boolean
     _retried?: boolean
     _requestUserId?: string
     _requestLoginEpoch?: number
@@ -90,7 +92,7 @@ function isSafeToRetry(config?: InternalAxiosRequestConfig): boolean {
   if (config.idempotentRetry === true) {
     return true
   }
-  return Boolean(config.headers?.['Idempotency-Key'])
+  return Boolean(config.headers?.['Idempotency-Key'] ?? config.headers?.['idempotency-key'])
 }
 
 async function runSingleFlightRefresh(): Promise<RefreshResult> {
@@ -363,6 +365,18 @@ export async function downloadAvatar(url: string): Promise<Blob> {
 rawClient.interceptors.response.use(
   async (response) => {
     const httpStatus = response.status
+    if (response.config?.binaryResponse === true && response.data instanceof ArrayBuffer) {
+      const binaryContentType = String(response.headers['content-type'] ?? '').toLowerCase()
+      // 仅将 200/206 且非 JSON/HTML 的响应视为有效二进制原件；其他响应继续按统一契约解析或报错
+      if (
+        (httpStatus === 200 || httpStatus === 206) &&
+        binaryContentType.length > 0 &&
+        !binaryContentType.includes('json') &&
+        !binaryContentType.includes('text/html')
+      ) {
+        return response
+      }
+    }
     if (
       response.config?.responseType === 'arraybuffer' &&
       response.data instanceof ArrayBuffer &&
@@ -543,4 +557,58 @@ export async function request<T>(config: AxiosRequestConfig): Promise<T> {
 export async function requestRaw<T>(config: AxiosRequestConfig): Promise<CommonResult<T>> {
   const response = await rawClient.request<CommonResult<T>>(config)
   return response.data
+}
+
+export interface ProtectedBinaryResponse {
+  status: number
+  data: ArrayBuffer
+  contentType: string
+  contentDisposition: string | null
+  contentRange: string | null
+}
+
+function headerString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null
+}
+
+/**
+ * 以当前登录令牌请求受保护二进制原件（支持 HTTP Range 分段）。
+ * 不把令牌放入 URL，不缓存响应；401 复用统一刷新/失权流程，业务错误按 JSON 统一契约抛出。
+ */
+export async function fetchProtectedBinary(
+  url: string,
+  options: {
+    range?: string
+    signal?: AbortSignal
+    timeout?: number
+  } = {},
+): Promise<ProtectedBinaryResponse> {
+  const headers: Record<string, string> = {}
+  if (options.range) {
+    headers.Range = options.range
+  }
+  const response = await rawClient.request<ArrayBuffer>({
+    url,
+    method: 'GET',
+    responseType: 'arraybuffer',
+    headers,
+    signal: options.signal,
+    timeout: options.timeout ?? 120000,
+    binaryResponse: true,
+  })
+  if (!(response.data instanceof ArrayBuffer)) {
+    throw new ApiError({
+      kind: 'invalid_response',
+      code: null,
+      httpStatus: response.status,
+      message: '文件响应格式无效',
+    })
+  }
+  return {
+    status: response.status,
+    data: response.data,
+    contentType: String(response.headers['content-type'] ?? ''),
+    contentDisposition: headerString(response.headers['content-disposition']),
+    contentRange: headerString(response.headers['content-range']),
+  }
 }
