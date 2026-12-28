@@ -109,7 +109,7 @@ CREATE TABLE rag_qa_turn (
     update_time           TIMESTAMP    NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
     CONSTRAINT uk_rag_qa_turn_user_request UNIQUE (user_id, request_key),
     CONSTRAINT uk_rag_qa_turn_course_id UNIQUE (course_id, id),
-    CONSTRAINT uk_rag_qa_turn_conversation_id UNIQUE (conversation_id, id),
+    CONSTRAINT uk_rag_qa_turn_course_conv_id UNIQUE (course_id, conversation_id, id),
     CONSTRAINT fk_rag_qa_turn_conversation
         FOREIGN KEY (course_id, conversation_id)
         REFERENCES rag_conversation (course_id, id) ON DELETE CASCADE,
@@ -194,8 +194,8 @@ CREATE TABLE rag_qa_evidence (
     CONSTRAINT uk_rag_qa_evidence_turn_chunk UNIQUE (turn_id, chunk_id),
     CONSTRAINT uk_rag_qa_evidence_turn_id UNIQUE (turn_id, id),
     CONSTRAINT fk_rag_qa_evidence_turn
-        FOREIGN KEY (course_id, turn_id)
-        REFERENCES rag_qa_turn (course_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (course_id, conversation_id, turn_id)
+        REFERENCES rag_qa_turn (course_id, conversation_id, id) ON DELETE CASCADE,
     CONSTRAINT fk_rag_qa_evidence_material
         FOREIGN KEY (course_id, material_id)
         REFERENCES course_material (course_id, id) ON DELETE RESTRICT,
@@ -237,14 +237,18 @@ CREATE INDEX idx_rag_qa_citation_evidence
     ON rag_qa_citation (evidence_id);
 
 CREATE TABLE rag_qa_turn_history (
+    course_id       BIGINT  NOT NULL,
+    conversation_id BIGINT  NOT NULL,
     turn_id         BIGINT  NOT NULL,
     history_turn_id BIGINT  NOT NULL,
     position        INTEGER NOT NULL,
     PRIMARY KEY (turn_id, history_turn_id),
     CONSTRAINT fk_rag_qa_turn_history_turn
-        FOREIGN KEY (turn_id) REFERENCES rag_qa_turn (id) ON DELETE CASCADE,
+        FOREIGN KEY (course_id, conversation_id, turn_id)
+        REFERENCES rag_qa_turn (course_id, conversation_id, id) ON DELETE CASCADE,
     CONSTRAINT fk_rag_qa_turn_history_history
-        FOREIGN KEY (history_turn_id) REFERENCES rag_qa_turn (id) ON DELETE CASCADE,
+        FOREIGN KEY (course_id, conversation_id, history_turn_id)
+        REFERENCES rag_qa_turn (course_id, conversation_id, id) ON DELETE CASCADE,
     CONSTRAINT chk_rag_qa_turn_history_self CHECK (turn_id <> history_turn_id),
     CONSTRAINT chk_rag_qa_turn_history_position CHECK (position >= 1)
 );

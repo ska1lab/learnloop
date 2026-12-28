@@ -72,6 +72,7 @@ public class QaTurnWorker {
         try {
             claimService.expireOverdue();
             claimService.renewLeases(leaseOwner);
+            claimService.recoverExpiredLeases();
             List<RagQaTurn> claimed = claimService.claimAvailable(leaseOwner, properties.getGlobalConcurrency());
             for (RagQaTurn turn : claimed) {
                 submit(turn);
@@ -104,7 +105,7 @@ public class QaTurnWorker {
         try {
             executor.execute(() -> runner.run(turn));
         } catch (RejectedExecutionException ex) {
-            claimService.releaseClaim(turn.getId());
+            claimService.releaseClaim(turn.getId(), leaseOwner);
             log.warn("[qa][worker pool rejected turnId={}]", turn.getId());
         }
     }

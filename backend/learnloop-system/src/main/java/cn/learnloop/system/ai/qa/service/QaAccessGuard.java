@@ -7,6 +7,7 @@ import cn.learnloop.system.course.domain.entity.Course;
 import cn.learnloop.system.course.domain.entity.CourseMember;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseMemberStatus;
+import cn.learnloop.system.course.domain.enums.CourseStatus;
 import cn.learnloop.system.course.mapper.CourseMapper;
 import cn.learnloop.system.course.mapper.CourseMemberMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
@@ -81,6 +82,12 @@ public class QaAccessGuard {
         }
         CourseAccessRequirement requirement = new CourseAccessRequirement(role, false, null, action);
         CourseAccessContext context = courseAccessService.requireAccess(actor, courseId, requirement, meta, requestPath);
+        if (!isCourseVisibleToRole(context.course(), role.name())) {
+            courseAccessService.recordAccessDenied(
+                    actor, courseId, context.course().getCourseNo(), action,
+                    CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath, null);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        }
         try {
             if (!isSessionActive(actor.getSessionId(), actor.getUserId(), role)) {
                 courseAccessService.recordAccessDenied(
@@ -113,10 +120,24 @@ public class QaAccessGuard {
                     actor, courseId, null, action, CourseAccessService.REASON_USER_NOT_ELIGIBLE, meta, requestPath, null);
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         }
-        return courseAccessService.lockAndRequireAccessInTx(
+        CourseAccessContext context = courseAccessService.lockAndRequireAccessInTx(
                 actor, courseId,
                 new CourseAccessRequirement(role, false, null, action),
                 permissionCode, meta, requestPath);
+        if (!isCourseVisibleToRole(context.course(), role.name())) {
+            throw new CourseAccessDeniedInTxException(
+                    actor.getUserId(),
+                    actor.getSessionId(),
+                    actor.getClientType(),
+                    meta != null ? meta.clientIp() : null,
+                    courseId,
+                    context.course().getCourseNo(),
+                    action,
+                    CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE,
+                    requestPath,
+                    null);
+        }
+        return context;
     }
 
     public TurnPrincipalCheck checkTurnPrincipal(Long userId, Long courseId, Long sessionId) {
@@ -139,6 +160,10 @@ public class QaAccessGuard {
             }
             String role = member.getMemberRole();
             if (!roleMatchesUserType(role, user.getUserType())) {
+                recordAsyncAccessDenied(userId, courseId, sessionId, "ASYNC_QA_TURN", "ACCESS_REVOKED");
+                return TurnPrincipalCheck.invalid("ACCESS_REVOKED");
+            }
+            if (!isCourseVisibleToRole(course, role)) {
                 recordAsyncAccessDenied(userId, courseId, sessionId, "ASYNC_QA_TURN", "ACCESS_REVOKED");
                 return TurnPrincipalCheck.invalid("ACCESS_REVOKED");
             }
@@ -218,5 +243,19 @@ public class QaAccessGuard {
     public static boolean roleMatchesUserType(String memberRole, String userType) {
         return (CourseMemberRole.TEACHER.name().equals(memberRole) && UserType.TEACHER.getCode().equals(userType))
                 || (CourseMemberRole.STUDENT.name().equals(memberRole) && UserType.STUDENT.getCode().equals(userType));
+    }
+
+    public static boolean isCourseVisibleToRole(Course course, String memberRole) {
+        if (course == null) {
+            return false;
+        }
+        if (CourseMemberRole.TEACHER.name().equals(memberRole)) {
+            return true;
+        }
+        if (CourseMemberRole.STUDENT.name().equals(memberRole)) {
+            CourseStatus status = CourseStatus.fromCode(course.getStatus());
+            return status == CourseStatus.ONGOING || status == CourseStatus.ARCHIVED;
+        }
+        return false;
     }
 }

@@ -4,9 +4,12 @@ import cn.learnloop.system.ai.indexing.service.IndexJobClaimService;
 import cn.learnloop.system.ai.indexing.service.IndexJobRunner;
 import cn.learnloop.system.ai.material.maintenance.MaterialMaintenanceService;
 import cn.learnloop.system.ai.qa.config.QaProperties;
+import cn.learnloop.system.ai.qa.domain.enums.QaBusinessResult;
 import cn.learnloop.system.ai.qa.maintenance.QaMaintenanceService;
+import cn.learnloop.system.ai.qa.service.QaDeliveryService;
 import cn.learnloop.system.ai.qa.service.QaTurnClaimService;
 import cn.learnloop.system.ai.qa.service.QaTurnWorker;
+import cn.learnloop.system.ai.qa.support.CitationValidator;
 import cn.learnloop.web.support.TestRedisClientFactory;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -121,6 +124,9 @@ class RagQaPostgresTest {
     private QaTurnClaimService qaTurnClaimService;
 
     @Autowired
+    private QaDeliveryService qaDeliveryService;
+
+    @Autowired
     private QaMaintenanceService qaMaintenanceService;
 
     @Autowired
@@ -193,6 +199,10 @@ class RagQaPostgresTest {
             EMBED_HITS.incrementAndGet();
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             String model = extractModel(body);
+            if (model.isBlank() || "unknown".equals(model) || "null".equals(model) || model.startsWith("text-embedding-")) {
+                respond(exchange, 404, "{\"error\":{\"message\":\"model not found\",\"type\":\"invalid_request_error\"}}");
+                return;
+            }
             JsonNode root = JSON.readTree(body);
             JsonNode inputNode = root.path("input");
             List<String> inputs = new ArrayList<>();
@@ -1473,6 +1483,308 @@ class RagQaPostgresTest {
         assertTrue(deleteResult.path("answerText").isNull());
         pool.shutdownNow();
         CHAT_MODE.set("NORMAL");
+    }
+
+    @Test
+    void preparingCourseBlocksStudentsWhileAllowingTeachersAndSharedStudentSameNameIsolation() throws Exception {
+        seedUser("qa_admin8", "Admin", "admin", "admin");
+        seedUser("qa_teacher8", "Teacher", "teacher", "teacher");
+        long studentId = seedUser("qa_student8", "Student", "student", "student");
+        String adminToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_admin8");
+        String teacherToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_teacher8");
+        String studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student8");
+        configureEmbeddingModel(adminToken, "qa-embed8", "embed-h");
+        configureChatModel(adminToken, "qa-chat8", "chat-h");
+
+        // High #1: PREPARING course with pre-enrolled student and indexed ALL_COURSE material.
+        long prepCourse = createCourse(teacherToken, "Prep Hidden", "Class P");
+        insertStudentMember(prepCourse, studentId);
+        long prepMat = Long.parseLong(uploadMaterial(teacherToken, prepCourse, "Lecture 1", "prep.txt",
+                "ALPHA preparing secret content.", "q8-up-prep"));
+        grantVisibility(teacherToken, prepCourse, prepMat, "ALL_COURSE");
+        indexNextJob();
+        EMBED_HITS.set(0);
+        CHAT_HITS.set(0);
+
+        HttpResponse<byte[]> studentPrepResp = send(studentToken, MOBILE_ORIGIN, "POST",
+                "/api/mobile/courses/" + prepCourse + "/conversations",
+                "{\"question\":\"leak prep?\",\"scope\":{\"type\":\"ALL_COURSE\"}}",
+                Map.of("Idempotency-Key", "q8-prep-student"));
+        assertEquals(403, studentPrepResp.statusCode());
+        assertEquals(0, EMBED_HITS.get());
+        assertEquals(0, CHAT_HITS.get());
+        assertEquals(0, queryLong("SELECT COUNT(*) FROM rag_qa_turn WHERE course_id = " + prepCourse));
+        assertTrue(queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ACCESS_DENIED' "
+                + "AND actor_user_id = " + studentId + " AND detail->>'courseId' = '" + prepCourse + "'") >= 1);
+
+        // Teacher may still ask in PREPARING course for lesson preparation.
+        HttpResponse<byte[]> teacherPrepResp = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + prepCourse + "/conversations",
+                "{\"question\":\"teacher prep check\",\"scope\":{\"type\":\"ALL_COURSE\"}}",
+                Map.of("Idempotency-Key", "q8-prep-teacher"));
+        assertOk(teacherPrepResp);
+        String teacherPrepTurn = json(teacherPrepResp).path("data").path("turn").path("id").asText();
+        assertEquals(1, qaTurnWorker.runPendingInline(1));
+        assertEquals("ANSWERED", queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + teacherPrepTurn));
+
+        // H02: shared student enrolled in both C1 and C2 with same-named, same-vector materials.
+        long c1 = createOpenCourse(teacherToken, "Database Principles", "Class 1", studentId);
+        long c2 = createOpenCourse(teacherToken, "Database Principles", "Class 2", studentId);
+        long matC1 = Long.parseLong(uploadMaterial(teacherToken, c1, "Lecture 1", "lec1.txt",
+                "C1_ONLY_FACT transaction rule.", "q8-up-c1"));
+        long matC2 = Long.parseLong(uploadMaterial(teacherToken, c2, "Lecture 1", "lec1.txt",
+                "C2_ONLY_FACT transaction rule.", "q8-up-c2"));
+        grantVisibility(teacherToken, c1, matC1, "ALL_COURSE");
+        grantVisibility(teacherToken, c2, matC2, "ALL_COURSE");
+        indexNextJob();
+        indexNextJob();
+        CHAT_REQUESTS.clear();
+
+        String baseC1 = "/api/mobile/courses/" + c1;
+        String convC1 = createConversation(studentToken, baseC1, "same name course isolation", "q8-h02-c1");
+        String turnC1 = latestTurn(studentToken, baseC1, convC1);
+        assertEquals(1, qaTurnWorker.runPendingInline(1));
+        JsonNode turnC1Data = getTurn(studentToken, MOBILE_ORIGIN, baseC1, convC1, turnC1);
+        assertEquals("ANSWERED", turnC1Data.path("businessResult").asText());
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM rag_qa_evidence WHERE turn_id = " + turnC1
+                + " AND material_id = " + matC1));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM rag_qa_evidence WHERE turn_id = " + turnC1
+                + " AND material_id = " + matC2));
+        assertTrue(CHAT_REQUESTS.get(CHAT_REQUESTS.size() - 1).contains("C1_ONLY_FACT"));
+        assertFalse(CHAT_REQUESTS.get(CHAT_REQUESTS.size() - 1).contains("C2_ONLY_FACT"));
+    }
+
+    @Test
+    void periodicTickRecoversExpiredLeasesAndRejectsStaleWorkerWrites() throws Exception {
+        seedUser("qa_admin9", "Admin", "admin", "admin");
+        seedUser("qa_teacher9", "Teacher", "teacher", "teacher");
+        long studentId = seedUser("qa_student9", "Student", "student", "student");
+        String adminToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_admin9");
+        String teacherToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_teacher9");
+        String studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student9");
+        configureEmbeddingModel(adminToken, "qa-embed9", "embed-i");
+        configureChatModel(adminToken, "qa-chat9", "chat-i");
+        long courseId = createOpenCourse(teacherToken, "Lease Course", "Class 9", studentId);
+        long matId = Long.parseLong(uploadMaterial(teacherToken, courseId, "M9", "m9.txt",
+                "ALPHA lease recovery content.", "q9-up-1"));
+        grantVisibility(teacherToken, courseId, matId, "ALL_COURSE");
+        indexNextJob();
+        String base = "/api/mobile/courses/" + courseId;
+        qaProperties.setPerUserConcurrency(3);
+
+        String liveConv = createConversation(studentToken, base, "live worker turn", "q9-live");
+        long liveTurn = Long.parseLong(latestTurn(studentToken, base, liveConv));
+        String expGenConv = createConversation(studentToken, base, "expired gen turn", "q9-exp-gen");
+        long expGenTurn = Long.parseLong(latestTurn(studentToken, base, expGenConv));
+        exec("UPDATE rag_qa_turn SET execution_status = 'GENERATING', worker_instance = 'other-instance', "
+                + "lease_expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '5 minutes', "
+                + "generation_started_at = CURRENT_TIMESTAMP AT TIME ZONE 'UTC' WHERE id = " + liveTurn);
+        exec("UPDATE rag_qa_turn SET execution_status = 'GENERATING', worker_instance = 'dead-instance', "
+                + "lease_expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 minute', "
+                + "generation_started_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '2 minutes' "
+                + "WHERE id = " + expGenTurn);
+        String expRetConv = createConversation(studentToken, base, "expired ret turn", "q9-exp-ret");
+        long expRetTurn = Long.parseLong(latestTurn(studentToken, base, expRetConv));
+        exec("UPDATE rag_qa_turn SET execution_status = 'RETRIEVING', worker_instance = 'dead-instance', "
+                + "lease_expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 minute', "
+                + "started_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '2 minutes', "
+                + "generation_started_at = NULL WHERE id = " + expRetTurn);
+
+        qaProperties.setGlobalConcurrency(1);
+        qaProperties.setEnabled(true);
+        try {
+            qaTurnWorker.tick();
+        } finally {
+            qaProperties.setEnabled(false);
+            qaProperties.setGlobalConcurrency(8);
+        }
+
+        // Expired GENERATING failed; expired RETRIEVING returned to PENDING (not claimed due to cap=1); live untouched.
+        assertEquals("FAILED", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + expGenTurn));
+        assertEquals("PROCESS_RESTARTED", queryString("SELECT failure_code FROM rag_qa_turn WHERE id = " + expGenTurn));
+        assertEquals("PENDING", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + expRetTurn));
+        assertNull(queryString("SELECT worker_instance FROM rag_qa_turn WHERE id = " + expRetTurn));
+        assertEquals("GENERATING", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + liveTurn));
+        assertEquals("other-instance", queryString("SELECT worker_instance FROM rag_qa_turn WHERE id = " + liveTurn));
+
+        // Stale worker cannot overwrite a turn owned by another worker.
+        QaDeliveryService.DeliveryOutcome staleBusiness = qaDeliveryService.completeBusinessWithAccessCheck(
+                liveTurn, "stale-worker", QaBusinessResult.NO_AVAILABLE_MATERIAL,
+                null, null, null, null, null);
+        assertFalse(staleBusiness.delivered());
+        assertEquals("GENERATING", staleBusiness.terminalStatus());
+        QaDeliveryService.DeliveryOutcome staleAnswer = qaDeliveryService.deliverAnswered(
+                liveTurn, "stale-worker",
+                CitationValidator.ValidationResult.valid(QaBusinessResult.ANSWERED, "fake [1]", List.of(1)),
+                false, 1, 1, 2, 10L);
+        assertFalse(staleAnswer.delivered());
+        assertEquals("GENERATING", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + liveTurn));
+        assertEquals("other-instance", queryString("SELECT worker_instance FROM rag_qa_turn WHERE id = " + liveTurn));
+        assertNull(queryString("SELECT answer_text FROM rag_qa_turn WHERE id = " + liveTurn));
+
+        // Expired RETRIEVING turn can now be claimed and completed normally.
+        assertEquals(1, qaTurnWorker.runPendingInline(1));
+        assertEquals("ANSWERED", queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + expRetTurn));
+    }
+
+    @Test
+    void historyDependencyReauthBeforeRepairAndInFlightVectorSpaceSwitch() throws Exception {
+        seedUser("qa_admin10", "Admin", "admin", "admin");
+        seedUser("qa_teacher10", "Teacher", "teacher", "teacher");
+        long studentId = seedUser("qa_student10", "Student", "student", "student");
+        String adminToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_admin10");
+        String teacherToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_teacher10");
+        String studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student10");
+        configureEmbeddingModel(adminToken, "qa-embed10", "embed-j");
+        configureChatModel(adminToken, "qa-chat10", "chat-j");
+        long courseId = createOpenCourse(teacherToken, "Reauth Space Course", "Class 10", studentId);
+        long matA = Long.parseLong(uploadMaterial(teacherToken, courseId, "Mat A", "a.txt",
+                "ALPHA reliable transport content.", "q10-up-a"));
+        long matB = Long.parseLong(uploadMaterial(teacherToken, courseId, "Mat B", "b.txt",
+                "BETA congestion control content.", "q10-up-b"));
+        grantVisibility(teacherToken, courseId, matA, "ALL_COURSE");
+        grantVisibility(teacherToken, courseId, matB, "ALL_COURSE");
+        indexNextJob();
+        indexNextJob();
+        String base = "/api/mobile/courses/" + courseId;
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+
+        // Medium #3: turn 1 uses A (un-cited) + B; turn 2 uses turn 1 as history and retrieves only B.
+        // Revoking A before CITATION_REPAIR must block the second Chat call and yield EVIDENCE_CHANGED.
+        String conv = createConversation(studentToken, base, "Explain BOTH topics", "q10-t1");
+        String turn1 = latestTurn(studentToken, base, conv);
+        assertEquals(1, qaTurnWorker.runPendingInline(1));
+        assertEquals("ANSWERED", queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + turn1));
+
+        CHAT_HITS.set(0);
+        CountDownLatch arrived = prepareSlowChat("SLOW_INVALID");
+        HttpResponse<byte[]> turn2Resp = send(studentToken, MOBILE_ORIGIN, "POST",
+                base + "/conversations/" + conv + "/turns",
+                "{\"question\":\"what about BETA detail\"}", Map.of("Idempotency-Key", "q10-t2"));
+        assertOk(turn2Resp);
+        String turn2 = json(turn2Resp).path("data").path("id").asText();
+        Future<?> turn2Future = pool.submit(() -> qaTurnWorker.runPendingInline(1));
+        assertTrue(arrived.await(8, TimeUnit.SECONDS));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM rag_qa_turn_history WHERE turn_id = " + turn2
+                + " AND history_turn_id = " + turn1));
+        grantVisibility(teacherToken, courseId, matA, "TEACHER_ONLY");
+        CHAT_RELEASE.get().countDown();
+        turn2Future.get(10, TimeUnit.SECONDS);
+        JsonNode turn2Data = getTurn(studentToken, MOBILE_ORIGIN, base, conv, turn2);
+        assertEquals("EVIDENCE_CHANGED", turn2Data.path("businessResult").asText());
+        assertTrue(turn2Data.path("answerText").isNull());
+        assertEquals(1, CHAT_HITS.get(), "repair call must not be sent after history dependency revocation");
+        grantVisibility(teacherToken, courseId, matA, "ALL_COURSE");
+        CHAT_MODE.set("NORMAL");
+
+        // Medium #4 (a): in-flight space retirement & REBUILD_REQUIRED during slow Chat returning INSUFFICIENT_EVIDENCE.
+        long spaceId = queryLong("SELECT embedding_space_id FROM ai_model_config_version "
+                + "WHERE status = 'ACTIVE' AND model_type = 'EMBEDDING'");
+        arrived = prepareSlowChat();
+        String spaceConv = createConversation(studentToken, base, "MODEL_INSUFFICIENT space switch", "q10-space-1");
+        String spaceTurn = latestTurn(studentToken, base, spaceConv);
+        Future<?> spaceFuture = pool.submit(() -> qaTurnWorker.runPendingInline(1));
+        assertTrue(arrived.await(8, TimeUnit.SECONDS));
+        exec("UPDATE ai_embedding_space SET retired_at = CURRENT_TIMESTAMP AT TIME ZONE 'UTC' WHERE id = " + spaceId);
+        exec("INSERT INTO rag_course_index_state (course_id, state, required_space_id, required_at, required_by, version) "
+                + "VALUES (" + courseId + ", 'REBUILD_REQUIRED', " + spaceId + ", CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 1, 1)");
+        CHAT_RELEASE.get().countDown();
+        spaceFuture.get(10, TimeUnit.SECONDS);
+        JsonNode spaceData = getTurn(studentToken, MOBILE_ORIGIN, base, spaceConv, spaceTurn);
+        assertEquals("INDEX_REBUILD_REQUIRED", spaceData.path("businessResult").asText());
+        assertTrue(spaceData.path("answerText").isNull());
+
+        // Medium #4 (b): directEvidence-empty INSUFFICIENT_EVIDENCE refusal must still yield INDEX_REBUILD_REQUIRED
+        // if the course was paused or space retired before delivery.
+        String noHitConv = createConversation(studentToken, base, "NOHIT after pause", "q10-space-2");
+        long noHitTurn = Long.parseLong(latestTurn(studentToken, base, noHitConv));
+        exec("UPDATE rag_qa_turn SET execution_status = 'VALIDATING', worker_instance = 'test-owner', "
+                + "lease_expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '5 minutes', "
+                + "embedding_space_id = " + spaceId + " WHERE id = " + noHitTurn);
+        QaDeliveryService.DeliveryOutcome refusalOutcome = qaDeliveryService.completeBusinessWithAccessCheck(
+                noHitTurn, "test-owner", QaBusinessResult.INSUFFICIENT_EVIDENCE,
+                CitationValidator.INSUFFICIENT_ANSWER, spaceId, 0.50, null, 10);
+        assertEquals("INDEX_REBUILD_REQUIRED", refusalOutcome.businessResult());
+        assertEquals("INDEX_REBUILD_REQUIRED",
+                queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + noHitTurn));
+        assertNull(queryString("SELECT answer_text FROM rag_qa_turn WHERE id = " + noHitTurn));
+        pool.shutdownNow();
+        CHAT_MODE.set("NORMAL");
+    }
+
+    @Test
+    void compositeForeignKeysAndTransactionalScopeReplay() throws Exception {
+        seedUser("qa_admin11", "Admin", "admin", "admin");
+        seedUser("qa_teacher11", "Teacher", "teacher", "teacher");
+        long studentId = seedUser("qa_student11", "Student", "student", "student");
+        String adminToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_admin11");
+        String teacherToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_teacher11");
+        String studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student11");
+        configureEmbeddingModel(adminToken, "qa-embed11", "embed-k");
+        configureChatModel(adminToken, "qa-chat11", "chat-k");
+        long course1 = createOpenCourse(teacherToken, "FK Course 1", "Class 1", studentId);
+        long course2 = createOpenCourse(teacherToken, "FK Course 2", "Class 2", studentId);
+        long mat1 = Long.parseLong(uploadMaterial(teacherToken, course1, "M11-1", "m11-1.txt",
+                "ALPHA scope replay content.", "q11-up-1"));
+        long mat2 = Long.parseLong(uploadMaterial(teacherToken, course2, "M11-2", "m11-2.txt",
+                "BETA other course content.", "q11-up-2"));
+        grantVisibility(teacherToken, course1, mat1, "ALL_COURSE");
+        grantVisibility(teacherToken, course2, mat2, "ALL_COURSE");
+        indexNextJob();
+        indexNextJob();
+        String base1 = "/api/mobile/courses/" + course1;
+
+        // Low #6: create conversation with MATERIALS scope, then revoke material visibility.
+        String createBody = "{\"question\":\"scoped replay\",\"scope\":{\"type\":\"MATERIALS\",\"materialIds\":[\""
+                + mat1 + "\"]}}";
+        HttpResponse<byte[]> created = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
+                createBody, Map.of("Idempotency-Key", "q11-replay"));
+        assertOk(created);
+        long conv1 = json(created).path("data").path("conversation").path("id").asLong();
+        long turn1 = json(created).path("data").path("turn").path("id").asLong();
+        assertEquals(1, qaTurnWorker.runPendingInline(1));
+        grantVisibility(teacherToken, course1, mat1, "TEACHER_ONLY");
+
+        // Same Idempotency-Key + same body still replays original conversation/turn after revocation.
+        HttpResponse<byte[]> replayed = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
+                createBody, Map.of("Idempotency-Key", "q11-replay"));
+        assertOk(replayed);
+        assertEquals(conv1, json(replayed).path("data").path("conversation").path("id").asLong());
+        assertEquals(turn1, json(replayed).path("data").path("turn").path("id").asLong());
+        assertEquals(1, queryLong("SELECT COUNT(*) FROM rag_qa_turn WHERE course_id = " + course1));
+
+        // New Idempotency-Key with revoked material fails 300406; cross-course material fails 300406 + independent audit.
+        HttpResponse<byte[]> freshRevoked = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
+                createBody, Map.of("Idempotency-Key", "q11-new"));
+        assertEquals(300406, json(freshRevoked).get("code").asInt());
+        HttpResponse<byte[]> crossCourse = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
+                "{\"question\":\"cross\",\"scope\":{\"type\":\"MATERIALS\",\"materialIds\":[\"" + mat2 + "\"]}}",
+                Map.of("Idempotency-Key", "q11-cross"));
+        assertEquals(300406, json(crossCourse).get("code").asInt());
+        assertTrue(queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ACCESS_DENIED' "
+                + "AND reason_code = 'COURSE_RESOURCE_MISMATCH' AND actor_user_id = " + studentId
+                + " AND detail->>'courseId' = '" + course1 + "'") >= 1);
+
+        // Low #5: PostgreSQL composite FKs reject mismatched conversation_id on evidence and cross-conversation history edges.
+        long conv2 = Long.parseLong(createConversation(studentToken, base1, "other conv", "q11-conv2"));
+        long turn2 = Long.parseLong(latestTurn(studentToken, base1, String.valueOf(conv2)));
+        long version1 = queryLong("SELECT current_version_id FROM course_material WHERE id = " + mat1);
+        long spaceId = queryLong("SELECT embedding_space_id FROM ai_model_config_version "
+                + "WHERE status = 'ACTIVE' AND model_type = 'EMBEDDING'");
+        java.sql.SQLException evEx = org.junit.jupiter.api.Assertions.assertThrows(
+                java.sql.SQLException.class,
+                () -> exec("INSERT INTO rag_qa_evidence (turn_id, course_id, conversation_id, material_id, "
+                        + "version_id, chunk_set_id, chunk_id, space_id, material_name, version_no, chunk_index, "
+                        + "unit_index, display_location, location, snippet, similarity, evidence_rank) VALUES ("
+                        + turn1 + ", " + course1 + ", " + conv2 + ", " + mat1 + ", " + version1
+                        + ", 1, 99999, " + spaceId + ", 'M', 1, 0, 0, 'p1', '{}'::jsonb, 's', 0.9, 99)"));
+        assertEquals("23503", evEx.getSQLState());
+
+        java.sql.SQLException histEx = org.junit.jupiter.api.Assertions.assertThrows(
+                java.sql.SQLException.class,
+                () -> exec("INSERT INTO rag_qa_turn_history (course_id, conversation_id, turn_id, history_turn_id, position) "
+                        + "VALUES (" + course1 + ", " + conv2 + ", " + turn2 + ", " + turn1 + ", 1)"));
+        assertEquals("23503", histEx.getSQLState());
     }
 
     private CountDownLatch prepareSlowChat() {

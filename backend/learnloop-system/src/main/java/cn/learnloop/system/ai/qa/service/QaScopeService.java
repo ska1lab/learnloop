@@ -50,12 +50,7 @@ public class QaScopeService {
     private final QaConversationMapper conversationMapper;
     private final CourseAccessService courseAccessService;
 
-    public ResolvedScope resolveForCreate(LoginUser actor,
-                                          QaAccessGuard.QaPrincipal principal,
-                                          QaScopeBO bo,
-                                          String action,
-                                          HttpRequestMeta meta,
-                                          String requestPath) {
+    public ResolvedScope parseAndNormalizeScope(QaScopeBO bo) {
         if (bo == null) {
             return new ResolvedScope(QaScopeType.ALL_COURSE, List.of(), null);
         }
@@ -87,11 +82,7 @@ public class QaScopeService {
                     throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
                             "资料范围需要指定 1 到 5 份资料");
                 }
-                List<Long> normalized = normalizeMaterialIds(materialIds);
-                for (Long materialId : normalized) {
-                    validateScopedMaterial(actor, principal, materialId, action, meta, requestPath, true);
-                }
-                yield new ResolvedScope(type, normalized, null);
+                yield new ResolvedScope(type, normalizeMaterialIds(materialIds), null);
             }
             case KNOWLEDGE_POINT -> {
                 if (materialIds != null && !materialIds.isEmpty()) {
@@ -102,14 +93,71 @@ public class QaScopeService {
                     throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST,
                             "知识点范围需要提供有效的 knowledgePointId");
                 }
-                KnowledgePoint point = knowledgePointMapper.selectAnyById(knowledgePointId);
+                yield new ResolvedScope(type, List.of(), knowledgePointId);
+            }
+        };
+    }
+
+    public void validateResolvedScopeForCreateInTx(LoginUser actor,
+                                                   QaAccessGuard.QaPrincipal principal,
+                                                   ResolvedScope scope,
+                                                   String action,
+                                                   HttpRequestMeta meta,
+                                                   String requestPath) {
+        if (scope == null || scope.type() == QaScopeType.ALL_COURSE) {
+            return;
+        }
+        switch (scope.type()) {
+            case MATERIALS -> {
+                for (Long materialId : scope.materialIds()) {
+                    CourseMaterial material = materialMapper.selectByIdAny(materialId);
+                    if (material == null || !Objects.equals(material.getCourseId(), principal.courseId())) {
+                        courseAccessService.verifyResourceBelongsToCourse(
+                                principal.courseId(), material == null ? null : material.getCourseId(),
+                                actor, "MATERIAL", action, meta, requestPath);
+                    }
+                    if (!materialAccessible(material, principal.courseId(), principal.memberRole())) {
+                        throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+                    }
+                }
+            }
+            case KNOWLEDGE_POINT -> {
+                KnowledgePoint point = knowledgePointMapper.selectAnyById(scope.knowledgePointId());
+                if (point == null || !Objects.equals(point.getCourseId(), principal.courseId())) {
+                    courseAccessService.verifyResourceBelongsToCourse(
+                            principal.courseId(), point == null ? null : point.getCourseId(),
+                            actor, "KNOWLEDGE_POINT", action, meta, requestPath);
+                }
+                validateKnowledgePointUsable(point);
+            }
+            default -> throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_INVALID);
+        }
+    }
+
+    public ResolvedScope resolveForCreate(LoginUser actor,
+                                          QaAccessGuard.QaPrincipal principal,
+                                          QaScopeBO bo,
+                                          String action,
+                                          HttpRequestMeta meta,
+                                          String requestPath) {
+        ResolvedScope scope = parseAndNormalizeScope(bo);
+        return switch (scope.type()) {
+            case ALL_COURSE -> scope;
+            case MATERIALS -> {
+                for (Long materialId : scope.materialIds()) {
+                    validateScopedMaterial(actor, principal, materialId, action, meta, requestPath, true);
+                }
+                yield scope;
+            }
+            case KNOWLEDGE_POINT -> {
+                KnowledgePoint point = knowledgePointMapper.selectAnyById(scope.knowledgePointId());
                 if (point == null || !Objects.equals(point.getCourseId(), principal.courseId())) {
                     auditResourceMismatch(actor, principal.courseId(), point == null ? null : point.getCourseId(),
                             "KNOWLEDGE_POINT", action, meta, requestPath);
                     throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
                 }
                 validateKnowledgePointUsable(point);
-                yield new ResolvedScope(type, List.of(), knowledgePointId);
+                yield scope;
             }
         };
     }

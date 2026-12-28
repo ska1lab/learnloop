@@ -25,6 +25,8 @@ public class RagQaTurn {
     private LocalDateTime completedAt;
     private LocalDateTime deadlineAt;
     private Long authSessionId;
+    private String workerInstance;
+    private LocalDateTime leaseExpiresAt;
     private Long embeddingSpaceId;
     private Double threshold;
     private Double topSimilarity;

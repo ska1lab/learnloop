@@ -15,6 +15,7 @@ import cn.learnloop.system.ai.qa.domain.entity.RagQaEvidence;
 import cn.learnloop.system.ai.qa.domain.entity.RagQaTurn;
 import cn.learnloop.system.ai.qa.domain.enums.QaBusinessResult;
 import cn.learnloop.system.ai.qa.domain.enums.QaExecutionStatus;
+import cn.learnloop.system.ai.qa.domain.enums.QaScopeType;
 import cn.learnloop.system.ai.qa.mapper.QaConversationMapper;
 import cn.learnloop.system.ai.qa.mapper.QaEvidenceMapper;
 import cn.learnloop.system.ai.qa.mapper.QaTurnMapper;
@@ -93,6 +94,7 @@ public class QaTurnRunner {
             return;
         }
         Long turnId = claimed.getId();
+        String workerOwner = claimed.getWorkerInstance();
         AiCallControl control = controlRegistry.register(turnId);
         ScheduledFuture<?> deadlineTask = null;
         try {
@@ -100,34 +102,41 @@ public class QaTurnRunner {
             if (turn == null || isTerminal(turn)) {
                 return;
             }
+            if (workerOwner == null || workerOwner.isBlank()) {
+                workerOwner = turn.getWorkerInstance();
+            }
+            if (workerOwner == null || workerOwner.isBlank()
+                    || !workerOwner.equals(turn.getWorkerInstance())) {
+                return;
+            }
             LocalDateTime now = nowUtc();
             long delayMs = Duration.between(now, turn.getDeadlineAt()).toMillis();
             if (delayMs <= 0) {
-                turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
+                turnMapper.markTimedOutIfActive(turnId, workerOwner, workerOwner, now);
                 return;
             }
             control.setRemainingBudget(Duration.ofMillis(delayMs));
             deadlineTask = deadlineScheduler.schedule(control::cancel, delayMs, TimeUnit.MILLISECONDS);
-            execute(turn, control);
+            execute(turn, workerOwner, control);
         } catch (ServiceException ex) {
             if (ex.getCode() != null && ex.getCode() == 503) {
                 log.warn("[qa][turn worker dependency unavailable turnId={}]", turnId);
-                markFailedQuietly(turnId, "QA_DEPENDENCY_UNAVAILABLE", null);
+                markFailedQuietly(turnId, workerOwner, "QA_DEPENDENCY_UNAVAILABLE", null);
                 return;
             }
             if (ex.getCode() != null && ex.getCode() == 403) {
                 log.warn("[qa][turn worker access denied turnId={}]", turnId);
-                markFailedQuietly(turnId, "ACCESS_REVOKED", null);
+                markFailedQuietly(turnId, workerOwner, "ACCESS_REVOKED", null);
                 return;
             }
             log.warn("[qa][turn service exception turnId={} code={}]", turnId, ex.getCode());
-            markFailedQuietly(turnId, "QA_INTERNAL_ERROR", null);
+            markFailedQuietly(turnId, workerOwner, "QA_INTERNAL_ERROR", null);
         } catch (DataAccessException ex) {
             log.warn("[qa][turn database error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
-            markFailedQuietly(turnId, "QA_DATABASE_UNAVAILABLE", null);
+            markFailedQuietly(turnId, workerOwner, "QA_DATABASE_UNAVAILABLE", null);
         } catch (RuntimeException ex) {
             log.warn("[qa][turn unexpected error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
-            markFailedQuietly(turnId, "QA_INTERNAL_ERROR", null);
+            markFailedQuietly(turnId, workerOwner, "QA_INTERNAL_ERROR", null);
         } finally {
             if (deadlineTask != null) {
                 deadlineTask.cancel(false);
@@ -136,15 +145,15 @@ public class QaTurnRunner {
         }
     }
 
-    private void execute(RagQaTurn turn, AiCallControl control) {
+    private void execute(RagQaTurn turn, String workerOwner, AiCallControl control) {
         Long turnId = turn.getId();
-        if (!stillActiveBeforeStage(turnId)) {
+        if (!stillActiveBeforeStage(turnId, workerOwner)) {
             return;
         }
         TurnPrincipalCheck principalCheck = accessGuard.checkTurnPrincipal(
                 turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId());
         if (!principalCheck.valid()) {
-            markFailedQuietly(turnId, principalCheck.failureCode(), null);
+            markFailedQuietly(turnId, workerOwner, principalCheck.failureCode(), null);
             return;
         }
         String memberRole = principalCheck.memberRole();
@@ -156,11 +165,11 @@ public class QaTurnRunner {
                 || conversation.getPurgedAt() != null) {
             accessGuard.recordAsyncAccessDenied(turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId(),
                     "EXECUTE_QA_TURN", "ACCESS_REVOKED");
-            markFailedQuietly(turnId, "ACCESS_REVOKED", null);
+            markFailedQuietly(turnId, workerOwner, "ACCESS_REVOKED", null);
             return;
         }
         if (!scopeService.isScopeValidForTurn(conversation, memberRole)) {
-            completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null, null, null, null, null);
+            completeBusiness(turnId, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, null, null, null, null, null);
             return;
         }
         RetrievalScope retrievalScope = scopeService.snapshotForConversation(conversation);
@@ -171,7 +180,7 @@ public class QaTurnRunner {
                 new RetrievalRequest(principal, retrievalScope, retrievalText, String.valueOf(turnId)),
                 AiCallPurpose.EMBEDDING,
                 control);
-        if (handleTerminalOrTimeout(turnId, control)) {
+        if (handleTerminalOrTimeout(turnId, workerOwner, control)) {
             return;
         }
         Long spaceId = retrieval.spaceId();
@@ -180,33 +189,33 @@ public class QaTurnRunner {
         Integer retrievalMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, retrieval.durationMs()));
         switch (retrieval.status()) {
             case NO_AVAILABLE_MATERIAL -> {
-                completeBusiness(turnId, QaBusinessResult.NO_AVAILABLE_MATERIAL, null,
+                completeBusiness(turnId, workerOwner, QaBusinessResult.NO_AVAILABLE_MATERIAL, null,
                         spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
             case INDEX_NOT_READY -> {
-                completeBusiness(turnId, QaBusinessResult.INDEX_NOT_READY, null,
+                completeBusiness(turnId, workerOwner, QaBusinessResult.INDEX_NOT_READY, null,
                         spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
             case INDEX_REBUILD_REQUIRED -> {
-                completeBusiness(turnId, QaBusinessResult.INDEX_REBUILD_REQUIRED, null,
+                completeBusiness(turnId, workerOwner, QaBusinessResult.INDEX_REBUILD_REQUIRED, null,
                         spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
             case MODEL_UNAVAILABLE -> {
-                completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                completeBusiness(turnId, workerOwner, QaBusinessResult.MODEL_UNAVAILABLE, null,
                         spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
             case ACCESS_DENIED -> {
                 accessGuard.recordAsyncAccessDenied(turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId(),
                         "EXECUTE_QA_TURN", "ACCESS_REVOKED");
-                markFailedQuietly(turnId, "ACCESS_REVOKED", null);
+                markFailedQuietly(turnId, workerOwner, "ACCESS_REVOKED", null);
                 return;
             }
             case FAILED -> {
-                handleRetrievalFailure(turnId, control, retrieval, spaceId, threshold, topSimilarity, retrievalMs);
+                handleRetrievalFailure(turnId, workerOwner, control, retrieval, spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
             case READY -> {
@@ -215,7 +224,7 @@ public class QaTurnRunner {
         }
         List<RetrievedChunk> candidates = retrieval.candidates();
         if (candidates == null || candidates.isEmpty()) {
-            completeBusiness(turnId, QaBusinessResult.INSUFFICIENT_EVIDENCE,
+            completeBusiness(turnId, workerOwner, QaBusinessResult.INSUFFICIENT_EVIDENCE,
                     CitationValidator.INSUFFICIENT_ANSWER, spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
@@ -233,24 +242,25 @@ public class QaTurnRunner {
                 evidenceBudget);
         List<RetrievedChunk> selected = selection.selected();
         if (selected.isEmpty()) {
-            completeBusiness(turnId, QaBusinessResult.INSUFFICIENT_EVIDENCE,
+            completeBusiness(turnId, workerOwner, QaBusinessResult.INSUFFICIENT_EVIDENCE,
                     CitationValidator.INSUFFICIENT_ANSWER, spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
         if (chatVersion == null) {
-            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+            completeBusiness(turnId, workerOwner, QaBusinessResult.MODEL_UNAVAILABLE, null,
                     spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
         if (retrieval.dimensions() == null || spaceId == null) {
-            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+            completeBusiness(turnId, workerOwner, QaBusinessResult.MODEL_UNAVAILABLE, null,
                     spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
         List<Long> chunkIds = selected.stream().map(RetrievedChunk::getChunkId).filter(Objects::nonNull).toList();
         if (!evidenceStillAuthorized(principal, retrievalScope, spaceId, retrieval.dimensions(), chunkIds)
-                || !scopeService.isScopeValidForTurn(conversation, memberRole)) {
-            completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null,
+                || !scopeService.isScopeValidForTurn(conversation, memberRole)
+                || !historyStillAuthorized(history, conversation, memberRole)) {
+            completeBusiness(turnId, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, null,
                     spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
@@ -270,23 +280,30 @@ public class QaTurnRunner {
                     historyTurn.getQuestion(), historyTurn.getAnswerText()));
         }
         QaPromptBuilder.PromptSpec promptSpec = promptBuilder.build(turn.getQuestion(), promptEvidence, promptHistory);
-        if (!beginGeneration(turn, selected, history, spaceId, effectiveThreshold,
+        if (!beginGeneration(turn, workerOwner, selected, history, spaceId, effectiveThreshold,
                 topSimilarity, retrievalMs, chatVersion)) {
-            handleTerminalOrTimeout(turnId, control);
+            handleTerminalOrTimeout(turnId, workerOwner, control);
             return;
         }
-        // H14：发出模型调用前复核证据授权、会话范围与 Chat 模型可用性
-        if (handleTerminalOrTimeout(turnId, control)) {
+        // H13/H14/H18：发出模型调用前复核主体/会话、证据授权、会话范围、历史前文依赖与 Chat 模型可用性
+        if (handleTerminalOrTimeout(turnId, workerOwner, control)) {
+            return;
+        }
+        TurnPrincipalCheck beforeChatCheck = accessGuard.checkTurnPrincipal(
+                turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId());
+        if (!beforeChatCheck.valid()) {
+            markFailedQuietly(turnId, workerOwner, beforeChatCheck.failureCode(), null);
             return;
         }
         if (!evidenceStillAuthorized(principal, retrievalScope, spaceId, retrieval.dimensions(), chunkIds)
-                || !scopeService.isScopeValidForTurn(conversation, memberRole)) {
-            completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null,
+                || !scopeService.isScopeValidForTurn(conversation, beforeChatCheck.memberRole())
+                || !historyStillAuthorized(history, conversation, beforeChatCheck.memberRole())) {
+            completeBusiness(turnId, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, null,
                     spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
         if (activeChatVersion() == null) {
-            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+            completeBusiness(turnId, workerOwner, QaBusinessResult.MODEL_UNAVAILABLE, null,
                     spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
@@ -295,7 +312,7 @@ public class QaTurnRunner {
                 promptSpec, AiCallPurpose.ANSWER_GENERATION, String.valueOf(turnId), control);
         if (!rawResult.success()) {
             long generationMs = elapsedMs(generationStartNanos);
-            handleChatFailure(turnId, control, rawResult, false, spaceId, threshold, topSimilarity, retrievalMs);
+            handleChatFailure(turnId, workerOwner, control, rawResult, false, spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
         Integer inputTokens = rawResult.inputTokens();
@@ -305,18 +322,25 @@ public class QaTurnRunner {
                 rawResult.value(), selected.size());
         boolean repairUsed = false;
         if (!parsed.valid()) {
-            if (handleTerminalOrTimeout(turnId, control)) {
+            if (handleTerminalOrTimeout(turnId, workerOwner, control)) {
                 return;
             }
-            // ADR-0017：修正只能使用原有且仍获授权的证据，收权后不得再次发送受限证据
+            // ADR-0009/0017：修正前复核主体/会话、证据授权、范围与全部历史前文依赖，收权后不得再次发送受限证据
+            TurnPrincipalCheck beforeRepairCheck = accessGuard.checkTurnPrincipal(
+                    turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId());
+            if (!beforeRepairCheck.valid()) {
+                markFailedQuietly(turnId, workerOwner, beforeRepairCheck.failureCode(), null);
+                return;
+            }
             if (!evidenceStillAuthorized(principal, retrievalScope, spaceId, retrieval.dimensions(), chunkIds)
-                    || !scopeService.isScopeValidForTurn(conversation, memberRole)) {
-                completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null,
+                    || !scopeService.isScopeValidForTurn(conversation, beforeRepairCheck.memberRole())
+                    || !historyStillAuthorized(history, conversation, beforeRepairCheck.memberRole())) {
+                completeBusiness(turnId, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, null,
                         spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
             if (activeChatVersion() == null) {
-                completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                completeBusiness(turnId, workerOwner, QaBusinessResult.MODEL_UNAVAILABLE, null,
                         spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
@@ -325,7 +349,7 @@ public class QaTurnRunner {
                     repairSpec, AiCallPurpose.CITATION_REPAIR, String.valueOf(turnId), control);
             repairUsed = true;
             if (!repairResult.success()) {
-                handleChatFailure(turnId, control, repairResult, true, spaceId, threshold, topSimilarity, retrievalMs);
+                handleChatFailure(turnId, workerOwner, control, repairResult, true, spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
             inputTokens = addNullable(inputTokens, repairResult.inputTokens());
@@ -333,28 +357,28 @@ public class QaTurnRunner {
             totalTokens = addNullable(totalTokens, repairResult.totalTokens());
             parsed = citationValidator.validate(repairResult.value(), selected.size());
             if (!parsed.valid()) {
-                markFailedQuietly(turnId, "CITATION_VALIDATION_FAILED", parsed.errorCode());
+                markFailedQuietly(turnId, workerOwner, "CITATION_VALIDATION_FAILED", parsed.errorCode());
                 return;
             }
         }
         long generationMs = elapsedMs(generationStartNanos);
-        if (handleTerminalOrTimeout(turnId, control)) {
+        if (handleTerminalOrTimeout(turnId, workerOwner, control)) {
             return;
         }
         LocalDateTime now = nowUtc();
-        int validating = turnMapper.markValidating(turnId, "qa-worker", now);
+        int validating = turnMapper.markValidating(turnId, workerOwner, workerOwner, now);
         if (validating != 1) {
-            handleTerminalOrTimeout(turnId, control);
+            handleTerminalOrTimeout(turnId, workerOwner, control);
             return;
         }
         QaDeliveryService.DeliveryOutcome outcome;
         if (parsed.result() == QaBusinessResult.INSUFFICIENT_EVIDENCE) {
             outcome = deliveryService.completeBusinessWithAccessCheck(
-                    turnId, QaBusinessResult.INSUFFICIENT_EVIDENCE,
+                    turnId, workerOwner, QaBusinessResult.INSUFFICIENT_EVIDENCE,
                     CitationValidator.INSUFFICIENT_ANSWER,
                     spaceId, threshold, topSimilarity, retrievalMs);
         } else {
-            outcome = deliveryService.deliverAnswered(turnId, parsed, repairUsed,
+            outcome = deliveryService.deliverAnswered(turnId, workerOwner, parsed, repairUsed,
                     inputTokens, outputTokens, totalTokens, generationMs);
         }
         recordOutcomeAudit(turnId, outcome);
@@ -491,7 +515,25 @@ public class QaTurnRunner {
         return text.substring(0, text.offsetByCodePoints(0, maxCodePoints));
     }
 
+    private boolean historyStillAuthorized(List<RagQaTurn> history,
+                                           RagConversation conversation,
+                                           String memberRole) {
+        if (history == null || history.isEmpty()) {
+            return true;
+        }
+        QaScopeType scopeType = QaScopeType.fromCode(conversation.getScopeType());
+        for (RagQaTurn item : history) {
+            if (!evidenceAuthorizer.isHistoryEligible(
+                    item, memberRole, conversation.getCourseId(),
+                    scopeType, conversation.getScopeKnowledgePointId())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private boolean beginGeneration(RagQaTurn turn,
+                                    String workerOwner,
                                     List<RetrievedChunk> selected,
                                     List<RagQaTurn> history,
                                     Long spaceId,
@@ -503,8 +545,8 @@ public class QaTurnRunner {
         Boolean result = tx.execute(status -> {
             LocalDateTime now = nowUtc();
             int updated = turnMapper.beginGeneration(
-                    turn.getId(), spaceId, threshold, clampSimilarity(topSimilarity), retrievalMs,
-                    chatVersion.getConfigId(), chatVersion.getId(), "qa-worker", now);
+                    turn.getId(), workerOwner, spaceId, threshold, clampSimilarity(topSimilarity), retrievalMs,
+                    chatVersion.getConfigId(), chatVersion.getId(), workerOwner, now);
             if (updated != 1) {
                 return false;
             }
@@ -533,7 +575,8 @@ public class QaTurnRunner {
                 evidenceMapper.insertEvidence(evidence);
             }
             for (int i = 0; i < history.size(); i++) {
-                turnMapper.insertTurnHistory(turn.getId(), history.get(i).getId(), i + 1);
+                turnMapper.insertTurnHistory(turn.getCourseId(), turn.getConversationId(),
+                        turn.getId(), history.get(i).getId(), i + 1);
             }
             return true;
         });
@@ -541,6 +584,7 @@ public class QaTurnRunner {
     }
 
     private void handleRetrievalFailure(Long turnId,
+                                        String workerOwner,
                                         AiCallControl control,
                                         RetrievalOutcome retrieval,
                                         Long spaceId,
@@ -549,21 +593,22 @@ public class QaTurnRunner {
                                         Integer retrievalMs) {
         AiFailureCategory category = retrieval.failureCategory();
         if (category == AiFailureCategory.CANCELLED) {
-            if (handleTerminalOrTimeout(turnId, control)) {
+            if (handleTerminalOrTimeout(turnId, workerOwner, control)) {
                 return;
             }
             if (activeEmbeddingUnavailable()) {
-                completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                completeBusiness(turnId, workerOwner, QaBusinessResult.MODEL_UNAVAILABLE, null,
                         spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
-            markFailedQuietly(turnId, "RETRIEVAL_FAILED", "CANCELLED");
+            markFailedQuietly(turnId, workerOwner, "RETRIEVAL_FAILED", "CANCELLED");
             return;
         }
-        markFailedQuietly(turnId, "RETRIEVAL_FAILED", category == null ? null : category.name());
+        markFailedQuietly(turnId, workerOwner, "RETRIEVAL_FAILED", category == null ? null : category.name());
     }
 
     private void handleChatFailure(Long turnId,
+                                   String workerOwner,
                                    AiCallControl control,
                                    AiCallResult<String> rawResult,
                                    boolean repair,
@@ -574,38 +619,39 @@ public class QaTurnRunner {
         AiFailureCategory category = rawResult.failureCategory() == null
                 ? AiFailureCategory.UNKNOWN : rawResult.failureCategory();
         if (category == AiFailureCategory.CANCELLED) {
-            if (handleTerminalOrTimeout(turnId, control)) {
+            if (handleTerminalOrTimeout(turnId, workerOwner, control)) {
                 return;
             }
             if (!chatModelAvailable()) {
-                completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                completeBusiness(turnId, workerOwner, QaBusinessResult.MODEL_UNAVAILABLE, null,
                         spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
-            markFailedQuietly(turnId, repair ? "CITATION_REPAIR_FAILED" : "GENERATION_FAILED", "CANCELLED");
+            markFailedQuietly(turnId, workerOwner, repair ? "CITATION_REPAIR_FAILED" : "GENERATION_FAILED", "CANCELLED");
             return;
         }
         if (category == AiFailureCategory.MODEL_UNAVAILABLE
                 || category == AiFailureCategory.CREDENTIAL_UNAVAILABLE) {
-            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+            completeBusiness(turnId, workerOwner, QaBusinessResult.MODEL_UNAVAILABLE, null,
                     spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
-        markFailedQuietly(turnId, repair ? "CITATION_REPAIR_FAILED" : "GENERATION_FAILED", category.name());
+        markFailedQuietly(turnId, workerOwner, repair ? "CITATION_REPAIR_FAILED" : "GENERATION_FAILED", category.name());
     }
 
     private void completeBusiness(Long turnId,
+                                  String workerOwner,
                                   QaBusinessResult result,
                                   String answerText,
                                   Long spaceId,
                                   Double threshold,
                                   Double topSimilarity,
                                   Integer retrievalMs) {
-        if (handleTerminalOrTimeout(turnId, null)) {
+        if (handleTerminalOrTimeout(turnId, workerOwner, null)) {
             return;
         }
         QaDeliveryService.DeliveryOutcome outcome = deliveryService.completeBusinessWithAccessCheck(
-                turnId, result, answerText, spaceId, threshold,
+                turnId, workerOwner, result, answerText, spaceId, threshold,
                 clampSimilarity(topSimilarity), retrievalMs);
         recordOutcomeAudit(turnId, outcome);
     }
@@ -628,34 +674,37 @@ public class QaTurnRunner {
                 "DELIVER_QA_TURN", code);
     }
 
-    private boolean handleTerminalOrTimeout(Long turnId, AiCallControl control) {
+    private boolean handleTerminalOrTimeout(Long turnId, String workerOwner, AiCallControl control) {
         RagQaTurn fresh = turnMapper.selectTurnById(turnId);
-        if (fresh == null) {
+        if (fresh == null || isTerminal(fresh)) {
             return true;
         }
-        if (isTerminal(fresh)) {
+        if (workerOwner == null || !workerOwner.equals(fresh.getWorkerInstance())) {
             return true;
         }
         LocalDateTime now = nowUtc();
         if (!now.isBefore(fresh.getDeadlineAt())) {
-            turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
+            turnMapper.markTimedOutIfActive(turnId, workerOwner, workerOwner, now);
             return true;
         }
         if (control != null && control.isCancelled()) {
-            turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
+            turnMapper.markTimedOutIfActive(turnId, workerOwner, workerOwner, now);
             return true;
         }
         return false;
     }
 
-    private boolean stillActiveBeforeStage(Long turnId) {
+    private boolean stillActiveBeforeStage(Long turnId, String workerOwner) {
         RagQaTurn fresh = turnMapper.selectTurnById(turnId);
         if (fresh == null || isTerminal(fresh)) {
             return false;
         }
+        if (workerOwner == null || !workerOwner.equals(fresh.getWorkerInstance())) {
+            return false;
+        }
         LocalDateTime now = nowUtc();
         if (now.isAfter(fresh.getDeadlineAt()) || now.isEqual(fresh.getDeadlineAt())) {
-            turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
+            turnMapper.markTimedOutIfActive(turnId, workerOwner, workerOwner, now);
             return false;
         }
         return true;
@@ -682,9 +731,12 @@ public class QaTurnRunner {
         return activeChatVersion() != null;
     }
 
-    private void markFailedQuietly(Long turnId, String failureCode, String failureReason) {
+    private void markFailedQuietly(Long turnId, String workerOwner, String failureCode, String failureReason) {
+        if (workerOwner == null || workerOwner.isBlank()) {
+            return;
+        }
         try {
-            turnMapper.markFailed(turnId, failureCode, truncateReason(failureReason), "qa-worker", nowUtc());
+            turnMapper.markFailed(turnId, workerOwner, failureCode, truncateReason(failureReason), workerOwner, nowUtc());
         } catch (RuntimeException ex) {
             log.warn("[qa][failed to mark turn failure turnId={} err={}]", turnId, ex.getClass().getSimpleName());
         }

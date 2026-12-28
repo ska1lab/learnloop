@@ -120,6 +120,7 @@ public class QaDeliveryService {
     private final Clock clock;
 
     public DeliveryOutcome completeBusinessWithAccessCheck(Long turnId,
+                                                           String workerOwner,
                                                            QaBusinessResult result,
                                                            String answerText,
                                                            Long spaceId,
@@ -128,16 +129,20 @@ public class QaDeliveryService {
                                                            Integer retrievalMs) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         return tx.execute(status -> completeBusinessWithAccessCheckInTx(
-                turnId, result, answerText, spaceId, threshold, topSimilarity, retrievalMs));
+                turnId, workerOwner, result, answerText, spaceId, threshold, topSimilarity, retrievalMs));
     }
 
     private DeliveryOutcome completeBusinessWithAccessCheckInTx(Long turnId,
-                                                                 QaBusinessResult result,
-                                                                 String answerText,
-                                                                 Long spaceId,
-                                                                 Double threshold,
-                                                                 Double topSimilarity,
-                                                                 Integer retrievalMs) {
+                                                                String workerOwner,
+                                                                QaBusinessResult result,
+                                                                String answerText,
+                                                                Long spaceId,
+                                                                Double threshold,
+                                                                Double topSimilarity,
+                                                                Integer retrievalMs) {
+        if (workerOwner == null || workerOwner.isBlank()) {
+            return DeliveryOutcome.skipped(null);
+        }
         RagQaTurn initial = turnMapper.selectTurnById(turnId);
         if (initial == null) {
             return DeliveryOutcome.skipped(null);
@@ -150,12 +155,12 @@ public class QaDeliveryService {
                 ? null : sessionMapper.selectByIdForUpdate(initial.getAuthSessionId());
         AccessCheck access = checkAccess(user, course, member, session, initial);
         if (access.failureCode != null) {
-            return failLockedActive(turnId, access.failureCode, now);
+            return failLockedActive(turnId, workerOwner, access.failureCode, now);
         }
         RagConversation conversation = initial.getConversationId() == null
                 ? null : conversationMapper.selectByIdForUpdate(initial.getConversationId());
         if (!ownedConversation(conversation, initial)) {
-            return failLockedActive(turnId, "ACCESS_REVOKED", now);
+            return failLockedActive(turnId, workerOwner, "ACCESS_REVOKED", now);
         }
         List<Long> reachableTurnIds = turnMapper.selectReachableTurnIds(turnId);
         List<RagQaEvidence> reachableEvidence = reachableTurnIds == null || reachableTurnIds.isEmpty()
@@ -183,53 +188,55 @@ public class QaDeliveryService {
             lockedMaterials.put(materialId, materialMapper.selectByIdForUpdate(materialId));
         }
         RagQaTurn turn = turnMapper.selectTurnForUpdate(turnId);
-        if (turn == null || !isActive(turn)) {
+        if (!isOwnedActive(turn, workerOwner)) {
             return DeliveryOutcome.skipped(turn == null ? null : turn.getExecutionStatus());
         }
         if (now.isAfter(turn.getDeadlineAt())) {
-            return timeout(turn, now);
+            return timeout(turn, workerOwner, now);
         }
         if (!scopeStillValid(conversation, access.memberRole, lockedMaterials, reachableEvidence)) {
-            return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
+            return completeBusinessLocked(turn, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, now);
         }
-        if (result == QaBusinessResult.INSUFFICIENT_EVIDENCE && !directEvidence.isEmpty()) {
-            ModelSpaceCheck modelSpace = checkModelAndSpace(initial, course);
+        if (result == QaBusinessResult.INSUFFICIENT_EVIDENCE) {
+            ModelSpaceCheck modelSpace = checkModelAndSpace(initial, spaceId, course);
             if (modelSpace.failureResult != null) {
-                return completeBusinessLocked(turn, modelSpace.failureResult, now);
+                return completeBusinessLocked(turn, workerOwner, modelSpace.failureResult, now);
             }
-            if (!evidenceSnapshotsValid(turnId, access.memberRole, lockedMaterials, reachableEvidence)) {
-                return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
-            }
-            RetrievalScope retrievalScope = scopeForConversation(conversation, boundMaterialIds);
-            RetrievalPrincipal principal = new RetrievalPrincipal(
-                    turn.getCourseId(), turn.getUserId(), access.memberRole);
-            List<Long> directChunkIds = directEvidence.stream()
-                    .map(RagQaEvidence::getChunkId)
-                    .filter(Objects::nonNull)
-                    .toList();
-            List<Long> authorized = retrievalService.authorizedChunkIds(
-                    principal, retrievalScope, modelSpace.spaceId, modelSpace.dimensions, directChunkIds);
-            if (authorized == null || !new HashSet<>(authorized).containsAll(directChunkIds)) {
-                return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
+            if (!directEvidence.isEmpty()) {
+                if (!evidenceSnapshotsValid(turnId, access.memberRole, lockedMaterials, reachableEvidence)) {
+                    return completeBusinessLocked(turn, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, now);
+                }
+                RetrievalScope retrievalScope = scopeForConversation(conversation, boundMaterialIds);
+                RetrievalPrincipal principal = new RetrievalPrincipal(
+                        turn.getCourseId(), turn.getUserId(), access.memberRole);
+                List<Long> directChunkIds = directEvidence.stream()
+                        .map(RagQaEvidence::getChunkId)
+                        .filter(Objects::nonNull)
+                        .toList();
+                List<Long> authorized = retrievalService.authorizedChunkIds(
+                        principal, retrievalScope, modelSpace.spaceId, modelSpace.dimensions, directChunkIds);
+                if (authorized == null || !new HashSet<>(authorized).containsAll(directChunkIds)) {
+                    return completeBusinessLocked(turn, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, now);
+                }
             }
         }
-        int updated = turnMapper.completeBusiness(turn.getId(), result.name(), answerText,
-                spaceId, threshold, topSimilarity, retrievalMs, "qa-worker", now);
+        int updated = turnMapper.completeBusiness(turn.getId(), workerOwner, result.name(), answerText,
+                spaceId, threshold, topSimilarity, retrievalMs, workerOwner, now);
         if (updated != 1) {
             return DeliveryOutcome.skipped(turn.getExecutionStatus());
         }
         return DeliveryOutcome.business(result);
     }
 
-    private DeliveryOutcome failLockedActive(Long turnId, String failureCode, LocalDateTime now) {
+    private DeliveryOutcome failLockedActive(Long turnId, String workerOwner, String failureCode, LocalDateTime now) {
         RagQaTurn locked = turnMapper.selectTurnForUpdate(turnId);
-        if (locked == null || !isActive(locked)) {
+        if (!isOwnedActive(locked, workerOwner)) {
             return DeliveryOutcome.skipped(locked == null ? null : locked.getExecutionStatus());
         }
         if (now.isAfter(locked.getDeadlineAt())) {
-            return timeout(locked, now);
+            return timeout(locked, workerOwner, now);
         }
-        return failLocked(locked, failureCode, now);
+        return failLocked(locked, workerOwner, failureCode, now);
     }
 
     private boolean evidenceSnapshotsValid(Long turnId,
@@ -250,6 +257,7 @@ public class QaDeliveryService {
     }
 
     public DeliveryOutcome deliverAnswered(Long turnId,
+                                           String workerOwner,
                                            CitationValidator.ValidationResult parsed,
                                            boolean repairUsed,
                                            Integer inputTokens,
@@ -258,16 +266,20 @@ public class QaDeliveryService {
                                            long generationMs) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         return tx.execute(status -> deliverAnsweredInTx(
-                turnId, parsed, repairUsed, inputTokens, outputTokens, totalTokens, generationMs));
+                turnId, workerOwner, parsed, repairUsed, inputTokens, outputTokens, totalTokens, generationMs));
     }
 
     private DeliveryOutcome deliverAnsweredInTx(Long turnId,
+                                                String workerOwner,
                                                 CitationValidator.ValidationResult parsed,
                                                 boolean repairUsed,
                                                 Integer inputTokens,
                                                 Integer outputTokens,
                                                 Integer totalTokens,
                                                 long generationMs) {
+        if (workerOwner == null || workerOwner.isBlank()) {
+            return DeliveryOutcome.skipped(null);
+        }
         RagQaTurn initial = turnMapper.selectTurnById(turnId);
         if (initial == null) {
             return DeliveryOutcome.skipped(null);
@@ -280,33 +292,26 @@ public class QaDeliveryService {
                 ? null : sessionMapper.selectByIdForUpdate(initial.getAuthSessionId());
         AccessCheck access = checkAccess(user, course, member, session, initial);
         if (access.failureCode != null) {
-            RagQaTurn locked = turnMapper.selectTurnForUpdate(turnId);
-            if (locked == null || !isActive(locked)) {
-                return DeliveryOutcome.skipped(locked == null ? null : locked.getExecutionStatus());
-            }
-            if (now.isAfter(locked.getDeadlineAt())) {
-                return timeout(locked, now);
-            }
-            return failLocked(locked, access.failureCode, now);
+            return failLockedActive(turnId, workerOwner, access.failureCode, now);
         }
         RagConversation conversation = conversationMapper.selectByIdForUpdate(initial.getConversationId());
         if (!ownedConversation(conversation, initial)) {
             RagQaTurn locked = turnMapper.selectTurnForUpdate(turnId);
-            if (locked == null || !isActive(locked)) {
+            if (!isOwnedActive(locked, workerOwner)) {
                 return DeliveryOutcome.skipped(locked == null ? null : locked.getExecutionStatus());
             }
-            return failLocked(locked, "ACCESS_REVOKED", now);
+            return failLocked(locked, workerOwner, "ACCESS_REVOKED", now);
         }
-        ModelSpaceCheck modelSpace = checkModelAndSpace(initial, course);
+        ModelSpaceCheck modelSpace = checkModelAndSpace(initial, initial.getEmbeddingSpaceId(), course);
         if (modelSpace.failureResult != null) {
             RagQaTurn locked = turnMapper.selectTurnForUpdate(turnId);
-            if (locked == null || !isActive(locked)) {
+            if (!isOwnedActive(locked, workerOwner)) {
                 return DeliveryOutcome.skipped(locked == null ? null : locked.getExecutionStatus());
             }
             if (now.isAfter(locked.getDeadlineAt())) {
-                return timeout(locked, now);
+                return timeout(locked, workerOwner, now);
             }
-            return completeBusinessLocked(locked, modelSpace.failureResult, now);
+            return completeBusinessLocked(locked, workerOwner, modelSpace.failureResult, now);
         }
         List<Long> reachableTurnIds = turnMapper.selectReachableTurnIds(turnId);
         List<RagQaEvidence> reachableEvidence = reachableTurnIds == null || reachableTurnIds.isEmpty()
@@ -320,10 +325,10 @@ public class QaDeliveryService {
         directEvidence.sort(Comparator.comparing(RagQaEvidence::getEvidenceRank));
         if (directEvidence.isEmpty()) {
             RagQaTurn locked = turnMapper.selectTurnForUpdate(turnId);
-            if (locked == null || !isActive(locked)) {
+            if (!isOwnedActive(locked, workerOwner)) {
                 return DeliveryOutcome.skipped(locked == null ? null : locked.getExecutionStatus());
             }
-            return completeBusinessLocked(locked, QaBusinessResult.EVIDENCE_CHANGED, now);
+            return completeBusinessLocked(locked, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, now);
         }
         Set<Long> materialIdSet = new TreeSet<>();
         for (RagQaEvidence evidence : reachableEvidence) {
@@ -341,23 +346,23 @@ public class QaDeliveryService {
             lockedMaterials.put(materialId, materialMapper.selectByIdForUpdate(materialId));
         }
         RagQaTurn turn = turnMapper.selectTurnForUpdate(turnId);
-        if (turn == null || !isActive(turn)) {
+        if (!isOwnedActive(turn, workerOwner)) {
             return DeliveryOutcome.skipped(turn == null ? null : turn.getExecutionStatus());
         }
         if (now.isAfter(turn.getDeadlineAt())) {
-            return timeout(turn, now);
+            return timeout(turn, workerOwner, now);
         }
         String memberRole = access.memberRole;
         Integer dimensions = modelSpace.dimensions;
         Long activeSpaceId = modelSpace.spaceId;
         if (activeSpaceId == null || !Objects.equals(activeSpaceId, turn.getEmbeddingSpaceId())) {
-            return completeBusinessLocked(turn, QaBusinessResult.INDEX_REBUILD_REQUIRED, now);
+            return completeBusinessLocked(turn, workerOwner, QaBusinessResult.INDEX_REBUILD_REQUIRED, now);
         }
         if (!scopeStillValid(conversation, memberRole, lockedMaterials, reachableEvidence)) {
-            return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
+            return completeBusinessLocked(turn, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, now);
         }
         if (!evidenceSnapshotsValid(turnId, memberRole, lockedMaterials, reachableEvidence)) {
-            return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
+            return completeBusinessLocked(turn, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, now);
         }
         RetrievalScope retrievalScope = scopeForConversation(conversation, boundMaterialIds);
         RetrievalPrincipal principal = new RetrievalPrincipal(
@@ -369,7 +374,7 @@ public class QaDeliveryService {
         List<Long> authorized = retrievalService.authorizedChunkIds(
                 principal, retrievalScope, activeSpaceId, dimensions, directChunkIds);
         if (authorized == null || !new HashSet<>(authorized).containsAll(directChunkIds)) {
-            return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
+            return completeBusinessLocked(turn, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, now);
         }
         Map<Integer, RagQaEvidence> byRank = new LinkedHashMap<>();
         for (RagQaEvidence evidence : directEvidence) {
@@ -378,7 +383,7 @@ public class QaDeliveryService {
         for (Integer number : parsed.citationNumbers()) {
             RagQaEvidence cited = byRank.get(number);
             if (cited == null) {
-                return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
+                return completeBusinessLocked(turn, workerOwner, QaBusinessResult.EVIDENCE_CHANGED, now);
             }
             evidenceMapper.markEvidenceCited(cited.getId());
             RagQaCitation citation = new RagQaCitation();
@@ -390,6 +395,7 @@ public class QaDeliveryService {
         }
         int updated = turnMapper.completeAnswered(
                 turn.getId(),
+                workerOwner,
                 parsed.result().name(),
                 parsed.answerText(),
                 repairUsed,
@@ -397,7 +403,7 @@ public class QaDeliveryService {
                 outputTokens,
                 totalTokens,
                 (int) Math.min(Integer.MAX_VALUE, Math.max(0L, generationMs)),
-                "qa-worker",
+                workerOwner,
                 now
         );
         if (updated != 1) {
@@ -516,7 +522,8 @@ public class QaDeliveryService {
             return new AccessCheck(null, "ACCESS_REVOKED");
         }
         String role = member.getMemberRole();
-        if (!QaAccessGuard.roleMatchesUserType(role, user.getUserType())) {
+        if (!QaAccessGuard.roleMatchesUserType(role, user.getUserType())
+                || !QaAccessGuard.isCourseVisibleToRole(course, role)) {
             return new AccessCheck(null, "ACCESS_REVOKED");
         }
         if (session == null
@@ -541,7 +548,7 @@ public class QaDeliveryService {
     private record ModelSpaceCheck(Long spaceId, Integer dimensions, QaBusinessResult failureResult) {
     }
 
-    private ModelSpaceCheck checkModelAndSpace(RagQaTurn turn, Course course) {
+    private ModelSpaceCheck checkModelAndSpace(RagQaTurn turn, Long expectedSpaceId, Course course) {
         AiRuntimeControl control = runtimeControlMapper.selectControl();
         if (control == null || Boolean.TRUE.equals(control.getGlobalDisabled())) {
             return new ModelSpaceCheck(null, null, QaBusinessResult.MODEL_UNAVAILABLE);
@@ -564,8 +571,8 @@ public class QaDeliveryService {
                 || !Objects.equals(space.getDimensions(), active.getDimensions())) {
             return new ModelSpaceCheck(null, null, QaBusinessResult.MODEL_UNAVAILABLE);
         }
-        if (turn.getEmbeddingSpaceId() != null
-                && !Objects.equals(turn.getEmbeddingSpaceId(), space.getId())) {
+        Long targetSpaceId = turn.getEmbeddingSpaceId() != null ? turn.getEmbeddingSpaceId() : expectedSpaceId;
+        if (targetSpaceId != null && !Objects.equals(targetSpaceId, space.getId())) {
             return new ModelSpaceCheck(space.getId(), space.getDimensions(),
                     QaBusinessResult.INDEX_REBUILD_REQUIRED);
         }
@@ -581,31 +588,39 @@ public class QaDeliveryService {
                 && conversation.getPurgedAt() == null;
     }
 
-    private DeliveryOutcome completeBusinessLocked(RagQaTurn turn, QaBusinessResult result, LocalDateTime now) {
+    private DeliveryOutcome completeBusinessLocked(RagQaTurn turn, String workerOwner,
+                                                   QaBusinessResult result, LocalDateTime now) {
         String answer = result == QaBusinessResult.INSUFFICIENT_EVIDENCE
                 ? CitationValidator.INSUFFICIENT_ANSWER : null;
-        int updated = turnMapper.completeBusiness(turn.getId(), result.name(), answer,
-                null, null, null, null, "qa-worker", now);
+        int updated = turnMapper.completeBusiness(turn.getId(), workerOwner, result.name(), answer,
+                null, null, null, null, workerOwner, now);
         if (updated != 1) {
             return DeliveryOutcome.skipped(turn.getExecutionStatus());
         }
         return DeliveryOutcome.business(result);
     }
 
-    private DeliveryOutcome failLocked(RagQaTurn turn, String failureCode, LocalDateTime now) {
-        int updated = turnMapper.markFailed(turn.getId(), failureCode, null, "qa-worker", now);
+    private DeliveryOutcome failLocked(RagQaTurn turn, String workerOwner, String failureCode, LocalDateTime now) {
+        int updated = turnMapper.markFailed(turn.getId(), workerOwner, failureCode, null, workerOwner, now);
         if (updated != 1) {
             return DeliveryOutcome.skipped(turn.getExecutionStatus());
         }
         return DeliveryOutcome.failed(failureCode);
     }
 
-    private DeliveryOutcome timeout(RagQaTurn turn, LocalDateTime now) {
-        int updated = turnMapper.markTimedOutIfActive(turn.getId(), "qa-worker", now);
+    private DeliveryOutcome timeout(RagQaTurn turn, String workerOwner, LocalDateTime now) {
+        int updated = turnMapper.markTimedOutIfActive(turn.getId(), workerOwner, workerOwner, now);
         if (updated != 1) {
             return DeliveryOutcome.skipped(turn.getExecutionStatus());
         }
         return DeliveryOutcome.skipped(QaExecutionStatus.TIMED_OUT.name());
+    }
+
+    private static boolean isOwnedActive(RagQaTurn turn, String workerOwner) {
+        return turn != null
+                && workerOwner != null
+                && workerOwner.equals(turn.getWorkerInstance())
+                && isActive(turn);
     }
 
     private static boolean isActive(RagQaTurn turn) {

@@ -50,6 +50,7 @@ import cn.learnloop.system.ai.retrieval.service.RetrievalService;
 import cn.learnloop.system.ai.retrieval.support.EvidenceSelector;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.service.access.CourseAccessDeniedInTxException;
+import cn.learnloop.system.course.service.access.CourseAccessService;
 import cn.learnloop.system.course.service.lifecycle.CourseRules;
 import cn.learnloop.system.system.service.UtcTimeUtils;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
@@ -164,19 +165,23 @@ public class QaServiceImpl implements IQaService {
                 actor, courseId, "CREATE_QA_CONVERSATION", "course:qa:ask", meta, requestPath);
         validateIdempotencyKey(idempotencyKey);
         String question = validateQuestion(bo, true);
-        QaScopeService.ResolvedScope scope = scopeService.resolveForCreate(
-                actor, principal, bo == null ? null : bo.getScope(),
-                "CREATE_QA_CONVERSATION", meta, requestPath);
+        QaScopeService.ResolvedScope scope = scopeService.parseAndNormalizeScope(bo == null ? null : bo.getScope());
         String requestHash = hashConversation(courseId, scope, question);
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         try {
             TurnBundle bundle = tx.execute(status -> {
-                accessGuard.lock(actor, courseId, "CREATE_QA_CONVERSATION", "course:qa:ask", meta, requestPath);
+                CourseAccessContext context = accessGuard.lock(
+                        actor, courseId, "CREATE_QA_CONVERSATION", "course:qa:ask", meta, requestPath);
                 turnMapper.acquireUserQuotaLock(principal.userId());
                 RagQaTurn existing = turnMapper.selectByUserAndRequestKey(principal.userId(), idempotencyKey);
                 if (existing != null) {
                     return resolveExistingStartInTx(existing, requestHash, courseId, principal.userId());
                 }
+                QaPrincipal lockedPrincipal = new QaPrincipal(
+                        principal.userId(), courseId, context.member().getMemberRole(),
+                        principal.sessionId(), principal.clientType(), context.owner());
+                scopeService.validateResolvedScopeForCreateInTx(
+                        actor, lockedPrincipal, scope, "CREATE_QA_CONVERSATION", meta, requestPath);
                 turnMapper.acquireGlobalQueueLock();
                 LocalDateTime now = nowUtc();
                 enforceQuota(principal.userId(), now);
@@ -219,6 +224,9 @@ public class QaServiceImpl implements IQaService {
                     toTurnVO(bundle.turn(), principal.memberRole()));
         } catch (CourseAccessDeniedInTxException ex) {
             accessGuard.recordAccessDenied(ex);
+            if (CourseAccessService.REASON_RESOURCE_MISMATCH.equals(ex.getReasonCode())) {
+                throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+            }
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (DuplicateKeyException ex) {
             return resolveDuplicateCreate(principal, courseId, idempotencyKey, requestHash);
@@ -419,6 +427,9 @@ public class QaServiceImpl implements IQaService {
             return toTurnVO(bundle.turn(), principal.memberRole());
         } catch (CourseAccessDeniedInTxException ex) {
             accessGuard.recordAccessDenied(ex);
+            if (CourseAccessService.REASON_RESOURCE_MISMATCH.equals(ex.getReasonCode())) {
+                throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+            }
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (DuplicateKeyException ex) {
             return resolveDuplicateTurn(principal, courseId, conversationId, idempotencyKey, requestHash);

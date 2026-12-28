@@ -58,7 +58,10 @@
     </sql>
 
     <sql id="accessJoins">
-        JOIN course co ON co.id = m.course_id AND co.deleted = FALSE
+        JOIN course co
+          ON co.id = m.course_id
+         AND co.deleted = FALSE
+         AND (#{memberRole} = 'TEACHER' OR co.status IN ('ONGOING', 'ARCHIVED'))
         JOIN course_member cm
           ON cm.course_id = m.course_id
          AND cm.user_id = #{actorUserId}
@@ -93,10 +96,19 @@
          AND m.current_version_id = e.version_id
          AND m.deleted = FALSE
          AND m.purged_at IS NULL
+        JOIN ai_embedding_space s
+          ON s.id = e.space_id
+         AND s.retired_at IS NULL
+         AND s.dimensions = e.dimensions
         <include refid="accessJoins"/>
         WHERE e.course_id = #{courseId}
           AND e.space_id = #{spaceId}
           AND e.dimensions = #{dimensions}
+          AND NOT EXISTS (
+              SELECT 1 FROM rag_course_index_state cis
+              WHERE cis.course_id = e.course_id
+                AND cis.state = 'REBUILD_REQUIRED'
+          )
           AND <include refid="visibilityFilter"/>
           <include refid="scopeFilter"/>
     </sql>

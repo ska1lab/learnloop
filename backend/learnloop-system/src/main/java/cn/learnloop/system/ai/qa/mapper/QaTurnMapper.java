@@ -63,6 +63,7 @@ public interface QaTurnMapper {
                   @Param("now") LocalDateTime now);
 
     int releaseClaim(@Param("id") Long id,
+                     @Param("workerOwner") String workerOwner,
                      @Param("updater") String updater,
                      @Param("now") LocalDateTime now);
 
@@ -72,6 +73,7 @@ public interface QaTurnMapper {
                     @Param("now") LocalDateTime now);
 
     int beginGeneration(@Param("id") Long id,
+                        @Param("workerOwner") String workerOwner,
                         @Param("spaceId") Long spaceId,
                         @Param("threshold") Double threshold,
                         @Param("topSimilarity") Double topSimilarity,
@@ -82,10 +84,12 @@ public interface QaTurnMapper {
                         @Param("now") LocalDateTime now);
 
     int markValidating(@Param("id") Long id,
+                       @Param("workerOwner") String workerOwner,
                        @Param("updater") String updater,
                        @Param("now") LocalDateTime now);
 
     int completeAnswered(@Param("id") Long id,
+                         @Param("workerOwner") String workerOwner,
                          @Param("businessResult") String businessResult,
                          @Param("answerText") String answerText,
                          @Param("repairUsed") boolean repairUsed,
@@ -97,6 +101,7 @@ public interface QaTurnMapper {
                          @Param("now") LocalDateTime now);
 
     int completeBusiness(@Param("id") Long id,
+                         @Param("workerOwner") String workerOwner,
                          @Param("businessResult") String businessResult,
                          @Param("answerText") String answerText,
                          @Param("spaceId") Long spaceId,
@@ -107,6 +112,7 @@ public interface QaTurnMapper {
                          @Param("now") LocalDateTime now);
 
     int markFailed(@Param("id") Long id,
+                   @Param("workerOwner") String workerOwner,
                    @Param("failureCode") String failureCode,
                    @Param("failureReason") String failureReason,
                    @Param("updater") String updater,
@@ -120,6 +126,7 @@ public interface QaTurnMapper {
                             @Param("now") LocalDateTime now);
 
     int markTimedOutIfActive(@Param("id") Long id,
+                             @Param("workerOwner") String workerOwner,
                              @Param("updater") String updater,
                              @Param("now") LocalDateTime now);
 
@@ -137,7 +144,9 @@ public interface QaTurnMapper {
                                             @Param("beforeTurnId") Long beforeTurnId,
                                             @Param("limit") int limit);
 
-    int insertTurnHistory(@Param("turnId") Long turnId,
+    int insertTurnHistory(@Param("courseId") Long courseId,
+                          @Param("conversationId") Long conversationId,
+                          @Param("turnId") Long turnId,
                           @Param("historyTurnId") Long historyTurnId,
                           @Param("position") int position);
 

@@ -14,6 +14,7 @@ import cn.learnloop.system.ai.mapper.AiEmbeddingSpaceMapper;
 import cn.learnloop.system.ai.mapper.AiModelConfigVersionMapper;
 import cn.learnloop.system.ai.mapper.AiRuntimeControlMapper;
 import cn.learnloop.system.ai.qa.config.QaProperties;
+import cn.learnloop.system.ai.qa.service.QaAccessGuard;
 import cn.learnloop.system.ai.retrieval.domain.RetrievalOutcome;
 import cn.learnloop.system.ai.retrieval.domain.RetrievalPrincipal;
 import cn.learnloop.system.ai.retrieval.domain.RetrievalRequest;
@@ -29,6 +30,7 @@ import cn.learnloop.system.ai.service.model.DynamicAiModelRegistry;
 import cn.learnloop.system.ai.service.model.ModelLease;
 import cn.learnloop.system.ai.service.monitoring.AiDimensionMismatchException;
 import cn.learnloop.system.ai.service.monitoring.AiMalformedResponseException;
+import cn.learnloop.system.course.domain.entity.Course;
 import cn.learnloop.system.course.domain.entity.CourseMember;
 import cn.learnloop.system.course.domain.enums.CourseMemberStatus;
 import cn.learnloop.system.course.mapper.CourseMapper;
@@ -173,6 +175,17 @@ public class RetrievalService {
                     null, elapsedMs(startNanos), AiFailureCategory.DIMENSION_MISMATCH, space.getId(),
                     embedding.getDimensions(), embedding.getConfigId(), embedding.getId(), retrievalText);
         }
+        RagCourseIndexState currentState = indexStateMapper.selectCourseState(principal.courseId());
+        if (currentState != null && "REBUILD_REQUIRED".equals(currentState.getState())) {
+            return RetrievalOutcome.of(RetrievalOutcome.Status.INDEX_REBUILD_REQUIRED, threshold,
+                    elapsedMs(startNanos), retrievalText);
+        }
+        if (!isEmbeddingAvailable(expectedSpaceId, expectedVersionId)) {
+            RetrievalOutcome.Status status = isEmbeddingSpaceSwitched(expectedSpaceId)
+                    ? RetrievalOutcome.Status.INDEX_REBUILD_REQUIRED
+                    : RetrievalOutcome.Status.MODEL_UNAVAILABLE;
+            return RetrievalOutcome.of(status, threshold, elapsedMs(startNanos), retrievalText);
+        }
         List<RetrievedChunk> candidates = retrievalMapper.searchTopK(
                 principal.courseId(), principal.userId(), principal.memberRole(),
                 scopeType, materialIds, knowledgePointId, space.getId(), expectedDimensions,
@@ -211,7 +224,8 @@ public class RetrievalService {
                 || !UserStatus.ENABLED.getCode().equals(user.getStatus())) {
             return false;
         }
-        if (courseMapper.selectActiveById(principal.courseId()) == null) {
+        Course course = courseMapper.selectActiveById(principal.courseId());
+        if (course == null || !QaAccessGuard.isCourseVisibleToRole(course, principal.memberRole())) {
             return false;
         }
         CourseMember member = courseMemberMapper.selectMember(principal.courseId(), principal.userId());
@@ -234,6 +248,17 @@ public class RetrievalService {
         return space != null && space.getRetiredAt() == null;
     }
 
+    private boolean isEmbeddingSpaceSwitched(long expectedSpaceId) {
+        AiRuntimeControl control = runtimeControlMapper.selectControl();
+        if (control == null || Boolean.TRUE.equals(control.getGlobalDisabled())) {
+            return false;
+        }
+        AiModelConfigVersion active = versionMapper.selectActiveByModelType(AiModelType.EMBEDDING.name());
+        return active != null
+                && active.getEmbeddingSpaceId() != null
+                && !Objects.equals(active.getEmbeddingSpaceId(), expectedSpaceId);
+    }
+
     private AiCallOutput<float[]> embed(ModelLease lease,
                                         String input,
                                         long expectedSpaceId,
@@ -252,10 +277,13 @@ public class RetrievalService {
         long configured = lease.versionSnapshot().getTimeoutMs() != null && lease.versionSnapshot().getTimeoutMs() > 0
                 ? lease.versionSnapshot().getTimeoutMs() : 60_000L;
         long timeoutMs = Math.max(1L, Math.min(configured, remaining));
-        OpenAiEmbeddingOptions options = OpenAiEmbeddingOptions.builder()
-                .timeout(Duration.ofMillis(timeoutMs))
-                .build();
-        EmbeddingResponse response = lease.embeddingModel().call(new EmbeddingRequest(List.of(input), options));
+        OpenAiEmbeddingOptions.Builder optionsBuilder = OpenAiEmbeddingOptions.builder()
+                .model(lease.versionSnapshot().getModelName())
+                .timeout(Duration.ofMillis(timeoutMs));
+        if (Boolean.TRUE.equals(lease.versionSnapshot().getOutputDimensionsEnabled())) {
+            optionsBuilder.dimensions(expectedDimensions);
+        }
+        EmbeddingResponse response = lease.embeddingModel().call(new EmbeddingRequest(List.of(input), optionsBuilder.build()));
         if (response == null || response.getResults() == null || response.getResults().size() != 1
                 || response.getResults().get(0) == null || response.getResults().get(0).getOutput() == null) {
             throw new AiMalformedResponseException();

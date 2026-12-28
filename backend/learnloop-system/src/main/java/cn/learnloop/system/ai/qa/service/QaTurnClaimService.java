@@ -38,6 +38,10 @@ public class QaTurnClaimService {
     }
 
     public void recoverAfterRestart() {
+        recoverExpiredLeases();
+    }
+
+    public void recoverExpiredLeases() {
         LocalDateTime now = nowUtc();
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> {
@@ -47,12 +51,12 @@ public class QaTurnClaimService {
         });
     }
 
-    public void releaseClaim(Long turnId) {
-        if (turnId == null) {
+    public void releaseClaim(Long turnId, String workerOwner) {
+        if (turnId == null || workerOwner == null || workerOwner.isBlank()) {
             return;
         }
         try {
-            turnMapper.releaseClaim(turnId, "qa-worker", nowUtc());
+            turnMapper.releaseClaim(turnId, workerOwner, workerOwner, nowUtc());
         } catch (RuntimeException ignored) {
             // best effort release; overdue recovery will reclaim if database recovers
         }
@@ -83,7 +87,7 @@ public class QaTurnClaimService {
             return claimed;
         } catch (RuntimeException ex) {
             for (RagQaTurn turn : claimed) {
-                releaseClaim(turn.getId());
+                releaseClaim(turn.getId(), workerOwner);
             }
             throw ex;
         }
@@ -111,6 +115,8 @@ public class QaTurnClaimService {
             int updated = turnMapper.claimTurn(candidate.getId(), workerOwner, leaseExpiresAt, workerOwner, now);
             if (updated == 1) {
                 candidate.setExecutionStatus("RETRIEVING");
+                candidate.setWorkerInstance(workerOwner);
+                candidate.setLeaseExpiresAt(leaseExpiresAt);
                 if (candidate.getStartedAt() == null) {
                     candidate.setStartedAt(now);
                 }
