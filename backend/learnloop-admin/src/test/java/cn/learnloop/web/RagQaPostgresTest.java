@@ -244,7 +244,8 @@ class RagQaPostgresTest {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             CHAT_REQUESTS.add(body);
             String mode = CHAT_MODE.get();
-            if ("SLOW".equals(mode)) {
+            boolean streaming = body.contains("\"stream\":true");
+            if ("SLOW".equals(mode) || "SLOW_INVALID".equals(mode)) {
                 CountDownLatch arrived = CHAT_ARRIVED.get();
                 CountDownLatch release = CHAT_RELEASE.get();
                 if (arrived != null) {
@@ -265,7 +266,7 @@ class RagQaPostgresTest {
             String model = extractModel(body);
             String result;
             String answer;
-            if ("INVALID_ALWAYS".equals(mode)) {
+            if ("INVALID_ALWAYS".equals(mode) || "SLOW_INVALID".equals(mode)) {
                 result = "ANSWERED";
                 answer = "No citation here";
             } else if ("REPAIR".equals(mode) && CHAT_HITS.get() == 1) {
@@ -288,6 +289,10 @@ class RagQaPostgresTest {
                 answer = "Course evidence answer [1].";
             }
             String contentJson = JSON.writeValueAsString(Map.of("result", result, "answer", answer));
+            if (streaming) {
+                respondSse(exchange, model, contentJson);
+                return;
+            }
             Map<String, Object> responseMap = new LinkedHashMap<>();
             responseMap.put("id", "chatcmpl-it");
             responseMap.put("object", "chat.completion");
@@ -301,6 +306,25 @@ class RagQaPostgresTest {
             respond(exchange, 200, JSON.writeValueAsString(responseMap));
         } catch (IOException ignored) {
             // client disconnected
+        }
+    }
+
+    private static void respondSse(HttpExchange exchange, String model, String contentJson) throws IOException {
+        exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+        exchange.sendResponseHeaders(200, 0);
+        String chunk1 = JSON.writeValueAsString(Map.of(
+                "id", "chatcmpl-stream",
+                "object", "chat.completion.chunk",
+                "created", 123,
+                "model", model + "-obs",
+                "choices", List.of(Map.of(
+                        "index", 0,
+                        "delta", Map.of("role", "assistant", "content", contentJson),
+                        "finish_reason", "stop")),
+                "usage", Map.of("prompt_tokens", 10, "completion_tokens", 5, "total_tokens", 15)));
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(("data: " + chunk1 + "\n\ndata: [DONE]\n\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
         }
     }
 
@@ -566,12 +590,14 @@ class RagQaPostgresTest {
         // Citation detail works only for owner and via citation relation; PREV/NEXT is accepted.
         String citationId = restoredCitation.path("id").asText();
         HttpResponse<byte[]> citationResp = send(studentToken, MOBILE_ORIGIN, "GET",
-                base + "/conversations/" + conversationId + "/turns/" + turn1 + "/citations/" + citationId,
+                base + "/conversations/" + conversationId + "/turns/" + turn1 + "/citations/" + citationId
+                        + "?expand=PREV",
                 null, Map.of());
         assertOk(citationResp);
         assertEquals("Material B", json(citationResp).path("data").path("materialName").asString());
         assertTrue(json(citationResp).path("data").path("currentVersion").asBoolean());
         assertFalse(json(citationResp).path("data").path("oldVersion").asBoolean());
+        assertEquals("PREV", json(citationResp).path("data").path("expand").asString());
         // Arbitrary chunk/citation splicing is rejected.
         HttpResponse<byte[]> otherTurnCitation = send(studentToken, MOBILE_ORIGIN, "GET",
                 base + "/conversations/" + conversationId + "/turns/" + turn2 + "/citations/" + citationId,
@@ -608,7 +634,16 @@ class RagQaPostgresTest {
         JsonNode purged2 = getTurn(studentToken, MOBILE_ORIGIN, base, conversationId, turn2);
         assertEquals("PURGED", purged2.path("protectionReason").asText());
         assertTrue(purged2.path("answerText").isNull());
-        assertTrue(materialMaintenanceService.runOnce().materialsPurged() >= 0);
+        assertEquals(0, materialMaintenanceService.runOnce().materialsPurged());
+        // Re-uploading a fresh material with the same content must never unlock historically purged turns.
+        String reuploaded = uploadMaterial(teacherToken, courseId, "Material A2", "a2.txt",
+                "ALPHA reliable transport content.", "qa-up-a2");
+        grantVisibility(teacherToken, courseId, Long.parseLong(reuploaded), "ALL_COURSE");
+        indexNextJob();
+        assertEquals("PURGED", getTurn(studentToken, MOBILE_ORIGIN, base, conversationId, turn1)
+                .path("protectionReason").asText());
+        assertTrue(getTurn(studentToken, MOBILE_ORIGIN, base, conversationId, turn1)
+                .path("answerText").isNull());
     }
 
     @Test
@@ -648,20 +683,42 @@ class RagQaPostgresTest {
         assertEquals(chatBefore, CHAT_HITS.get());
         assertEquals(0, queryLong("SELECT COUNT(*) FROM rag_qa_turn"));
 
-        // H03/H04: cross-course material or knowledge point in a scope is rejected as a whole.
+        // H03/H04: cross-course material/knowledge point, restricted material and unknown IDs all reject
+        // with the same non-disclosing scope-unavailable error (no existence oracle).
         HttpResponse<byte[]> crossMaterial = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
                 "{\"question\":\"mix\",\"scope\":{\"type\":\"MATERIALS\",\"materialIds\":[\"" + material1 + "\",\""
                         + material2 + "\"]}}", Map.of("Idempotency-Key", "qa2-mix-1"));
-        assertEquals(403, crossMaterial.statusCode());
+        assertEquals(300406, json(crossMaterial).get("code").asInt());
         HttpResponse<byte[]> crossKp = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
                 "{\"question\":\"kp\",\"scope\":{\"type\":\"KNOWLEDGE_POINT\",\"knowledgePointId\":\"" + kp2 + "\"}}",
                 Map.of("Idempotency-Key", "qa2-kp-1"));
-        assertEquals(403, crossKp.statusCode());
+        assertEquals(300406, json(crossKp).get("code").asInt());
         HttpResponse<byte[]> teacherOnlyScope = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
                 "{\"question\":\"secret\",\"scope\":{\"type\":\"MATERIALS\",\"materialIds\":[\"" + teacherOnly + "\"]}}",
                 Map.of("Idempotency-Key", "qa2-secret-1"));
         assertEquals(300406, json(teacherOnlyScope).get("code").asInt());
+        HttpResponse<byte[]> unknownMaterial = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
+                "{\"question\":\"unknown\",\"scope\":{\"type\":\"MATERIALS\",\"materialIds\":[\"999999999\"]}}",
+                Map.of("Idempotency-Key", "qa2-unknown-1"));
+        assertEquals(300406, json(unknownMaterial).get("code").asInt());
         assertEquals(0, queryLong("SELECT COUNT(*) FROM rag_qa_turn"));
+
+        // E01: explicit MATERIALS scope retrieves only the bound material and cites it.
+        HttpResponse<byte[]> materialsAsk = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
+                "{\"question\":\"materials only question\",\"scope\":{\"type\":\"MATERIALS\",\"materialIds\":[\""
+                        + material1 + "\"]}}", Map.of("Idempotency-Key", "qa2-mat-ok"));
+        assertOk(materialsAsk);
+        String matConv = json(materialsAsk).path("data").path("conversation").path("id").asText();
+        String matTurn = json(materialsAsk).path("data").path("turn").path("id").asText();
+        assertEquals(1, qaTurnWorker.runPendingInline(1));
+        JsonNode matData = getTurn(studentToken, MOBILE_ORIGIN, base1, matConv, matTurn);
+        assertEquals("ANSWERED", matData.path("businessResult").asText());
+        assertEquals(1, matData.path("citations").size());
+        assertEquals("M1", matData.path("citations").get(0).path("materialName").asText());
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM rag_qa_evidence WHERE turn_id = " + matTurn
+                + " AND material_id = " + material1));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM rag_qa_evidence WHERE turn_id = " + matTurn
+                + " AND material_id = " + material2));
 
         // H07: authorized member missing specific permission is rejected by service-side DB check.
         try {
@@ -687,6 +744,7 @@ class RagQaPostgresTest {
 
         // Teacher pure retrieval diagnostic: embedding called, Chat skipped, candidate selected flags shown.
         int embBeforeDiag = EMBED_HITS.get();
+        int chatBeforeDiag = CHAT_HITS.get();
         HttpResponse<byte[]> diagnostic = send(teacherToken, WEB_ORIGIN, "POST",
                 "/api/web/courses/" + course1 + "/retrieval-tests",
                 "{\"question\":\"BOTH explain\",\"scope\":{\"type\":\"ALL_COURSE\"}}", Map.of());
@@ -695,7 +753,7 @@ class RagQaPostgresTest {
         assertEquals("READY", diagData.path("status").asText());
         assertTrue(diagData.path("generationSkipped").asBoolean());
         assertTrue(EMBED_HITS.get() > embBeforeDiag);
-        assertEquals(chatBefore, CHAT_HITS.get());
+        assertEquals(chatBeforeDiag, CHAT_HITS.get());
         assertTrue(diagData.path("candidates").size() >= 1);
         assertNotNull(diagData.path("threshold").asDouble());
         assertEquals(1, queryInt("SELECT COUNT(*) FROM ai_invocation_log WHERE purpose = 'RETRIEVAL_DIAGNOSTIC'"));
@@ -703,6 +761,20 @@ class RagQaPostgresTest {
                 "/api/web/courses/" + course1 + "/retrieval-tests",
                 "{\"question\":\"x\"}", Map.of());
         assertEquals(403, studentDiagnostic.statusCode());
+        // Shared Redis fixed-window limiter rejects the third call when limit is 2.
+        qaProperties.setRetrievalDiagnosticPerMinute(2);
+        try {
+            assertOk(send(teacherToken, WEB_ORIGIN, "POST",
+                    "/api/web/courses/" + course1 + "/retrieval-tests",
+                    "{\"question\":\"second diagnostic\",\"scope\":{\"type\":\"ALL_COURSE\"}}", Map.of()));
+            HttpResponse<byte[]> limited = send(teacherToken, WEB_ORIGIN, "POST",
+                    "/api/web/courses/" + course1 + "/retrieval-tests",
+                    "{\"question\":\"third diagnostic\",\"scope\":{\"type\":\"ALL_COURSE\"}}", Map.of());
+            assertEquals(429, limited.statusCode());
+            assertEquals(429, json(limited).get("code").asInt());
+        } finally {
+            qaProperties.setRetrievalDiagnosticPerMinute(20);
+        }
         // Knowledge-point scope works for student when the point is active.
         HttpResponse<byte[]> kpAsk = send(studentToken, MOBILE_ORIGIN, "POST", base1 + "/conversations",
                 "{\"question\":\"kp question\",\"scope\":{\"type\":\"KNOWLEDGE_POINT\",\"knowledgePointId\":\""
@@ -736,8 +808,11 @@ class RagQaPostgresTest {
         String studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student3");
         long courseId = createOpenCourse(teacherToken, "Status Course", "Class 3", studentId);
         String base = "/api/mobile/courses/" + courseId;
+        configureEmbeddingModel(adminToken, "qa-embed3", "embed-c");
+        configureChatModel(adminToken, "qa-chat3", "chat-c");
+        EMBED_HITS.set(0);
 
-        // NO_AVAILABLE_MATERIAL when no materials exist, before model checks.
+        // NO_AVAILABLE_MATERIAL when models are configured and no accessible materials exist.
         HttpResponse<byte[]> noneResp = send(studentToken, MOBILE_ORIGIN, "POST", base + "/conversations",
                 "{\"question\":\"anything\",\"scope\":{\"type\":\"ALL_COURSE\"}}",
                 Map.of("Idempotency-Key", "s-none-1"));
@@ -750,8 +825,6 @@ class RagQaPostgresTest {
         assertEquals(0, EMBED_HITS.get());
 
         // INDEX_NOT_READY when material exists but no active index yet.
-        configureEmbeddingModel(adminToken, "qa-embed3", "embed-c");
-        configureChatModel(adminToken, "qa-chat3", "chat-c");
         long materialId = Long.parseLong(uploadMaterial(teacherToken, courseId, "M3", "m3.txt",
                 "ALPHA content for status tests.", "s-up-3"));
         grantVisibility(teacherToken, courseId, materialId, "ALL_COURSE");
@@ -840,7 +913,9 @@ class RagQaPostgresTest {
         assertEquals(1, qaTurnWorker.runPendingInline(1));
         JsonNode failed = getTurn(studentToken, MOBILE_ORIGIN, base, invalidConv, invalidTurn);
         assertEquals("FAILED", failed.path("executionStatus").asText());
-        assertEquals("CITATION_VALIDATION_FAILED", failed.path("failureCode").asText());
+        assertTrue(failed.path("failureCode").isNull());
+        assertEquals("CITATION_VALIDATION_FAILED",
+                queryString("SELECT failure_code FROM rag_qa_turn WHERE id = " + invalidTurn));
         assertTrue(failed.path("answerText").isNull());
         assertEquals(0, queryInt("SELECT COUNT(*) FROM rag_qa_citation WHERE turn_id = " + invalidTurn));
         assertTrue(queryString("SELECT answer_text FROM rag_qa_turn WHERE id = " + invalidTurn) == null);
@@ -856,7 +931,9 @@ class RagQaPostgresTest {
         assertEquals(1, qaTurnWorker.runPendingInline(1));
         JsonNode errorData = getTurn(studentToken, MOBILE_ORIGIN, base, errorConv, errorTurn);
         assertEquals("FAILED", errorData.path("executionStatus").asText());
-        assertEquals("GENERATION_FAILED", errorData.path("failureCode").asText());
+        assertTrue(errorData.path("failureCode").isNull());
+        assertEquals("GENERATION_FAILED",
+                queryString("SELECT failure_code FROM rag_qa_turn WHERE id = " + errorTurn));
         assertTrue(errorData.path("answerText").isNull());
         CHAT_MODE.set("NORMAL");
     }
@@ -870,7 +947,7 @@ class RagQaPostgresTest {
         String teacherToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_teacher4");
         String studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student4");
         configureEmbeddingModel(adminToken, "qa-embed4", "embed-d");
-        configureChatModel(adminToken, "qa-chat4", "chat-d");
+        long chatConfigId = configureChatModel(adminToken, "qa-chat4", "chat-d");
         long courseId = createOpenCourse(teacherToken, "Async Course", "Class 4", studentId);
         long materialId = Long.parseLong(uploadMaterial(teacherToken, courseId, "M4", "m4.txt",
                 "ALPHA async content.", "a-up-4"));
@@ -917,10 +994,31 @@ class RagQaPostgresTest {
         assertEquals("FAILED", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + memberTurn));
         assertEquals("ACCESS_REVOKED", queryString("SELECT failure_code FROM rag_qa_turn WHERE id = " + memberTurn));
         assertNull(queryString("SELECT answer_text FROM rag_qa_turn WHERE id = " + memberTurn));
+        assertTrue(queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ACCESS_DENIED' "
+                + "AND reason_code = 'ACCESS_REVOKED' AND actor_user_id = " + studentId
+                + " AND detail->>'courseId' = '" + courseId + "'") >= 1);
         assertEquals(403, send(studentToken, MOBILE_ORIGIN, "GET",
                 base + "/conversations/" + memberConv, null, Map.of()).statusCode());
         exec("UPDATE course_member SET member_status = 'ACTIVE', ended_at = NULL "
                 + "WHERE course_id = " + courseId + " AND user_id = " + studentId);
+
+        // H12 account disabled during generation -> no delivery and safe failure.
+        CHAT_MODE.set("SLOW");
+        arrived = new CountDownLatch(1);
+        release = new CountDownLatch(1);
+        CHAT_ARRIVED.set(arrived);
+        CHAT_RELEASE.set(release);
+        String disabledConv = createConversation(studentToken, base, "user disabled", "qa4-disabled");
+        String disabledTurn = latestTurn(studentToken, base, disabledConv);
+        Future<?> disabledFuture = pool.submit(() -> qaTurnWorker.runPendingInline(1));
+        assertTrue(arrived.await(8, TimeUnit.SECONDS));
+        exec("UPDATE sys_user SET status = 'DISABLED' WHERE id = " + studentId);
+        release.countDown();
+        disabledFuture.get(10, TimeUnit.SECONDS);
+        assertEquals("FAILED", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + disabledTurn));
+        assertEquals("ACCESS_REVOKED", queryString("SELECT failure_code FROM rag_qa_turn WHERE id = " + disabledTurn));
+        assertNull(queryString("SELECT answer_text FROM rag_qa_turn WHERE id = " + disabledTurn));
+        exec("UPDATE sys_user SET status = 'ENABLED' WHERE id = " + studentId);
 
         // H13 logout/revoke session during generation -> late result not delivered, history rows remain.
         CHAT_MODE.set("SLOW");
@@ -940,6 +1038,9 @@ class RagQaPostgresTest {
         assertEquals("AUTH_SESSION_REVOKED", queryString("SELECT failure_code FROM rag_qa_turn WHERE id = " + sessionTurn));
         assertNull(queryString("SELECT answer_text FROM rag_qa_turn WHERE id = " + sessionTurn));
         assertEquals(1, queryInt("SELECT COUNT(*) FROM rag_qa_turn WHERE id = " + sessionTurn));
+        assertTrue(queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ACCESS_DENIED' "
+                + "AND reason_code = 'AUTH_SESSION_REVOKED' AND actor_user_id = " + studentId
+                + " AND detail->>'courseId' = '" + courseId + "'") >= 1);
 
         // Re-login for timeout and emergency disable scenarios.
         studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student4");
@@ -994,6 +1095,42 @@ class RagQaPostgresTest {
         assertEquals("PENDING", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + retryingTurn));
         assertEquals(1, qaTurnWorker.runPendingInline(1));
         assertEquals("ANSWERED", queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + retryingTurn));
+
+        // Multi-instance restart recovery must not kill another live instance's leased turn.
+        String liveLeaseConv = createConversation(studentToken, base, "live lease", "qa4-live-lease");
+        String liveLeaseTurn = latestTurn(studentToken, base, liveLeaseConv);
+        exec("UPDATE rag_qa_turn SET execution_status = 'GENERATING', worker_instance = 'other-instance', "
+                + "lease_expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '5 minutes', "
+                + "generation_started_at = CURRENT_TIMESTAMP AT TIME ZONE 'UTC' WHERE id = " + liveLeaseTurn);
+        qaTurnClaimService.recoverAfterRestart();
+        assertEquals("GENERATING", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + liveLeaseTurn));
+        assertEquals("other-instance", queryString("SELECT worker_instance FROM rag_qa_turn WHERE id = " + liveLeaseTurn));
+        exec("UPDATE rag_qa_turn SET lease_expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 minute' "
+                + "WHERE id = " + liveLeaseTurn);
+        qaTurnClaimService.recoverAfterRestart();
+        assertEquals("FAILED", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + liveLeaseTurn));
+        assertEquals("PROCESS_RESTARTED", queryString("SELECT failure_code FROM rag_qa_turn WHERE id = " + liveLeaseTurn));
+
+        // Single CHAT model disable while generating discards the late result as MODEL_UNAVAILABLE.
+        CHAT_MODE.set("SLOW");
+        arrived = new CountDownLatch(1);
+        release = new CountDownLatch(1);
+        CHAT_ARRIVED.set(arrived);
+        CHAT_RELEASE.set(release);
+        String singleConv = createConversation(studentToken, base, "single chat disable", "qa4-single-disable");
+        String singleTurn = latestTurn(studentToken, base, singleConv);
+        Future<?> singleFuture = pool.submit(() -> qaTurnWorker.runPendingInline(1));
+        assertTrue(arrived.await(8, TimeUnit.SECONDS));
+        int configVersion = queryInt("SELECT version FROM ai_model_config WHERE id = " + chatConfigId);
+        assertOk(send(adminToken, WEB_ORIGIN, "POST",
+                "/api/web/system/ai-models/" + chatConfigId + "/disable",
+                "{\"expectedConfigVersion\":" + configVersion + "}", Map.of()));
+        release.countDown();
+        singleFuture.get(10, TimeUnit.SECONDS);
+        assertEquals("COMPLETED", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + singleTurn));
+        assertEquals("MODEL_UNAVAILABLE", queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + singleTurn));
+        assertNull(queryString("SELECT answer_text FROM rag_qa_turn WHERE id = " + singleTurn));
+        CHAT_MODE.set("NORMAL");
         pool.shutdownNow();
     }
 
@@ -1038,17 +1175,53 @@ class RagQaPostgresTest {
         assertEquals("CANCELLED", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + turn1));
         assertEquals("COMPLETED", queryString("SELECT execution_status FROM rag_qa_turn WHERE id = " + turn2));
 
+        // Turn-level idempotency: same key/same body returns the same turn without extra quota/calls; changed body conflicts.
+        String followBody = "{\"question\":\"second follow-up\"}";
+        HttpResponse<byte[]> followOnce = send(studentToken, MOBILE_ORIGIN, "POST",
+                base + "/conversations/" + conv2 + "/turns", followBody,
+                Map.of("Idempotency-Key", "q5-turn-replay"));
+        assertOk(followOnce);
+        String followTurnId = json(followOnce).path("data").path("id").asText();
+        HttpResponse<byte[]> followReplay = send(studentToken, MOBILE_ORIGIN, "POST",
+                base + "/conversations/" + conv2 + "/turns", followBody,
+                Map.of("Idempotency-Key", "q5-turn-replay"));
+        assertOk(followReplay);
+        assertEquals(followTurnId, json(followReplay).path("data").path("id").asText());
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM rag_qa_turn WHERE request_key = 'q5-turn-replay'"));
+        HttpResponse<byte[]> followConflict = send(studentToken, MOBILE_ORIGIN, "POST",
+                base + "/conversations/" + conv2 + "/turns", "{\"question\":\"changed follow-up\"}",
+                Map.of("Idempotency-Key", "q5-turn-replay"));
+        assertEquals(300902, json(followConflict).get("code").asInt());
+        assertEquals(1, qaTurnWorker.runPendingInline(1));
+        assertEquals("ANSWERED", queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + followTurnId));
+
         // H19: another user cannot read/rename/delete/cancel the conversation.
         long outsiderId = seedUser("qa_outsider5", "Outsider", "student", "student");
         String outsiderToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_outsider5");
         HttpResponse<byte[]> otherRead = send(outsiderToken, MOBILE_ORIGIN, "GET", base + "/conversations/" + conv1,
                 null, Map.of());
         assertEquals(403, otherRead.statusCode());
-        // Same-course other student without membership? Add same course student, still cannot access others' conversations.
+        // Same-course other student cannot read/rename/delete/cancel others' conversations or turns.
         insertStudentMember(courseId, outsiderId);
         HttpResponse<byte[]> otherSameCourse = send(outsiderToken, MOBILE_ORIGIN, "GET",
                 base + "/conversations/" + conv1, null, Map.of());
         assertEquals(300401, json(otherSameCourse).get("code").asInt());
+        assertEquals(300401, json(send(outsiderToken, MOBILE_ORIGIN, "PATCH",
+                base + "/conversations/" + conv1, "{\"title\":\"hijack\"}", Map.of())).get("code").asInt());
+        assertEquals(300401, json(send(outsiderToken, MOBILE_ORIGIN, "DELETE",
+                base + "/conversations/" + conv1, null, Map.of())).get("code").asInt());
+        assertEquals(300401, json(send(outsiderToken, MOBILE_ORIGIN, "GET",
+                base + "/conversations/" + conv1 + "/turns/" + turn2, null, Map.of())).get("code").asInt());
+        assertEquals(300401, json(send(outsiderToken, MOBILE_ORIGIN, "POST",
+                base + "/conversations/" + conv1 + "/turns/" + turn2 + "/cancel", null, Map.of())).get("code").asInt());
+
+        // H10: removed member loses course QA access; re-added member regains authorised access.
+        exec("UPDATE course_member SET member_status = 'REMOVED', ended_at = CURRENT_TIMESTAMP AT TIME ZONE 'UTC' "
+                + "WHERE course_id = " + courseId + " AND user_id = " + studentId);
+        assertEquals(403, send(studentToken, MOBILE_ORIGIN, "GET", base + "/conversations", null, Map.of()).statusCode());
+        exec("UPDATE course_member SET member_status = 'ACTIVE', ended_at = NULL "
+                + "WHERE course_id = " + courseId + " AND user_id = " + studentId);
+        assertOk(send(studentToken, MOBILE_ORIGIN, "GET", base + "/conversations", null, Map.of()));
 
         // Rename/list/search and delete hides conversation and cancels active turns.
         HttpResponse<byte[]> rename = send(studentToken, MOBILE_ORIGIN, "PATCH", base + "/conversations/" + conv1,
@@ -1066,20 +1239,32 @@ class RagQaPostgresTest {
         assertEquals(300401, json(send(studentToken, MOBILE_ORIGIN, "GET",
                 base + "/conversations/" + conv3, null, Map.of())).get("code").asInt());
 
-        // H30: replaying an old request after permission revocation must re-authorize first, not return old result.
+        // H30: replaying old idempotent requests after permission revocation must re-authorize first,
+        // and only the same-key/same-parameter replay after restoration may return the original turn.
         try {
             exec("DELETE FROM sys_role_permission rp USING sys_role r, sys_permission p "
                     + "WHERE rp.role_id = r.id AND rp.permission_id = p.id "
-                    + "AND r.role_code = 'student' AND p.permission_code = 'course:qa:list'");
+                    + "AND r.role_code = 'student' AND p.permission_code IN ('course:qa:list', 'course:qa:ask')");
             HttpResponse<byte[]> replayWithoutPermission = send(studentToken, MOBILE_ORIGIN, "GET",
                     base + "/conversations", null, Map.of());
             assertEquals(403, replayWithoutPermission.statusCode());
+            HttpResponse<byte[]> replayPost = send(studentToken, MOBILE_ORIGIN, "POST", base + "/conversations",
+                    "{\"question\":\"second\",\"scope\":{\"type\":\"ALL_COURSE\"}}",
+                    Map.of("Idempotency-Key", "q5-c2"));
+            assertEquals(403, replayPost.statusCode());
+            assertEquals(2, queryLong("SELECT COUNT(*) FROM rag_qa_turn WHERE id IN (" + turn1 + "," + turn2 + ")"));
         } finally {
             exec("INSERT INTO sys_role_permission (role_id, permission_id) "
                     + "SELECT r.id, p.id FROM sys_role r, sys_permission p "
-                    + "WHERE r.role_code = 'student' AND p.permission_code = 'course:qa:list' "
+                    + "WHERE r.role_code = 'student' AND p.permission_code IN ('course:qa:list', 'course:qa:ask') "
                     + "ON CONFLICT DO NOTHING");
         }
+        HttpResponse<byte[]> restoredReplay = send(studentToken, MOBILE_ORIGIN, "POST", base + "/conversations",
+                "{\"question\":\"second\",\"scope\":{\"type\":\"ALL_COURSE\"}}",
+                Map.of("Idempotency-Key", "q5-c2"));
+        assertOk(restoredReplay);
+        assertEquals(conv2, json(restoredReplay).path("data").path("conversation").path("id").asText());
+        assertEquals(turn2, json(restoredReplay).path("data").path("turn").path("id").asText());
 
         // Course delete: owner-only conversation allowed and cleaned up by hook.
         long prepCourse = createCourse(teacherToken, "Prep Course", "Class P");
@@ -1093,6 +1278,66 @@ class RagQaPostgresTest {
         assertOk(send(teacherToken, WEB_ORIGIN, "DELETE", prepBase + "?version=1", null, Map.of()));
         assertEquals(0, queryInt("SELECT COUNT(*) FROM rag_conversation WHERE course_id = " + prepCourse));
         assertEquals(0, queryInt("SELECT COUNT(*) FROM rag_qa_turn WHERE course_id = " + prepCourse));
+
+        // B05: prep course with a non-owner conversation is protected from deletion.
+        long blockedPrep = createCourse(teacherToken, "Prep Blocked", "Class PB");
+        exec("INSERT INTO rag_conversation (course_id, user_id, title, scope_type) VALUES ("
+                + blockedPrep + ", " + studentId + ", 'other q', 'ALL_COURSE')");
+        HttpResponse<byte[]> blockedDelete = send(teacherToken, WEB_ORIGIN, "DELETE",
+                "/api/web/courses/" + blockedPrep + "?version=1", null, Map.of());
+        assertEquals(200003, json(blockedDelete).get("code").asInt());
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM rag_conversation WHERE course_id = " + blockedPrep));
+    }
+
+    @Test
+    void queueClaimWithSingleConcurrencyAndGlobalCapacity() throws Exception {
+        seedUser("qa_admin7", "Admin", "admin", "admin");
+        long teacherId = seedUser("qa_teacher7", "Teacher", "teacher", "teacher");
+        long studentId = seedUser("qa_student7", "Student", "student", "student");
+        long student2Id = seedUser("qa_student7b", "Student Two", "student", "student");
+        String adminToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_admin7");
+        String teacherToken = login("/api/web/auth/login", WEB_ORIGIN, "qa_teacher7");
+        String studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student7");
+        String student2Token = login("/api/mobile/auth/login", MOBILE_ORIGIN, "qa_student7b");
+        configureEmbeddingModel(adminToken, "qa-embed7", "embed-g");
+        configureChatModel(adminToken, "qa-chat7", "chat-g");
+        long courseId = createOpenCourse(teacherToken, "Queue Course", "Class 7", studentId);
+        insertStudentMember(courseId, student2Id);
+        long materialId = Long.parseLong(uploadMaterial(teacherToken, courseId, "M7", "m7.txt",
+                "ALPHA queue content.", "q7-up-1"));
+        grantVisibility(teacherToken, courseId, materialId, "ALL_COURSE");
+        indexNextJob();
+        String base = "/api/mobile/courses/" + courseId;
+
+        // With globalConcurrency=1, two PENDING turns must still be claimed and drained sequentially.
+        qaProperties.setGlobalConcurrency(1);
+        String convA = createConversation(studentToken, base, "queue one", "q7-a");
+        String turnA = latestTurn(studentToken, base, convA);
+        String convB = createConversation(studentToken, base, "queue two", "q7-b");
+        String turnB = latestTurn(studentToken, base, convB);
+        assertEquals(2, queryLong("SELECT COUNT(*) FROM rag_qa_turn WHERE execution_status = 'PENDING'"));
+        assertEquals(2, qaTurnWorker.runPendingInline(2));
+        assertEquals("ANSWERED", queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + turnA));
+        assertEquals("ANSWERED", queryString("SELECT business_result FROM rag_qa_turn WHERE id = " + turnB));
+        qaProperties.setGlobalConcurrency(8);
+
+        // Global queue capacity is shared across users and rejects the overflow request before insert.
+        qaProperties.setGlobalQueueCapacity(2);
+        String convC = createConversation(studentToken, base, "capacity one", "q7-c");
+        latestTurn(studentToken, base, convC);
+        String convD = createConversation(studentToken, base, "capacity two", "q7-d");
+        latestTurn(studentToken, base, convD);
+        HttpResponse<byte[]> overflow = send(student2Token, MOBILE_ORIGIN, "POST", base + "/conversations",
+                "{\"question\":\"capacity three\",\"scope\":{\"type\":\"ALL_COURSE\"}}",
+                Map.of("Idempotency-Key", "q7-e"));
+        assertEquals(429, overflow.statusCode());
+        assertEquals(429, json(overflow).get("code").asInt());
+        assertEquals(2, queryLong("SELECT COUNT(*) FROM rag_qa_turn "
+                + "WHERE execution_status IN ('PENDING','RETRIEVING','GENERATING','VALIDATING')"));
+        qaProperties.setGlobalQueueCapacity(200);
+        assertEquals(2, qaTurnWorker.runPendingInline(2));
+        assertEquals(0, queryLong("SELECT COUNT(*) FROM rag_qa_turn "
+                + "WHERE execution_status IN ('PENDING','RETRIEVING','GENERATING','VALIDATING')"));
     }
 
     @Test
@@ -1164,6 +1409,55 @@ class RagQaPostgresTest {
         assertEquals("EVIDENCE_CHANGED", replaceResult.path("businessResult").asText());
         assertTrue(replaceResult.path("answerText").isNull());
 
+        // Pending MATERIALS scope whose bound material becomes unavailable before execution -> EVIDENCE_CHANGED.
+        HttpResponse<byte[]> pendingScopeResp = send(studentToken, MOBILE_ORIGIN, "POST", base + "/conversations",
+                "{\"question\":\"pending material scope\",\"scope\":{\"type\":\"MATERIALS\",\"materialIds\":[\""
+                        + materialId + "\"]}}", Map.of("Idempotency-Key", "evt-scope-1"));
+        assertOk(pendingScopeResp);
+        String pendingScopeConv = json(pendingScopeResp).path("data").path("conversation").path("id").asText();
+        String pendingScopeTurn = json(pendingScopeResp).path("data").path("turn").path("id").asText();
+        grantVisibility(teacherToken, courseId, materialId, "TEACHER_ONLY");
+        assertEquals(1, qaTurnWorker.runPendingInline(1));
+        JsonNode pendingScopeData = getTurn(studentToken, MOBILE_ORIGIN, base, pendingScopeConv, pendingScopeTurn);
+        assertEquals("EVIDENCE_CHANGED", pendingScopeData.path("businessResult").asText());
+        assertTrue(pendingScopeData.path("answerText").isNull());
+        grantVisibility(teacherToken, courseId, materialId, "ALL_COURSE");
+
+        // Model returns INSUFFICIENT_EVIDENCE while evidence visibility changed -> EVIDENCE_CHANGED wins.
+        arrived = prepareSlowChat();
+        HttpResponse<byte[]> insuffResp = send(studentToken, MOBILE_ORIGIN, "POST", base + "/conversations",
+                "{\"question\":\"MODEL_INSUFFICIENT slow refusal\",\"scope\":{\"type\":\"ALL_COURSE\"}}",
+                Map.of("Idempotency-Key", "evt-insuff-1"));
+        assertOk(insuffResp);
+        String insuffConv = json(insuffResp).path("data").path("conversation").path("id").asText();
+        String insuffTurn = json(insuffResp).path("data").path("turn").path("id").asText();
+        Future<?> insuffFuture = pool.submit(() -> qaTurnWorker.runPendingInline(1));
+        assertTrue(arrived.await(8, TimeUnit.SECONDS));
+        grantVisibility(teacherToken, courseId, materialId, "TEACHER_ONLY");
+        CHAT_RELEASE.get().countDown();
+        insuffFuture.get(10, TimeUnit.SECONDS);
+        JsonNode insuffData = getTurn(studentToken, MOBILE_ORIGIN, base, insuffConv, insuffTurn);
+        assertEquals("EVIDENCE_CHANGED", insuffData.path("businessResult").asText());
+        assertTrue(insuffData.path("answerText").isNull());
+        grantVisibility(teacherToken, courseId, materialId, "ALL_COURSE");
+
+        // H14: citation repair must re-authorize evidence before the second Chat call.
+        CHAT_HITS.set(0);
+        arrived = prepareSlowChat("SLOW_INVALID");
+        String repairReauthConv = createConversation(studentToken, base, "repair reauth", "evt-repair-reauth");
+        String repairReauthTurn = latestTurn(studentToken, base, repairReauthConv);
+        Future<?> repairReauthFuture = pool.submit(() -> qaTurnWorker.runPendingInline(1));
+        assertTrue(arrived.await(8, TimeUnit.SECONDS));
+        grantVisibility(teacherToken, courseId, materialId, "TEACHER_ONLY");
+        CHAT_RELEASE.get().countDown();
+        repairReauthFuture.get(10, TimeUnit.SECONDS);
+        JsonNode repairReauthData = getTurn(studentToken, MOBILE_ORIGIN, base, repairReauthConv, repairReauthTurn);
+        assertEquals("EVIDENCE_CHANGED", repairReauthData.path("businessResult").asText());
+        assertTrue(repairReauthData.path("answerText").isNull());
+        assertEquals(1, CHAT_HITS.get());
+        grantVisibility(teacherToken, courseId, materialId, "ALL_COURSE");
+        CHAT_MODE.set("NORMAL");
+
         // H15: evidence material deleted while generating -> EVIDENCE_CHANGED, no answer.
         arrived = prepareSlowChat();
         String deleteConv = createConversation(studentToken, base, "delete live", "evt-del-1");
@@ -1182,7 +1476,11 @@ class RagQaPostgresTest {
     }
 
     private CountDownLatch prepareSlowChat() {
-        CHAT_MODE.set("SLOW");
+        return prepareSlowChat("SLOW");
+    }
+
+    private CountDownLatch prepareSlowChat(String mode) {
+        CHAT_MODE.set(mode);
         CountDownLatch arrived = new CountDownLatch(1);
         CHAT_ARRIVED.set(arrived);
         CHAT_RELEASE.set(new CountDownLatch(1));

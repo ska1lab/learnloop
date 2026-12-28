@@ -106,17 +106,25 @@ public class QaTurnRunner {
                 turnMapper.markTimedOutIfActive(turnId, "qa-worker", now);
                 return;
             }
+            control.setRemainingBudget(Duration.ofMillis(delayMs));
             deadlineTask = deadlineScheduler.schedule(control::cancel, delayMs, TimeUnit.MILLISECONDS);
             execute(turn, control);
         } catch (ServiceException ex) {
             if (ex.getCode() != null && ex.getCode() == 503) {
                 log.warn("[qa][turn worker dependency unavailable turnId={}]", turnId);
+                markFailedQuietly(turnId, "QA_DEPENDENCY_UNAVAILABLE", null);
+                return;
+            }
+            if (ex.getCode() != null && ex.getCode() == 403) {
+                log.warn("[qa][turn worker access denied turnId={}]", turnId);
+                markFailedQuietly(turnId, "ACCESS_REVOKED", null);
                 return;
             }
             log.warn("[qa][turn service exception turnId={} code={}]", turnId, ex.getCode());
             markFailedQuietly(turnId, "QA_INTERNAL_ERROR", null);
         } catch (DataAccessException ex) {
             log.warn("[qa][turn database error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
+            markFailedQuietly(turnId, "QA_DATABASE_UNAVAILABLE", null);
         } catch (RuntimeException ex) {
             log.warn("[qa][turn unexpected error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
             markFailedQuietly(turnId, "QA_INTERNAL_ERROR", null);
@@ -146,12 +154,18 @@ public class QaTurnRunner {
                 || !Objects.equals(conversation.getUserId(), turn.getUserId())
                 || Boolean.TRUE.equals(conversation.getDeleted())
                 || conversation.getPurgedAt() != null) {
+            accessGuard.recordAsyncAccessDenied(turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId(),
+                    "EXECUTE_QA_TURN", "ACCESS_REVOKED");
             markFailedQuietly(turnId, "ACCESS_REVOKED", null);
+            return;
+        }
+        if (!scopeService.isScopeValidForTurn(conversation, memberRole)) {
+            completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null, null, null, null, null);
             return;
         }
         RetrievalScope retrievalScope = scopeService.snapshotForConversation(conversation);
         RetrievalPrincipal principal = new RetrievalPrincipal(turn.getCourseId(), turn.getUserId(), memberRole);
-        List<RagQaTurn> history = selectAuthorizedHistory(turn, memberRole);
+        List<RagQaTurn> history = selectAuthorizedHistory(conversation, turn, memberRole);
         String retrievalText = buildRetrievalText(turn.getQuestion(), history);
         RetrievalOutcome retrieval = retrievalService.retrieve(
                 new RetrievalRequest(principal, retrievalScope, retrievalText, String.valueOf(turnId)),
@@ -186,6 +200,8 @@ public class QaTurnRunner {
                 return;
             }
             case ACCESS_DENIED -> {
+                accessGuard.recordAsyncAccessDenied(turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId(),
+                        "EXECUTE_QA_TURN", "ACCESS_REVOKED");
                 markFailedQuietly(turnId, "ACCESS_REVOKED", null);
                 return;
             }
@@ -203,18 +219,27 @@ public class QaTurnRunner {
                     CitationValidator.INSUFFICIENT_ANSWER, spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
+        AiModelConfigVersion chatVersion = activeChatVersion();
         boolean singleMaterial = retrievalScope.type() == cn.learnloop.system.ai.retrieval.domain.enums.RetrievalScopeType.MATERIALS
                 && retrievalScope.materialIds() != null && retrievalScope.materialIds().size() == 1;
         int maxPerMaterial = singleMaterial
                 ? properties.getSingleMaterialMaxEvidence() : properties.getMaxEvidencePerMaterial();
         double effectiveThreshold = threshold == null ? properties.getDefaultThreshold() : threshold;
+        int evidenceBudget = chatVersion == null
+                ? properties.getEvidenceTokenBudget()
+                : effectiveEvidenceBudget(chatVersion, turn.getQuestion(), history);
         EvidenceSelector.SelectionResult selection = evidenceSelector.select(
                 candidates, effectiveThreshold, properties.getMaxEvidence(), maxPerMaterial,
-                properties.getEvidenceTokenBudget());
+                evidenceBudget);
         List<RetrievedChunk> selected = selection.selected();
         if (selected.isEmpty()) {
             completeBusiness(turnId, QaBusinessResult.INSUFFICIENT_EVIDENCE,
                     CitationValidator.INSUFFICIENT_ANSWER, spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        if (chatVersion == null) {
+            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                    spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
         if (retrieval.dimensions() == null || spaceId == null) {
@@ -223,16 +248,9 @@ public class QaTurnRunner {
             return;
         }
         List<Long> chunkIds = selected.stream().map(RetrievedChunk::getChunkId).filter(Objects::nonNull).toList();
-        List<Long> authorized = retrievalService.authorizedChunkIds(
-                principal, retrievalScope, spaceId, retrieval.dimensions(), chunkIds);
-        if (authorized == null || authorized.size() != chunkIds.size() || !authorized.containsAll(chunkIds)) {
+        if (!evidenceStillAuthorized(principal, retrievalScope, spaceId, retrieval.dimensions(), chunkIds)
+                || !scopeService.isScopeValidForTurn(conversation, memberRole)) {
             completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null,
-                    spaceId, threshold, topSimilarity, retrievalMs);
-            return;
-        }
-        AiModelConfigVersion chatVersion = activeChatVersion();
-        if (chatVersion == null) {
-            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
                     spaceId, threshold, topSimilarity, retrievalMs);
             return;
         }
@@ -257,6 +275,21 @@ public class QaTurnRunner {
             handleTerminalOrTimeout(turnId, control);
             return;
         }
+        // H14：发出模型调用前复核证据授权、会话范围与 Chat 模型可用性
+        if (handleTerminalOrTimeout(turnId, control)) {
+            return;
+        }
+        if (!evidenceStillAuthorized(principal, retrievalScope, spaceId, retrieval.dimensions(), chunkIds)
+                || !scopeService.isScopeValidForTurn(conversation, memberRole)) {
+            completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null,
+                    spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
+        if (activeChatVersion() == null) {
+            completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                    spaceId, threshold, topSimilarity, retrievalMs);
+            return;
+        }
         long generationStartNanos = System.nanoTime();
         AiCallResult<String> rawResult = chatGateway.generate(
                 promptSpec, AiCallPurpose.ANSWER_GENERATION, String.valueOf(turnId), control);
@@ -273,6 +306,18 @@ public class QaTurnRunner {
         boolean repairUsed = false;
         if (!parsed.valid()) {
             if (handleTerminalOrTimeout(turnId, control)) {
+                return;
+            }
+            // ADR-0017：修正只能使用原有且仍获授权的证据，收权后不得再次发送受限证据
+            if (!evidenceStillAuthorized(principal, retrievalScope, spaceId, retrieval.dimensions(), chunkIds)
+                    || !scopeService.isScopeValidForTurn(conversation, memberRole)) {
+                completeBusiness(turnId, QaBusinessResult.EVIDENCE_CHANGED, null,
+                        spaceId, threshold, topSimilarity, retrievalMs);
+                return;
+            }
+            if (activeChatVersion() == null) {
+                completeBusiness(turnId, QaBusinessResult.MODEL_UNAVAILABLE, null,
+                        spaceId, threshold, topSimilarity, retrievalMs);
                 return;
             }
             QaPromptBuilder.PromptSpec repairSpec = promptBuilder.buildRepair(promptSpec, parsed.errorCode());
@@ -302,18 +347,22 @@ public class QaTurnRunner {
             handleTerminalOrTimeout(turnId, control);
             return;
         }
+        QaDeliveryService.DeliveryOutcome outcome;
         if (parsed.result() == QaBusinessResult.INSUFFICIENT_EVIDENCE) {
-            deliveryService.completeBusinessWithAccessCheck(
+            outcome = deliveryService.completeBusinessWithAccessCheck(
                     turnId, QaBusinessResult.INSUFFICIENT_EVIDENCE,
                     CitationValidator.INSUFFICIENT_ANSWER,
                     spaceId, threshold, topSimilarity, retrievalMs);
-            return;
+        } else {
+            outcome = deliveryService.deliverAnswered(turnId, parsed, repairUsed,
+                    inputTokens, outputTokens, totalTokens, generationMs);
         }
-        deliveryService.deliverAnswered(turnId, parsed, repairUsed,
-                inputTokens, outputTokens, totalTokens, generationMs);
+        recordOutcomeAudit(turnId, outcome);
     }
 
-    private List<RagQaTurn> selectAuthorizedHistory(RagQaTurn turn, String memberRole) {
+    private List<RagQaTurn> selectAuthorizedHistory(RagConversation conversation,
+                                                    RagQaTurn turn,
+                                                    String memberRole) {
         if (properties.getMaxHistoryTurns() <= 0) {
             return List.of();
         }
@@ -321,16 +370,20 @@ public class QaTurnRunner {
                 turn.getConversationId(), turn.getCourseId(), turn.getId(), 12);
         List<RagQaTurn> selected = new ArrayList<>();
         int usedTokens = 0;
+        int historyBudget = effectiveHistoryBudget();
+        var qaScopeType = cn.learnloop.system.ai.qa.domain.enums.QaScopeType.fromCode(conversation.getScopeType());
         for (RagQaTurn candidate : candidates) {
             if (selected.size() >= properties.getMaxHistoryTurns()) {
                 break;
             }
-            if (!evidenceAuthorizer.isHistoryEligible(candidate, memberRole)) {
+            if (!evidenceAuthorizer.isHistoryEligible(
+                    candidate, memberRole, conversation.getCourseId(),
+                    qaScopeType, conversation.getScopeKnowledgePointId())) {
                 continue;
             }
             int tokens = QaTokenEstimator.estimate(candidate.getQuestion())
                     + QaTokenEstimator.estimate(candidate.getAnswerText());
-            if (usedTokens + tokens > properties.getHistoryTokenBudget()) {
+            if (usedTokens + tokens > historyBudget) {
                 continue;
             }
             selected.add(candidate);
@@ -340,18 +393,102 @@ public class QaTurnRunner {
         return selected;
     }
 
+    private int effectiveHistoryBudget() {
+        AiModelConfigVersion chat = activeChatVersion();
+        if (chat == null || chat.getContextWindow() == null || chat.getContextWindow() <= 0) {
+            return properties.getHistoryTokenBudget();
+        }
+        int window = chat.getContextWindow();
+        int outputReserve = chat.getMaxOutputTokens() != null && chat.getMaxOutputTokens() > 0
+                ? chat.getMaxOutputTokens() : 2048;
+        int available = Math.max(256, window - outputReserve - 512);
+        return Math.min(properties.getHistoryTokenBudget(), available);
+    }
+
+    private int effectiveEvidenceBudget(AiModelConfigVersion chat,
+                                        String question,
+                                        List<RagQaTurn> history) {
+        int configured = properties.getEvidenceTokenBudget();
+        if (chat == null || chat.getContextWindow() == null || chat.getContextWindow() <= 0) {
+            return configured;
+        }
+        int outputReserve = chat.getMaxOutputTokens() != null && chat.getMaxOutputTokens() > 0
+                ? chat.getMaxOutputTokens() : 2048;
+        int historyTokens = 0;
+        if (history != null) {
+            for (RagQaTurn item : history) {
+                historyTokens += QaTokenEstimator.estimate(item.getQuestion())
+                        + QaTokenEstimator.estimate(item.getAnswerText());
+            }
+        }
+        int available = chat.getContextWindow() - outputReserve - historyTokens
+                - QaTokenEstimator.estimate(question) - 512;
+        int budget = Math.min(configured, Math.max(256, available));
+        return Math.max(1, budget);
+    }
+
+    private boolean evidenceStillAuthorized(RetrievalPrincipal principal,
+                                            RetrievalScope scope,
+                                            Long spaceId,
+                                            Integer dimensions,
+                                            List<Long> chunkIds) {
+        if (spaceId == null || dimensions == null || chunkIds == null || chunkIds.isEmpty()) {
+            return false;
+        }
+        List<Long> authorized = retrievalService.authorizedChunkIds(
+                principal, scope, spaceId, dimensions, chunkIds);
+        return authorized != null
+                && authorized.size() == chunkIds.size()
+                && authorized.containsAll(chunkIds);
+    }
+
     private String buildRetrievalText(String question, List<RagQaTurn> history) {
         String current = question == null ? "" : question.strip();
-        if (history == null || history.isEmpty()) {
+        if (current.isEmpty() || history == null || history.isEmpty() || !isFollowUp(current)) {
             return current;
         }
         RagQaTurn latest = history.get(history.size() - 1);
         String prior = latest.getQuestion() == null ? "" : latest.getQuestion().strip();
-        if (prior.length() > 500) {
-            prior = prior.substring(0, 500);
+        if (prior.isEmpty()) {
+            return current;
         }
-        String combined = prior.isEmpty() ? current : prior + "\n" + current;
-        return combined.length() > 2000 ? combined.substring(0, 2000) : combined;
+        int remainingBudget = 2000 - current.length();
+        if (remainingBudget <= 1) {
+            return current;
+        }
+        int priorLimit = Math.min(500, remainingBudget - 1);
+        prior = truncateCodePoints(prior, priorLimit);
+        if (prior.isEmpty()) {
+            return current;
+        }
+        String combined = prior + "\n" + current;
+        return combined.length() <= 2000 ? combined : current;
+    }
+
+    private static boolean isFollowUp(String question) {
+        if (question.length() <= 60) {
+            return true;
+        }
+        String lower = question.toLowerCase(java.util.Locale.ROOT);
+        for (String cue : List.of("它", "这个", "那个", "上述", "前面", "刚才", "继续", "展开",
+                "为什么", "怎么", "如何", "what about", "how about", "explain more", "about it",
+                "about that", "in that", "those", "they")) {
+            if (lower.contains(cue)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String truncateCodePoints(String text, int maxCodePoints) {
+        if (text == null || maxCodePoints <= 0) {
+            return "";
+        }
+        int count = text.codePointCount(0, text.length());
+        if (count <= maxCodePoints) {
+            return text;
+        }
+        return text.substring(0, text.offsetByCodePoints(0, maxCodePoints));
     }
 
     private boolean beginGeneration(RagQaTurn turn,
@@ -467,9 +604,28 @@ public class QaTurnRunner {
         if (handleTerminalOrTimeout(turnId, null)) {
             return;
         }
-        deliveryService.completeBusinessWithAccessCheck(
+        QaDeliveryService.DeliveryOutcome outcome = deliveryService.completeBusinessWithAccessCheck(
                 turnId, result, answerText, spaceId, threshold,
                 clampSimilarity(topSimilarity), retrievalMs);
+        recordOutcomeAudit(turnId, outcome);
+    }
+
+    private void recordOutcomeAudit(Long turnId, QaDeliveryService.DeliveryOutcome outcome) {
+        if (outcome == null || outcome.failureCode() == null) {
+            return;
+        }
+        String code = outcome.failureCode();
+        if (!"ACCESS_REVOKED".equals(code)
+                && !"AUTH_SESSION_REVOKED".equals(code)
+                && !"PERMISSION_REVOKED".equals(code)) {
+            return;
+        }
+        RagQaTurn turn = turnMapper.selectTurnById(turnId);
+        if (turn == null) {
+            return;
+        }
+        accessGuard.recordAsyncAccessDenied(turn.getUserId(), turn.getCourseId(), turn.getAuthSessionId(),
+                "DELIVER_QA_TURN", code);
     }
 
     private boolean handleTerminalOrTimeout(Long turnId, AiCallControl control) {

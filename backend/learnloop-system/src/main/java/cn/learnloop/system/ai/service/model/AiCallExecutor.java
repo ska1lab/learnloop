@@ -96,6 +96,7 @@ public class AiCallExecutor {
             if (control != null) {
                 final AiCallTrace currentTrace = trace;
                 final RestrictedHttpClient currentTransport = transport;
+                control.bindTraceId(traceId);
                 control.attach(() -> currentTransport.cancelTrace(currentTrace));
             }
             boolean success = false;
@@ -145,11 +146,13 @@ public class AiCallExecutor {
                     retryCount, httpStatus, duration, modelType, configId, versionId);
         } finally {
             RestrictedHttpClient.clearTrace();
+            if (control != null) {
+                control.clearTraceId(traceId);
+            }
             if (lease != null) {
                 try {
                     if (trace != null) {
                         lease.transport().unregisterActiveTrace(trace);
-                        lease.transport().releaseTrace(trace);
                     }
                 } catch (Exception ignored) {
                     // ignore trace cleanup failure

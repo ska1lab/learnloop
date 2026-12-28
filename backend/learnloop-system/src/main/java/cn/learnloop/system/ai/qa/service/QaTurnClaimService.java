@@ -9,6 +9,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -24,6 +25,7 @@ import java.util.List;
 public class QaTurnClaimService {
 
     private static final int CANDIDATE_BATCH = 100;
+    private static final Duration LEASE_TTL = Duration.ofSeconds(30);
 
     private final QaTurnMapper turnMapper;
     private final QaProperties properties;
@@ -49,7 +51,19 @@ public class QaTurnClaimService {
         if (turnId == null) {
             return;
         }
-        turnMapper.releaseClaim(turnId, "qa-worker", nowUtc());
+        try {
+            turnMapper.releaseClaim(turnId, "qa-worker", nowUtc());
+        } catch (RuntimeException ignored) {
+            // best effort release; overdue recovery will reclaim if database recovers
+        }
+    }
+
+    public int renewLeases(String workerOwner) {
+        if (workerOwner == null || workerOwner.isBlank()) {
+            return 0;
+        }
+        LocalDateTime now = nowUtc();
+        return turnMapper.renewLeases(workerOwner, now.plus(LEASE_TTL), workerOwner, now);
     }
 
     public List<RagQaTurn> claimAvailable(String workerOwner, int maxToClaim) {
@@ -58,21 +72,28 @@ public class QaTurnClaimService {
         }
         List<RagQaTurn> claimed = new ArrayList<>();
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        for (int i = 0; i < maxToClaim; i++) {
-            RagQaTurn one = tx.execute(status -> claimOne(workerOwner));
-            if (one == null) {
-                break;
+        try {
+            for (int i = 0; i < maxToClaim; i++) {
+                RagQaTurn one = tx.execute(status -> claimOne(workerOwner));
+                if (one == null) {
+                    break;
+                }
+                claimed.add(one);
             }
-            claimed.add(one);
+            return claimed;
+        } catch (RuntimeException ex) {
+            for (RagQaTurn turn : claimed) {
+                releaseClaim(turn.getId());
+            }
+            throw ex;
         }
-        return claimed;
     }
 
     private RagQaTurn claimOne(String workerOwner) {
         turnMapper.acquireClaimLock();
         LocalDateTime now = nowUtc();
-        long active = turnMapper.countActiveGlobal();
-        if (active >= properties.getGlobalConcurrency()) {
+        long running = turnMapper.countRunningGlobal();
+        if (running >= properties.getGlobalConcurrency()) {
             return null;
         }
         List<RagQaTurn> candidates = turnMapper.selectPendingClaimable(now, CANDIDATE_BATCH);
@@ -83,7 +104,11 @@ public class QaTurnClaimService {
             if (candidate == null || candidate.getId() == null) {
                 continue;
             }
-            int updated = turnMapper.claimTurn(candidate.getId(), workerOwner, now);
+            LocalDateTime leaseExpiresAt = now.plus(LEASE_TTL);
+            if (candidate.getDeadlineAt() != null && leaseExpiresAt.isAfter(candidate.getDeadlineAt())) {
+                leaseExpiresAt = candidate.getDeadlineAt();
+            }
+            int updated = turnMapper.claimTurn(candidate.getId(), workerOwner, leaseExpiresAt, workerOwner, now);
             if (updated == 1) {
                 candidate.setExecutionStatus("RETRIEVING");
                 if (candidate.getStartedAt() == null) {

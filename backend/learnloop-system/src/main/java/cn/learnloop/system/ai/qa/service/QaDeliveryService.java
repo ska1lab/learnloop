@@ -148,8 +148,40 @@ public class QaDeliveryService {
         CourseMember member = memberMapper.selectMemberForUpdate(initial.getCourseId(), initial.getUserId());
         SysSession session = initial.getAuthSessionId() == null
                 ? null : sessionMapper.selectByIdForUpdate(initial.getAuthSessionId());
+        AccessCheck access = checkAccess(user, course, member, session, initial);
+        if (access.failureCode != null) {
+            return failLockedActive(turnId, access.failureCode, now);
+        }
         RagConversation conversation = initial.getConversationId() == null
                 ? null : conversationMapper.selectByIdForUpdate(initial.getConversationId());
+        if (!ownedConversation(conversation, initial)) {
+            return failLockedActive(turnId, "ACCESS_REVOKED", now);
+        }
+        List<Long> reachableTurnIds = turnMapper.selectReachableTurnIds(turnId);
+        List<RagQaEvidence> reachableEvidence = reachableTurnIds == null || reachableTurnIds.isEmpty()
+                ? List.of() : evidenceMapper.selectEvidenceByTurnIds(reachableTurnIds);
+        List<RagQaEvidence> directEvidence = new ArrayList<>();
+        for (RagQaEvidence evidence : reachableEvidence) {
+            if (turnId.equals(evidence.getTurnId())) {
+                directEvidence.add(evidence);
+            }
+        }
+        directEvidence.sort(Comparator.comparing(RagQaEvidence::getEvidenceRank));
+        QaScopeType scopeType = QaScopeType.fromCode(conversation.getScopeType());
+        List<Long> boundMaterialIds = scopeType == QaScopeType.MATERIALS
+                ? conversationMapper.selectConversationMaterialIds(initial.getCourseId(), initial.getConversationId())
+                : List.of();
+        Set<Long> materialIdSet = new TreeSet<>();
+        for (RagQaEvidence evidence : reachableEvidence) {
+            if (evidence.getMaterialId() != null) {
+                materialIdSet.add(evidence.getMaterialId());
+            }
+        }
+        materialIdSet.addAll(boundMaterialIds);
+        Map<Long, CourseMaterial> lockedMaterials = new HashMap<>();
+        for (Long materialId : materialIdSet) {
+            lockedMaterials.put(materialId, materialMapper.selectByIdForUpdate(materialId));
+        }
         RagQaTurn turn = turnMapper.selectTurnForUpdate(turnId);
         if (turn == null || !isActive(turn)) {
             return DeliveryOutcome.skipped(turn == null ? null : turn.getExecutionStatus());
@@ -157,12 +189,29 @@ public class QaDeliveryService {
         if (now.isAfter(turn.getDeadlineAt())) {
             return timeout(turn, now);
         }
-        AccessCheck access = checkAccess(user, course, member, session, initial);
-        if (access.failureCode != null) {
-            return failLocked(turn, access.failureCode, now);
+        if (!scopeStillValid(conversation, access.memberRole, lockedMaterials, reachableEvidence)) {
+            return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
         }
-        if (!ownedConversation(conversation, turn)) {
-            return failLocked(turn, "ACCESS_REVOKED", now);
+        if (result == QaBusinessResult.INSUFFICIENT_EVIDENCE && !directEvidence.isEmpty()) {
+            ModelSpaceCheck modelSpace = checkModelAndSpace(initial, course);
+            if (modelSpace.failureResult != null) {
+                return completeBusinessLocked(turn, modelSpace.failureResult, now);
+            }
+            if (!evidenceSnapshotsValid(turnId, access.memberRole, lockedMaterials, reachableEvidence)) {
+                return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
+            }
+            RetrievalScope retrievalScope = scopeForConversation(conversation, boundMaterialIds);
+            RetrievalPrincipal principal = new RetrievalPrincipal(
+                    turn.getCourseId(), turn.getUserId(), access.memberRole);
+            List<Long> directChunkIds = directEvidence.stream()
+                    .map(RagQaEvidence::getChunkId)
+                    .filter(Objects::nonNull)
+                    .toList();
+            List<Long> authorized = retrievalService.authorizedChunkIds(
+                    principal, retrievalScope, modelSpace.spaceId, modelSpace.dimensions, directChunkIds);
+            if (authorized == null || !new HashSet<>(authorized).containsAll(directChunkIds)) {
+                return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
+            }
         }
         int updated = turnMapper.completeBusiness(turn.getId(), result.name(), answerText,
                 spaceId, threshold, topSimilarity, retrievalMs, "qa-worker", now);
@@ -170,6 +219,34 @@ public class QaDeliveryService {
             return DeliveryOutcome.skipped(turn.getExecutionStatus());
         }
         return DeliveryOutcome.business(result);
+    }
+
+    private DeliveryOutcome failLockedActive(Long turnId, String failureCode, LocalDateTime now) {
+        RagQaTurn locked = turnMapper.selectTurnForUpdate(turnId);
+        if (locked == null || !isActive(locked)) {
+            return DeliveryOutcome.skipped(locked == null ? null : locked.getExecutionStatus());
+        }
+        if (now.isAfter(locked.getDeadlineAt())) {
+            return timeout(locked, now);
+        }
+        return failLocked(locked, failureCode, now);
+    }
+
+    private boolean evidenceSnapshotsValid(Long turnId,
+                                           String memberRole,
+                                           Map<Long, CourseMaterial> lockedMaterials,
+                                           List<RagQaEvidence> reachableEvidence) {
+        Map<Long, CourseMaterialVersion> versionCache = new HashMap<>();
+        for (RagQaEvidence evidence : reachableEvidence) {
+            CourseMaterial material = lockedMaterials.get(evidence.getMaterialId());
+            CourseMaterialVersion version = loadVersion(evidence.getVersionId(), versionCache);
+            boolean direct = turnId.equals(evidence.getTurnId());
+            if (authorizer.evaluateEvidenceSnapshot(evidence, memberRole, material, version, direct)
+                    != QaProtectionState.NONE) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public DeliveryOutcome deliverAnswered(Long turnId,
@@ -276,19 +353,11 @@ public class QaDeliveryService {
         if (activeSpaceId == null || !Objects.equals(activeSpaceId, turn.getEmbeddingSpaceId())) {
             return completeBusinessLocked(turn, QaBusinessResult.INDEX_REBUILD_REQUIRED, now);
         }
-        if (!scopeStillValid(conversation, memberRole, lockedMaterials, directEvidence)) {
+        if (!scopeStillValid(conversation, memberRole, lockedMaterials, reachableEvidence)) {
             return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
         }
-        Map<Long, CourseMaterialVersion> versionCache = new HashMap<>();
-        for (RagQaEvidence evidence : reachableEvidence) {
-            CourseMaterial material = lockedMaterials.get(evidence.getMaterialId());
-            CourseMaterialVersion version = loadVersion(evidence.getVersionId(), versionCache);
-            boolean direct = turnId.equals(evidence.getTurnId());
-            QaProtectionState state = authorizer.evaluateEvidenceSnapshot(
-                    evidence, memberRole, material, version, direct);
-            if (state != QaProtectionState.NONE) {
-                return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
-            }
+        if (!evidenceSnapshotsValid(turnId, memberRole, lockedMaterials, reachableEvidence)) {
+            return completeBusinessLocked(turn, QaBusinessResult.EVIDENCE_CHANGED, now);
         }
         RetrievalScope retrievalScope = scopeForConversation(conversation, boundMaterialIds);
         RetrievalPrincipal principal = new RetrievalPrincipal(
@@ -340,7 +409,7 @@ public class QaDeliveryService {
     private boolean scopeStillValid(RagConversation conversation,
                                     String memberRole,
                                     Map<Long, CourseMaterial> lockedMaterials,
-                                    List<RagQaEvidence> directEvidence) {
+                                    List<RagQaEvidence> reachableEvidence) {
         QaScopeType scopeType = QaScopeType.fromCode(conversation.getScopeType());
         if (scopeType == null) {
             return false;
@@ -374,7 +443,7 @@ public class QaDeliveryService {
                         || !KnowledgePointStatus.ACTIVE.name().equals(point.getStatus())) {
                     yield false;
                 }
-                for (RagQaEvidence evidence : directEvidence) {
+                for (RagQaEvidence evidence : reachableEvidence) {
                     List<Long> linked = materialKnowledgePointMapper.selectKnowledgePointIds(
                             conversation.getCourseId(), evidence.getMaterialId());
                     if (linked == null || !linked.contains(kpId)) {
@@ -475,6 +544,10 @@ public class QaDeliveryService {
     private ModelSpaceCheck checkModelAndSpace(RagQaTurn turn, Course course) {
         AiRuntimeControl control = runtimeControlMapper.selectControl();
         if (control == null || Boolean.TRUE.equals(control.getGlobalDisabled())) {
+            return new ModelSpaceCheck(null, null, QaBusinessResult.MODEL_UNAVAILABLE);
+        }
+        AiModelConfigVersion activeChat = aiVersionMapper.selectActiveByModelType(AiModelType.CHAT.name());
+        if (activeChat == null) {
             return new ModelSpaceCheck(null, null, QaBusinessResult.MODEL_UNAVAILABLE);
         }
         RagCourseIndexState state = stateMapper.selectCourseState(turn.getCourseId());

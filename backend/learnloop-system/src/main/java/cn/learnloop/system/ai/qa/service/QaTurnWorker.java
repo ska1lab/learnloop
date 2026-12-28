@@ -34,7 +34,6 @@ public class QaTurnWorker {
     private final QaProperties properties;
     private final String leaseOwner;
     private final ThreadPoolExecutor executor;
-    private final AtomicInteger inFlight = new AtomicInteger();
     private final AtomicInteger threadSequence = new AtomicInteger();
     private final AtomicReference<Boolean> ticking = new AtomicReference<>(false);
 
@@ -72,6 +71,7 @@ public class QaTurnWorker {
         }
         try {
             claimService.expireOverdue();
+            claimService.renewLeases(leaseOwner);
             List<RagQaTurn> claimed = claimService.claimAvailable(leaseOwner, properties.getGlobalConcurrency());
             for (RagQaTurn turn : claimed) {
                 submit(turn);
@@ -101,17 +101,9 @@ public class QaTurnWorker {
     }
 
     private void submit(RagQaTurn turn) {
-        inFlight.incrementAndGet();
         try {
-            executor.execute(() -> {
-                try {
-                    runner.run(turn);
-                } finally {
-                    inFlight.decrementAndGet();
-                }
-            });
+            executor.execute(() -> runner.run(turn));
         } catch (RejectedExecutionException ex) {
-            inFlight.decrementAndGet();
             claimService.releaseClaim(turn.getId());
             log.warn("[qa][worker pool rejected turnId={}]", turn.getId());
         }

@@ -19,14 +19,17 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.openai.OpenAiChatOptions;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -459,6 +462,96 @@ class AiRuntimeLocalHttpTest {
             releaseServer.countDown();
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void concurrentStreamingCallsCancelOnlyTargetCallViaTraceHeaderWithoutLeakingHeader() throws Exception {
+        CountDownLatch arrived = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        List<String> seenTraceHeaders = new CopyOnWriteArrayList<>();
+        String firstChunk = "data: {\"id\":\"chatcmpl-stream\",\"object\":\"chat.completion.chunk\","
+                + "\"created\":123,\"model\":\"local-stream-model\",\"choices\":[{\"index\":0,"
+                + "\"delta\":{\"role\":\"assistant\",\"content\":\"held-\"},\"finish_reason\":null}]}\n\n";
+        String lastChunk = "data: {\"id\":\"chatcmpl-stream\",\"object\":\"chat.completion.chunk\","
+                + "\"created\":123,\"model\":\"local-stream-model\",\"choices\":[{\"index\":0,"
+                + "\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\ndata: [DONE]\n\n";
+        server.createContext("/v1/chat/completions", exchange -> {
+            readBody(exchange);
+            seenTraceHeaders.add(String.valueOf(exchange.getRequestHeaders().getFirst("X-LearnLoop-Call-Trace")));
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(firstChunk.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                arrived.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                out.write(lastChunk.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            } catch (IOException ignored) {
+                // cancelled client may close the stream; still unblock peer test below
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        activeChat.set(chatVersion(101L, 1, "local-stream-model", OLD_KEY, 0, 5000, true));
+        AiCallControl control1 = new AiCallControl();
+        AiCallControl control2 = new AiCallControl();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<AiCallResult<String>> first = pool.submit(() -> new AiCallExecutor(recorder).execute(
+                    AiModelType.CHAT, AiCallPurpose.ANSWER_GENERATION, "qa-stream", "turn-1",
+                    () -> registry.acquire(AiModelType.CHAT),
+                    lease -> streamChat(lease, control1, "stream-one"), control1));
+            Future<AiCallResult<String>> second = pool.submit(() -> new AiCallExecutor(recorder).execute(
+                    AiModelType.CHAT, AiCallPurpose.ANSWER_GENERATION, "qa-stream", "turn-2",
+                    () -> registry.acquire(AiModelType.CHAT),
+                    lease -> streamChat(lease, control2, "stream-two"), control2));
+            assertTrue(arrived.await(5, TimeUnit.SECONDS));
+            control1.cancel();
+            AiCallResult<String> cancelled = first.get(5, TimeUnit.SECONDS);
+            assertFalse(cancelled.success());
+            assertEquals(AiFailureCategory.CANCELLED, cancelled.failureCategory());
+            assertNull(cancelled.value());
+            assertFalse(second.isDone(), "cancelling one stream must not cancel the other active stream");
+            release.countDown();
+            AiCallResult<String> succeeded = second.get(5, TimeUnit.SECONDS);
+            assertTrue(succeeded.success(), "second stream should succeed: " + succeeded.failureCategory());
+            assertTrue(succeeded.value().contains("held-"));
+            assertTrue(succeeded.value().contains("done"));
+            assertEquals(2, seenTraceHeaders.size());
+            for (String header : seenTraceHeaders) {
+                assertEquals("null", header, "internal trace header must not be sent to the provider");
+            }
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    private static AiCallOutput<String> streamChat(ModelLease lease, AiCallControl control, String text) {
+        OpenAiChatOptions options = OpenAiChatOptions.builder()
+                .timeout(Duration.ofSeconds(5))
+                .customHeaders(Map.of(RestrictedHttpClient.CALL_TRACE_HEADER, control.traceId()))
+                .build();
+        List<ChatResponse> chunks = lease.chatModel().stream(new Prompt(text, options)).collectList().block();
+        StringBuilder out = new StringBuilder();
+        if (chunks != null) {
+            for (ChatResponse chunk : chunks) {
+                if (chunk != null && chunk.getResult() != null && chunk.getResult().getOutput() != null
+                        && chunk.getResult().getOutput().getText() != null) {
+                    out.append(chunk.getResult().getOutput().getText());
+                }
+            }
+        }
+        return new AiCallOutput<>(out.toString(), null, null, null);
     }
 
     @Test

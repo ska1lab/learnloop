@@ -10,6 +10,7 @@ import cn.learnloop.system.course.domain.enums.CourseMemberStatus;
 import cn.learnloop.system.course.mapper.CourseMapper;
 import cn.learnloop.system.course.mapper.CourseMemberMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
+import cn.learnloop.system.course.service.access.CourseAccessDeniedInTxException;
 import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
 import cn.learnloop.system.system.domain.entity.SysSession;
@@ -123,24 +124,30 @@ public class QaAccessGuard {
             SysUser user = userMapper.selectById(userId);
             if (user == null || Boolean.TRUE.equals(user.getDeleted())
                     || !UserStatus.ENABLED.getCode().equals(user.getStatus())) {
+                recordAsyncAccessDenied(userId, courseId, sessionId, "ASYNC_QA_TURN", "ACCESS_REVOKED");
                 return TurnPrincipalCheck.invalid("ACCESS_REVOKED");
             }
             Course course = courseMapper.selectActiveById(courseId);
             if (course == null) {
+                recordAsyncAccessDenied(userId, courseId, sessionId, "ASYNC_QA_TURN", "ACCESS_REVOKED");
                 return TurnPrincipalCheck.invalid("ACCESS_REVOKED");
             }
             CourseMember member = memberMapper.selectMember(courseId, userId);
             if (member == null || !CourseMemberStatus.ACTIVE.name().equals(member.getMemberStatus())) {
+                recordAsyncAccessDenied(userId, courseId, sessionId, "ASYNC_QA_TURN", "ACCESS_REVOKED");
                 return TurnPrincipalCheck.invalid("ACCESS_REVOKED");
             }
             String role = member.getMemberRole();
             if (!roleMatchesUserType(role, user.getUserType())) {
+                recordAsyncAccessDenied(userId, courseId, sessionId, "ASYNC_QA_TURN", "ACCESS_REVOKED");
                 return TurnPrincipalCheck.invalid("ACCESS_REVOKED");
             }
             if (sessionId == null || !isSessionActive(sessionId, userId, CourseMemberRole.valueOf(role))) {
+                recordAsyncAccessDenied(userId, courseId, sessionId, "ASYNC_QA_TURN", "AUTH_SESSION_REVOKED");
                 return TurnPrincipalCheck.invalid("AUTH_SESSION_REVOKED");
             }
             if (!hasPermission(userId, "course:qa:ask")) {
+                recordAsyncAccessDenied(userId, courseId, sessionId, "ASYNC_QA_TURN", "PERMISSION_REVOKED");
                 return TurnPrincipalCheck.invalid("PERMISSION_REVOKED");
             }
             return TurnPrincipalCheck.ok(role);
@@ -149,15 +156,24 @@ public class QaAccessGuard {
         }
     }
 
-    public String lockAuthoritativeRole(LoginUser actor, Long courseId, String action, String permissionCode) {
-        CourseMemberRole role = roleOf(actor);
-        if (role == null) {
-            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+    public void recordAccessDenied(CourseAccessDeniedInTxException ex) {
+        courseAccessService.recordAccessDenied(ex);
+    }
+
+    /**
+     * 异步轮次权限复核失败后的独立安全审计（已脱离业务事务）。
+     */
+    public void recordAsyncAccessDenied(Long userId,
+                                       Long courseId,
+                                       Long sessionId,
+                                       String action,
+                                       String reasonCode) {
+        try {
+            courseAccessService.recordAccessDenied(new CourseAccessDeniedInTxException(
+                    userId, sessionId, null, null, courseId, null, action, reasonCode, null, "QA_TURN"));
+        } catch (RuntimeException ignored) {
+            // audit failure must not mask the safe failure state already persisted for the turn
         }
-        CourseAccessRequirement requirement = new CourseAccessRequirement(role, false, null, action);
-        // 事务内按 sys_user -> course -> course_member -> sys_session 顺序加锁并复核权限
-        courseAccessService.lockAndRequireAccessInTx(actor, courseId, requirement, permissionCode, null, null);
-        return role.name();
     }
 
     private CourseMemberRole roleOf(LoginUser actor) {

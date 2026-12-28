@@ -5,7 +5,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDateTime;
-import java.util.Collection;
 import java.util.List;
 
 @Mapper
@@ -28,13 +27,13 @@ public interface QaTurnMapper {
     List<RagQaTurn> selectByConversationId(@Param("courseId") Long courseId,
                                            @Param("conversationId") Long conversationId);
 
-    List<RagQaTurn> selectTurnsByIds(@Param("ids") Collection<Long> ids);
-
     long countActiveByConversation(@Param("conversationId") Long conversationId);
 
     long countActiveByUser(@Param("userId") Long userId);
 
     long countActiveGlobal();
+
+    long countRunningGlobal();
 
     long countAcceptedByUserAfter(@Param("userId") Long userId,
                                   @Param("after") LocalDateTime after);
@@ -50,18 +49,27 @@ public interface QaTurnMapper {
 
     int acquireUserQuotaLock(@Param("userId") Long userId);
 
+    int acquireGlobalQueueLock();
+
     int acquireClaimLock();
 
     List<RagQaTurn> selectPendingClaimable(@Param("now") LocalDateTime now,
                                             @Param("limit") int limit);
 
     int claimTurn(@Param("id") Long id,
+                  @Param("workerOwner") String workerOwner,
+                  @Param("leaseExpiresAt") LocalDateTime leaseExpiresAt,
                   @Param("updater") String updater,
                   @Param("now") LocalDateTime now);
 
     int releaseClaim(@Param("id") Long id,
                      @Param("updater") String updater,
                      @Param("now") LocalDateTime now);
+
+    int renewLeases(@Param("workerOwner") String workerOwner,
+                    @Param("leaseExpiresAt") LocalDateTime leaseExpiresAt,
+                    @Param("updater") String updater,
+                    @Param("now") LocalDateTime now);
 
     int beginGeneration(@Param("id") Long id,
                         @Param("spaceId") Long spaceId,

@@ -7,7 +7,9 @@ import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.ai.material.domain.entity.CourseMaterial;
 import cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion;
+import cn.learnloop.system.ai.material.domain.enums.MaterialVisibility;
 import cn.learnloop.system.ai.material.service.MaterialRules;
+import cn.learnloop.system.ai.material.service.MaterialVersionGuard;
 import cn.learnloop.system.ai.material.mapper.CourseMaterialMapper;
 import cn.learnloop.system.ai.material.mapper.CourseMaterialVersionMapper;
 import cn.learnloop.system.ai.qa.config.QaProperties;
@@ -47,6 +49,7 @@ import cn.learnloop.system.ai.retrieval.domain.vo.RetrievedChunk;
 import cn.learnloop.system.ai.retrieval.service.RetrievalService;
 import cn.learnloop.system.ai.retrieval.support.EvidenceSelector;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
+import cn.learnloop.system.course.service.access.CourseAccessDeniedInTxException;
 import cn.learnloop.system.course.service.lifecycle.CourseRules;
 import cn.learnloop.system.system.service.UtcTimeUtils;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
@@ -63,14 +66,11 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 课程问答应用服务（M3-E07）：本人会话/历史、首问原子创建或追加轮次、异步受理与幂等、
@@ -93,6 +93,7 @@ public class QaServiceImpl implements IQaService {
     private final QaEvidenceMapper evidenceMapper;
     private final QaEvidenceAuthorizer evidenceAuthorizer;
     private final QaTurnControlRegistry controlRegistry;
+    private final QaRetrievalDiagnosticRateLimiter retrievalDiagnosticRateLimiter;
     private final CourseMaterialMapper materialMapper;
     private final CourseMaterialVersionMapper versionMapper;
     private final RetrievalService retrievalService;
@@ -101,8 +102,6 @@ public class QaServiceImpl implements IQaService {
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
     private final ObjectMapper objectMapper;
-
-    private final ConcurrentHashMap<Long, Deque<Long>> retrievalDiagnosticHits = new ConcurrentHashMap<>();
 
     private record TurnBundle(RagConversation conversation, RagQaTurn turn) {
     }
@@ -178,6 +177,7 @@ public class QaServiceImpl implements IQaService {
                 if (existing != null) {
                     return resolveExistingStartInTx(existing, requestHash, courseId, principal.userId());
                 }
+                turnMapper.acquireGlobalQueueLock();
                 LocalDateTime now = nowUtc();
                 enforceQuota(principal.userId(), now);
                 RagConversation conversation = new RagConversation();
@@ -217,6 +217,9 @@ public class QaServiceImpl implements IQaService {
             return new QaConversationStartVO(
                     toSummary(bundle.conversation()),
                     toTurnVO(bundle.turn(), principal.memberRole()));
+        } catch (CourseAccessDeniedInTxException ex) {
+            accessGuard.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (DuplicateKeyException ex) {
             return resolveDuplicateCreate(principal, courseId, idempotencyKey, requestHash);
         } catch (ServiceException ex) {
@@ -289,6 +292,9 @@ public class QaServiceImpl implements IQaService {
                 throw new ServiceException(QaErrorCodeConstants.QA_CONVERSATION_NOT_FOUND);
             }
             return toSummary(updated);
+        } catch (CourseAccessDeniedInTxException ex) {
+            accessGuard.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (ServiceException ex) {
             throw ex;
         } catch (DataAccessException ex) {
@@ -338,6 +344,9 @@ public class QaServiceImpl implements IQaService {
                     controlRegistry.cancel(turnId);
                 }
             }
+        } catch (CourseAccessDeniedInTxException ex) {
+            accessGuard.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (ServiceException ex) {
             throw ex;
         } catch (DataAccessException ex) {
@@ -388,6 +397,7 @@ public class QaServiceImpl implements IQaService {
                 if (turnMapper.countActiveByConversation(conversationId) >= 1) {
                     throw new ServiceException(QaErrorCodeConstants.QA_CONVERSATION_BUSY);
                 }
+                turnMapper.acquireGlobalQueueLock();
                 LocalDateTime now = nowUtc();
                 enforceQuota(principal.userId(), now);
                 RagQaTurn turn = insertTurn(principal, conversationId, idempotencyKey,
@@ -407,6 +417,9 @@ public class QaServiceImpl implements IQaService {
                 throw new ServiceException(QaErrorCodeConstants.QA_TURN_NOT_FOUND);
             }
             return toTurnVO(bundle.turn(), principal.memberRole());
+        } catch (CourseAccessDeniedInTxException ex) {
+            accessGuard.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (DuplicateKeyException ex) {
             return resolveDuplicateTurn(principal, courseId, conversationId, idempotencyKey, requestHash);
         } catch (ServiceException ex) {
@@ -497,6 +510,9 @@ public class QaServiceImpl implements IQaService {
                 controlRegistry.cancel(turnId);
             }
             return toTurnVO(bundle.turn(), principal.memberRole());
+        } catch (CourseAccessDeniedInTxException ex) {
+            accessGuard.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         } catch (ServiceException ex) {
             throw ex;
         } catch (DataAccessException ex) {
@@ -584,7 +600,6 @@ public class QaServiceImpl implements IQaService {
         if (!"TEACHER".equals(principal.memberRole())) {
             throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         }
-        enforceRetrievalDiagnosticRate(principal.userId());
         if (bo == null) {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求体不能为空");
         }
@@ -594,6 +609,7 @@ public class QaServiceImpl implements IQaService {
         String question = normalizeQuestion(bo.getQuestion());
         QaScopeService.ResolvedScope scope = scopeService.resolveForCreate(
                 actor, principal, bo.getScope(), "RUN_RETRIEVAL_DIAGNOSTIC", meta, requestPath);
+        retrievalDiagnosticRateLimiter.assertAllowed(principal.userId());
         RetrievalPrincipal retrievalPrincipal = new RetrievalPrincipal(
                 courseId, principal.userId(), principal.memberRole());
         RetrievalOutcome outcome = retrievalService.retrieve(
@@ -817,7 +833,8 @@ public class QaServiceImpl implements IQaService {
         vo.setQuestion(turn.getQuestion());
         vo.setExecutionStatus(turn.getExecutionStatus());
         vo.setBusinessResult(turn.getBusinessResult());
-        vo.setFailureCode(turn.getFailureCode());
+        // 学生端不暴露内部失败码，仅返回安全执行状态；教师端保留脱敏失败码用于教学排查
+        vo.setFailureCode("STUDENT".equals(memberRole) ? null : turn.getFailureCode());
         vo.setAcceptedAt(UtcTimeUtils.formatUtc(turn.getAcceptedAt()));
         vo.setStartedAt(UtcTimeUtils.formatUtc(turn.getStartedAt()));
         vo.setCompletedAt(UtcTimeUtils.formatUtc(turn.getCompletedAt()));
@@ -889,15 +906,8 @@ public class QaServiceImpl implements IQaService {
             return false;
         }
         if ("STUDENT".equals(memberRole)) {
-            if (!"ALL_COURSE".equals(material.getVisibility())) {
-                return false;
-            }
-            boolean openable = "CLEAR".equals(version.getHiddenContentStatus())
-                    || ("HIDDEN_DETECTED".equals(version.getHiddenContentStatus())
-                    && version.getHiddenConfirmedBy() != null && version.getHiddenConfirmedAt() != null);
-            if (!openable) {
-                return false;
-            }
+            return MaterialVisibility.ALL_COURSE.name().equals(material.getVisibility())
+                    && MaterialVersionGuard.isOpenableForStudents(version);
         }
         return true;
     }
@@ -997,21 +1007,6 @@ public class QaServiceImpl implements IQaService {
         }
         int endIndex = question.offsetByCodePoints(0, TITLE_PREFIX_LENGTH);
         return question.substring(0, endIndex);
-    }
-
-    private void enforceRetrievalDiagnosticRate(Long userId) {
-        long nowMillis = clock.millis();
-        long cutoff = nowMillis - 60_000L;
-        Deque<Long> hits = retrievalDiagnosticHits.computeIfAbsent(userId, key -> new ArrayDeque<>());
-        synchronized (hits) {
-            while (!hits.isEmpty() && hits.peekFirst() < cutoff) {
-                hits.pollFirst();
-            }
-            if (hits.size() >= properties.getRetrievalDiagnosticPerMinute()) {
-                throw new ServiceException(GlobalErrorCodeConstants.TOO_MANY_REQUESTS);
-            }
-            hits.addLast(nowMillis);
-        }
     }
 
     private String refusalReason(RetrievalOutcome.Status status) {

@@ -28,7 +28,6 @@ import java.net.InetAddress;
 import java.net.Proxy;
 import java.net.UnknownHostException;
 import java.time.Duration;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -47,6 +46,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class RestrictedHttpClient implements HttpClient {
 
+    /**
+     * 仅用于在 SDK 异步/流式线程之间传递调用追踪标识；发送前会从出站请求头中移除，不会泄露给供应商。
+     */
+    public static final String CALL_TRACE_HEADER = "X-LearnLoop-Call-Trace";
+
     private static final ThreadLocal<AiCallTrace> CURRENT_TRACE = new ThreadLocal<>();
 
     private final AiOutboundPolicy policy;
@@ -56,7 +60,7 @@ public class RestrictedHttpClient implements HttpClient {
     private final OkHttpClient baseClient;
     private final CallTracker tracker = new CallTracker();
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    private final Map<HttpRequest, AiCallTrace> traceByIdentity = new IdentityHashMap<>();
+    private final Map<String, AiCallTrace> activeTraceById = new ConcurrentHashMap<>();
     private final Set<AiCallTrace> activeTraces = ConcurrentHashMap.newKeySet();
 
     public RestrictedHttpClient(AiOutboundPolicy policy,
@@ -89,27 +93,17 @@ public class RestrictedHttpClient implements HttpClient {
         CURRENT_TRACE.remove();
     }
 
-    /**
-     * 请求结束并完成日志采集后清理追踪映射，避免长期持有请求引用。
-     */
-    public void releaseTrace(AiCallTrace trace) {
-        if (trace == null) {
-            return;
-        }
-        synchronized (traceByIdentity) {
-            traceByIdentity.entrySet().removeIf(e -> e.getValue() == trace);
-        }
-    }
-
     public void registerActiveTrace(AiCallTrace trace) {
         if (trace != null) {
             activeTraces.add(trace);
+            activeTraceById.put(trace.traceId(), trace);
         }
     }
 
     public void unregisterActiveTrace(AiCallTrace trace) {
         if (trace != null) {
             activeTraces.remove(trace);
+            activeTraceById.remove(trace.traceId(), trace);
         }
     }
 
@@ -269,6 +263,9 @@ public class RestrictedHttpClient implements HttpClient {
                     || lower.equals("transfer-encoding") || lower.equals("accept-encoding")) {
                 continue;
             }
+            if (lower.equals(CALL_TRACE_HEADER.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
             if (keyless && lower.equals("authorization")) {
                 continue;
             }
@@ -322,25 +319,32 @@ public class RestrictedHttpClient implements HttpClient {
 
     private AiCallTrace traceFor(HttpRequest request) {
         AiCallTrace current = CURRENT_TRACE.get();
-        synchronized (traceByIdentity) {
-            if (current != null) {
-                traceByIdentity.putIfAbsent(request, current);
-                return current;
-            }
-            AiCallTrace existing = traceByIdentity.get(request);
-            if (existing != null) {
-                return existing;
-            }
-            // 异步流式调用会切换执行线程，ThreadLocal 不可见；仅当本实例恰有一个在途调用时复用其追踪对象，避免错误归因
-            if (activeTraces.size() == 1) {
-                AiCallTrace sole = activeTraces.iterator().next();
-                traceByIdentity.put(request, sole);
-                return sole;
-            }
-            AiCallTrace fresh = new AiCallTrace(UUID.randomUUID().toString());
-            traceByIdentity.put(request, fresh);
-            return fresh;
+        if (current != null) {
+            return current;
         }
+        // SDK 流式/异步调用会切换到 ForkJoin 线程，优先通过已注入的追踪头精确定位本次调用
+        String traceId = traceHeader(request);
+        if (traceId != null) {
+            AiCallTrace traced = activeTraceById.get(traceId);
+            if (traced != null) {
+                return traced;
+            }
+        }
+        // 兼容未携带追踪头的旧调用路径：仅当恰有一个在途调用时复用，避免错误归因
+        if (activeTraces.size() == 1) {
+            return activeTraces.iterator().next();
+        }
+        return new AiCallTrace(UUID.randomUUID().toString());
+    }
+
+    private static String traceHeader(HttpRequest request) {
+        for (Map.Entry<String, List<String>> entry : request.headers().asMap().entrySet()) {
+            if (CALL_TRACE_HEADER.equalsIgnoreCase(entry.getKey())
+                    && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                return entry.getValue().get(0);
+            }
+        }
+        return null;
     }
 
     @Override
@@ -358,9 +362,7 @@ public class RestrictedHttpClient implements HttpClient {
             // 清理失败不抛出，避免影响停用响应
         }
         baseClient.dispatcher().executorService().shutdown();
-        synchronized (traceByIdentity) {
-            traceByIdentity.clear();
-        }
+        activeTraceById.clear();
         activeTraces.clear();
     }
 

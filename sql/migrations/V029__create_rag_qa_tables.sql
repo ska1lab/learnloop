@@ -89,6 +89,8 @@ CREATE TABLE rag_qa_turn (
     completed_at          TIMESTAMP,
     deadline_at           TIMESTAMP    NOT NULL,
     auth_session_id       BIGINT       NOT NULL,
+    worker_instance       VARCHAR(64),
+    lease_expires_at      TIMESTAMP,
     embedding_space_id    BIGINT,
     threshold             DOUBLE PRECISION,
     top_similarity        DOUBLE PRECISION,
@@ -190,8 +192,10 @@ CREATE TABLE rag_qa_evidence (
     create_time      TIMESTAMP    NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
     CONSTRAINT uk_rag_qa_evidence_turn_rank UNIQUE (turn_id, evidence_rank),
     CONSTRAINT uk_rag_qa_evidence_turn_chunk UNIQUE (turn_id, chunk_id),
+    CONSTRAINT uk_rag_qa_evidence_turn_id UNIQUE (turn_id, id),
     CONSTRAINT fk_rag_qa_evidence_turn
-        FOREIGN KEY (turn_id) REFERENCES rag_qa_turn (id) ON DELETE CASCADE,
+        FOREIGN KEY (course_id, turn_id)
+        REFERENCES rag_qa_turn (course_id, id) ON DELETE CASCADE,
     CONSTRAINT fk_rag_qa_evidence_material
         FOREIGN KEY (course_id, material_id)
         REFERENCES course_material (course_id, id) ON DELETE RESTRICT,
@@ -224,7 +228,8 @@ CREATE TABLE rag_qa_citation (
     CONSTRAINT fk_rag_qa_citation_turn
         FOREIGN KEY (turn_id) REFERENCES rag_qa_turn (id) ON DELETE CASCADE,
     CONSTRAINT fk_rag_qa_citation_evidence
-        FOREIGN KEY (evidence_id) REFERENCES rag_qa_evidence (id) ON DELETE CASCADE,
+        FOREIGN KEY (turn_id, evidence_id)
+        REFERENCES rag_qa_evidence (turn_id, id) ON DELETE CASCADE,
     CONSTRAINT chk_rag_qa_citation_no CHECK (citation_no >= 1)
 );
 

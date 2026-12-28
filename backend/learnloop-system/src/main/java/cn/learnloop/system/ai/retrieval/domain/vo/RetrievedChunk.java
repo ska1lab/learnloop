@@ -14,7 +14,6 @@ public class RetrievedChunk {
     private Long versionId;
     private Long chunkSetId;
     private Long spaceId;
-    private Long materialKnowledgePointId;
     private String materialName;
     private Integer versionNo;
     private Integer chunkIndex;

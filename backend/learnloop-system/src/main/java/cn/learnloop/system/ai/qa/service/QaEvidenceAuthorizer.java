@@ -4,12 +4,14 @@ import cn.learnloop.system.ai.material.domain.entity.CourseMaterial;
 import cn.learnloop.system.ai.material.domain.entity.CourseMaterialVersion;
 import cn.learnloop.system.ai.material.domain.enums.MaterialVersionState;
 import cn.learnloop.system.ai.material.domain.enums.MaterialVisibility;
+import cn.learnloop.system.ai.material.mapper.CourseMaterialKnowledgePointMapper;
 import cn.learnloop.system.ai.material.mapper.CourseMaterialMapper;
 import cn.learnloop.system.ai.material.mapper.CourseMaterialVersionMapper;
 import cn.learnloop.system.ai.material.service.MaterialVersionGuard;
 import cn.learnloop.system.ai.qa.domain.entity.RagQaEvidence;
 import cn.learnloop.system.ai.qa.domain.entity.RagQaTurn;
 import cn.learnloop.system.ai.qa.domain.enums.QaProtectionState;
+import cn.learnloop.system.ai.qa.domain.enums.QaScopeType;
 import cn.learnloop.system.ai.qa.mapper.QaEvidenceMapper;
 import cn.learnloop.system.ai.qa.mapper.QaTurnMapper;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,7 @@ public class QaEvidenceAuthorizer {
     private final QaTurnMapper turnMapper;
     private final CourseMaterialMapper materialMapper;
     private final CourseMaterialVersionMapper versionMapper;
+    private final CourseMaterialKnowledgePointMapper materialKnowledgePointMapper;
 
     public QaProtectionState evaluateTurnProtection(RagQaTurn turn, String memberRole) {
         if (turn == null || turn.getId() == null) {
@@ -135,5 +138,37 @@ public class QaEvidenceAuthorizer {
             return false;
         }
         return evaluateTurnProtection(candidate, memberRole) == QaProtectionState.NONE;
+    }
+
+    /**
+     * 历史前文候选在当前会话固定范围下仍可用：知识点范围要求前文依赖资料仍关联该启用知识点。
+     */
+    public boolean isHistoryEligible(RagQaTurn candidate,
+                                     String memberRole,
+                                     Long courseId,
+                                     QaScopeType scopeType,
+                                     Long knowledgePointId) {
+        if (!isHistoryEligible(candidate, memberRole)) {
+            return false;
+        }
+        if (scopeType != QaScopeType.KNOWLEDGE_POINT || knowledgePointId == null) {
+            return true;
+        }
+        List<Long> reachable = turnMapper.selectReachableTurnIds(candidate.getId());
+        if (reachable == null || reachable.isEmpty()) {
+            return false;
+        }
+        List<RagQaEvidence> evidence = evidenceMapper.selectEvidenceByTurnIds(reachable);
+        if (evidence == null || evidence.isEmpty()) {
+            return false;
+        }
+        for (RagQaEvidence item : evidence) {
+            List<Long> linked = materialKnowledgePointMapper.selectKnowledgePointIds(
+                    courseId, item.getMaterialId());
+            if (linked == null || !linked.contains(knowledgePointId)) {
+                return false;
+            }
+        }
+        return true;
     }
 }

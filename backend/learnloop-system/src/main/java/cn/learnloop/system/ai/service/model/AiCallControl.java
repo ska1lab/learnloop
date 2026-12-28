@@ -1,5 +1,6 @@
 package cn.learnloop.system.ai.service.model;
 
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -11,9 +12,49 @@ public final class AiCallControl {
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final Object lock = new Object();
     private Runnable action;
+    private volatile long deadlineNanos = Long.MAX_VALUE;
+    private volatile String traceId;
 
     public boolean isCancelled() {
         return cancelled.get();
+    }
+
+    /**
+     * 设置当前轮次剩余总预算；每次模型调用以该剩余时间与配置超时的较小者作为调用超时。
+     */
+    public void setRemainingBudget(Duration budget) {
+        if (budget == null || budget.isZero() || budget.isNegative()) {
+            deadlineNanos = System.nanoTime();
+            return;
+        }
+        long nanos = budget.toNanos();
+        long now = System.nanoTime();
+        deadlineNanos = Long.MAX_VALUE - now < nanos ? Long.MAX_VALUE : now + nanos;
+    }
+
+    /**
+     * 距离总预算耗尽的剩余毫秒（向上取整，已耗尽返回 0）。
+     */
+    public long remainingMillis() {
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0L) {
+            return 0L;
+        }
+        return Math.max(1L, (remaining + 999_999L) / 1_000_000L);
+    }
+
+    public String traceId() {
+        return traceId;
+    }
+
+    void bindTraceId(String traceId) {
+        this.traceId = traceId;
+    }
+
+    void clearTraceId(String traceId) {
+        if (traceId != null && traceId.equals(this.traceId)) {
+            this.traceId = null;
+        }
     }
 
     public void cancel() {

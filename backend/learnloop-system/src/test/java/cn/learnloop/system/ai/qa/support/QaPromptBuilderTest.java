@@ -40,6 +40,8 @@ class QaPromptBuilderTest {
         assertTrue(spec.history().size() == 2);
         assertTrue(spec.history().get(0).content().contains("TCP 是什么"));
         assertTrue(spec.history().get(1).content().contains("可靠传输"));
+        assertFalse(spec.history().get(1).content().contains("[1]"));
+        assertTrue(spec.system().contains("不得复用历史编号"));
 
         QaPromptBuilder.PromptSpec repaired = builder.buildRepair(spec, "CITATION_OUT_OF_RANGE");
         assertTrue(repaired.system().equals(spec.system()));

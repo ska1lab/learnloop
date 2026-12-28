@@ -38,8 +38,12 @@ import cn.learnloop.system.system.domain.enums.UserStatus;
 import cn.learnloop.system.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
+import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 import org.springframework.stereotype.Service;
+
+import java.time.Duration;
 
 import java.util.List;
 import java.util.Objects;
@@ -81,12 +85,6 @@ public class RetrievalService {
         String scopeType = scope.type().name();
         List<Long> materialIds = scope.materialIds();
         Long knowledgePointId = scope.knowledgePointId();
-        long accessibleMaterials = retrievalMapper.countAccessibleScopeMaterials(
-                principal.courseId(), principal.userId(), principal.memberRole(),
-                scopeType, materialIds, knowledgePointId);
-        if (accessibleMaterials <= 0) {
-            return RetrievalOutcome.of(RetrievalOutcome.Status.NO_AVAILABLE_MATERIAL, threshold, elapsedMs(startNanos), queryText);
-        }
         RagCourseIndexState courseState = indexStateMapper.selectCourseState(principal.courseId());
         if (courseState != null && "REBUILD_REQUIRED".equals(courseState.getState())) {
             return RetrievalOutcome.of(RetrievalOutcome.Status.INDEX_REBUILD_REQUIRED, threshold, elapsedMs(startNanos), queryText);
@@ -108,6 +106,12 @@ public class RetrievalService {
                 || !Objects.equals(space.getInputProcessingVersion(), embedding.getInputProcessingVersion())) {
             return RetrievalOutcome.of(RetrievalOutcome.Status.MODEL_UNAVAILABLE, threshold, elapsedMs(startNanos), queryText);
         }
+        long accessibleMaterials = retrievalMapper.countAccessibleScopeMaterials(
+                principal.courseId(), principal.userId(), principal.memberRole(),
+                scopeType, materialIds, knowledgePointId);
+        if (accessibleMaterials <= 0) {
+            return RetrievalOutcome.of(RetrievalOutcome.Status.NO_AVAILABLE_MATERIAL, threshold, elapsedMs(startNanos), queryText);
+        }
         long readyChunks = retrievalMapper.countReadyChunks(
                 principal.courseId(), principal.userId(), principal.memberRole(),
                 scopeType, materialIds, knowledgePointId, space.getId(), embedding.getDimensions());
@@ -128,7 +132,7 @@ public class RetrievalService {
                 "qa-retrieval",
                 request.turnRef(),
                 () -> modelRegistry.acquire(AiModelType.EMBEDDING),
-                lease -> embed(lease, embeddingText, expectedSpaceId, expectedDimensions, expectedVersionId),
+                lease -> embed(lease, embeddingText, expectedSpaceId, expectedDimensions, expectedVersionId, control),
                 control
         );
         long durationMs = elapsedMs(startNanos);
@@ -234,13 +238,24 @@ public class RetrievalService {
                                         String input,
                                         long expectedSpaceId,
                                         int expectedDimensions,
-                                        long expectedVersionId) {
+                                        long expectedVersionId,
+                                        AiCallControl control) {
         if (lease.versionId() != expectedVersionId
                 || lease.versionSnapshot() == null
                 || !Objects.equals(lease.versionSnapshot().getEmbeddingSpaceId(), expectedSpaceId)) {
             throw new AiCallCancelledException();
         }
-        EmbeddingResponse response = lease.embeddingModel().embedForResponse(List.of(input));
+        long remaining = control == null ? Long.MAX_VALUE : control.remainingMillis();
+        if (remaining <= 0L) {
+            throw new AiCallCancelledException();
+        }
+        long configured = lease.versionSnapshot().getTimeoutMs() != null && lease.versionSnapshot().getTimeoutMs() > 0
+                ? lease.versionSnapshot().getTimeoutMs() : 60_000L;
+        long timeoutMs = Math.max(1L, Math.min(configured, remaining));
+        OpenAiEmbeddingOptions options = OpenAiEmbeddingOptions.builder()
+                .timeout(Duration.ofMillis(timeoutMs))
+                .build();
+        EmbeddingResponse response = lease.embeddingModel().call(new EmbeddingRequest(List.of(input), options));
         if (response == null || response.getResults() == null || response.getResults().size() != 1
                 || response.getResults().get(0) == null || response.getResults().get(0).getOutput() == null) {
             throw new AiMalformedResponseException();

@@ -103,15 +103,11 @@ public class QaScopeService {
                             "知识点范围需要提供有效的 knowledgePointId");
                 }
                 KnowledgePoint point = knowledgePointMapper.selectAnyById(knowledgePointId);
-                courseAccessService.verifyResourceBelongsToCourse(
-                        principal.courseId(),
-                        point != null ? point.getCourseId() : null,
-                        actor,
-                        "KNOWLEDGE_POINT",
-                        action,
-                        meta,
-                        requestPath
-                );
+                if (point == null || !Objects.equals(point.getCourseId(), principal.courseId())) {
+                    auditResourceMismatch(actor, principal.courseId(), point == null ? null : point.getCourseId(),
+                            "KNOWLEDGE_POINT", action, meta, requestPath);
+                    throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+                }
                 validateKnowledgePointUsable(point);
                 yield new ResolvedScope(type, List.of(), knowledgePointId);
             }
@@ -160,7 +156,8 @@ public class QaScopeService {
     public RetrievalScope snapshotForConversation(RagConversation conversation) {
         QaScopeType type = QaScopeType.fromCode(conversation.getScopeType());
         if (type == null) {
-            type = QaScopeType.ALL_COURSE;
+            // 未知范围类型 fail-closed，绝不静默回退为全课检索
+            throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_INVALID);
         }
         List<Long> ids = type == QaScopeType.MATERIALS
                 ? conversationMapper.selectConversationMaterialIds(conversation.getCourseId(), conversation.getId())
@@ -172,6 +169,45 @@ public class QaScopeService {
             case KNOWLEDGE_POINT -> RetrievalScopeType.KNOWLEDGE_POINT;
         };
         return new RetrievalScope(retrievalType, ids, kpId);
+    }
+
+    /**
+     * 轮次执行前的会话范围当前有效性复核（不构造面向客户端的错误）。
+     */
+    public boolean isScopeValidForTurn(RagConversation conversation, String memberRole) {
+        if (conversation == null) {
+            return false;
+        }
+        QaScopeType type = QaScopeType.fromCode(conversation.getScopeType());
+        if (type == null) {
+            return false;
+        }
+        return switch (type) {
+            case ALL_COURSE -> true;
+            case MATERIALS -> {
+                List<Long> ids = conversationMapper.selectConversationMaterialIds(
+                        conversation.getCourseId(), conversation.getId());
+                if (ids == null || ids.isEmpty()) {
+                    yield false;
+                }
+                for (Long materialId : ids) {
+                    if (!materialAccessible(materialId, conversation.getCourseId(), memberRole)) {
+                        yield false;
+                    }
+                }
+                yield true;
+            }
+            case KNOWLEDGE_POINT -> {
+                Long kpId = conversation.getScopeKnowledgePointId();
+                if (kpId == null || kpId <= 0) {
+                    yield false;
+                }
+                KnowledgePoint point = knowledgePointMapper.selectAnyById(kpId);
+                yield point != null
+                        && Objects.equals(point.getCourseId(), conversation.getCourseId())
+                        && isKnowledgePointUsable(point);
+            }
+        };
     }
 
     public List<Long> normalizeMaterialIds(List<Long> materialIds) {
@@ -199,42 +235,72 @@ public class QaScopeService {
         CourseMaterial material = materialMapper.selectByIdAny(materialId);
         if (material == null || !Objects.equals(material.getCourseId(), principal.courseId())) {
             if (auditCrossCourse) {
-                courseAccessService.verifyResourceBelongsToCourse(
-                        principal.courseId(),
-                        material != null ? material.getCourseId() : null,
-                        actor,
-                        "MATERIAL",
-                        action,
-                        meta,
-                        requestPath
-                );
+                auditResourceMismatch(actor, principal.courseId(),
+                        material == null ? null : material.getCourseId(),
+                        "MATERIAL", action, meta, requestPath);
             }
-            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-        }
-        if (Boolean.TRUE.equals(material.getDeleted()) || material.getPurgedAt() != null
-                || material.getCurrentVersionId() == null) {
             throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
         }
-        CourseMaterialVersion version = versionMapper.selectById(material.getCurrentVersionId());
-        if (version == null || !Objects.equals(version.getCourseId(), principal.courseId())
-                || !Objects.equals(version.getMaterialId(), materialId)
-                || !MaterialVersionState.CURRENT.name().equals(version.getState())) {
+        if (!materialAccessible(material, principal.courseId(), principal.memberRole())) {
             throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
-        }
-        if (CourseMemberRole.STUDENT.name().equals(principal.memberRole())) {
-            if (!MaterialVisibility.ALL_COURSE.name().equals(material.getVisibility())
-                    || !MaterialVersionGuard.isOpenableForStudents(version)) {
-                throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
-            }
         }
     }
 
+    private boolean materialAccessible(Long materialId, Long courseId, String memberRole) {
+        if (materialId == null) {
+            return false;
+        }
+        CourseMaterial material = materialMapper.selectByIdAny(materialId);
+        return material != null && materialAccessible(material, courseId, memberRole);
+    }
+
+    private boolean materialAccessible(CourseMaterial material, Long courseId, String memberRole) {
+        if (material == null || courseId == null
+                || !Objects.equals(material.getCourseId(), courseId)
+                || Boolean.TRUE.equals(material.getDeleted())
+                || material.getPurgedAt() != null
+                || material.getCurrentVersionId() == null) {
+            return false;
+        }
+        CourseMaterialVersion version = versionMapper.selectById(material.getCurrentVersionId());
+        if (version == null
+                || !Objects.equals(version.getCourseId(), courseId)
+                || !Objects.equals(version.getMaterialId(), material.getId())
+                || !MaterialVersionState.CURRENT.name().equals(version.getState())) {
+            return false;
+        }
+        if (CourseMemberRole.STUDENT.name().equals(memberRole)) {
+            return MaterialVisibility.ALL_COURSE.name().equals(material.getVisibility())
+                    && MaterialVersionGuard.isOpenableForStudents(version);
+        }
+        return true;
+    }
+
     private void validateKnowledgePointUsable(KnowledgePoint point) {
-        if (point == null
-                || Boolean.TRUE.equals(point.getDeleted())
-                || !KnowledgeNodeType.POINT.name().equals(point.getNodeType())
-                || !KnowledgePointStatus.ACTIVE.name().equals(point.getStatus())) {
+        if (!isKnowledgePointUsable(point)) {
             throw new ServiceException(QaErrorCodeConstants.QA_SCOPE_UNAVAILABLE);
+        }
+    }
+
+    private boolean isKnowledgePointUsable(KnowledgePoint point) {
+        return point != null
+                && !Boolean.TRUE.equals(point.getDeleted())
+                && KnowledgeNodeType.POINT.name().equals(point.getNodeType())
+                && KnowledgePointStatus.ACTIVE.name().equals(point.getStatus());
+    }
+
+    private void auditResourceMismatch(LoginUser actor,
+                                       Long expectedCourseId,
+                                       Long actualCourseId,
+                                       String resourceType,
+                                       String action,
+                                       HttpRequestMeta meta,
+                                       String requestPath) {
+        try {
+            courseAccessService.verifyResourceBelongsToCourse(
+                    expectedCourseId, actualCourseId, actor, resourceType, action, meta, requestPath);
+        } catch (ServiceException ignored) {
+            // 已记录越权审计，对外统一返回范围失效避免存在性探测
         }
     }
 }

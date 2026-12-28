@@ -7,6 +7,8 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 import lombok.AccessLevel;
 import lombok.Getter;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -72,16 +74,42 @@ public class QaScopeBO {
         if (raw == null) {
             return null;
         }
-        if (raw instanceof Number number) {
-            return number.longValue();
+        if (raw instanceof Integer || raw instanceof Short || raw instanceof Byte || raw instanceof Long) {
+            return ((Number) raw).longValue();
         }
-        if (raw instanceof String text && !text.isBlank()) {
+        if (raw instanceof BigInteger integer) {
             try {
-                return Long.parseLong(text.strip());
-            } catch (NumberFormatException ex) {
-                return null;
+                return integer.longValueExact();
+            } catch (ArithmeticException ex) {
+                throw new IllegalArgumentException("ID 超出有效整数范围");
             }
         }
-        return null;
+        if (raw instanceof BigDecimal decimal) {
+            try {
+                return decimal.longValueExact();
+            } catch (ArithmeticException ex) {
+                throw new IllegalArgumentException("ID 必须为正整数");
+            }
+        }
+        if (raw instanceof Number number) {
+            double value = number.doubleValue();
+            if (!Double.isFinite(value) || value != Math.rint(value)
+                    || value < Long.MIN_VALUE || value > Long.MAX_VALUE) {
+                throw new IllegalArgumentException("ID 必须为正整数");
+            }
+            return (long) value;
+        }
+        if (raw instanceof String text) {
+            String trimmed = text.strip();
+            if (trimmed.isEmpty()) {
+                throw new IllegalArgumentException("ID 必须为正整数");
+            }
+            try {
+                return Long.parseLong(trimmed);
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException("ID 必须为正整数");
+            }
+        }
+        throw new IllegalArgumentException("ID 必须为正整数");
     }
 }
