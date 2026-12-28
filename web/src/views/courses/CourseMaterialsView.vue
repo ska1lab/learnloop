@@ -672,6 +672,11 @@ watch(
   courseId,
   () => {
     initCourseData()
+    const queryMaterial = (route as { query?: Record<string, unknown> }).query?.materialId
+    if (typeof queryMaterial === 'string' && queryMaterial.trim() && canQuery.value) {
+      detailMaterialId.value = queryMaterial.trim()
+      detailOpen.value = true
+    }
   },
   { immediate: true },
 )

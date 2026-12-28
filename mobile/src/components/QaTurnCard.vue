@@ -9,12 +9,16 @@ import {
   MOBILE_QA_PROTECTION_REASON_LABELS,
 } from '@/utils/qaFormat'
 
-const props = defineProps<{
-  turn: MobileQaTurn
-  canRetry?: boolean
-  canStop?: boolean
-  busy?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    turn: MobileQaTurn
+    canRetry?: boolean
+    canStop?: boolean
+    canCopy?: boolean
+    busy?: boolean
+  }>(),
+  { canCopy: true },
+)
 
 const emit = defineEmits<{
   citation: [citation: MobileQaCitation]
@@ -143,7 +147,7 @@ const failureText = computed(() => {
             [{{ citation.number }}] {{ citation.materialName }} · {{ citation.displayLocation }}
           </button>
         </view>
-        <view class="mt-2 flex flex-wrap gap-2">
+        <view v-if="canCopy !== false" class="mt-2 flex flex-wrap gap-2">
           <button
             class="m-0 h-32px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]"
             data-testid="qa-chat-copy-btn"

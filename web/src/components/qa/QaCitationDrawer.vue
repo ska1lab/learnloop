@@ -8,15 +8,23 @@ import type { QaCitationDetail, QaCitationVO, QaExpandDirection } from '@/types/
 import { describeQaError } from '@/utils/qa'
 import { isApiError } from '@/utils/request'
 
-const props = defineProps<{
-  open: boolean
-  courseId: string
-  conversationId: string
-  turnId: string
-  citation: QaCitationVO | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    courseId: string
+    conversationId: string
+    turnId: string
+    citation: QaCitationVO | null
+    canPreviewMaterial?: boolean
+  }>(),
+  { canPreviewMaterial: false },
+)
 
-const emit = defineEmits<{ close: []; forbidden: [message?: string] }>()
+const emit = defineEmits<{
+  close: []
+  forbidden: [message?: string]
+  restricted: []
+}>()
 
 const detail = ref<QaCitationDetail | null>(null)
 const loading = ref(false)
@@ -76,6 +84,11 @@ async function load(expand?: QaExpandDirection) {
       emit('forbidden', err.message)
       return
     }
+    if (isApiError(err) && err.businessCode === 300408) {
+      detail.value = null
+      emit('restricted')
+      return
+    }
     detail.value = null
     error.value = describeQaError(err, '加载引用原文失败')
   } finally {
@@ -103,7 +116,7 @@ onBeforeUnmount(() => {
 <template>
   <aside
     v-if="open && citation"
-    class="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-sm"
+    class="fixed right-4 top-4 bottom-4 z-50 flex w-[min(420px,calc(100vw-2rem))] flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-4 shadow-xl"
     data-testid="qa-citation-drawer"
   >
     <header class="flex items-center justify-between gap-2">
@@ -164,6 +177,18 @@ onBeforeUnmount(() => {
           {{ detail.snippet }}
         </p>
         <div class="flex flex-wrap gap-2">
+          <RouterLink
+            v-if="canPreviewMaterial && detail.currentVersion && !detail.oldVersion"
+            :to="{
+              name: 'course-materials',
+              params: { courseId: props.courseId },
+              query: { materialId: detail.materialId },
+            }"
+            class="inline-flex h-8 items-center rounded-md border border-input bg-background px-3 text-xs font-medium shadow-xs hover:bg-accent"
+            data-testid="qa-citation-open-material"
+          >
+            查看当前版本资料
+          </RouterLink>
           <Button
             type="button"
             variant="outline"

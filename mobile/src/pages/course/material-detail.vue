@@ -16,6 +16,7 @@ import {
   triggerMobileBlobDownload,
 } from '@/api/materials'
 import { isMobileApiError } from '@/http/tools/enum'
+import { useAuthStore } from '@/store/auth'
 import { useMobileMaterialsStore } from '@/store/mobileMaterials'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 import { openMobilePdfPreview } from '@/utils/pdfPreview'
@@ -29,6 +30,10 @@ definePage({
 type PreviewMode = 'none' | 'pdf' | 'text' | 'document'
 
 const materialsStore = useMobileMaterialsStore()
+const authStore = useAuthStore()
+const canAskQuestion = computed(() =>
+  (authStore.user?.permissions ?? []).includes('course:qa:ask'),
+)
 const route = useRoute()
 const routePath = route.path
 
@@ -540,7 +545,7 @@ function goBack() {
 
 function askAboutMaterial() {
   const current = detail.value
-  if (!current || !courseId.value)
+  if (!current || !courseId.value || !canAskQuestion.value)
     return
   closePreview()
   uni.navigateTo({
@@ -768,6 +773,7 @@ onUnload(() => {
           更新时间：{{ formatBeijingDateTime(detail.updateTime, '—') }}
         </view>
         <button
+          v-if="canAskQuestion"
           class="m-0 mt-3 h-38px w-full rounded-10px border-none bg-[#1f5e5b] text-13px text-white font-500"
           data-testid="qa-material-ask-btn"
           @click="askAboutMaterial"

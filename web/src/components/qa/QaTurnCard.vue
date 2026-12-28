@@ -12,12 +12,16 @@ import {
   isActiveQaTurn,
 } from '@/utils/qa'
 
-const props = defineProps<{
-  turn: QaTurnVO
-  canRetry?: boolean
-  canStop?: boolean
-  busy?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    turn: QaTurnVO
+    canRetry?: boolean
+    canStop?: boolean
+    canCopy?: boolean
+    busy?: boolean
+  }>(),
+  { canCopy: true },
+)
 
 const emit = defineEmits<{
   citation: [citation: QaCitationVO]
@@ -158,7 +162,7 @@ const refusalHint = computed(() => {
             [{{ citation.number }}] {{ citation.materialName }} · {{ citation.displayLocation }}
           </button>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
+        <div v-if="canCopy !== false" class="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"

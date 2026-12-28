@@ -5,6 +5,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import QaCitationSheet from '@/components/QaCitationSheet.vue'
 import QaTurnCard from '@/components/QaTurnCard.vue'
+import { useAuthStore } from '@/store/auth'
 import { useMobileQaStore } from '@/store/mobileQa'
 import {
   buildMobileQaCopyText,
@@ -23,9 +24,14 @@ definePage({
 })
 
 const qaStore = useMobileQaStore()
+const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const routePath = route.path
+
+const canAsk = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:ask'))
+const canCancel = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:cancel'))
+const canQuery = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:query'))
 
 const courseId = ref('')
 const conversationId = ref('')
@@ -35,6 +41,9 @@ const question = ref('')
 const copyError = ref('')
 const selectedCitation = ref<{ turn: MobileQaTurn, citation: MobileQaCitation } | null>(null)
 const localActionError = ref('')
+const historyLoaded = ref(false)
+const historyFailed = ref(false)
+const historyLoading = ref(false)
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollSeq = 0
@@ -52,11 +61,13 @@ const activeConversation = computed(() => {
 const turns = computed(() => qaStore.turns)
 const lastTurn = computed(() => turns.value[turns.value.length - 1] ?? null)
 const canSubmit = computed(() => {
-  if (qaStore.submitting || qaStore.forbidden || !courseId.value)
+  if (!canAsk.value || qaStore.submitting || qaStore.forbidden || !courseId.value)
+    return false
+  if (conversationId.value && (!historyLoaded.value || historyFailed.value))
     return false
   if (validateMobileQaQuestion(question.value))
     return false
-  if (!activeConversation.value && validateMobileQaScope(scope.value))
+  if (!conversationId.value && validateMobileQaScope(scope.value))
     return false
   return true
 })
@@ -154,8 +165,23 @@ async function refresh() {
     qaStore.clearForbidden()
   }
   if (conversationId.value) {
-    const loaded = await qaStore.openConversation(courseId.value, conversationId.value)
+    if (!canQuery.value) {
+      historyLoaded.value = false
+      historyFailed.value = true
+      qaStore.activeError = '当前账号没有查看会话详情的权限'
+      return
+    }
+    historyLoading.value = true
+    historyFailed.value = false
+    const targetCourse = courseId.value
+    const targetConversation = conversationId.value
+    const loaded = await qaStore.openConversation(targetCourse, targetConversation)
+    if (courseId.value !== targetCourse || conversationId.value !== targetConversation)
+      return
+    historyLoading.value = false
+    historyLoaded.value = loaded
     if (!loaded) {
+      historyFailed.value = true
       clearPoll()
       return
     }
@@ -164,6 +190,9 @@ async function refresh() {
       schedulePoll(running)
     return
   }
+  historyLoaded.value = false
+  historyFailed.value = false
+  historyLoading.value = false
   if (qaStore.courseId !== courseId.value || !qaStore.activeConversation) {
     qaStore.setCourse(courseId.value)
     qaStore.startNewConversation(scope.value)
@@ -189,6 +218,9 @@ function applyQuery(options: Record<string, unknown>): boolean {
   localActionError.value = ''
   copyError.value = ''
   selectedCitation.value = null
+  historyLoaded.value = false
+  historyFailed.value = false
+  historyLoading.value = Boolean(nextConversation)
   if (!nextConversation && nextCourse) {
     qaStore.setCourse(nextCourse)
     qaStore.startNewConversation(scope.value)
@@ -218,11 +250,22 @@ async function sendQuestion() {
     localActionError.value = validation
     return
   }
+  if (!canAsk.value) {
+    localActionError.value = '当前账号没有提问权限'
+    return
+  }
   const targetCourse = courseId.value
   const targetConversation = conversationId.value
   const targetQuestion = question.value.trim()
   let turn: MobileQaTurn | null = null
-  if (!activeConversation.value) {
+  if (targetConversation) {
+    if (!historyLoaded.value || historyFailed.value || !activeConversation.value) {
+      localActionError.value = '历史会话尚未加载成功，请重试后再提问'
+      return
+    }
+    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion)
+  }
+  else {
     const scopeError = validateMobileQaScope(scope.value)
     if (scopeError) {
       localActionError.value = scopeError
@@ -233,9 +276,6 @@ async function sendQuestion() {
       updateConversationQuery(qaStore.activeConversation.id)
     }
   }
-  else {
-    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion)
-  }
   if (turn && courseId.value === targetCourse && (conversationId.value === targetConversation || conversationId.value === (turn.conversationId || qaStore.activeConversation?.id))) {
     question.value = ''
     schedulePoll(turn)
@@ -243,7 +283,7 @@ async function sendQuestion() {
 }
 
 async function stopTurn(turn: MobileQaTurn) {
-  if (!courseId.value)
+  if (!courseId.value || !canCancel.value)
     return
   clearPoll()
   const updated = await qaStore.stopTurn(courseId.value, turn.id)
@@ -257,7 +297,7 @@ async function stopTurn(turn: MobileQaTurn) {
 
 async function retryLastTurn() {
   const target = lastTurn.value
-  if (!target || qaStore.submitting)
+  if (!target || qaStore.submitting || !canAsk.value)
     return
   question.value = target.question
   await nextTick()
@@ -265,6 +305,8 @@ async function retryLastTurn() {
 }
 
 async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
+  if (!canQuery.value)
+    return
   copyError.value = ''
   qaStore.notice = ''
   const targetCourse = courseId.value
@@ -322,7 +364,24 @@ function handleCitationForbidden(message?: string) {
   qaStore.handleForbidden(message, courseId.value)
 }
 
+async function handleCitationRestricted() {
+  selectedCitation.value = null
+  clearPoll()
+  const loaded = await qaStore.revalidateAfterRestriction(courseId.value, conversationId.value)
+  if (qaStore.forbidden) {
+    clearPoll()
+    return
+  }
+  if (loaded) {
+    const running = qaStore.turns.find(turn => isActiveMobileQaTurn(turn))
+    if (running)
+      schedulePoll(running)
+  }
+}
+
 function openCitation(turn: MobileQaTurn, citation: MobileQaCitation) {
+  if (!canQuery.value)
+    return
   restoredScrollY = typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0
   selectedCitation.value = { turn, citation }
 }
@@ -454,8 +513,15 @@ defineExpose({
         </view>
       </view>
 
-      <view v-if="qaStore.activeLoading && turns.length === 0" class="ll-card mb-3 p-5 text-center text-12px text-[#5a6663]" data-testid="qa-chat-loading">
+      <view v-if="conversationId && historyLoading" class="ll-card mb-3 p-5 text-center text-12px text-[#5a6663]" data-testid="qa-chat-loading">
         正在加载会话与历史轮次…
+      </view>
+
+      <view v-else-if="conversationId && historyFailed" class="mb-3 rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-chat-history-failed">
+        <view>{{ qaStore.activeError || '历史会话加载失败，未创建新会话' }}</view>
+        <button class="m-0 mt-2 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]" @click="refresh">
+          重试
+        </button>
       </view>
 
       <view v-else-if="qaStore.activeError" class="mb-3 rounded-10px bg-[#fdf2f0] px-3 py-2.5 text-12px text-[#b43e32]" data-testid="qa-chat-error">
@@ -480,8 +546,9 @@ defineExpose({
           v-for="(turn, index) in turns"
           :key="turn.id"
           :turn="turn"
-          :can-retry="index === turns.length - 1 && !isActiveMobileQaTurn(turn)"
-          :can-stop="Boolean(activeTurn && activeTurn.id === turn.id)"
+          :can-retry="canAsk && index === turns.length - 1 && !isActiveMobileQaTurn(turn)"
+          :can-stop="canCancel && Boolean(activeTurn && activeTurn.id === turn.id)"
+          :can-copy="canQuery"
           :busy="qaStore.busyTurnId === turn.id || qaStore.submitting"
           @citation="openCitation(turn, $event)"
           @copy="copyTurn(turn, $event)"
@@ -527,6 +594,7 @@ defineExpose({
         :citation="selectedCitation?.citation ?? null"
         @close="closeCitation"
         @forbidden="handleCitationForbidden"
+        @restricted="handleCitationRestricted"
       />
     </template>
   </view>

@@ -27,8 +27,17 @@ const authStore = useAuthStore()
 
 const courses = ref<MobileCourseCard[]>([])
 const coursesLoading = ref(false)
+const coursesLoadingMore = ref(false)
 const coursesError = ref('')
+const coursesTotal = ref(0)
+const coursesPage = ref(1)
 const selectedCourseId = ref('')
+let coursesSeq = 0
+const canList = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:list'))
+const canQuery = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:query'))
+const canAsk = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:ask'))
+const canUpdate = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:update'))
+const canDelete = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:delete'))
 const optionsLoading = ref(false)
 const scopeSheetOpen = ref(false)
 const materialOptions = ref<MobileQaMaterialOption[]>([])
@@ -70,17 +79,40 @@ function rememberCourse(courseId: string) {
   }
 }
 
-async function loadCourses() {
-  coursesLoading.value = true
+async function loadCourses(loadMore = false) {
+  if (!canList.value)
+    return
+  const seq = ++coursesSeq
+  const identity = `${authStore.loginEpoch}:${authStore.user?.id ?? authStore.user?.username ?? ''}`
+  const targetPage = loadMore ? coursesPage.value + 1 : 1
+  if (loadMore) {
+    if (coursesLoadingMore.value || courses.value.length >= coursesTotal.value)
+      return
+    coursesLoadingMore.value = true
+  }
+  else {
+    coursesLoading.value = true
+  }
   coursesError.value = ''
+  const isCurrent = () =>
+    seq === coursesSeq
+    && identity === `${authStore.loginEpoch}:${authStore.user?.id ?? authStore.user?.username ?? ''}`
   try {
-    const res = await fetchMobileCoursesApi({ pageNo: 1, pageSize: 50 })
-    courses.value = res.list
+    const res = await fetchMobileCoursesApi({ pageNo: targetPage, pageSize: 50 })
+    if (!isCurrent())
+      return
+    coursesPage.value = targetPage
+    coursesTotal.value = res.total
+    courses.value = loadMore
+      ? [...courses.value, ...res.list.filter(item => !courses.value.some(existing => existing.id === item.id))]
+      : res.list
     if (qaStore.forbidden && qaStore.forbiddenCourseId) {
       courses.value = courses.value.filter(item => item.id !== qaStore.forbiddenCourseId)
       selectedCourseId.value = ''
       return
     }
+    if (loadMore)
+      return
     const remembered = readStoredCourse()
     const rememberedValid = courses.value.some(item => item.id === remembered)
     if (remembered && !rememberedValid) {
@@ -105,15 +137,24 @@ async function loadCourses() {
     }
   }
   catch (err) {
-    courses.value = []
-    coursesError.value = describeMobileQaError(err, '加载课程列表失败')
+    if (!isCurrent())
+      return
+    if (!loadMore) {
+      courses.value = []
+      coursesError.value = describeMobileQaError(err, '加载课程列表失败')
+    }
   }
   finally {
-    coursesLoading.value = false
+    if (isCurrent()) {
+      coursesLoading.value = false
+      coursesLoadingMore.value = false
+    }
   }
 }
 
 async function selectCourse(courseId: string) {
+  if (courseId && !canQuery.value)
+    return
   selectedCourseId.value = courseId
   pendingDeleteId.value = ''
   pendingRenameId.value = ''
@@ -179,7 +220,7 @@ function handleForbiddenState() {
 }
 
 async function openScopeSheet() {
-  if (!selectedCourseId.value || qaStore.forbidden)
+  if (!canAsk.value || !selectedCourseId.value || qaStore.forbidden)
     return
   pendingDeleteId.value = ''
   pendingRenameId.value = ''
@@ -192,12 +233,29 @@ async function openScopeSheet() {
   optionsLoadingFor.value = targetCourse
   optionsLoading.value = true
   try {
-    const [materials, tree] = await Promise.all([
+    const [materialOutcome, treeOutcome] = await Promise.allSettled([
       fetchMobileQaMaterialOptionsApi(targetCourse),
       fetchMobileKnowledgeTreeApi(targetCourse),
     ])
-    if (seq !== optionsSeq || selectedCourseId.value !== targetCourse)
+    if (seq !== optionsSeq || selectedCourseId.value !== targetCourse || qaStore.forbidden)
       return
+    const outcomes = [materialOutcome, treeOutcome]
+    const forbiddenOutcome = outcomes.find(
+      outcome =>
+        outcome.status === 'rejected'
+        && isMobileApiError(outcome.reason)
+        && (outcome.reason.statusCode === 403 || outcome.reason.code === 403),
+    )
+    if (forbiddenOutcome && forbiddenOutcome.status === 'rejected') {
+      scopeSheetOpen.value = false
+      qaStore.handleForbidden(describeMobileQaError(forbiddenOutcome.reason), targetCourse)
+      return
+    }
+    const rejected = outcomes.find(outcome => outcome.status === 'rejected')
+    if (rejected && rejected.status === 'rejected')
+      throw rejected.reason
+    const materials = materialOutcome.status === 'fulfilled' ? materialOutcome.value : []
+    const tree = treeOutcome.status === 'fulfilled' ? treeOutcome.value : null
     materialOptions.value = materials
     const points: Array<{ id: string, name: string, fullPath: string }> = []
     const walk = (nodes: Array<{ id: string, nodeType: string, name: string, fullPath: string, children: any[] }>) => {
@@ -208,7 +266,8 @@ async function openScopeSheet() {
           walk(node.children)
       }
     }
-    walk(tree.nodes as any)
+    if (tree)
+      walk(tree.nodes as any)
     knowledgeOptions.value = points
   }
   catch (err) {
@@ -260,7 +319,7 @@ function handleScopeConfirm(scope: MobileQaScope, materialName?: string, knowled
 }
 
 function openConversation(item: MobileQaConversationSummary) {
-  if (!selectedCourseId.value)
+  if (!selectedCourseId.value || !canQuery.value)
     return
   uni.navigateTo({
     url: buildChatUrl({
@@ -275,7 +334,7 @@ function askDelete(item: MobileQaConversationSummary) {
 }
 
 async function confirmDelete(item: MobileQaConversationSummary) {
-  if (!selectedCourseId.value)
+  if (!canDelete.value || !selectedCourseId.value)
     return
   const ok = await qaStore.deleteConversation(selectedCourseId.value, item.id)
   if (ok)
@@ -283,7 +342,7 @@ async function confirmDelete(item: MobileQaConversationSummary) {
 }
 
 function startRename(item: MobileQaConversationSummary) {
-  if (qaStore.forbidden)
+  if (!canUpdate.value || qaStore.forbidden)
     return
   pendingDeleteId.value = ''
   pendingRenameId.value = item.id
@@ -296,7 +355,7 @@ function cancelRename() {
 }
 
 async function confirmRename(item: MobileQaConversationSummary) {
-  if (!selectedCourseId.value || renaming.value)
+  if (!canUpdate.value || !selectedCourseId.value || renaming.value)
     return
   const trimmed = renameTitle.value.trim()
   if (trimmed.length < 1 || trimmed.length > 50) {
@@ -333,8 +392,10 @@ watch(
 )
 
 watch(
-  () => [authStore.loginEpoch, authStore.accessToken, authStore.user?.id ?? authStore.user?.username ?? ''],
+  () => [authStore.loginEpoch, authStore.user?.id ?? authStore.user?.username ?? ''],
   () => {
+    coursesSeq += 1
+    optionsSeq += 1
     selectedCourseId.value = ''
     pendingDeleteId.value = ''
     pendingRenameId.value = ''
@@ -342,6 +403,8 @@ watch(
     scopeSheetOpen.value = false
     clearScopeOptions()
     courses.value = []
+    coursesTotal.value = 0
+    coursesPage.value = 1
   },
 )
 
@@ -357,6 +420,7 @@ onShow(() => {
         课程答疑
       </view>
       <button
+        v-if="canAsk"
         class="m-0 h-34px rounded-10px border-none bg-[#1f5e5b] px-3 text-12px text-white font-500"
         :disabled="!selectedCourseId || qaStore.forbidden"
         data-testid="qa-new-btn"
@@ -399,6 +463,15 @@ onShow(() => {
       <view v-if="selectedCourse" class="mt-2 text-11px text-[#5a6663]">
         {{ selectedCourse.className }} · 问答仅检索本课程资料
       </view>
+      <button
+        v-if="courses.length < coursesTotal"
+        class="m-0 mt-2 h-32px w-full border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#17211f]"
+        :disabled="coursesLoadingMore"
+        data-testid="qa-courses-more"
+        @click="loadCourses(true)"
+      >
+        {{ coursesLoadingMore ? '加载中…' : '加载更多课程' }}
+      </button>
     </view>
 
     <!-- 403 失权 -->
@@ -463,7 +536,7 @@ onShow(() => {
             class="py-3"
             :data-testid="`qa-conversation-item-${item.id}`"
           >
-            <view class="flex items-start justify-between gap-2" @click="openConversation(item)">
+            <view class="flex items-start justify-between gap-2" @click="canQuery && openConversation(item)">
               <view class="min-w-0 flex-1">
                 <view class="text-14px text-[#17211f] font-500 leading-snug" :data-testid="`qa-history-item-${item.id}`">
                   {{ item.title }}
@@ -492,7 +565,7 @@ onShow(() => {
             </view>
             <view class="mt-1.5 flex items-center gap-2">
               <button
-                v-if="pendingDeleteId !== item.id"
+                v-if="canDelete && pendingDeleteId !== item.id"
                 class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#b43e32]"
                 :data-testid="`qa-delete-conversation-${item.id}`"
                 @click="askDelete(item)"
@@ -509,7 +582,7 @@ onShow(() => {
                 </button>
               </template>
               <button
-                v-if="pendingRenameId !== item.id"
+                v-if="canUpdate && pendingRenameId !== item.id"
                 class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#1f5e5b]"
                 :data-testid="`qa-rename-conversation-${item.id}`"
                 @click="startRename(item)"

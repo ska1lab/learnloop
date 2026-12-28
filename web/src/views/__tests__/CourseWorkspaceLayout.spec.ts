@@ -4,6 +4,7 @@ import { createApp, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { fetchCourseDetailApi } from '@/api/courses'
 import { ROUTE_NAMES } from '@/config/pages'
+import { useAuthStore } from '@/stores/auth'
 import type { CourseDetail } from '@/types/course'
 import CourseWorkspaceLayout from '@/views/courses/CourseWorkspaceLayout.vue'
 
@@ -73,6 +74,22 @@ describe('CourseWorkspaceLayout navigation tabs', () => {
   it('shows eight workspace tabs with 教学资料 and 课程问答 between 知识点 and 教学任务 and activates it by route', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
+    useAuthStore().setSession('token', {
+      id: '2',
+      username: 'T10001',
+      displayName: '张老师',
+      realName: '张老师',
+      role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: [
+        'course:course:query',
+        'course:material:list',
+        'course:qa:list',
+        'course:task:list',
+        'course:analytics:query',
+      ],
+    })
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [

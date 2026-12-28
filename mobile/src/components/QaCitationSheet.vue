@@ -13,7 +13,7 @@ const props = defineProps<{
   citation: MobileQaCitation | null
 }>()
 
-const emit = defineEmits<{ close: [], forbidden: [message?: string] }>()
+const emit = defineEmits<{ close: [], forbidden: [message?: string], restricted: [] }>()
 
 const detail = ref<MobileQaCitationDetail | null>(null)
 const loading = ref(false)
@@ -65,6 +65,11 @@ async function load(expand?: MobileQaExpandDirection) {
       emit('forbidden', describeMobileQaError(err))
       return
     }
+    if (isMobileApiError(err) && err.code === 300408) {
+      detail.value = null
+      emit('restricted')
+      return
+    }
     detail.value = null
     error.value = describeMobileQaError(err, '加载引用原文失败')
   }
@@ -77,6 +82,15 @@ async function load(expand?: MobileQaExpandDirection) {
 function close() {
   unlockScroll()
   emit('close')
+}
+
+function openCurrentMaterial() {
+  if (!detail.value || !detail.value.currentVersion || detail.value.oldVersion)
+    return
+  close()
+  uni.navigateTo({
+    url: `/pages/course/material-detail?courseId=${encodeURIComponent(props.courseId)}&materialId=${encodeURIComponent(detail.value.materialId)}`,
+  })
 }
 
 watch(
@@ -141,6 +155,14 @@ onBeforeUnmount(() => {
         <view class="mt-2 whitespace-pre-wrap break-words rounded-10px bg-[#f7f8f6] p-3 text-13px text-[#17211f] leading-relaxed" data-testid="qa-citation-snippet">
           {{ detail.snippet }}
         </view>
+        <button
+          v-if="detail.currentVersion && !detail.oldVersion"
+          class="m-0 mt-2 h-34px w-full border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#1f5e5b]"
+          data-testid="qa-citation-open-material"
+          @click="openCurrentMaterial"
+        >
+          查看当前版本资料
+        </button>
         <view class="mt-3 flex gap-2">
           <button class="m-0 h-34px flex-1 border border-[#cfd8d4] rounded-8px bg-white text-12px text-[#17211f]" :disabled="loading" data-testid="qa-citation-expand-prev" @click="load('PREV')">
             上一片段

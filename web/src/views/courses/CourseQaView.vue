@@ -58,11 +58,14 @@ const { hasPermission } = usePermission()
 
 const courseId = computed(() => String(route.params.courseId ?? ''))
 const course = computed(() => courseContext.currentCourse)
+const canList = computed(() => hasPermission('course:qa:list'))
+const canQuery = computed(() => hasPermission('course:qa:query'))
 const canAsk = computed(() => hasPermission('course:qa:ask'))
 const canDelete = computed(() => hasPermission('course:qa:delete'))
 const canUpdate = computed(() => hasPermission('course:qa:update'))
 const canCancel = computed(() => hasPermission('course:qa:cancel'))
 const canDiagnose = computed(() => hasPermission('course:rag:test'))
+const canPreviewMaterial = computed(() => hasPermission('course:material:query'))
 
 const conversations = ref<QaConversationSummary[]>([])
 const listLoading = ref(false)
@@ -90,11 +93,13 @@ const pendingScope = ref<QaScope>({ type: 'ALL_COURSE' })
 const submitting = ref(false)
 const busyTurnId = ref('')
 const selectedCitation = ref<{ turn: QaTurnVO; citation: QaCitationVO } | null>(null)
+const historyGuardId = ref('')
 
 let listSeq = 0
 let activeSeq = 0
 let optionSeq = 0
 let submitSeq = 0
+let turnRevision = 0
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollSeq = 0
 let activeAbort: AbortController | null = null
@@ -121,6 +126,7 @@ const knowledgeOptions = computed(() =>
 )
 const canSubmit = computed(() => {
   if (submitting.value || forbidden.value || !canAsk.value) return false
+  if (historyGuardId.value && activeConversation.value?.id !== historyGuardId.value) return false
   if (validateQaQuestion(question.value)) return false
   if (!activeConversation.value && validateQaScope(pendingScope.value)) return false
   return true
@@ -201,6 +207,7 @@ function handleForbidden(message?: string) {
   activeConversation.value = null
   turns.value = []
   selectedCitation.value = null
+  historyGuardId.value = ''
   listLoading.value = false
   optionsLoading.value = false
   activeLoading.value = false
@@ -211,10 +218,76 @@ function resetInFlightState() {
   clearPoll()
   abortActive()
   submitSeq += 1
+  turnRevision += 1
   submitting.value = false
   busyTurnId.value = ''
   activeLoading.value = false
   activeError.value = ''
+}
+
+function failClosedTurns(message = '部分依据当前不可访问，已隐藏回答内容') {
+  turns.value = turns.value.map((turn) => ({
+    ...turn,
+    protectedContent: true,
+    protectionReason: turn.protectionReason ?? 'RESTRICTED',
+    protectionMessage: turn.protectionMessage || message,
+    answerText: null,
+    citations: turn.citations.map((citation) => ({
+      number: citation.number,
+      versionNo: citation.versionNo,
+      masked: true,
+    })),
+  }))
+  selectedCitation.value = null
+  turnRevision += 1
+}
+
+async function revalidateActiveConversation() {
+  const targetCourse = courseId.value
+  const targetConversation = activeConversation.value?.id
+  if (!targetCourse || !targetConversation) {
+    failClosedTurns()
+    return
+  }
+  const contextSeq = activeSeq
+  const revision = ++turnRevision
+  clearPoll()
+  try {
+    const detail = await fetchQaConversationApi(targetCourse, targetConversation)
+    if (
+      unmounted ||
+      revision !== turnRevision ||
+      contextSeq !== activeSeq ||
+      courseId.value !== targetCourse ||
+      activeConversation.value?.id !== targetConversation
+    )
+      return
+    activeConversation.value = detail.conversation
+    turns.value = detail.turns
+    activeError.value = ''
+    const running = detail.turns.find((turn) => isActiveQaTurn(turn))
+    if (running) schedulePoll(running)
+  } catch (err) {
+    if (
+      unmounted ||
+      revision !== turnRevision ||
+      contextSeq !== activeSeq ||
+      courseId.value !== targetCourse ||
+      activeConversation.value?.id !== targetConversation
+    )
+      return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    failClosedTurns()
+    activeError.value = '依据权限已变化，受限内容已隐藏，请稍后重试刷新'
+  }
+}
+
+function handleCitationRestricted() {
+  selectedCitation.value = null
+  void revalidateActiveConversation()
 }
 
 function replaceTurn(updated: QaTurnVO) {
@@ -301,7 +374,7 @@ function schedulePoll(turn: QaTurnVO, attempt = 0) {
 }
 
 async function loadConversations(showLoading = true) {
-  if (!courseId.value || forbidden.value) return
+  if (!courseId.value || forbidden.value || !canList.value) return
   const seq = ++listSeq
   if (showLoading) listLoading.value = true
   listError.value = ''
@@ -350,13 +423,43 @@ async function loadOptions() {
   optionsLoading.value = true
   optionsError.value = ''
   try {
-    const [materialRes, tree] = await Promise.all([
-      fetchMaterialsApi(targetCourse, { view: 'all', pageNo: 1, pageSize: 100 }),
+    const [materialOutcome, treeOutcome] = await Promise.allSettled([
+      (async () => {
+        const all: MaterialListItem[] = []
+        for (let page = 1; page <= 50; page += 1) {
+          const res = await fetchMaterialsApi(targetCourse, {
+            view: 'all',
+            pageNo: page,
+            pageSize: 100,
+          })
+          all.push(...res.list)
+          if (all.length >= res.total || res.list.length === 0) break
+        }
+        return all
+      })(),
       fetchKnowledgeTreeApi(targetCourse, { includeArchived: true }),
     ])
     if (seq !== optionSeq || courseId.value !== targetCourse || forbidden.value) return
-    materials.value = materialRes.list
-    knowledgePoints.value = flattenKnowledgeTree(tree.nodes)
+    const outcomes = [materialOutcome, treeOutcome]
+    const forbiddenOutcome = outcomes.find(
+      (outcome): outcome is PromiseRejectedResult =>
+        outcome.status === 'rejected' &&
+        isApiError(outcome.reason) &&
+        outcome.reason.kind === 'forbidden',
+    )
+    if (forbiddenOutcome) {
+      handleForbidden(
+        isApiError(forbiddenOutcome.reason) ? forbiddenOutcome.reason.message : undefined,
+      )
+      return
+    }
+    const rejected = outcomes.find(
+      (outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected',
+    )
+    if (rejected) throw rejected.reason
+    materials.value = materialOutcome.status === 'fulfilled' ? materialOutcome.value : []
+    knowledgePoints.value =
+      treeOutcome.status === 'fulfilled' ? flattenKnowledgeTree(treeOutcome.value.nodes) : []
   } catch (err) {
     if (seq !== optionSeq || courseId.value !== targetCourse) return
     if (isApiError(err) && err.kind === 'forbidden') {
@@ -372,9 +475,15 @@ async function loadOptions() {
 }
 
 async function openConversation(item: QaConversationSummary) {
+  if (!canQuery.value) {
+    actionError.value = '当前账号没有查看问答详情的权限'
+    return
+  }
   if (activeLoading.value && activeConversation.value?.id === item.id) return
   clearPoll()
   abortActive()
+  turnRevision += 1
+  historyGuardId.value = item.id
   const seq = activeSeq
   const targetCourse = courseId.value
   const controller = new AbortController()
@@ -392,6 +501,7 @@ async function openConversation(item: QaConversationSummary) {
   try {
     const detail = await fetchQaConversationApi(targetCourse, item.id, controller.signal)
     if (seq !== activeSeq) return
+    historyGuardId.value = ''
     activeConversation.value = detail.conversation
     turns.value = detail.turns
     pendingScope.value =
@@ -413,7 +523,8 @@ async function openConversation(item: QaConversationSummary) {
       handleForbidden(err.message)
       return
     }
-    syncConversationQuery(null)
+    activeConversation.value = null
+    turns.value = []
     activeError.value = describeQaError(err, '加载会话内容失败')
   } finally {
     if (seq === activeSeq) {
@@ -424,7 +535,9 @@ async function openConversation(item: QaConversationSummary) {
 }
 
 function startNewConversation() {
+  if (!canAsk.value) return
   resetInFlightState()
+  historyGuardId.value = ''
   syncConversationQuery(null)
   activeConversation.value = null
   turns.value = []
@@ -439,6 +552,10 @@ function startNewConversation() {
 
 async function submitQuestion() {
   if (!canSubmit.value) return
+  if (historyGuardId.value && activeConversation.value?.id !== historyGuardId.value) {
+    actionError.value = '历史会话尚未加载成功，请稍后重试刷新'
+    return
+  }
   const validation = validateQaQuestion(question.value)
   if (validation) {
     actionError.value = validation
@@ -531,6 +648,7 @@ async function stopTurn(turn: QaTurnVO) {
       activeConversation.value?.id !== targetConversation
     )
       return
+    turnRevision += 1
     replaceTurn(updated)
     notice.value = '已请求停止当前问答'
   } catch (err) {
@@ -630,14 +748,17 @@ async function renameConversation(item: QaConversationSummary) {
 }
 
 async function copyTurn(turn: QaTurnVO, withSources: boolean) {
+  if (!canQuery.value) return
   const targetCourse = courseId.value
   const targetConversationId = activeConversation.value?.id ?? turn.conversationId
+  const revision = turnRevision
   actionError.value = ''
   try {
     // 复制前重新拉取轮次，按当前权限复核是否仍可查看正文。
     const latest = await fetchQaTurnApi(targetCourse, targetConversationId, turn.id)
     if (
       unmounted ||
+      revision !== turnRevision ||
       courseId.value !== targetCourse ||
       activeConversation.value?.id !== targetConversationId
     )
@@ -669,6 +790,7 @@ async function copyTurn(turn: QaTurnVO, withSources: boolean) {
   } catch (err) {
     if (
       unmounted ||
+      revision !== turnRevision ||
       courseId.value !== targetCourse ||
       activeConversation.value?.id !== targetConversationId
     )
@@ -681,12 +803,16 @@ async function copyTurn(turn: QaTurnVO, withSources: boolean) {
   }
 }
 
-async function refreshActive() {
+async function selectCitation(turn: QaTurnVO, citation: QaCitationVO) {
+  if (!canQuery.value) return
+  selectedCitation.value = { turn, citation }
+}
+
+function refreshActive() {
   if (activeConversation.value) {
-    await openConversation(activeConversation.value)
-  } else {
-    await loadConversations()
+    return openConversation(activeConversation.value)
   }
+  return loadConversations()
 }
 
 watch(
@@ -708,6 +834,7 @@ watch(
     actionError.value = ''
     notice.value = ''
     optionsError.value = ''
+    historyGuardId.value = ''
     createKeyState.value = null
     turnKeyState.value = null
     resetInFlightState()
@@ -770,6 +897,7 @@ onBeforeUnmount(() => {
           <span>刷新</span>
         </Button>
         <Button
+          v-if="canAsk"
           type="button"
           size="sm"
           :disabled="submitting"
@@ -1028,8 +1156,9 @@ onBeforeUnmount(() => {
               :turn="turn"
               :can-retry="canAsk && index === turns.length - 1 && !isActiveQaTurn(turn)"
               :can-stop="canCancel"
+              :can-copy="canQuery"
               :busy="busyTurnId === turn.id || submitting"
-              @citation="selectedCitation = { turn, citation: $event }"
+              @citation="selectCitation(turn, $event)"
               @copy="copyTurn(turn, $event)"
               @retry="retryLastTurn"
               @stop="stopTurn(turn)"
@@ -1043,8 +1172,10 @@ onBeforeUnmount(() => {
             :conversation-id="selectedCitation.turn.conversationId"
             :turn-id="selectedCitation.turn.id"
             :citation="selectedCitation.citation"
+            :can-preview-material="canPreviewMaterial"
             @close="selectedCitation = null"
             @forbidden="handleForbidden"
+            @restricted="handleCitationRestricted"
           />
 
           <QaRetrievalDiagnosticPanel

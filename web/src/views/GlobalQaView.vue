@@ -20,19 +20,42 @@ import { formatCourseRole, formatCourseSemester, type CourseCard } from '@/types
 const router = useRouter()
 const courses = ref<CourseCard[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
 const error = ref('')
+const total = ref(0)
+const pageNo = ref(1)
+let loadSeq = 0
 
-async function loadCourses() {
-  loading.value = true
+async function loadCourses(loadMore = false) {
+  const seq = ++loadSeq
+  const targetPage = loadMore ? pageNo.value + 1 : 1
+  if (loadMore) {
+    if (loadingMore.value || courses.value.length >= total.value) return
+    loadingMore.value = true
+  } else {
+    loading.value = true
+  }
   error.value = ''
   try {
-    const res = await fetchCoursesApi({ pageNo: 1, pageSize: 50 })
-    courses.value = res.list
+    const res = await fetchCoursesApi({ pageNo: targetPage, pageSize: 50 })
+    if (seq !== loadSeq) return
+    pageNo.value = targetPage
+    total.value = res.total
+    courses.value = loadMore
+      ? [
+          ...courses.value,
+          ...res.list.filter((item) => !courses.value.some((existing) => existing.id === item.id)),
+        ]
+      : res.list
   } catch (err) {
+    if (seq !== loadSeq) return
     error.value = err instanceof Error && err.message ? err.message : '加载授课课程失败'
-    courses.value = []
+    if (!loadMore) courses.value = []
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
 }
 
@@ -57,7 +80,7 @@ onMounted(() => {
           先选择授权课程，再进入课程问答查看历史、追问、引用原文与检索诊断。
         </p>
       </div>
-      <Button type="button" variant="outline" size="sm" :disabled="loading" @click="loadCourses">
+      <Button type="button" variant="outline" size="sm" :disabled="loading" @click="loadCourses()">
         <RefreshCw :class="loading ? 'animate-spin' : ''" />
         <span>刷新课程</span>
       </Button>
@@ -68,7 +91,7 @@ onMounted(() => {
       <AlertTitle>加载课程列表失败</AlertTitle>
       <AlertDescription class="flex items-center justify-between gap-2">
         <span>{{ error }}</span>
-        <Button variant="outline" size="sm" @click="loadCourses">重试</Button>
+        <Button variant="outline" size="sm" @click="loadCourses()">重试</Button>
       </AlertDescription>
     </Alert>
 
@@ -93,39 +116,53 @@ onMounted(() => {
       </CardContent>
     </Card>
 
-    <div v-else class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-      <Card
-        v-for="item in courses"
-        :key="item.id"
-        :data-testid="`global-qa-course-${item.id}`"
-        class="flex flex-col justify-between transition-colors hover:border-primary/40"
-      >
-        <CardHeader class="pb-3">
-          <div class="flex items-start justify-between gap-2">
-            <CardTitle class="text-base">{{ item.name }}</CardTitle>
-            <CourseStatusBadge :status="item.status" />
-          </div>
-          <CardDescription
-            >{{ item.className }} ·
-            {{ formatCourseSemester(item.academicYear, item.term) }}</CardDescription
-          >
-        </CardHeader>
-        <CardContent class="flex items-center justify-between gap-2 pt-0">
-          <Badge variant="outline" class="text-[11px]">{{
-            formatCourseRole(item.myCourseRole)
-          }}</Badge>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            :data-testid="`enter-course-qa-${item.id}`"
-            @click="enterCourseQa(item.id)"
-          >
-            <span>进入课程问答</span>
-            <ArrowRight class="size-3.5" />
-          </Button>
-        </CardContent>
-      </Card>
+    <div v-else class="flex flex-col gap-4">
+      <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <Card
+          v-for="item in courses"
+          :key="item.id"
+          :data-testid="`global-qa-course-${item.id}`"
+          class="flex flex-col justify-between transition-colors hover:border-primary/40"
+        >
+          <CardHeader class="pb-3">
+            <div class="flex items-start justify-between gap-2">
+              <CardTitle class="text-base">{{ item.name }}</CardTitle>
+              <CourseStatusBadge :status="item.status" />
+            </div>
+            <CardDescription
+              >{{ item.className }} ·
+              {{ formatCourseSemester(item.academicYear, item.term) }}</CardDescription
+            >
+          </CardHeader>
+          <CardContent class="flex items-center justify-between gap-2 pt-0">
+            <Badge variant="outline" class="text-[11px]">{{
+              formatCourseRole(item.myCourseRole)
+            }}</Badge>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              :data-testid="`enter-course-qa-${item.id}`"
+              @click="enterCourseQa(item.id)"
+            >
+              <span>进入课程问答</span>
+              <ArrowRight class="size-3.5" />
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+      <div v-if="courses.length < total" class="flex justify-center">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          :disabled="loadingMore"
+          data-testid="global-qa-load-more"
+          @click="loadCourses(true)"
+        >
+          {{ loadingMore ? '加载中…' : '加载更多课程' }}
+        </Button>
+      </div>
     </div>
   </div>
 </template>

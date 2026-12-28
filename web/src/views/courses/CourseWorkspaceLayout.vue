@@ -21,26 +21,74 @@ import CourseStatusBadge from '@/components/courses/CourseStatusBadge.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { usePermission } from '@/composables/usePermission'
 import { ROUTE_NAMES, type AppRouteName } from '@/config/pages'
 import { useCourseContextStore } from '@/stores/courseContext'
 import { formatCourseDateReminder, formatCourseRole, formatCourseSemester } from '@/types/course'
 
 const route = useRoute()
 const courseContext = useCourseContextStore()
+const { hasPermission } = usePermission()
 
 const courseId = computed(() => String(route.params.courseId ?? ''))
 const course = computed(() => courseContext.currentCourse)
 
-const workspaceTabs: Array<{ name: AppRouteName; label: string; icon: typeof BookOpen }> = [
-  { name: ROUTE_NAMES.courseOverview, label: '概览', icon: BookOpen },
-  { name: ROUTE_NAMES.courseMembers, label: '成员管理', icon: Users },
-  { name: ROUTE_NAMES.courseKnowledge, label: '知识点', icon: GitFork },
-  { name: ROUTE_NAMES.courseMaterials, label: '教学资料', icon: FileText },
-  { name: ROUTE_NAMES.courseQa, label: '课程问答', icon: MessageCircleQuestion },
-  { name: ROUTE_NAMES.courseTasks, label: '教学任务', icon: ClipboardList },
-  { name: ROUTE_NAMES.courseAnalytics, label: '学情分析', icon: BarChart3 },
-  { name: ROUTE_NAMES.courseSettings, label: '课程设置', icon: Settings },
+const workspaceTabs: Array<{
+  name: AppRouteName
+  label: string
+  icon: typeof BookOpen
+  permission: string
+}> = [
+  {
+    name: ROUTE_NAMES.courseOverview,
+    label: '概览',
+    icon: BookOpen,
+    permission: 'course:course:query',
+  },
+  {
+    name: ROUTE_NAMES.courseMembers,
+    label: '成员管理',
+    icon: Users,
+    permission: 'course:course:query',
+  },
+  {
+    name: ROUTE_NAMES.courseKnowledge,
+    label: '知识点',
+    icon: GitFork,
+    permission: 'course:course:query',
+  },
+  {
+    name: ROUTE_NAMES.courseMaterials,
+    label: '教学资料',
+    icon: FileText,
+    permission: 'course:material:list',
+  },
+  {
+    name: ROUTE_NAMES.courseQa,
+    label: '课程问答',
+    icon: MessageCircleQuestion,
+    permission: 'course:qa:list',
+  },
+  {
+    name: ROUTE_NAMES.courseTasks,
+    label: '教学任务',
+    icon: ClipboardList,
+    permission: 'course:task:list',
+  },
+  {
+    name: ROUTE_NAMES.courseAnalytics,
+    label: '学情分析',
+    icon: BarChart3,
+    permission: 'course:analytics:query',
+  },
+  {
+    name: ROUTE_NAMES.courseSettings,
+    label: '课程设置',
+    icon: Settings,
+    permission: 'course:course:query',
+  },
 ]
+const visibleTabs = computed(() => workspaceTabs.filter((tab) => hasPermission(tab.permission)))
 
 function isTabActive(tabName: AppRouteName): boolean {
   if (route.name === tabName) return true
@@ -238,7 +286,7 @@ onBeforeUnmount(() => {
           class="flex items-center gap-1 overflow-x-auto border-t border-border bg-muted/30 px-3 py-1.5"
         >
           <RouterLink
-            v-for="tab in workspaceTabs"
+            v-for="tab in visibleTabs"
             :key="tab.name"
             :to="{ name: tab.name, params: { courseId: course.id } }"
             :aria-current="isTabActive(tab.name) ? 'page' : undefined"

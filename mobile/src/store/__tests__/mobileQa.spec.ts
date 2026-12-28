@@ -45,6 +45,16 @@ function makeConversation(overrides: Partial<MobileQaConversationSummary> = {}):
     ...overrides,
   }
 }
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 function makeTurn(overrides: Partial<MobileQaTurn> = {}): MobileQaTurn {
   return {
     id: 't1',
@@ -159,5 +169,54 @@ describe('useMobileQaStore', () => {
     await nextTick()
     expect(store.courseId).toBe('')
     expect(store.conversations).toHaveLength(0)
+  })
+
+  it('keeps QA cache on normal token renewal and clears on logout', async () => {
+    const store = useMobileQaStore()
+    const { useAuthStore } = await import('@/store/auth')
+    const auth = useAuthStore()
+    auth.accessToken = 'token-a'
+    await nextTick()
+    store.setCourse('10')
+    store.conversations = [makeConversation()]
+    auth.accessToken = 'token-b'
+    await nextTick()
+    expect(store.courseId).toBe('10')
+    expect(store.conversations).toHaveLength(1)
+    auth.accessToken = ''
+    await nextTick()
+    expect(store.courseId).toBe('')
+    expect(store.conversations).toHaveLength(0)
+  })
+
+  it('ignores stale refresh after stop and revalidates or fails closed after 300408', async () => {
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ executionStatus: 'GENERATING', businessResult: null, answerText: null })],
+    })
+    const store = useMobileQaStore()
+    await store.openConversation('10', 'c1')
+    const stale = deferred<MobileQaTurn>()
+    mockedRefresh.mockReturnValueOnce(stale.promise)
+    const refreshPromise = store.refreshTurn('10', 'c1', 't1')
+    mockedStop.mockResolvedValueOnce(makeTurn({ executionStatus: 'CANCELLED', businessResult: null, answerText: null }))
+    await store.stopTurn('10', 't1')
+    stale.resolve(makeTurn({ executionStatus: 'GENERATING', businessResult: null, answerText: null }))
+    await refreshPromise
+    expect(store.turns[0]?.executionStatus).toBe('CANCELLED')
+
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ protectedContent: true, protectionReason: 'RESTRICTED', answerText: null })],
+    })
+    expect(await store.revalidateAfterRestriction('10', 'c1')).toBe(true)
+    expect(store.turns[0]?.protectedContent).toBe(true)
+
+    mockedFetchConversation.mockRejectedValueOnce(
+      createHttpError({ type: HttpErrorType.Network, message: '网络异常' }),
+    )
+    expect(await store.revalidateAfterRestriction('10', 'c1')).toBe(false)
+    expect(store.turns[0]?.protectedContent).toBe(true)
+    expect(store.turns[0]?.answerText).toBeNull()
   })
 })

@@ -103,7 +103,9 @@ describe('QaCitationDrawer', () => {
     )
   })
 
-  it('shows protected citation error from 300408', async () => {
+  it('emits restricted and clears detail on 300408, and emits forbidden on 403', async () => {
+    const onRestricted = vi.fn()
+    const onForbidden = vi.fn()
     mockedFetch.mockRejectedValueOnce(
       new ApiError({
         kind: 'business',
@@ -118,11 +120,37 @@ describe('QaCitationDrawer', () => {
       conversationId: '20',
       turnId: '30',
       citation: { id: 'cit1', number: 1, masked: false },
+      onRestricted,
+      onForbidden,
     })
     app.mount(container)
     await flush()
-    expect(container.querySelector('[data-testid="qa-citation-error"]')?.textContent).toContain(
-      '当前引用受保护',
+    expect(onRestricted).toHaveBeenCalledTimes(1)
+    expect(onForbidden).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="qa-citation-error"]')).toBeNull()
+    app.unmount()
+
+    mockedFetch.mockRejectedValueOnce(
+      new ApiError({
+        kind: 'forbidden',
+        code: 403,
+        httpStatus: 403,
+        businessCode: 403,
+        message: '无权访问',
+      }),
     )
+    app = createApp(QaCitationDrawer, {
+      open: true,
+      courseId: '10',
+      conversationId: '20',
+      turnId: '30',
+      citation: { id: 'cit1', number: 1, masked: false },
+      onRestricted,
+      onForbidden,
+    })
+    app.mount(container)
+    await flush()
+    expect(onForbidden).toHaveBeenCalledTimes(1)
+    expect(onRestricted).toHaveBeenCalledTimes(1)
   })
 })

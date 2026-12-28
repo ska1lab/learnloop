@@ -5,6 +5,7 @@ import { fetchKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { fetchMaterialsApi } from '@/api/materials'
 import {
   createQaConversationApi,
+  fetchQaCitationApi,
   fetchQaConversationApi,
   fetchQaTurnApi,
   listQaConversationsApi,
@@ -67,6 +68,7 @@ const mockedCreate = vi.mocked(createQaConversationApi)
 const mockedFetchConversation = vi.mocked(fetchQaConversationApi)
 const mockedFetchTurn = vi.mocked(fetchQaTurnApi)
 const mockedSubmit = vi.mocked(submitQaTurnApi)
+const mockedCitation = vi.mocked(fetchQaCitationApi)
 const mockedFetchMaterials = vi.mocked(fetchMaterialsApi)
 const mockedFetchTree = vi.mocked(fetchKnowledgeTreeApi)
 
@@ -329,5 +331,102 @@ describe('CourseQaView', () => {
     expect(mockedSubmit).toHaveBeenCalledTimes(2)
     expect(mockedSubmit.mock.calls[0]?.[3]).toBe(mockedSubmit.mock.calls[1]?.[3])
     expect(mockedSubmit.mock.calls[0]?.[3]).toMatch(/^qa-turn-/)
+  })
+
+  it('revalidates conversation on citation 300408, hides restricted answer and fails closed when recheck fails', async () => {
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [makeTurn()] })
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [
+          makeTurn({
+            protectedContent: true,
+            protectionReason: 'RESTRICTED',
+            protectionMessage: '部分依据当前不可访问',
+            answerText: null,
+            citations: [{ number: 1, masked: true, versionNo: 1 }],
+          }),
+        ],
+      })
+    mockedCitation.mockRejectedValue(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-answer-body')?.textContent).toContain('索引加速查询')
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedCitation).toHaveBeenCalledWith(
+      '10',
+      'c1',
+      't1',
+      'cit1',
+      undefined,
+      expect.any(AbortSignal),
+    )
+    expect(query('qa-protected-banner')?.textContent).toContain('部分依据当前不可访问')
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-copy-answer-btn')).toBeNull()
+  })
+
+  it('fails closed when 300408 revalidation itself fails', async () => {
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [makeTurn()] })
+      .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
+    mockedCitation.mockRejectedValue(
+      new ApiError({
+        kind: 'business',
+        code: 300408,
+        businessCode: 300408,
+        message: '当前引用受保护，无法查看原文',
+      }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-protected-banner')).toBeTruthy()
+    expect(query('qa-answer-body')).toBeNull()
+    expect(query('qa-copy-answer-btn')).toBeNull()
+  })
+
+  it('keeps history guard when conversation restore fails and never creates a new conversation', async () => {
+    const routerMock = (await import('vue-router')) as unknown as {
+      __route: { query: Record<string, unknown> }
+    }
+    routerMock.__route.query = { conversationId: 'c1' }
+    mockedFetchConversation.mockRejectedValueOnce(
+      new ApiError({ kind: 'network', code: null, message: '网络异常' }),
+    )
+    mount()
+    await flushAsync()
+    expect(query('qa-turn-empty')).toBeTruthy()
+    const input = query('qa-question-input') as HTMLTextAreaElement
+    input.value = '追问'
+    input.dispatchEvent(new Event('input'))
+    await flushAsync()
+    expect(mockedCreate).not.toHaveBeenCalled()
+    expect(mockedSubmit).not.toHaveBeenCalled()
+  })
+
+  it('enters forbidden state when concurrent option requests include a 403', async () => {
+    mockedFetchMaterials.mockRejectedValueOnce(
+      new ApiError({ kind: 'network', code: null, message: '网络异常' }),
+    )
+    mockedFetchTree.mockRejectedValueOnce(
+      new ApiError({ kind: 'forbidden', code: 403, httpStatus: 403, message: '无权访问' }),
+    )
+    mount()
+    await flushAsync()
+    expect(query('qa-forbidden-alert')).toBeTruthy()
   })
 })

@@ -54,6 +54,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
   let listSeq = 0
   let activeSeq = 0
   let submitSeq = 0
+  let turnEpoch = 0
   let createKeyState: { fingerprint: string, key: string } | null = null
   let turnKeyState: { fingerprint: string, key: string } | null = null
 
@@ -69,6 +70,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
   function clearActive() {
     activeSeq += 1
     submitSeq += 1
+    turnEpoch += 1
     activeConversation.value = null
     turns.value = []
     activeError.value = ''
@@ -204,6 +206,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       setCourse(targetCourse)
     const seq = ++activeSeq
     submitSeq += 1
+    turnEpoch += 1
     submitting.value = false
     busyTurnId.value = ''
     clearKeys()
@@ -343,18 +346,30 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
 
   async function refreshTurn(cid: string, conversationId: string, turnId: string): Promise<MobileQaTurn | null> {
     const targetCourse = cid.trim()
+    const epoch = turnEpoch
     lastRefreshTransient.value = false
     try {
       const updated = await fetchMobileQaTurnApi(targetCourse, conversationId, turnId)
-      if (courseId.value !== targetCourse || activeConversation.value?.id !== conversationId)
+      if (
+        epoch !== turnEpoch
+        || courseId.value !== targetCourse
+        || activeConversation.value?.id !== conversationId
+        || !turns.value.some(item => item.id === turnId)
+      ) {
         return null
+      }
       activeError.value = ''
       replaceTurn(updated)
       return updated
     }
     catch (err) {
-      if (courseId.value !== targetCourse || activeConversation.value?.id !== conversationId)
+      if (
+        epoch !== turnEpoch
+        || courseId.value !== targetCourse
+        || activeConversation.value?.id !== conversationId
+      ) {
         return null
+      }
       if (isForbiddenError(err)) {
         handleForbidden(describeMobileQaError(err), targetCourse)
         return null
@@ -379,6 +394,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       const updated = await cancelMobileQaTurnApi(targetCourse, conversation.id, turnId)
       if (courseId.value !== targetCourse || activeConversation.value?.id !== conversation.id)
         return null
+      turnEpoch += 1
       replaceTurn(updated)
       notice.value = '已请求停止当前问答'
       return updated
@@ -423,6 +439,67 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         return false
       }
       actionError.value = describeMobileQaError(err, '删除会话失败')
+      return false
+    }
+  }
+
+  function failClosedTurns(message = '部分依据当前不可访问，已隐藏回答内容') {
+    turns.value = turns.value.map(turn => ({
+      ...turn,
+      protectedContent: true,
+      protectionReason: turn.protectionReason ?? 'RESTRICTED',
+      protectionMessage: turn.protectionMessage || message,
+      answerText: null,
+      citations: turn.citations.map(citation => ({
+        number: citation.number,
+        versionNo: citation.versionNo,
+        masked: true,
+      })),
+    }))
+    activeError.value = '依据权限已变化，受限内容已隐藏，请稍后重试刷新'
+  }
+
+  async function revalidateAfterRestriction(cid: string, conversationId: string): Promise<boolean> {
+    const targetCourse = cid.trim()
+    if (!targetCourse || !conversationId)
+      return false
+    const contextSeq = activeSeq
+    const epoch = ++turnEpoch
+    try {
+      const detail = await fetchMobileQaConversationApi(targetCourse, conversationId)
+      if (
+        epoch !== turnEpoch
+        || contextSeq !== activeSeq
+        || courseId.value !== targetCourse
+        || activeConversation.value?.id !== conversationId
+      ) {
+        return false
+      }
+      activeConversation.value = detail.conversation
+      turns.value = detail.turns
+      activeError.value = ''
+      pendingScope.value
+        = detail.conversation.scopeType === 'MATERIALS'
+          ? { type: 'MATERIALS', materialIds: detail.conversation.materialIds ?? [] }
+          : detail.conversation.scopeType === 'KNOWLEDGE_POINT'
+            ? { type: 'KNOWLEDGE_POINT', knowledgePointId: detail.conversation.scopeKnowledgePointId ?? '' }
+            : { type: 'ALL_COURSE' }
+      return true
+    }
+    catch (err) {
+      if (
+        epoch !== turnEpoch
+        || contextSeq !== activeSeq
+        || courseId.value !== targetCourse
+        || activeConversation.value?.id !== conversationId
+      ) {
+        return false
+      }
+      if (isForbiddenError(err)) {
+        handleForbidden(describeMobileQaError(err), targetCourse)
+        return false
+      }
+      failClosedTurns()
       return false
     }
   }
@@ -543,6 +620,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     stopTurn,
     deleteConversation,
     renameConversation,
+    revalidateAfterRestriction,
     clearCourseCache,
     clearForbidden,
     handleForbidden,
