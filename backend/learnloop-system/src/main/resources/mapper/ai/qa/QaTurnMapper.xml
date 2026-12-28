@@ -1,0 +1,395 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.qa.mapper.QaTurnMapper">
+
+    <sql id="turnColumns">
+        id, course_id, conversation_id, user_id, request_key, request_hash, question,
+        execution_status, business_result, failure_code, failure_reason, answer_text,
+        accepted_at, started_at, generation_started_at, completed_at, deadline_at,
+        auth_session_id, worker_instance, lease_expires_at, embedding_space_id, threshold, top_similarity, retrieval_ms,
+        generation_ms, model_config_id, model_version_id, input_tokens, output_tokens,
+        total_tokens, repair_used, version, creator, create_time, updater, update_time
+    </sql>
+
+    <sql id="activeStatuses">
+        ('PENDING', 'RETRIEVING', 'GENERATING', 'VALIDATING')
+    </sql>
+
+    <insert id="insertTurn" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO rag_qa_turn (
+            course_id, conversation_id, user_id, request_key, request_hash, question,
+            execution_status, accepted_at, deadline_at, auth_session_id,
+            repair_used, version, creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{conversationId}, #{userId}, #{requestKey}, #{requestHash}, #{question},
+            #{executionStatus}, #{acceptedAt}, #{deadlineAt}, #{authSessionId},
+            FALSE, #{version}, #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+    </insert>
+
+    <select id="selectTurnById" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaTurn" flushCache="true">
+        SELECT <include refid="turnColumns"/> FROM rag_qa_turn WHERE id = #{id}
+    </select>
+
+    <select id="selectTurnForUpdate" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaTurn" flushCache="true">
+        SELECT <include refid="turnColumns"/> FROM rag_qa_turn WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectByUserAndRequestKey" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaTurn" flushCache="true">
+        SELECT <include refid="turnColumns"/>
+        FROM rag_qa_turn
+        WHERE user_id = #{userId} AND request_key = #{requestKey}
+    </select>
+
+    <select id="selectOwnedByConversation" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaTurn" flushCache="true">
+        SELECT t.id, t.course_id, t.conversation_id, t.user_id, t.request_key, t.request_hash, t.question,
+               t.execution_status, t.business_result, t.failure_code, t.failure_reason, t.answer_text,
+               t.accepted_at, t.started_at, t.generation_started_at, t.completed_at, t.deadline_at,
+               t.auth_session_id, t.worker_instance, t.lease_expires_at, t.embedding_space_id, t.threshold, t.top_similarity, t.retrieval_ms,
+               t.generation_ms, t.model_config_id, t.model_version_id, t.input_tokens, t.output_tokens,
+               t.total_tokens, t.repair_used, t.version, t.creator, t.create_time, t.updater, t.update_time
+        FROM rag_qa_turn t
+        JOIN rag_conversation c
+          ON c.id = t.conversation_id AND c.course_id = t.course_id AND c.user_id = t.user_id
+        WHERE t.id = #{turnId}
+          AND t.conversation_id = #{conversationId}
+          AND t.course_id = #{courseId}
+          AND t.user_id = #{userId}
+          AND c.deleted = FALSE
+          AND c.purged_at IS NULL
+    </select>
+
+    <select id="selectByConversationId" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaTurn" flushCache="true">
+        SELECT <include refid="turnColumns"/>
+        FROM rag_qa_turn
+        WHERE course_id = #{courseId} AND conversation_id = #{conversationId}
+        ORDER BY id ASC
+    </select>
+
+    <select id="countActiveByConversation" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_qa_turn
+        WHERE conversation_id = #{conversationId}
+          AND execution_status IN <include refid="activeStatuses"/>
+    </select>
+
+    <select id="countActiveByUser" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_qa_turn
+        WHERE user_id = #{userId}
+          AND execution_status IN <include refid="activeStatuses"/>
+    </select>
+
+    <select id="countActiveGlobal" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_qa_turn
+        WHERE execution_status IN <include refid="activeStatuses"/>
+    </select>
+
+    <select id="countRunningGlobal" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_qa_turn
+        WHERE execution_status IN ('RETRIEVING', 'GENERATING', 'VALIDATING')
+    </select>
+
+    <select id="countAcceptedByUserAfter" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_qa_turn
+        WHERE user_id = #{userId} AND accepted_at &gt; #{after}
+    </select>
+
+    <select id="countAcceptedByUserFrom" resultType="long" flushCache="true">
+        SELECT COUNT(*) FROM rag_qa_turn
+        WHERE user_id = #{userId} AND accepted_at &gt;= #{from}
+    </select>
+
+    <update id="incrementConversationTurn">
+        UPDATE rag_conversation
+        SET turn_count = turn_count + 1,
+            last_turn_at = #{now},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{conversationId}
+          AND course_id = #{courseId}
+          AND deleted = FALSE
+          AND purged_at IS NULL
+          AND turn_count &lt; #{maxTurns}
+    </update>
+
+    <select id="acquireUserQuotaLock" resultType="int" flushCache="true">
+        SELECT 1 FROM (
+            SELECT pg_advisory_xact_lock(hashtext('learnloop:rag:qa:quota:' || #{userId}))
+        ) AS quota_lock
+    </select>
+
+    <select id="acquireGlobalQueueLock" resultType="int" flushCache="true">
+        SELECT 1 FROM (
+            SELECT pg_advisory_xact_lock(hashtext('learnloop:rag:qa:global-queue'))
+        ) AS queue_lock
+    </select>
+
+    <select id="acquireClaimLock" resultType="int" flushCache="true">
+        SELECT 1 FROM (SELECT pg_advisory_xact_lock(732002)) AS claim_lock
+    </select>
+
+    <select id="selectPendingClaimable" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaTurn" flushCache="true">
+        SELECT <include refid="turnColumns"/>
+        FROM rag_qa_turn
+        WHERE execution_status = 'PENDING'
+          AND deadline_at &gt; #{now}
+        ORDER BY accepted_at ASC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="claimTurn">
+        UPDATE rag_qa_turn
+        SET execution_status = 'RETRIEVING',
+            started_at = COALESCE(started_at, #{now}),
+            worker_instance = #{workerOwner},
+            lease_expires_at = #{leaseExpiresAt},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND execution_status = 'PENDING'
+          AND deadline_at &gt; #{now}
+    </update>
+
+    <update id="releaseClaim">
+        UPDATE rag_qa_turn
+        SET execution_status = 'PENDING',
+            started_at = NULL,
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND execution_status = 'RETRIEVING'
+          AND generation_started_at IS NULL
+          AND worker_instance = #{workerOwner}
+    </update>
+
+    <update id="renewLeases">
+        UPDATE rag_qa_turn
+        SET lease_expires_at = #{leaseExpiresAt},
+            updater = #{updater},
+            update_time = #{now}
+        WHERE worker_instance = #{workerOwner}
+          AND execution_status IN ('RETRIEVING', 'GENERATING', 'VALIDATING')
+          AND lease_expires_at &gt; #{now}
+          AND deadline_at &gt; #{now}
+    </update>
+
+    <update id="beginGeneration">
+        UPDATE rag_qa_turn
+        SET execution_status = 'GENERATING',
+            generation_started_at = #{now},
+            embedding_space_id = #{spaceId},
+            threshold = #{threshold},
+            top_similarity = #{topSimilarity},
+            retrieval_ms = #{retrievalMs},
+            model_config_id = #{modelConfigId},
+            model_version_id = #{modelVersionId},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND execution_status = 'RETRIEVING'
+          AND worker_instance = #{workerOwner}
+          AND deadline_at &gt; #{now}
+    </update>
+
+    <update id="markValidating">
+        UPDATE rag_qa_turn
+        SET execution_status = 'VALIDATING',
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND execution_status = 'GENERATING'
+          AND worker_instance = #{workerOwner}
+          AND deadline_at &gt; #{now}
+    </update>
+
+    <update id="completeAnswered">
+        UPDATE rag_qa_turn
+        SET execution_status = 'COMPLETED',
+            business_result = #{businessResult},
+            answer_text = #{answerText},
+            failure_code = NULL,
+            failure_reason = NULL,
+            completed_at = #{now},
+            repair_used = #{repairUsed},
+            input_tokens = #{inputTokens},
+            output_tokens = #{outputTokens},
+            total_tokens = #{totalTokens},
+            generation_ms = #{generationMs},
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND execution_status IN ('GENERATING', 'VALIDATING')
+          AND worker_instance = #{workerOwner}
+    </update>
+
+    <update id="completeBusiness">
+        UPDATE rag_qa_turn
+        SET execution_status = 'COMPLETED',
+            business_result = #{businessResult},
+            answer_text = #{answerText},
+            failure_code = NULL,
+            failure_reason = NULL,
+            embedding_space_id = COALESCE(#{spaceId}, embedding_space_id),
+            threshold = COALESCE(#{threshold}, threshold),
+            top_similarity = COALESCE(#{topSimilarity}, top_similarity),
+            retrieval_ms = COALESCE(#{retrievalMs}, retrieval_ms),
+            completed_at = #{now},
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND execution_status IN <include refid="activeStatuses"/>
+          AND worker_instance = #{workerOwner}
+    </update>
+
+    <update id="markFailed">
+        UPDATE rag_qa_turn
+        SET execution_status = 'FAILED',
+            business_result = NULL,
+            answer_text = NULL,
+            failure_code = #{failureCode},
+            failure_reason = #{failureReason},
+            completed_at = #{now},
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND execution_status IN <include refid="activeStatuses"/>
+          AND worker_instance = #{workerOwner}
+    </update>
+
+    <update id="markCancelledByUser">
+        UPDATE rag_qa_turn
+        SET execution_status = 'CANCELLED',
+            business_result = NULL,
+            answer_text = NULL,
+            failure_code = 'USER_CANCELLED',
+            failure_reason = NULL,
+            completed_at = #{now},
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND course_id = #{courseId}
+          AND conversation_id = #{conversationId}
+          AND user_id = #{userId}
+          AND execution_status IN <include refid="activeStatuses"/>
+    </update>
+
+    <update id="markTimedOutIfActive">
+        UPDATE rag_qa_turn
+        SET execution_status = 'TIMED_OUT',
+            business_result = NULL,
+            answer_text = NULL,
+            failure_code = 'TURN_TIMEOUT',
+            failure_reason = NULL,
+            completed_at = #{now},
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id}
+          AND execution_status IN <include refid="activeStatuses"/>
+          AND worker_instance = #{workerOwner}
+    </update>
+
+    <update id="expireOverdue">
+        UPDATE rag_qa_turn
+        SET execution_status = 'TIMED_OUT',
+            business_result = NULL,
+            answer_text = NULL,
+            failure_code = 'TURN_TIMEOUT',
+            failure_reason = NULL,
+            completed_at = #{now},
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE execution_status IN <include refid="activeStatuses"/>
+          AND deadline_at &lt;= #{now}
+    </update>
+
+    <update id="recoverGenerating">
+        UPDATE rag_qa_turn
+        SET execution_status = 'FAILED',
+            business_result = NULL,
+            answer_text = NULL,
+            failure_code = 'PROCESS_RESTARTED',
+            failure_reason = NULL,
+            completed_at = #{now},
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE execution_status IN ('GENERATING', 'VALIDATING')
+          AND (lease_expires_at IS NULL OR lease_expires_at &lt;= #{now})
+    </update>
+
+    <update id="recoverRetrieving">
+        UPDATE rag_qa_turn
+        SET execution_status = 'PENDING',
+            started_at = NULL,
+            worker_instance = NULL,
+            lease_expires_at = NULL,
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE execution_status = 'RETRIEVING'
+          AND generation_started_at IS NULL
+          AND (lease_expires_at IS NULL OR lease_expires_at &lt;= #{now})
+    </update>
+
+    <select id="selectHistoryCandidates" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaTurn" flushCache="true">
+        SELECT <include refid="turnColumns"/>
+        FROM rag_qa_turn
+        WHERE conversation_id = #{conversationId}
+          AND course_id = #{courseId}
+          AND id &lt; #{beforeTurnId}
+          AND execution_status = 'COMPLETED'
+          AND business_result IN ('ANSWERED', 'PARTIALLY_ANSWERED')
+          AND answer_text IS NOT NULL
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertTurnHistory">
+        INSERT INTO rag_qa_turn_history (course_id, conversation_id, turn_id, history_turn_id, position)
+        VALUES (#{courseId}, #{conversationId}, #{turnId}, #{historyTurnId}, #{position})
+    </insert>
+
+    <select id="selectHistoryTurnIds" resultType="long" flushCache="true">
+        SELECT history_turn_id
+        FROM rag_qa_turn_history
+        WHERE turn_id = #{turnId}
+        ORDER BY position ASC
+    </select>
+
+    <select id="selectReachableTurnIds" resultType="long" flushCache="true">
+        WITH RECURSIVE deps(turn_id) AS (
+            SELECT #{turnId}::bigint
+            UNION
+            SELECT h.history_turn_id
+            FROM rag_qa_turn_history h
+            JOIN deps d ON h.turn_id = d.turn_id
+        )
+        SELECT turn_id FROM deps ORDER BY turn_id ASC
+    </select>
+</mapper>

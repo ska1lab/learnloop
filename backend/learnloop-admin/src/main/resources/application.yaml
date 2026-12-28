@@ -88,6 +88,33 @@ learnloop:
     max-task-retries: ${LEARNLOOP_INDEXING_MAX_TASK_RETRIES:2}
     batch-size: ${LEARNLOOP_INDEXING_BATCH_SIZE:16}
     worker-pool: ${LEARNLOOP_INDEXING_WORKER_POOL:4}
+  qa:
+    enabled: ${LEARNLOOP_QA_ENABLED:true}
+    poll-interval: ${LEARNLOOP_QA_POLL_INTERVAL:PT1S}
+    turn-budget: ${LEARNLOOP_QA_TURN_BUDGET:PT180S}
+    max-turns-per-conversation: ${LEARNLOOP_QA_MAX_TURNS_PER_CONVERSATION:50}
+    per-user-concurrency: ${LEARNLOOP_QA_PER_USER_CONCURRENCY:2}
+    per-user-per-minute: ${LEARNLOOP_QA_PER_USER_PER_MINUTE:10}
+    per-user-per-day: ${LEARNLOOP_QA_PER_USER_PER_DAY:100}
+    global-queue-capacity: ${LEARNLOOP_QA_GLOBAL_QUEUE_CAPACITY:200}
+    global-concurrency: ${LEARNLOOP_QA_GLOBAL_CONCURRENCY:8}
+    worker-pool: ${LEARNLOOP_QA_WORKER_POOL:8}
+    default-threshold: ${LEARNLOOP_QA_DEFAULT_THRESHOLD:0.50}
+    retrieval-top-k: ${LEARNLOOP_QA_RETRIEVAL_TOP_K:12}
+    max-evidence: ${LEARNLOOP_QA_MAX_EVIDENCE:5}
+    max-evidence-per-material: ${LEARNLOOP_QA_MAX_EVIDENCE_PER_MATERIAL:3}
+    single-material-max-evidence: ${LEARNLOOP_QA_SINGLE_MATERIAL_MAX_EVIDENCE:5}
+    evidence-token-budget: ${LEARNLOOP_QA_EVIDENCE_TOKEN_BUDGET:4000}
+    max-history-turns: ${LEARNLOOP_QA_MAX_HISTORY_TURNS:3}
+    history-token-budget: ${LEARNLOOP_QA_HISTORY_TOKEN_BUDGET:1500}
+    deleted-conversation-retention: ${LEARNLOOP_QA_DELETED_CONVERSATION_RETENTION:P30D}
+    retrieval-diagnostic-per-minute: ${LEARNLOOP_QA_RETRIEVAL_DIAGNOSTIC_PER_MINUTE:20}
+    maintenance:
+      enabled: ${LEARNLOOP_QA_MAINTENANCE_ENABLED:true}
+      cron: ${LEARNLOOP_QA_MAINTENANCE_CRON:0 45 3 * * *}
+      zone: ${LEARNLOOP_QA_MAINTENANCE_ZONE:UTC}
+      batch-size: ${LEARNLOOP_QA_MAINTENANCE_BATCH_SIZE:100}
+      max-batches-per-run: ${LEARNLOOP_QA_MAINTENANCE_MAX_BATCHES_PER_RUN:20}
   course:
     knowledge-import:
       max-file-bytes: ${LEARNLOOP_COURSE_KNOWLEDGE_IMPORT_MAX_FILE_BYTES:5242880}

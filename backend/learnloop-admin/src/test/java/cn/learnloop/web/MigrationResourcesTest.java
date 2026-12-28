@@ -40,11 +40,13 @@ class MigrationResourcesTest {
             "V025__create_course_material_tables.sql",
             "V026__seed_course_material_permissions.sql",
             "V027__create_rag_index_tables.sql",
-            "V028__seed_rag_index_permissions.sql"
+            "V028__seed_rag_index_permissions.sql",
+            "V029__create_rag_qa_tables.sql",
+            "V030__seed_rag_qa_permissions.sql"
     );
 
     @Test
-    void classpathContainsAllReleasedMigrationsIncludingV028() throws Exception {
+    void classpathContainsAllReleasedMigrationsIncludingV030() throws Exception {
         ClassLoader loader = Thread.currentThread().getContextClassLoader();
         for (String migration : EXPECTED_MIGRATIONS) {
             try (InputStream in = loader.getResourceAsStream("db/migration/" + migration)) {

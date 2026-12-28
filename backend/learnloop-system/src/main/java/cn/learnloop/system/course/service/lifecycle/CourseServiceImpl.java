@@ -90,6 +90,7 @@ public class CourseServiceImpl implements ICourseService {
     private final Clock clock;
     private final List<CourseArchiveHook> archiveHooks;
     private final List<CourseDeletableChecker> deletableCheckers;
+    private final List<CourseDeletedHook> deletedHooks;
 
     @Override
     public TeachingOverviewVO getTeachingOverview(LoginUser actor, HttpRequestMeta meta, String requestPath) {
@@ -626,6 +627,10 @@ public class CourseServiceImpl implements ICourseService {
                 );
                 if (updated != 1) {
                     throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+                }
+
+                for (CourseDeletedHook hook : deletedHooks) {
+                    hook.onCourseDeletedInTx(current, actorId);
                 }
 
                 Map<String, Object> detail = buildAuditDetail(

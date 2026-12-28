@@ -1,5 +1,6 @@
 package cn.learnloop.system.ai.service.model;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -10,6 +11,7 @@ public final class AiCallTrace {
 
     private final String traceId;
     private final AtomicInteger attempts = new AtomicInteger();
+    private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private volatile Integer lastHttpStatus;
 
     public AiCallTrace(String traceId) {
@@ -39,5 +41,13 @@ public final class AiCallTrace {
 
     void recordStatus(int statusCode) {
         lastHttpStatus = statusCode;
+    }
+
+    public boolean isCancelled() {
+        return cancelled.get();
+    }
+
+    void markCancelled() {
+        cancelled.set(true);
     }
 }

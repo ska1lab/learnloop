@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.qa.mapper.QaEvidenceMapper">
+
+    <sql id="evidenceColumns">
+        id, turn_id, course_id, conversation_id, material_id, version_id, chunk_set_id,
+        chunk_id, space_id, material_name, version_no, chunk_index, unit_index,
+        display_location, location::text AS location, snippet, similarity, evidence_rank,
+        cited, source_purged_at, create_time
+    </sql>
+
+    <insert id="insertEvidence" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO rag_qa_evidence (
+            turn_id, course_id, conversation_id, material_id, version_id, chunk_set_id,
+            chunk_id, space_id, material_name, version_no, chunk_index, unit_index,
+            display_location, location, snippet, similarity, evidence_rank, cited,
+            source_purged_at, create_time
+        ) VALUES (
+            #{turnId}, #{courseId}, #{conversationId}, #{materialId}, #{versionId}, #{chunkSetId},
+            #{chunkId}, #{spaceId}, #{materialName}, #{versionNo}, #{chunkIndex}, #{unitIndex},
+            #{displayLocation}, CAST(#{location} AS jsonb), #{snippet}, #{similarity}, #{evidenceRank}, FALSE,
+            NULL, #{createTime}
+        )
+    </insert>
+
+    <select id="selectEvidenceByTurn" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaEvidence" flushCache="true">
+        SELECT <include refid="evidenceColumns"/>
+        FROM rag_qa_evidence
+        WHERE turn_id = #{turnId}
+        ORDER BY evidence_rank ASC
+    </select>
+
+    <select id="selectEvidenceByTurnIds" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaEvidence" flushCache="true">
+        SELECT <include refid="evidenceColumns"/>
+        FROM rag_qa_evidence
+        WHERE turn_id IN
+        <foreach collection="turnIds" item="tid" open="(" separator="," close=")">
+            #{tid}
+        </foreach>
+        ORDER BY turn_id ASC, evidence_rank ASC
+    </select>
+
+    <update id="markEvidenceCited">
+        UPDATE rag_qa_evidence SET cited = TRUE WHERE id = #{id}
+    </update>
+
+    <insert id="insertCitation" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO rag_qa_citation (turn_id, evidence_id, citation_no, create_time)
+        VALUES (#{turnId}, #{evidenceId}, #{citationNo}, #{createTime})
+    </insert>
+
+    <sql id="citationRowSelect">
+        SELECT c.id AS citation_id,
+               c.turn_id,
+               c.citation_no,
+               e.id AS evidence_id,
+               e.course_id,
+               e.conversation_id,
+               e.material_id,
+               e.version_id,
+               e.chunk_set_id,
+               e.chunk_id,
+               e.space_id,
+               e.material_name,
+               e.version_no,
+               e.chunk_index,
+               e.unit_index,
+               e.display_location,
+               e.location::text AS location,
+               e.snippet,
+               e.source_purged_at
+    </sql>
+
+    <select id="selectCitationRowsByTurn" resultType="cn.learnloop.system.ai.qa.domain.vo.QaCitationRow" flushCache="true">
+        <include refid="citationRowSelect"/>
+        FROM rag_qa_citation c
+        JOIN rag_qa_evidence e ON e.id = c.evidence_id AND e.turn_id = c.turn_id
+        WHERE c.turn_id = #{turnId}
+        ORDER BY c.citation_no ASC
+    </select>
+
+    <select id="selectCitationRow" resultType="cn.learnloop.system.ai.qa.domain.vo.QaCitationRow" flushCache="true">
+        <include refid="citationRowSelect"/>
+        FROM rag_qa_citation c
+        JOIN rag_qa_evidence e ON e.id = c.evidence_id AND e.turn_id = c.turn_id
+        JOIN rag_qa_turn t ON t.id = c.turn_id AND t.conversation_id = e.conversation_id AND t.course_id = e.course_id
+        JOIN rag_conversation conv
+          ON conv.id = t.conversation_id AND conv.course_id = t.course_id AND conv.user_id = t.user_id
+        WHERE c.id = #{citationId}
+          AND c.turn_id = #{turnId}
+          AND t.conversation_id = #{conversationId}
+          AND t.course_id = #{courseId}
+          AND t.user_id = #{userId}
+          AND conv.deleted = FALSE
+          AND conv.purged_at IS NULL
+    </select>
+
+    <sql id="chunkColumns">
+        c.id, c.course_id, c.material_id, c.version_id, c.chunk_set_id, c.chunk_index,
+        c.unit_index, c.content, c.start_offset, c.end_offset, c.display_location,
+        c.location::text AS location, c.context_prefix, c.create_time
+    </sql>
+
+    <select id="selectPreviousChunk" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagDocumentChunk" flushCache="true">
+        SELECT <include refid="chunkColumns"/>
+        FROM rag_document_chunk c
+        WHERE c.chunk_set_id = #{chunkSetId}
+          AND c.unit_index = #{unitIndex}
+          AND c.chunk_index &lt; #{beforeChunkIndex}
+        ORDER BY c.chunk_index DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectNextChunk" resultType="cn.learnloop.system.ai.indexing.domain.entity.RagDocumentChunk" flushCache="true">
+        SELECT <include refid="chunkColumns"/>
+        FROM rag_document_chunk c
+        WHERE c.chunk_set_id = #{chunkSetId}
+          AND c.unit_index = #{unitIndex}
+          AND c.chunk_index &gt; #{afterChunkIndex}
+        ORDER BY c.chunk_index ASC
+        LIMIT 1
+    </select>
+
+    <update id="markEvidencePurgedByMaterial">
+        UPDATE rag_qa_evidence
+        SET source_purged_at = COALESCE(source_purged_at, #{now}),
+            material_name = '',
+            display_location = '',
+            snippet = '',
+            location = CAST('{}' AS jsonb)
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+    </update>
+
+    <select id="selectTurnIdsProtectedByMaterial" resultType="long" flushCache="true">
+        WITH RECURSIVE direct AS (
+            SELECT DISTINCT turn_id
+            FROM rag_qa_evidence
+            WHERE course_id = #{courseId}
+              AND material_id = #{materialId}
+        ), deps(turn_id) AS (
+            SELECT turn_id FROM direct
+            UNION
+            SELECT h.turn_id
+            FROM rag_qa_turn_history h
+            JOIN deps d ON h.history_turn_id = d.turn_id
+        )
+        SELECT turn_id FROM deps ORDER BY turn_id ASC
+    </select>
+
+    <update id="clearAnswerTextForTurns">
+        UPDATE rag_qa_turn
+        SET answer_text = NULL,
+            version = version + 1,
+            updater = 'qa-purge',
+            update_time = #{now}
+        WHERE id IN
+        <foreach collection="turnIds" item="tid" open="(" separator="," close=")">
+            #{tid}
+        </foreach>
+    </update>
+</mapper>

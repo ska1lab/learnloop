@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.qa.mapper.QaConversationMapper">
+
+    <sql id="conversationColumns">
+        id, course_id, user_id, title, scope_type, scope_knowledge_point_id,
+        turn_count, last_turn_at, deleted, deleted_at, purged_at, version,
+        creator, create_time, updater, update_time
+    </sql>
+
+    <insert id="insertConversation" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO rag_conversation (
+            course_id, user_id, title, scope_type, scope_knowledge_point_id,
+            turn_count, last_turn_at, deleted, deleted_at, purged_at, version,
+            creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{userId}, #{title}, #{scopeType}, #{scopeKnowledgePointId},
+            #{turnCount}, #{lastTurnAt}, FALSE, NULL, NULL, #{version},
+            #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+    </insert>
+
+    <select id="selectById" resultType="cn.learnloop.system.ai.qa.domain.entity.RagConversation" flushCache="true">
+        SELECT <include refid="conversationColumns"/> FROM rag_conversation WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="cn.learnloop.system.ai.qa.domain.entity.RagConversation" flushCache="true">
+        SELECT <include refid="conversationColumns"/> FROM rag_conversation WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectOwnedActive" resultType="cn.learnloop.system.ai.qa.domain.entity.RagConversation" flushCache="true">
+        SELECT <include refid="conversationColumns"/>
+        FROM rag_conversation
+        WHERE id = #{id} AND course_id = #{courseId} AND user_id = #{userId}
+          AND deleted = FALSE AND purged_at IS NULL
+    </select>
+
+    <select id="selectOwnedActiveForUpdate" resultType="cn.learnloop.system.ai.qa.domain.entity.RagConversation" flushCache="true">
+        SELECT <include refid="conversationColumns"/>
+        FROM rag_conversation
+        WHERE id = #{id} AND course_id = #{courseId} AND user_id = #{userId}
+          AND deleted = FALSE AND purged_at IS NULL
+        FOR UPDATE
+    </select>
+
+    <sql id="ownedPageWhere">
+        FROM rag_conversation
+        WHERE course_id = #{courseId}
+          AND user_id = #{userId}
+          AND deleted = FALSE
+          AND purged_at IS NULL
+        <if test="keywordPattern != null">
+            AND title ILIKE #{keywordPattern} ESCAPE '\'
+        </if>
+    </sql>
+
+    <select id="countOwnedActive" resultType="long" flushCache="true">
+        SELECT COUNT(*) <include refid="ownedPageWhere"/>
+    </select>
+
+    <select id="selectOwnedPage" resultType="cn.learnloop.system.ai.qa.domain.vo.QaConversationRow" flushCache="true">
+        SELECT id, course_id, user_id, title, scope_type, scope_knowledge_point_id,
+               turn_count, last_turn_at, create_time, update_time
+        <include refid="ownedPageWhere"/>
+        ORDER BY COALESCE(last_turn_at, create_time) DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <insert id="insertConversationMaterial">
+        INSERT INTO rag_conversation_material (conversation_id, course_id, material_id)
+        VALUES (#{conversationId}, #{courseId}, #{materialId})
+    </insert>
+
+    <select id="selectConversationMaterialIds" resultType="long" flushCache="true">
+        SELECT material_id
+        FROM rag_conversation_material
+        WHERE course_id = #{courseId} AND conversation_id = #{conversationId}
+        ORDER BY material_id ASC
+    </select>
+
+    <update id="updateTitle">
+        UPDATE rag_conversation
+        SET title = #{title},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id} AND course_id = #{courseId} AND user_id = #{userId}
+          AND deleted = FALSE AND purged_at IS NULL
+    </update>
+
+    <update id="softDelete">
+        UPDATE rag_conversation
+        SET deleted = TRUE,
+            deleted_at = #{now},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id} AND course_id = #{courseId} AND user_id = #{userId}
+          AND deleted = FALSE AND purged_at IS NULL
+    </update>
+
+    <select id="selectActiveTurnIdsByConversation" resultType="long" flushCache="true">
+        SELECT id
+        FROM rag_qa_turn
+        WHERE conversation_id = #{conversationId}
+          AND execution_status IN ('PENDING', 'RETRIEVING', 'GENERATING', 'VALIDATING')
+        ORDER BY id ASC
+    </select>
+
+    <update id="cancelActiveTurnsByConversation">
+        UPDATE rag_qa_turn
+        SET execution_status = 'CANCELLED',
+            business_result = NULL,
+            answer_text = NULL,
+            failure_code = #{failureCode},
+            failure_reason = NULL,
+            completed_at = #{now},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE conversation_id = #{conversationId}
+          AND course_id = #{courseId}
+          AND execution_status IN ('PENDING', 'RETRIEVING', 'GENERATING', 'VALIDATING')
+    </update>
+
+    <select id="selectDeletedDueForPurge" resultType="long" flushCache="true">
+        SELECT id
+        FROM rag_conversation
+        WHERE deleted = TRUE
+          AND purged_at IS NULL
+          AND deleted_at &lt;= #{cutoff}
+        ORDER BY id ASC
+        LIMIT #{limit}
+    </select>
+
+    <delete id="deleteTurnsByConversation">
+        DELETE FROM rag_qa_turn WHERE conversation_id = #{conversationId}
+    </delete>
+
+    <delete id="deleteConversationMaterialsByConversation">
+        DELETE FROM rag_conversation_material WHERE conversation_id = #{conversationId}
+    </delete>
+
+    <update id="markPurged">
+        UPDATE rag_conversation
+        SET title = '',
+            turn_count = 0,
+            last_turn_at = NULL,
+            purged_at = #{now},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE id = #{id} AND deleted = TRUE AND purged_at IS NULL
+    </update>
+
+    <select id="countKnowledgePointReferences" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_conversation
+        WHERE course_id = #{courseId}
+          AND scope_knowledge_point_id = #{knowledgePointId}
+          AND purged_at IS NULL
+    </select>
+
+    <select id="countNonOwnerConversations" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_conversation
+        WHERE course_id = #{courseId}
+          AND user_id &lt;&gt; #{ownerUserId}
+          AND purged_at IS NULL
+    </select>
+
+    <delete id="deleteByCourse">
+        DELETE FROM rag_conversation WHERE course_id = #{courseId}
+    </delete>
+</mapper>
