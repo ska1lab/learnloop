@@ -1,0 +1,335 @@
+<script setup lang="ts">
+import type { MobileKnowledgeTreeNode } from '@/api/courseKnowledge'
+import type { LearningRecord, RecordDraft, RecordForm, RecordSummary } from '@/api/learningRecords'
+import { computed, ref, watch } from 'vue'
+import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
+import { learningRecords } from '@/api/learningRecords'
+import { useCoursePage } from '@/composables/useCoursePage'
+import { useAuthStore } from '@/store/auth'
+
+definePage({ style: { navigationBarTitleText: '学习记录' } })
+
+const auth = useAuthStore()
+const courseId = ref('')
+const rows = ref<RecordSummary[]>([])
+const generating = ref(false)
+const points = ref<MobileKnowledgeTreeNode[]>([])
+const tab = ref<RecordForm['type']>('NOTE')
+const tabs = [{ type: 'NOTE', label: '笔记' }, { type: 'MISTAKE', label: '错题' }] as const
+const visibleRows = computed(() => rows.value.filter(row => row.type === tab.value))
+const current = ref<LearningRecord>()
+const draft = ref<RecordDraft>()
+const editing = ref(false)
+const busy = ref(false)
+const readOnly = ref(true)
+const error = ref('')
+const form = ref<RecordForm>(empty())
+const mistake = computed(() => tab.value === 'MISTAKE')
+const citations = computed(() => draft.value?.citations ?? current.value?.citations ?? [])
+const api = computed(() => learningRecords(courseId.value))
+let epoch = 0
+
+function empty(): RecordForm {
+  return { type: tab.value, title: '', body: '', pointId: null, wrongAnswer: '', analysis: '' }
+}
+
+function close() {
+  current.value = undefined
+  draft.value = undefined
+  form.value = empty()
+  editing.value = false
+}
+
+function clear() {
+  epoch++
+  generating.value = false
+  busy.value = false
+  rows.value = []
+  points.value = []
+  readOnly.value = true
+  close()
+}
+
+const visible = useCoursePage(null, (id) => {
+  clear()
+  courseId.value = id
+}, refresh, clear)
+watch([() => auth.sessionId, () => auth.user?.id, () => auth.isAuthenticated], clear, { flush: 'sync' })
+
+function flatten(nodes: MobileKnowledgeTreeNode[]): MobileKnowledgeTreeNode[] {
+  return nodes.flatMap(node => node.nodeType === 'POINT' ? [node] : flatten(node.children))
+}
+
+function fail(e: unknown) {
+  const code = (e as { code?: number })?.code
+  if (code === 401 || code === 403 || code === 404)
+    clear()
+  if (code && code >= 400401 && code <= 400405) {
+    draft.value = undefined
+    if (current.value) {
+      current.value.generated = undefined
+      current.value.citations = []
+    }
+  }
+  error.value = e instanceof Error ? e.message : '操作失败，请刷新重试'
+}
+
+async function refresh() {
+  clear()
+  await run(() => api.value.list(), (records) => {
+    rows.value = records.items
+    readOnly.value = records.readOnly
+  }, true)
+  if (error.value || !auth.user?.permissions?.includes('course:knowledge:list'))
+    return
+  const token = epoch
+  const tree = await fetchMobileKnowledgeTreeApi(courseId.value).catch(() => undefined)
+  if (tree && token === epoch && visible())
+    points.value = flatten(tree.nodes)
+}
+
+async function openRecord(row?: RecordSummary) {
+  if (busy.value)
+    return
+  if (!row) {
+    if (!readOnly.value)
+      populate()
+    return
+  }
+  // Recheck sources and ownership when opening a previously loaded list item.
+  await run(() => api.value.get(row.id), populate, true)
+}
+
+function populate(row?: LearningRecord) {
+  if (row)
+    tab.value = row.type
+  current.value = row
+  form.value = row ? { type: row.type, body: row.body, title: row.title, pointId: row.pointId, wrongAnswer: row.wrongAnswer ?? '', analysis: row.analysis ?? '' } : empty()
+  editing.value = true
+  error.value = ''
+}
+
+const dirty = computed(() => {
+  const saved = current.value
+  return !saved || (['title', 'body', 'wrongAnswer', 'analysis', 'pointId'] as const).some(key => (form.value[key] ?? '') !== (saved[key] ?? ''))
+})
+
+async function run<T>(action: () => Promise<T>, apply: (result: T) => void, read = false) {
+  if (busy.value || (!read && readOnly.value))
+    return
+  busy.value = true
+  error.value = ''
+  const token = epoch
+  try {
+    const result = await action()
+    if (token === epoch && visible())
+      apply(result)
+  }
+  catch (e) {
+    if (token === epoch)
+      fail(e)
+  }
+  finally {
+    if (token === epoch)
+      busy.value = false
+  }
+}
+
+async function save() {
+  if (!form.value.title.trim() || !form.value.body.trim() || (mistake.value && !form.value.wrongAnswer?.trim())) {
+    error.value = '请填写标题、正文和错题的错误作答'
+    return
+  }
+  await run(() => api.value.save(form.value, current.value), (row) => {
+    const { id, type, title, body } = row
+    rows.value = [{ id, type, title, body: body.slice(0, 80) }, ...rows.value.filter(item => item.id !== id)]
+    populate(row)
+  })
+}
+
+async function remove() {
+  const row = current.value
+  const token = epoch
+  if (!row || !(await uni.showModal({ title: '删除这条学习记录？', content: '删除后无法恢复。' })).confirm || token !== epoch)
+    return
+  await run(() => api.value.remove(row.id, row.version), () => {
+    rows.value = rows.value.filter(item => item.id !== row.id)
+    close()
+  })
+}
+
+async function generate() {
+  const row = current.value
+  if (!row || dirty.value)
+    return
+  const token = epoch
+  const content = mistake.value ? '将题目和错误作答发送给模型，结合本课可见资料分析。' : '将标题和正文发送给模型，仅整理这次笔记。'
+  const consent = await uni.showModal({ title: '授权本次 AI 处理？', content: `${content}预览不会改动原文。`, confirmText: '授权生成' })
+  if (!consent.confirm || token !== epoch || !visible() || busy.value || current.value !== row)
+    return
+  generating.value = true
+  draft.value = undefined
+  row.generated = undefined
+  row.citations = []
+  await run(() => api.value.generate(row.id, row.version), (preview) => {
+    draft.value = preview
+  })
+  if (token === epoch)
+    generating.value = false
+}
+
+async function decide(accept: boolean) {
+  const preview = draft.value
+  const row = current.value
+  if (!preview || !row)
+    return
+  if (accept) {
+    await run(() => api.value.confirm(preview.id, row.version, preview.text), () => void refresh())
+    return
+  }
+  const token = epoch
+  await run(async () => {
+    await api.value.reject(preview.id)
+    if (token !== epoch || !visible())
+      return
+    draft.value = undefined
+    return api.value.get(row.id)
+  }, populate)
+}
+
+function choosePoint(event: { detail: { value: string | number } }) {
+  form.value.pointId = points.value[Number(event.detail.value) - 1]?.id ?? null
+}
+</script>
+
+<template>
+  <view class="p-4 text-14px text-[#17211f]">
+    <view v-if="error" class="mb-3 text-[#a23c26]" role="alert">
+      {{ error }}
+    </view>
+    <template v-if="!editing">
+      <view class="mb-4 flex gap-2">
+        <button v-for="item in tabs" :key="item.type" :data-testid="`records-${item.type}`" class="flex-1" :class="{ selected: tab === item.type }" @click="tab = item.type">
+          {{ item.label }}
+        </button>
+      </view>
+      <view class="mb-4 flex items-center justify-between">
+        <text class="text-[#5a6663]">仅自己可见 · {{ visibleRows.length }} 条</text>
+        <button v-if="error" size="mini" @click="refresh">
+          刷新
+        </button>
+        <button v-if="!readOnly" size="mini" class="selected" data-testid="record-new" @click="openRecord()">
+          ＋ 新建{{ mistake ? '错题' : '笔记' }}
+        </button>
+      </view>
+      <view v-if="!visibleRows.length && !error" class="ll-card p-6 text-center text-[#5a6663]">
+        {{ busy ? '加载中…' : '暂无记录' }}
+      </view>
+      <button v-for="row in visibleRows" :key="row.id" class="ll-card mb-3 w-full p-4 text-left" :data-testid="`record-${row.id}`" @click="openRecord(row)">
+        <view class="truncate font-600">
+          {{ row.title }}
+        </view>
+        <view class="truncate text-13px text-[#5a6663]">
+          {{ row.body }}
+        </view>
+      </button>
+    </template>
+    <view v-else class="ll-card flex flex-col gap-3 p-4">
+      <view class="flex items-center justify-between">
+        <text class="font-600">{{ mistake ? '错题' : '笔记' }} · 仅自己可见</text>
+        <button size="mini" :disabled="busy" data-testid="record-close" @click="close">
+          返回列表
+        </button>
+      </view>
+      <wd-input v-model="form.title" placeholder="标题" :maxlength="120" :readonly="readOnly || !!draft || busy" data-testid="record-title" />
+      <picker :disabled="readOnly || !!draft || busy" :range="['不关联知识点', ...points.map(p => p.fullPath)]" :value="points.findIndex(p => p.id === form.pointId) + 1" data-testid="record-point" @change="choosePoint">
+        <view class="py-2 text-[#176956]">
+          {{ points.find(p => p.id === form.pointId)?.fullPath ?? (form.pointId ? '原知识点不可用' : '不关联知识点') }} ▾
+        </view>
+      </picker>
+      <text>{{ mistake ? '题目' : '笔记正文' }}</text>
+      <wd-textarea v-model="form.body" auto-height show-word-limit :maxlength="5000" :readonly="readOnly || !!draft || busy" data-testid="record-body" />
+      <template v-if="mistake">
+        <text>错误作答</text>
+        <wd-textarea v-model="form.wrongAnswer" auto-height :maxlength="5000" :readonly="readOnly || !!draft || busy" data-testid="record-wrong" />
+        <text>我的分析（可选）</text>
+        <wd-textarea v-model="form.analysis" auto-height :maxlength="5000" :readonly="readOnly || !!draft || busy" data-testid="record-analysis" />
+      </template>
+      <view v-if="generating" role="status" data-testid="record-generating">
+        正在生成建议，请稍候…
+      </view>
+      <view :class="draft ? 'preview-panel' : 'contents'" :role="draft ? 'dialog' : undefined">
+        <view v-if="draft" class="rounded-3 bg-[#edf7f2] p-3">
+          <view v-if="error" role="alert">
+            {{ error }}
+          </view>
+          <view class="mb-2 font-600">
+            AI 建议 · 可编辑
+          </view>
+          <wd-textarea v-model="draft.text" auto-height :maxlength="5000" :readonly="busy" data-testid="record-preview" />
+          <text class="text-12px">采纳后单独保存，保留手写原文，仅自己可见。</text>
+        </view>
+        <view v-else-if="current?.generated" class="whitespace-pre-wrap rounded-3 bg-[#edf7f2] p-3">
+          <view class="font-600">
+            已采纳的 AI 内容
+          </view>{{ current.generated }}
+        </view>
+        <view v-for="(source, index) in citations" :key="index" class="border-l-3 border-[#67a996] pl-3 text-13px text-[#465851]">
+          <view class="font-600">
+            {{ source.materialName }} · {{ source.location }}
+          </view>{{ source.snippet }}
+        </view>
+        <template v-if="!readOnly">
+          <template v-if="draft">
+            <button class="selected" :disabled="busy || !draft.text.trim()" data-testid="record-confirm" @click="decide(true)">
+              采纳并保存
+            </button>
+            <button :disabled="busy" data-testid="record-reject" @click="decide(false)">
+              拒绝建议
+            </button>
+          </template>
+          <template v-else>
+            <text v-if="dirty && current">如已采纳 AI 内容，保存修改后将移除该内容。</text>
+            <button class="selected" :disabled="busy || !dirty" data-testid="record-save" @click="save">
+              保存原文
+            </button>
+            <button v-if="current" :disabled="busy" data-testid="record-delete" @click="remove">
+              删除记录
+            </button>
+          </template>
+          <button v-if="current && auth.user?.permissions?.includes('course:agent:record:generate')" :disabled="busy || dirty" data-testid="record-generate" @click="generate">
+            {{ generating ? '正在生成…' : draft ? '重新生成' : mistake ? 'AI 分析错题' : 'AI 整理笔记' }}
+          </button>
+        </template>
+      </view>
+    </view>
+  </view>
+</template>
+
+<style scoped>
+.preview-panel > * {
+  flex-shrink: 0;
+}
+.preview-panel {
+  position: fixed;
+  z-index: 20;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 72vh;
+  overflow-y: auto;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  background: white;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -8px 32px #15342b26;
+}
+button {
+  margin: 0;
+  font-size: 14px;
+}
+.selected {
+  color: white;
+  background: #176956;
+}
+</style>

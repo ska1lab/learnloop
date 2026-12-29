@@ -2,7 +2,7 @@
 
 [正式规格](agent-delivery.md) · [测试入口](agent-engineering.md) · [实验](agent-evaluation.md) · [三端检查](../code-standards.md)
 
-**V01–V08 已登记 MVP-01 受控自动化验证结果（见下文「MVP-01 实施证据」），V09–V13 已登记 MVP-02 受控自动化结果（见「MVP-02 实施证据」）；真实模型与真实浏览器/H5 联调尚未运行；V14–V32 未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
+**V01–V17 已登记 MVP-01–03 受控验证，MVP-03 已运行 Chromium H5 联调。真实对话模型未运行，V18–V32 未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
 
 | 场景 | 单元 | 可观察的通过条件 | 证据 |
 | --- | --- | --- | --- |
@@ -38,6 +38,26 @@
 | V30 | MVP-06 | 真实模型走通任务、提交、反馈、记录、调整、共享与撤销，用另一门课验证隔离 | 双端联调 |
 | V31 | MVP-06 | 后端、Web、H5 完整检查，回归认证、任务、学情、问答引用与拒答 | 命令输出 |
 | V32 | MVP-06 | 逐项登记结果、证据位置、缺陷及复测，核对 M3 收尾结论与答辩材料 | 验收清单 |
+
+## MVP-03 实施证据（#117）
+
+分支 `issue-117`，基线 `288f3541783475bfbb0ff13fb44f7991f634f629`，初版 `d9e1b15` 及审查修复提交，迁移 V038。Windows、JDK 21、隔离 PostgreSQL 17.12 + pgvector 1.0.0、Redis 7.4.12，真实认证及 HTTP 接口。Chat 和 Embedding 使用受控 HTTP 服务。本地 Ollama 仅有嵌入模型，未验证真实对话质量。
+
+| 场景 | 实测及结论 | 可复测入口 |
+| --- | --- | --- |
+| V14 | 通过。本人新增、查看、更新、删除，允许无关联或单个本课知识点，拒绝跨课、多选及缺少错误作答 | `AgentTaskPostgresTest.learningRecordsArePrivateAndCourseScoped`、`learningRecords.spec.ts` |
+| V15 | 部分通过。未授权不调用，拒绝保留原文，编辑采纳与重复确认成功，修改后旧建议不可采纳，模型异常保留手写记录。真实模型未运行 | `learningRecordsNoteDecisionsKeepOriginal`、`learning-records.spec.ts` |
+| V16 | 受控通过，真实模型未运行。无资料拒答，有资料返回分析与出处，收权后阻止确认。列表只有摘要，详情隐藏生成内容和引用，保留错误作答与手写分析 | `learningRecordsHideGeneratedAnalysisOnRevocation` |
+| V17 | 通过。教师及同班他生读取失败，工具拒绝笔记、他人错题、未选错题及成员重新加入前的授权。成功读取有脱敏审计，计划调整联调归 #124 | `learningRecordsArePrivateAndCourseScoped`、`learningRecordsToolConsumesOnlyThisSelection` |
+
+Chromium 156，390 × 844，H5 生产构建经本地转发访问测试服务。学生登录后点击课程、学习记录，新增笔记、拒绝、再生成、编辑采纳、查看、删除，再新增错题并核对引用、采纳和错误作答。首次脚本导航与点击子元素失败，改用实际课程卡片和记录按钮后通过。随后补充列表打开详情时重新请求的回归测试，修复前未请求详情。浏览器未覆盖撤权，撤权由接口及页面测试验证。
+
+**审查修复及复测**
+
+- 初版拒绝新建议后未重新读取旧分析，成员重入后未记录草案失效。`learning-records.spec.ts`、`learningRecordsInvalidateReplacedAndStaleDrafts` 修复前失败，修复后通过。覆盖拒绝后复核、重新生成失败淘汰旧候选、知识点删除、成员重入和失效审计。`learningRecordsDecisionsAreAtomicAndFailuresKeepOriginal` 验证供应商错误、超时、审计失败回滚及并发确认与拒绝仅一次生效。工具测试另覆盖教师身份和跨课请求。
+- H5 底部预览面板和列表摘要接口更新后，Chromium 脚本首次点击过早，等待拒绝后的详情请求完成再操作，整条流程通过。关闭浏览器时出现 Playwright `Target closed` 清理警告。浏览器未实测撤权和真实供应商。
+- 在启用 pgvector 的独立空库、隔离 Redis 下运行 `.\backend\mvnw.cmd -f backend/pom.xml test package`。初版通过 753 项。补充 V038 审计字段后，复用初版临时库的 5 个教师交接测试因 Flyway 校验值变化启动失败。改用新空库复测通过 755 项，含 47 个 PostgreSQL 测试类的 179 项，零跳过。JAR 内 38 个迁移文件的 SHA-256 与 `sql/migrations/` 一致。定向重跑可用 `test "-Dtest=AgentTaskPostgresTest#learningRecords*" -Dsurefire.failIfNoSpecifiedTests=false` 替换 `test package`。
+- `mobile/` 顺序执行 `pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`，36 个文件 354 项通过。Web 无变更，未运行 Web 检查。
 
 ## MVP-01 实施证据（#114）
 
