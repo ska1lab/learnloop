@@ -1,7 +1,7 @@
 package cn.learnloop.system.agent.service;
 
 import cn.learnloop.common.exception.ServiceException;
-import cn.learnloop.common.exception.enums.AgentErrorCodeConstants;
+import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.system.agent.config.AgentProperties;
 import cn.learnloop.system.agent.domain.entity.CourseAiSetting;
 import cn.learnloop.system.agent.mapper.CourseAiSettingMapper;
@@ -27,13 +27,7 @@ public class AgentCourseSwitchService {
             CourseAiSetting setting = settingMapper.selectByCourseId(courseId);
             return setting == null || !Boolean.FALSE.equals(setting.getAgentEnabled());
         } catch (DataAccessException ex) {
-            throw new ServiceException(503, "服务暂不可用");
-        }
-    }
-
-    public void requireEnabled(Long courseId) {
-        if (!isEnabled(courseId)) {
-            throw new ServiceException(AgentErrorCodeConstants.AGENT_DISABLED);
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
         }
     }
 }

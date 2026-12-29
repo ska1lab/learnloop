@@ -15,9 +15,6 @@ public interface AgentRunMapper {
 
     int insertRun(AgentRun run);
 
-    @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    AgentRun selectRunById(@Param("id") Long id);
-
     int updateRunFinal(@Param("id") Long id,
                        @Param("status") String status,
                        @Param("failureCode") String failureCode,

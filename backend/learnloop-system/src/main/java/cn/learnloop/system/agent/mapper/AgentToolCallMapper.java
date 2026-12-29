@@ -14,7 +14,4 @@ import java.util.List;
 public interface AgentToolCallMapper {
 
     int insertToolCall(AgentToolCall call);
-
-    @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    List<AgentToolCall> selectByRunId(@Param("runId") Long runId);
 }

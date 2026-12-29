@@ -81,27 +81,28 @@ public class AgentOutputParser {
 
     private ParsedAction parseTool(JsonNode root) {
         if (!onlyKeys(root, Set.of("action", "tool", "arguments"))) {
-            return new ParsedAction(ActionType.TOOL,
-                    new ToolAction(null, null, false, ERROR_TOOL_INVALID), null, ERROR_TOOL_INVALID);
+            return invalidTool(null, null);
         }
         JsonNode toolNode = root.get("tool");
         String toolName = toolNode != null && toolNode.isString() ? toolNode.asString().strip() : null;
         JsonNode args = root.get("arguments");
         if (args == null || !args.isObject() || !onlyKeys(args, Set.of("query"))) {
-            return new ParsedAction(ActionType.TOOL,
-                    new ToolAction(toolName, null, false, ERROR_TOOL_INVALID), null, ERROR_TOOL_INVALID);
+            return invalidTool(toolName, null);
         }
         JsonNode queryNode = args.get("query");
         if (queryNode == null || !queryNode.isString()) {
-            return new ParsedAction(ActionType.TOOL,
-                    new ToolAction(toolName, null, false, ERROR_TOOL_INVALID), null, ERROR_TOOL_INVALID);
+            return invalidTool(toolName, null);
         }
         String query = queryNode.asString().strip();
         if (query.isEmpty() || query.length() > 500) {
-            return new ParsedAction(ActionType.TOOL,
-                    new ToolAction(toolName, query, false, ERROR_TOOL_INVALID), null, ERROR_TOOL_INVALID);
+            return invalidTool(toolName, query);
         }
         return new ParsedAction(ActionType.TOOL, new ToolAction(toolName, query, true, null), null, null);
+    }
+
+    private static ParsedAction invalidTool(String toolName, String query) {
+        return new ParsedAction(ActionType.TOOL,
+                new ToolAction(toolName, query, false, ERROR_TOOL_INVALID), null, ERROR_TOOL_INVALID);
     }
 
     private ParsedAction parseFinal(JsonNode root, int evidenceCount) {
@@ -114,14 +115,14 @@ public class AgentOutputParser {
             return invalid(ERROR_TITLE_INVALID);
         }
         String title = titleNode.asString().strip();
-        if (title.isEmpty() || title.length() > 200) {
+        if (title.isEmpty() || title.length() > AgentDraftPolicy.MAX_TITLE_LENGTH) {
             return invalid(ERROR_TITLE_INVALID);
         }
         if (instructionsNode == null || !instructionsNode.isString()) {
             return invalid(ERROR_INSTRUCTIONS_INVALID);
         }
         String instructions = instructionsNode.asString().strip();
-        if (instructions.isEmpty() || instructions.length() > 5000) {
+        if (instructions.isEmpty() || instructions.length() > AgentDraftPolicy.MAX_INSTRUCTIONS_LENGTH) {
             return invalid(ERROR_INSTRUCTIONS_INVALID);
         }
         JsonNode citationsNode = root.get("citations");

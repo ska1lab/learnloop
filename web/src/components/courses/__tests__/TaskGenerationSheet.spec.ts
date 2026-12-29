@@ -9,6 +9,7 @@ import {
 import TaskGenerationSheet from '@/components/courses/TaskGenerationSheet.vue'
 import type { AgentDraft } from '@/types/agent'
 import type { CourseTaskDetail } from '@/types/courseTask'
+import { ApiError } from '@/utils/request'
 
 vi.mock('@/api/agent', () => ({
   generateAgentTaskDraftApi: vi.fn(),
@@ -212,5 +213,100 @@ describe('TaskGenerationSheet', () => {
     expect(rejectAgentDraftApi).toHaveBeenCalledWith('10', '32')
     expect(document.body.querySelector('[data-testid="task-gen-preview"]')).toBeNull()
     expect(document.body.textContent ?? '').toContain('正式任务数据未发生变更')
+  })
+
+  it('shows generate errors such as rate limit without hiding manual path externally', async () => {
+    vi.mocked(generateAgentTaskDraftApi).mockRejectedValue(
+      new ApiError({
+        kind: 'rate_limited',
+        code: 429,
+        httpStatus: 429,
+        message: '助手请求过于频繁，请稍后重试',
+      }),
+    )
+    app = createApp(TaskGenerationSheet, {
+      open: true,
+      courseId: '10',
+      pointOptions: [{ id: '5', name: '需求分析', fullPath: '需求分析', status: 'ACTIVE' }],
+    })
+    app.mount(container)
+    await flushAsync()
+    const select = document.body.querySelector(
+      '[data-testid="task-gen-point-select"]',
+    ) as HTMLSelectElement
+    select.value = '5'
+    select.dispatchEvent(new Event('change'))
+    const requirement = document.body.querySelector(
+      '[data-testid="task-gen-requirement-input"]',
+    ) as HTMLTextAreaElement
+    requirement.value = '设计要求'
+    requirement.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(
+      document.body.querySelector('[data-testid="task-gen-generate-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    expect(document.body.querySelector('[data-testid="task-gen-error"]')?.textContent).toContain(
+      '助手请求过于频繁',
+    )
+    expect(document.body.querySelector('[data-testid="task-gen-preview"]')).toBeNull()
+  })
+
+  it('shows audience scope and disables an invalidated draft after confirm conflict', async () => {
+    vi.mocked(generateAgentTaskDraftApi).mockResolvedValue(draft)
+    vi.mocked(confirmAgentDraftApi).mockRejectedValue(
+      new ApiError({
+        kind: 'business',
+        code: 400404,
+        httpStatus: 200,
+        businessCode: 400404,
+        message: '草案已过期，请重新生成',
+      }),
+    )
+    app = createApp(TaskGenerationSheet, {
+      open: true,
+      courseId: '10',
+      pointOptions: [{ id: '5', name: '需求分析', fullPath: '需求分析', status: 'ACTIVE' }],
+    })
+    app.mount(container)
+    await flushAsync()
+    const select = document.body.querySelector(
+      '[data-testid="task-gen-point-select"]',
+    ) as HTMLSelectElement
+    select.value = '5'
+    select.dispatchEvent(new Event('change'))
+    const requirement = document.body.querySelector(
+      '[data-testid="task-gen-requirement-input"]',
+    ) as HTMLTextAreaElement
+    requirement.value = '设计要求'
+    requirement.dispatchEvent(new Event('input'))
+    await flushAsync()
+    ;(
+      document.body.querySelector('[data-testid="task-gen-generate-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    expect(document.body.querySelector('[data-testid="task-gen-audience"]')?.textContent).toContain(
+      '本课学生可见资料',
+    )
+    ;(
+      document.body.querySelector('[data-testid="task-gen-confirm-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+
+    expect(document.body.querySelector('[data-testid="task-gen-error"]')?.textContent).toContain(
+      '草案已过期',
+    )
+    expect(
+      document.body.querySelector('[data-testid="task-gen-invalidated-reason"]')?.textContent,
+    ).toContain('草案已过期')
+    expect(
+      document.body.querySelector('[data-testid="task-gen-draft-status"]')?.textContent,
+    ).toContain('INVALIDATED')
+    expect(
+      (document.body.querySelector('[data-testid="task-gen-confirm-btn"]') as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
   })
 })

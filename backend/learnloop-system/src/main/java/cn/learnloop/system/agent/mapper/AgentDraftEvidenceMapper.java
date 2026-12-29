@@ -25,4 +25,9 @@ public interface AgentDraftEvidenceMapper {
                                  @Param("versionId") Long versionId,
                                  @Param("chunkSetId") Long chunkSetId,
                                  @Param("chunkId") Long chunkId);
+
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    int countMaterialKnowledgePointLink(@Param("courseId") Long courseId,
+                                        @Param("materialId") Long materialId,
+                                        @Param("knowledgePointId") Long knowledgePointId);
 }

@@ -39,4 +39,12 @@
           AND c.chunk_set_id = #{chunkSetId}
           AND c.id = #{chunkId}
     </select>
+
+    <select id="countMaterialKnowledgePointLink" resultType="int" flushCache="true">
+        SELECT COUNT(*)
+        FROM course_material_knowledge_point
+        WHERE course_id = #{courseId}
+          AND material_id = #{materialId}
+          AND knowledge_point_id = #{knowledgePointId}
+    </select>
 </mapper>

@@ -12,14 +12,6 @@
         )
     </insert>
 
-    <select id="selectRunById" resultType="cn.learnloop.system.agent.domain.entity.AgentRun" flushCache="true">
-        SELECT id, course_id, user_id, member_role, auth_session_id, scene, status, point_id,
-               failure_code, failure_category, model_config_id, model_version_id,
-               model_calls, tool_calls, tool_rounds, duration_ms, started_at, finished_at
-        FROM agent_run
-        WHERE id = #{id}
-    </select>
-
     <update id="updateRunFinal">
         UPDATE agent_run
         SET status = #{status},

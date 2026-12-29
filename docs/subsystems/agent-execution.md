@@ -1,5 +1,7 @@
 # M4 执行、工具与运行保护
 
+> **MVP-01 已实现**：TeacherAgent 只读检索工具白名单、最多 3 轮/4 次调用、限流/并发/超时/模型停用保护与脱敏运行记录，详见 [agent-engineering.md](agent-engineering.md)。
+
 ## 一次请求
 
 页面指定[七个场景](agent-workflow.md)之一。服务端核验身份、目标、课程及[授权](agent-security.md)，分别加载 TeacherAgent 或 StudentAgent 的提示词、允许工具、数据范围和输出契约。共用官方 Spring AI 和 M3 模型配置。单次请求只产生一个待审阅结果。

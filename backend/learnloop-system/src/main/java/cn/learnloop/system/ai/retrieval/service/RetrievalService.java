@@ -73,6 +73,13 @@ public class RetrievalService {
     public RetrievalOutcome retrieve(RetrievalRequest request,
                                      AiCallPurpose purpose,
                                      AiCallControl control) {
+        return retrieve(request, purpose, control, "qa-retrieval");
+    }
+
+    public RetrievalOutcome retrieve(RetrievalRequest request,
+                                     AiCallPurpose purpose,
+                                     AiCallControl control,
+                                     String taskRef) {
         long startNanos = System.nanoTime();
         RetrievalPrincipal principal = request.principal();
         RetrievalScope scope = request.scope();
@@ -133,7 +140,7 @@ public class RetrievalService {
         AiCallResult<float[]> result = callExecutor.execute(
                 AiModelType.EMBEDDING,
                 purpose,
-                "qa-retrieval",
+                taskRef,
                 request.turnRef(),
                 () -> modelRegistry.acquire(AiModelType.EMBEDDING),
                 lease -> embed(lease, embeddingText, expectedSpaceId, expectedDimensions, expectedVersionId, control),

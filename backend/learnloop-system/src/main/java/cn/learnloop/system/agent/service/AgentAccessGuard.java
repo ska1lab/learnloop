@@ -150,17 +150,6 @@ public class AgentAccessGuard {
         return point;
     }
 
-    public void verifyResourceBelongs(LoginUser actor,
-                                      Long expectedCourseId,
-                                      Long actualCourseId,
-                                      String resourceType,
-                                      String action,
-                                      HttpRequestMeta meta,
-                                      String requestPath) {
-        courseAccessService.verifyResourceBelongsToCourse(
-                expectedCourseId, actualCourseId, actor, resourceType, action, meta, requestPath);
-    }
-
     public void recordDeniedException(CourseAccessDeniedInTxException ex) {
         courseAccessService.recordAccessDenied(ex);
     }

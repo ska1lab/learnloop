@@ -78,4 +78,19 @@
           AND course_id = #{courseId}
           AND status = 'PENDING'
     </update>
+
+    <update id="invalidateOtherPending">
+        UPDATE agent_draft
+        SET status = 'INVALIDATED',
+            invalidated_reason = #{reason},
+            decided_by = #{decidedBy},
+            decided_at = #{decidedAt},
+            version = version + 1,
+            update_time = #{updatedAt}
+        WHERE course_id = #{courseId}
+          AND created_by = #{createdBy}
+          AND scene = #{scene}
+          AND status = 'PENDING'
+          AND id &lt;&gt; #{excludeId}
+    </update>
 </mapper>

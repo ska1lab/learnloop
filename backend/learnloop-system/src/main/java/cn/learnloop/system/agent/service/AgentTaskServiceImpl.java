@@ -101,7 +101,7 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class AgentTaskService implements IAgentService {
+public class AgentTaskServiceImpl implements IAgentService {
 
     private static final String SCENE = AgentScene.TASK_GENERATION.name();
     private static final String AUDIENCE = "STUDENT";
@@ -244,14 +244,16 @@ public class AgentTaskService implements IAgentService {
             try {
                 runtimeGuard.assertRateLimitAllowed(principal.userId());
             } catch (ServiceException ex) {
-                finalizeRun(state, AgentRunStatus.FAILED, "RATE_LIMITED", null);
+                finalizeRun(state, AgentRunStatus.FAILED,
+                        isTooManyRequests(ex) ? "RATE_LIMITED" : "DEPENDENCY_UNAVAILABLE", null);
                 throw ex;
             }
             AgentRuntimeGuard.RunLease lease;
             try {
                 lease = runtimeGuard.acquireConcurrency(principal.userId());
             } catch (ServiceException ex) {
-                finalizeRun(state, AgentRunStatus.FAILED, "CONCURRENT", null);
+                finalizeRun(state, AgentRunStatus.FAILED,
+                        isTooManyRequests(ex) ? "CONCURRENT" : "DEPENDENCY_UNAVAILABLE", null);
                 throw ex;
             }
             try (lease) {
@@ -259,7 +261,7 @@ public class AgentTaskService implements IAgentService {
             }
         } catch (ServiceException ex) {
             if (!state.finalized) {
-                String failureCode = ex.getCode() != null && ex.getCode() == 503
+                String failureCode = isServiceUnavailable(ex)
                         ? "DEPENDENCY_UNAVAILABLE" : "AGENT_FAILED";
                 finalizeRun(state, AgentRunStatus.FAILED, failureCode, null);
             }
@@ -305,7 +307,8 @@ public class AgentTaskService implements IAgentService {
             RetrievalOutcome initial = retrievalService.retrieve(
                     new RetrievalRequest(retrievalPrincipal, scope, query, String.valueOf(state.runId), AUDIENCE),
                     AiCallPurpose.AGENT_TOOL_RETRIEVAL,
-                    control);
+                    control,
+                    "agent-task-generation");
             ensureNotTimedOut(state, control);
             if (initial.status() != RetrievalOutcome.Status.READY) {
                 handleRetrievalStatus(state, principal, initial, "INITIAL_RETRIEVAL", true);
@@ -392,7 +395,8 @@ public class AgentTaskService implements IAgentService {
                         new RetrievalRequest(retrievalPrincipal, scope, action.tool().query(),
                                 String.valueOf(state.runId), AUDIENCE),
                         AiCallPurpose.AGENT_TOOL_RETRIEVAL,
-                        control);
+                        control,
+                        "agent-task-generation");
                 long durationMs = elapsedMs(startNanos);
                 toolRounds++;
                 toolCalls++;
@@ -629,6 +633,8 @@ public class AgentTaskService implements IAgentService {
                 draft.setCreateTime(now);
                 draft.setUpdateTime(now);
                 draftMapper.insertDraft(draft);
+                draftMapper.invalidateOtherPending(principal.courseId(), principal.userId(), SCENE,
+                        draft.getId(), "REGENERATED", principal.userId(), now, now);
                 int rank = 0;
                 for (EvidenceItem item : snapshotItems) {
                     rank++;
@@ -962,9 +968,7 @@ public class AgentTaskService implements IAgentService {
                 finalContent.instructions(), finalContent.modified(), Long.valueOf(task.getId()),
                 actor.getUserId(), now, now);
         if (updated != 1) {
-            return new ConfirmTxResult(null, new TxFailure(
-                    AgentErrorCodeConstants.AGENT_DRAFT_STATE_CONFLICT,
-                    AgentErrorCodeConstants.AGENT_DRAFT_STATE_CONFLICT.msg()));
+            throw new ServiceException(AgentErrorCodeConstants.AGENT_DRAFT_STATE_CONFLICT);
         }
         AgentDraft accepted = draftMapper.selectAnyById(draftId);
         recordDraftAudit(AuditEventType.AGENT_DRAFT_CONFIRMED, actor, ctx, accepted, "ACCEPTED",
@@ -1013,6 +1017,10 @@ public class AgentTaskService implements IAgentService {
                     row.getVersionId(), row.getChunkSetId(), row.getChunkId()) != 1) {
                 return "SOURCE_CHANGED";
             }
+            if (evidenceMapper.countMaterialKnowledgePointLink(draft.getCourseId(),
+                    row.getMaterialId(), draft.getPointId()) != 1) {
+                return "SOURCE_CHANGED";
+            }
         }
         return null;
     }
@@ -1039,6 +1047,7 @@ public class AgentTaskService implements IAgentService {
                                   HttpRequestMeta meta,
                                   String requestPath) {
         Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("courseId", String.valueOf(draft.getCourseId()));
         detail.put("draftId", String.valueOf(draft.getId()));
         detail.put("runId", String.valueOf(draft.getRunId()));
         detail.put("scene", draft.getScene());
@@ -1124,6 +1133,20 @@ public class AgentTaskService implements IAgentService {
                     AgentErrorCodeConstants.AGENT_DRAFT_STATE_CONFLICT.msg()));
         }
         LocalDateTime now = nowUtc();
+        String invalidReason = validateDraftStillEffective(ctx, draft, now);
+        if (invalidReason != null) {
+            draftMapper.updateInvalidated(courseId, draftId, invalidReason, actor.getUserId(), now, now);
+            draft.setStatus(AgentDraftStatus.INVALIDATED.name());
+            draft.setInvalidatedReason(invalidReason);
+            draft.setDecidedBy(actor.getUserId());
+            draft.setDecidedAt(now);
+            recordDraftAudit(AuditEventType.AGENT_DRAFT_INVALIDATED, actor, ctx, draft, "INVALIDATED",
+                    null, invalidReason, now, meta, requestPath);
+            ErrorCode code = "EXPIRED".equals(invalidReason)
+                    ? AgentErrorCodeConstants.AGENT_DRAFT_EXPIRED
+                    : AgentErrorCodeConstants.AGENT_DRAFT_INVALIDATED;
+            return new ConfirmTxResult(null, new TxFailure(code, code.msg()));
+        }
         int updated = draftMapper.updateRejected(courseId, draftId,
                 draft.getOriginalTitle(), draft.getOriginalInstructions(), actor.getUserId(), now, now);
         if (updated != 1) {
@@ -1195,7 +1218,9 @@ public class AgentTaskService implements IAgentService {
                     AgentErrorCodeConstants.AGENT_DRAFT_STATE_CONFLICT.msg()));
         }
         LocalDateTime now = nowUtc();
-        int updated = draftMapper.updateInvalidated(courseId, draftId, "REGENERATED",
+        String invalidReason = validateDraftStillEffective(ctx, draft, now);
+        String reason = invalidReason == null ? "REGENERATED" : invalidReason;
+        int updated = draftMapper.updateInvalidated(courseId, draftId, reason,
                 actor.getUserId(), now, now);
         if (updated != 1) {
             return new RegenerateTxResult(null, null, new TxFailure(
@@ -1204,7 +1229,7 @@ public class AgentTaskService implements IAgentService {
         }
         AgentDraft invalidated = draftMapper.selectAnyById(draftId);
         recordDraftAudit(AuditEventType.AGENT_DRAFT_INVALIDATED, actor, ctx, invalidated, "INVALIDATED",
-                null, "REGENERATED", now, meta, requestPath);
+                null, reason, now, meta, requestPath);
         return new RegenerateTxResult(draft.getPointId(), draft.getInputRequirement(), null);
     }
 
@@ -1256,11 +1281,16 @@ public class AgentTaskService implements IAgentService {
     }
 
     private static String sanitizeToolName(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "UNKNOWN";
-        }
-        String trimmed = raw.strip();
-        return trimmed.length() > 64 ? trimmed.substring(0, 64) : trimmed;
+        AgentToolName tool = AgentToolName.fromModelName(raw);
+        return tool == null ? "UNKNOWN" : tool.name();
+    }
+
+    private static boolean isTooManyRequests(ServiceException ex) {
+        return ex.getCode() != null && ex.getCode() == GlobalErrorCodeConstants.TOO_MANY_REQUESTS.code();
+    }
+
+    private static boolean isServiceUnavailable(ServiceException ex) {
+        return ex.getCode() != null && ex.getCode() == GlobalErrorCodeConstants.SERVICE_UNAVAILABLE.code();
     }
 
     private static String truncateFailure(String value) {

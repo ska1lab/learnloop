@@ -1,7 +1,6 @@
 package cn.learnloop.system.agent.support;
 
 import cn.learnloop.common.exception.ServiceException;
-import cn.learnloop.common.exception.enums.AgentErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import org.springframework.stereotype.Component;
 
@@ -52,11 +51,5 @@ public class AgentDraftPolicy {
                     "任务要求不能超过 " + maxLength + " 个字符");
         }
         return normalized;
-    }
-
-    public void requirePending(String status) {
-        if (!"PENDING".equals(status)) {
-            throw new ServiceException(AgentErrorCodeConstants.AGENT_DRAFT_STATE_CONFLICT);
-        }
     }
 }

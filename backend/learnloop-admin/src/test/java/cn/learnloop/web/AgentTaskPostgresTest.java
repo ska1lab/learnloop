@@ -365,10 +365,8 @@ class AgentTaskPostgresTest {
         agentProperties.setGlobalConcurrency(4);
         agentProperties.setRunTimeout(Duration.ofSeconds(60));
         agentProperties.setMaxToolRounds(3);
-        agentProperties.setMaxToolCallsPerRound(2);
         agentProperties.setMaxToolCalls(4);
         agentProperties.setMaxEvidence(8);
-        agentProperties.setRetrievalTopK(8);
         agentProperties.setDraftTtl(Duration.ofHours(24));
         agentProperties.setMaxRequirementLength(2000);
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
@@ -454,6 +452,9 @@ class AgentTaskPostgresTest {
             assertFalse(ev.path("materialName").asString().contains("教师专用"));
             assertFalse(ev.path("snippet").asString().contains("TEACHER_ONLY_SECRET"));
             assertFalse(ev.path("snippet").asString().contains("CROSS_COURSE_SECRET"));
+            assertFalse(ev.path("displayLocation").asString().isBlank());
+            assertNotNull(ev.path("location"));
+            assertEquals(1, ev.path("versionNo").asInt());
         }
         assertEquals(1, CHAT_HITS.get());
         assertTrue(CHAT_REQUESTS.get(0).contains("PUBLIC_EVIDENCE"));
@@ -525,16 +526,19 @@ class AgentTaskPostgresTest {
     void confirmationInvalidationSecurityRetryAndRollback() throws Exception {
         seedUser("ag_admin2", "Admin", "admin", "admin");
         long teacherId = seedUser("ag_teacher2", "Teacher", "teacher", "teacher");
+        long collabTeacherId = seedUser("ag_teacher2b", "Collab", "teacher", "teacher");
         long outsiderTeacherId = seedUser("ag_outsider_t", "Outsider", "teacher", "teacher");
         long studentId = seedUser("ag_student2", "Student", "student", "student");
         String adminToken = login(WEB_ORIGIN, "ag_admin2", "/api/web/auth/login");
         String teacherToken = login(WEB_ORIGIN, "ag_teacher2", "/api/web/auth/login");
+        String collabTeacherToken = login(WEB_ORIGIN, "ag_teacher2b", "/api/web/auth/login");
         String outsiderTeacherToken = login(WEB_ORIGIN, "ag_outsider_t", "/api/web/auth/login");
         String studentToken = login(MOBILE_ORIGIN, "ag_student2", "/api/mobile/auth/login");
         configureEmbeddingModel(adminToken, "ag-embed2", "embed-b");
         configureChatModel(adminToken, "ag-chat2", "chat-b");
 
         long courseId = createOpenCourse(teacherToken, "Confirm Course", "Class 1", studentId);
+        insertTeacherMember(courseId, collabTeacherId);
         long otherCourse = createOpenCourse(teacherToken, "Other Confirm", "Class 2", studentId);
         long pointId = createPoint(teacherToken, courseId, "知识点甲");
         long otherPointId = createPoint(teacherToken, otherCourse, "知识点乙");
@@ -724,7 +728,7 @@ class AgentTaskPostgresTest {
             HttpResponse<byte[]> failedConfirm = send(teacherToken, WEB_ORIGIN, "POST",
                     "/api/web/courses/" + courseId + "/agent/drafts/" + rollbackDraftId + "/confirm",
                     "{\"title\":\"回滚标题\",\"instructions\":\"回滚说明\"}", Map.of());
-            assertTrue(failedConfirm.statusCode() == 503 || failedConfirm.statusCode() == 500);
+            assertEquals(503, failedConfirm.statusCode());
             assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id = " + rollbackDraftId));
             assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task WHERE create_idempotency_key = 'agent-draft-"
                     + rollbackDraftId + "'"));
@@ -736,6 +740,131 @@ class AgentTaskPostgresTest {
         }
         assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task WHERE create_idempotency_key = 'agent-draft-"
                 + rollbackDraftId + "'"));
+
+        // updateAccepted=0 defense path rolls back the already-inserted task.
+        String suppressDraftId = generateDraft(teacherToken, courseId, pointId, "更新失败回滚测试");
+        try {
+            exec("CREATE OR REPLACE FUNCTION test_suppress_agent_accept() RETURNS trigger AS $$ "
+                    + "BEGIN IF NEW.status = 'ACCEPTED' THEN RETURN NULL; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql");
+            exec("CREATE TRIGGER trg_test_suppress_agent_accept BEFORE UPDATE ON agent_draft "
+                    + "FOR EACH ROW EXECUTE FUNCTION test_suppress_agent_accept()");
+            HttpResponse<byte[]> suppressed = send(teacherToken, WEB_ORIGIN, "POST",
+                    "/api/web/courses/" + courseId + "/agent/drafts/" + suppressDraftId + "/confirm",
+                    "{\"title\":\"更新失败标题\",\"instructions\":\"更新失败说明\"}", Map.of());
+            assertEquals(400403, json(suppressed).path("code").asInt());
+            assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id = " + suppressDraftId));
+            assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task WHERE create_idempotency_key = 'agent-draft-"
+                    + suppressDraftId + "'"));
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_test_suppress_agent_accept ON agent_draft");
+            exec("DROP FUNCTION IF EXISTS test_suppress_agent_accept()");
+        }
+
+        // Owner mismatch, forged cross-course draft path, missing task:create permission and session revocation.
+        String ownerDraftId = generateDraft(teacherToken, courseId, pointId, "归属校验测试");
+        assertEquals(403, send(collabTeacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + ownerDraftId + "/confirm",
+                "{\"title\":\"越权\",\"instructions\":\"越权\"}", Map.of()).statusCode());
+        assertEquals(403, send(collabTeacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + ownerDraftId + "/reject", null,
+                Map.of()).statusCode());
+        assertEquals(403, send(collabTeacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + ownerDraftId + "/regenerate", null,
+                Map.of()).statusCode());
+        assertTrue(queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_ACCESS_DENIED' "
+                + "AND actor_user_id = " + collabTeacherId + " AND reason_code = 'AGENT_DRAFT_OWNER_MISMATCH'") >= 3);
+        assertEquals(403, send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + otherCourse + "/agent/drafts/" + ownerDraftId + "/confirm",
+                "{\"title\":\"伪造课程\",\"instructions\":\"伪造课程\"}", Map.of()).statusCode());
+
+        String permDraftId = generateDraft(teacherToken, courseId, pointId, "确认权限测试");
+        try {
+            exec("DELETE FROM sys_role_permission rp USING sys_role r, sys_permission p "
+                    + "WHERE rp.role_id = r.id AND rp.permission_id = p.id "
+                    + "AND r.role_code = 'teacher' AND p.permission_code = 'course:task:create'");
+            assertEquals(403, send(teacherToken, WEB_ORIGIN, "POST",
+                    "/api/web/courses/" + courseId + "/agent/drafts/" + permDraftId + "/confirm",
+                    "{\"title\":\"缺任务权限\",\"instructions\":\"缺任务权限\"}", Map.of()).statusCode());
+        } finally {
+            exec("INSERT INTO sys_role_permission (role_id, permission_id) "
+                    + "SELECT r.id, p.id FROM sys_role r, sys_permission p "
+                    + "WHERE r.role_code = 'teacher' AND p.permission_code = 'course:task:create' "
+                    + "ON CONFLICT DO NOTHING");
+        }
+        assertOk(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + permDraftId + "/confirm",
+                "{\"title\":\"恢复权限后确认\",\"instructions\":\"恢复权限后说明\"}", Map.of()));
+
+        // New generation invalidates older pending candidates for the same user/course/scene.
+        String oldPendingId = generateDraft(teacherToken, courseId, pointId, "旧候选");
+        String newPendingId = generateDraft(teacherToken, courseId, pointId, "新候选");
+        assertEquals("INVALIDATED", queryString("SELECT status FROM agent_draft WHERE id = " + oldPendingId));
+        assertEquals("REGENERATED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + oldPendingId));
+        assertEquals(400402, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + oldPendingId + "/confirm",
+                "{\"title\":\"旧候选\",\"instructions\":\"旧候选\"}", Map.of())).path("code").asInt());
+        assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id = " + newPendingId));
+
+        // Expired pending drafts become INVALIDATED on reject/regenerate with accurate reason.
+        String expiredRejectId = generateDraft(teacherToken, courseId, pointId, "过期拒绝测试");
+        exec("UPDATE agent_draft SET create_time = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '2 days', "
+                + "expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 day' WHERE id = " + expiredRejectId);
+        HttpResponse<byte[]> expiredReject = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + expiredRejectId + "/reject", null, Map.of());
+        assertEquals(400404, json(expiredReject).path("code").asInt());
+        assertEquals("INVALIDATED", queryString("SELECT status FROM agent_draft WHERE id = " + expiredRejectId));
+        assertEquals("EXPIRED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + expiredRejectId));
+        String expiredRegenerateId = generateDraft(teacherToken, courseId, pointId, "过期重新生成测试");
+        exec("UPDATE agent_draft SET create_time = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '2 days', "
+                + "expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 day' WHERE id = " + expiredRegenerateId);
+        assertOk(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + expiredRegenerateId + "/regenerate", null, Map.of()));
+        assertEquals("INVALIDATED", queryString("SELECT status FROM agent_draft WHERE id = " + expiredRegenerateId));
+        assertEquals("EXPIRED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + expiredRegenerateId));
+
+        // Point version change and material unlink invalidate old drafts.
+        String pointChangedId = generateDraft(teacherToken, courseId, pointId, "知识点版本变化测试");
+        exec("UPDATE knowledge_point SET version = version + 1 WHERE id = " + pointId);
+        assertEquals(400402, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + pointChangedId + "/confirm",
+                "{\"title\":\"点变化\",\"instructions\":\"点变化\"}", Map.of())).path("code").asInt());
+        assertEquals("POINT_CHANGED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + pointChangedId));
+
+        String unlinkDraftId = generateDraft(teacherToken, courseId, pointId, "资料解绑测试");
+        exec("DELETE FROM course_material_knowledge_point WHERE course_id = " + courseId
+                + " AND material_id = " + materialId + " AND knowledge_point_id = " + pointId);
+        assertEquals(400402, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + unlinkDraftId + "/confirm",
+                "{\"title\":\"解绑\",\"instructions\":\"解绑\"}", Map.of())).path("code").asInt());
+        assertEquals("SOURCE_CHANGED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + unlinkDraftId));
+        exec("INSERT INTO course_material_knowledge_point (course_id, material_id, knowledge_point_id) "
+                + "VALUES (" + courseId + ", " + materialId + ", " + pointId + ") ON CONFLICT DO NOTHING");
+
+        // Revoked session cannot confirm.
+        String revokedToken = login(WEB_ORIGIN, "ag_teacher2", "/api/web/auth/login");
+        String sessionDraftId = generateDraft(revokedToken, courseId, pointId, "会话撤销测试");
+        exec("UPDATE sys_session SET revoked_at = CURRENT_TIMESTAMP AT TIME ZONE 'UTC', revoke_reason = 'TEST' "
+                + "WHERE id = (SELECT MAX(id) FROM sys_session WHERE user_id = " + teacherId + ")");
+        assertEquals(401, send(revokedToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + sessionDraftId + "/confirm",
+                "{\"title\":\"撤销\",\"instructions\":\"撤销\"}", Map.of()).statusCode());
+
+        // Material current-version switch invalidates old draft (run last because index is no longer ready).
+        String versionDraftId = generateDraft(teacherToken, courseId, pointId, "资料换版测试");
+        long oldVersionId = queryLong("SELECT current_version_id FROM course_material WHERE id = " + materialId);
+        exec("UPDATE course_material_version SET state = 'HISTORY' WHERE id = " + oldVersionId);
+        exec("INSERT INTO course_material_version (course_id, material_id, file_id, version_no, original_file_name, "
+                + "state, index_status, hidden_content_status) SELECT course_id, material_id, file_id, "
+                + "(SELECT MAX(version_no) + 1 FROM course_material_version WHERE material_id = " + materialId
+                + "), original_file_name, 'CURRENT', 'READY', 'CLEAR' FROM course_material_version WHERE id = " + oldVersionId);
+        long newVersionId = queryLong("SELECT id FROM course_material_version WHERE material_id = " + materialId
+                + " AND state = 'CURRENT'");
+        exec("UPDATE course_material SET current_version_id = " + newVersionId
+                + ", version = version + 1 WHERE id = " + materialId);
+        assertEquals(400402, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + versionDraftId + "/confirm",
+                "{\"title\":\"换版\",\"instructions\":\"换版\"}", Map.of())).path("code").asInt());
+        assertEquals("SOURCE_CHANGED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + versionDraftId));
         assertNotNull(outsiderTeacherId);
     }
 
@@ -832,7 +961,7 @@ class AgentTaskPostgresTest {
         assertEquals(1, queryInt("SELECT COUNT(*) FROM agent_tool_call WHERE status = 'DENIED' "
                 + "AND failure_code = 'TOOL_LIMIT'"));
         assertEquals(1, queryInt("SELECT COUNT(*) FROM agent_tool_call WHERE status = 'DENIED' "
-                + "AND failure_code = 'TOOL_NOT_ALLOWED'"));
+                + "AND failure_code = 'TOOL_NOT_ALLOWED' AND tool_name = 'UNKNOWN'"));
         assertEquals(1, queryInt("SELECT COUNT(*) FROM agent_tool_call WHERE status = 'DENIED' "
                 + "AND failure_code = 'TOOL_ARGUMENTS_INVALID'"));
         assertEquals(0, queryInt("SELECT COUNT(*) FROM agent_draft WHERE course_id = " + courseId
@@ -879,6 +1008,35 @@ class AgentTaskPostgresTest {
         } finally {
             exec("UPDATE ai_runtime_control SET global_disabled = FALSE, disabled_at = NULL, "
                     + "disabled_by = NULL, version = version + 1 WHERE id = 1");
+        }
+
+        // Mid-run course switch disable blocks late result before draft persistence.
+        ExecutorService switchPool = Executors.newSingleThreadExecutor();
+        try {
+            CountDownLatch switchArrived = new CountDownLatch(1);
+            CountDownLatch switchRelease = new CountDownLatch(1);
+            CHAT_MODE.set("SLOW");
+            CHAT_ARRIVED.set(switchArrived);
+            CHAT_RELEASE.set(switchRelease);
+            long draftsBefore = queryLong("SELECT COUNT(*) FROM agent_draft WHERE course_id = " + courseId);
+            Future<HttpResponse<byte[]>> inFlight = switchPool.submit(() -> send(teacherToken, WEB_ORIGIN, "POST",
+                    "/api/web/courses/" + courseId + "/agent/task-generations",
+                    "{\"pointId\":\"" + pointId + "\",\"requirement\":\"REQ_MID_SWITCH\"}", Map.of()));
+            assertTrue(switchArrived.await(10, TimeUnit.SECONDS));
+            exec("INSERT INTO course_ai_setting (course_id, agent_enabled) VALUES (" + courseId + ", FALSE) "
+                    + "ON CONFLICT (course_id) DO UPDATE SET agent_enabled = FALSE");
+            switchRelease.countDown();
+            HttpResponse<byte[]> midSwitch = inFlight.get(15, TimeUnit.SECONDS);
+            assertEquals(400407, json(midSwitch).path("code").asInt());
+            assertEquals("COURSE_DISABLED", queryString("SELECT failure_code FROM agent_run "
+                    + "WHERE course_id = " + courseId + " ORDER BY id DESC LIMIT 1"));
+            assertEquals(draftsBefore, queryLong("SELECT COUNT(*) FROM agent_draft WHERE course_id = " + courseId));
+            exec("UPDATE course_ai_setting SET agent_enabled = TRUE WHERE course_id = " + courseId);
+        } finally {
+            switchPool.shutdownNow();
+            CHAT_RELEASE.set(null);
+            CHAT_MODE.set("NORMAL");
+            exec("UPDATE course_ai_setting SET agent_enabled = TRUE WHERE course_id = " + courseId);
         }
 
         // Rate limit: third request within one minute returns HTTP 429 and records RATE_LIMITED.
@@ -1010,6 +1168,18 @@ class AgentTaskPostgresTest {
              PreparedStatement ps = conn.prepareStatement("""
                      INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
                      VALUES (?, ?, 'STUDENT', 'ACTIVE', 'STUDENT_SINGLE_ADD')
+                     """)) {
+            ps.setLong(1, courseId);
+            ps.setLong(2, userId);
+            ps.executeUpdate();
+        }
+    }
+
+    private void insertTeacherMember(long courseId, long userId) throws Exception {
+        try (Connection conn = jdbc();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                     VALUES (?, ?, 'TEACHER', 'ACTIVE', 'TEACHER_ADD')
                      """)) {
             ps.setLong(1, courseId);
             ps.setLong(2, userId);

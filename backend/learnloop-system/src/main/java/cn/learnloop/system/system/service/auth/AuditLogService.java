@@ -52,8 +52,7 @@ public class AuditLogService {
             "jobId", "materialId", "versionId", "jobKind", "targetState",
             "enqueuedCount",
             "draftId", "runId", "draftStatus", "decision", "modified", "scene",
-            "failureCode", "toolName", "modelCalls", "toolCalls", "toolRounds",
-            "pointId", "invalidatedReason"
+            "invalidatedReason"
     );
 
     private static final Object OUTBOX_FLUSH_SYNC_KEY = new Object();

@@ -45,4 +45,13 @@ public interface AgentDraftMapper {
                           @Param("decidedBy") Long decidedBy,
                           @Param("decidedAt") LocalDateTime decidedAt,
                           @Param("updatedAt") LocalDateTime updatedAt);
+
+    int invalidateOtherPending(@Param("courseId") Long courseId,
+                               @Param("createdBy") Long createdBy,
+                               @Param("scene") String scene,
+                               @Param("excludeId") Long excludeId,
+                               @Param("reason") String reason,
+                               @Param("decidedBy") Long decidedBy,
+                               @Param("decidedAt") LocalDateTime decidedAt,
+                               @Param("updatedAt") LocalDateTime updatedAt);
 }

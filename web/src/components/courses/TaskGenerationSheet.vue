@@ -78,6 +78,26 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback
 }
 
+const INVALIDATED_DRAFT_CODES = [400402, 400403, 400404, 400405]
+
+function handleDraftError(err: unknown, fallback: string) {
+  const message = errorText(err, fallback)
+  if (
+    draft.value &&
+    isApiError(err) &&
+    err.kind === 'business' &&
+    err.businessCode != null &&
+    INVALIDATED_DRAFT_CODES.includes(err.businessCode)
+  ) {
+    draft.value = {
+      ...draft.value,
+      status: 'INVALIDATED',
+      invalidatedReason: message,
+    }
+  }
+  error.value = message
+}
+
 async function generate() {
   if (!canGenerate.value) return
   const cid = props.courseId
@@ -119,7 +139,7 @@ async function confirmDraft() {
     emit('update:open', false)
   } catch (err) {
     if (props.courseId !== cid) return
-    error.value = errorText(err, '确认草案失败，请重新核对')
+    handleDraftError(err, '确认草案失败，请重新核对')
   } finally {
     confirming.value = false
   }
@@ -141,7 +161,7 @@ async function rejectDraft() {
     message.value = '已拒绝该草案，正式任务数据未发生变更。'
   } catch (err) {
     if (props.courseId !== cid) return
-    error.value = errorText(err, '拒绝草案失败，请稍后重试')
+    handleDraftError(err, '拒绝草案失败，请稍后重试')
   } finally {
     rejecting.value = false
   }
@@ -161,7 +181,7 @@ async function regenerate() {
     message.value = '已使旧草案失效并重新生成新草案，请重新核对。'
   } catch (err) {
     if (props.courseId !== cid) return
-    error.value = errorText(err, '重新生成失败，请稍后重试')
+    handleDraftError(err, '重新生成失败，请稍后重试')
   } finally {
     regenerating.value = false
   }
@@ -171,6 +191,15 @@ watch(
   () => props.open,
   (isOpen) => {
     if (!isOpen) {
+      resetAll()
+    }
+  },
+)
+
+watch(
+  () => props.courseId,
+  (nextId, previousId) => {
+    if (nextId !== previousId) {
       resetAll()
     }
   },
@@ -272,9 +301,22 @@ watch(
           <div
             class="rounded-lg border border-primary/25 bg-primary/5 p-3 text-xs text-muted-foreground"
           >
-            <p class="font-medium text-foreground">影响范围</p>
+            <p class="font-medium text-foreground">影响范围与可见对象</p>
             <p class="mt-1">{{ draft.impact }}</p>
+            <p class="mt-1" data-testid="task-gen-audience">
+              资料受众：{{
+                draft.audience === 'STUDENT' ? '本课学生可见资料（ALL_COURSE）' : draft.audience
+              }}；发布前学生不可见，需另行发布后向本课学生公开。
+            </p>
           </div>
+
+          <p
+            v-if="draft.invalidatedReason"
+            class="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive"
+            data-testid="task-gen-invalidated-reason"
+          >
+            草案已失效：{{ draft.invalidatedReason }}
+          </p>
 
           <div class="flex flex-col gap-1.5">
             <Label for="task-gen-title">任务标题（可编辑）</Label>

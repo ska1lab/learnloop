@@ -10,6 +10,7 @@ import cn.learnloop.system.agent.domain.vo.AgentDraftVO;
 import cn.learnloop.system.agent.service.IAgentService;
 import cn.learnloop.web.controller.common.AuthControllerSupport;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -34,7 +35,7 @@ public class WebCourseAgentController {
     @PostMapping("/task-generations")
     @PreAuthorize("@ss.hasPermission('course:agent:task:generate')")
     public CommonResult<AgentDraftVO> generateTaskDraft(@PathVariable("courseId") Long courseId,
-                                                        @RequestBody(required = false) AgentTaskGenerateBO bo,
+                                                        @Valid @RequestBody(required = false) AgentTaskGenerateBO bo,
                                                         HttpServletRequest request,
                                                         HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
@@ -48,7 +49,7 @@ public class WebCourseAgentController {
     @PreAuthorize("@ss.hasPermission('course:agent:task:generate') and @ss.hasPermission('course:task:create')")
     public CommonResult<AgentDraftDecisionVO> confirmDraft(@PathVariable("courseId") Long courseId,
                                                            @PathVariable("draftId") Long draftId,
-                                                           @RequestBody(required = false) AgentDraftConfirmBO bo,
+                                                           @Valid @RequestBody(required = false) AgentDraftConfirmBO bo,
                                                            HttpServletRequest request,
                                                            HttpServletResponse response) {
         AuthControllerSupport.setNoStoreHeaders(response);
