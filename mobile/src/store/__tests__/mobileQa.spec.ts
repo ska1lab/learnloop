@@ -1202,6 +1202,13 @@ describe('useMobileQaStore', () => {
     mockedSubmitFeedback.mockReturnValueOnce(oldLifePut.promise)
     const oldLifePromise = store.submitFeedback('10', 'c1', 't1', { rating: 'HELPFUL' }, () => active)
     active = false
+    // Simulate switching to conversation c2 where a newer stopTurn holds busyTurnId on matching turnId 't1'
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation({ id: 'c2' }),
+      turns: [makeTurn({ id: 't1', conversationId: 'c2', feedback: null })],
+    })
+    await store.openConversation('10', 'c2')
+    store.busyTurnId = 't1'
     oldLifePut.resolve({
       rating: 'HELPFUL',
       reasonCode: null,
@@ -1211,5 +1218,6 @@ describe('useMobileQaStore', () => {
     })
     expect(await oldLifePromise).toBe(false)
     expect(store.turns[0]?.feedback).toBeNull()
+    expect(store.busyTurnId).toBe('t1')
   })
 })

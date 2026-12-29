@@ -970,8 +970,15 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return false
     }
     finally {
-      if (opSeq === feedbackOpSeq && busyTurnId.value === targetTurn)
+      if (
+        opSeq === feedbackOpSeq
+        && seq === activeSeq
+        && isSameContext(stamp, targetCourse)
+        && activeConversation.value?.id === targetConversation
+        && busyTurnId.value === targetTurn
+      ) {
         busyTurnId.value = ''
+      }
     }
   }
 
@@ -1025,8 +1032,15 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       return false
     }
     finally {
-      if (opSeq === feedbackOpSeq && busyTurnId.value === targetTurn)
+      if (
+        opSeq === feedbackOpSeq
+        && seq === activeSeq
+        && isSameContext(stamp, targetCourse)
+        && activeConversation.value?.id === targetConversation
+        && busyTurnId.value === targetTurn
+      ) {
         busyTurnId.value = ''
+      }
     }
   }
 

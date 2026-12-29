@@ -84,7 +84,9 @@ const canUpdate = computed(() => hasPermission('course:qa:update'))
 const canCancel = computed(() => hasPermission('course:qa:cancel'))
 const canDiagnose = computed(() => hasPermission('course:rag:test'))
 const canFeedback = computed(() => hasPermission('course:qa:feedback'))
-const canQuality = computed(() => hasPermission('course:qa:quality'))
+const canQuality = computed(
+  () => authStore.user?.userType === 'teacher' && hasPermission('course:qa:quality'),
+)
 const canPreviewMaterial = computed(() => hasPermission('course:material:query'))
 const defaultQaTab = (): 'chat' | 'quality' =>
   canQuality.value && !canList.value && !canAsk.value && !canDiagnose.value ? 'quality' : 'chat'

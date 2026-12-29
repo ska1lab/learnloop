@@ -126,6 +126,7 @@ async function loadOverview() {
 
 function resetActionState() {
   confirmCourseId.value = ''
+  manualCourseId.value = ''
   manualConfirmCourseId.value = ''
   rebuildingCourseId.value = ''
   actionError.value = ''
