@@ -69,6 +69,17 @@ export interface PlanDraftItem extends Omit<PlanItem, 'id' | 'sourceAvailable'> 
   sourceAvailable?: boolean
 }
 
+export interface PlanDiffItem {
+  id?: string | null
+  date?: string | null
+  content?: string
+  estimatedMinutes?: number
+  type?: string
+  taskId?: string | null
+  pointId?: string | null
+  completed?: boolean
+}
+
 export interface PlanDraft {
   id: string | null
   scene: string
@@ -81,13 +92,13 @@ export interface PlanDraft {
   items: PlanDraftItem[]
   reason: string
   basis: {
-    selectedMistakes?: Array<{ id: string | number, version: number }>
+    selectedMistakes?: Array<{ id: string, version: number }>
     snapshot?: Record<string, unknown>
   } | null
   diff: {
-    added?: unknown[]
-    removed?: unknown[]
-    changed?: unknown[]
+    added?: PlanDiffItem[]
+    removed?: PlanDiffItem[]
+    changed?: Array<{ id: string, before: PlanDiffItem, after: PlanDiffItem }>
     completedPreserved?: number
   } | null
   expiresAt: string | null

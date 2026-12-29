@@ -139,7 +139,6 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
                 throw new ServiceException(AGENT_DISABLED);
             }
             StudyPlan base = plans.selectActiveForUpdate(r.courseId(), r.userId());
-            decisions.invalidatePending(r, "REGENERATED");
             return new Setup(false, goal, budget, start, end, base, List.of(), ctx.member().getJoinedAt(), Map.of());
         });
         return runProtected(r, AgentScene.PLAN_GENERATION, setup,
@@ -168,8 +167,24 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
                 throw bad("授权错题不能重复");
             }
         }
-        var recordRequest = new RecordRequest(r.actor(), r.courseId(), r.meta(), r.path());
-        var selection = mistakeTool.authorize(recordRequest, selected);
+        access.inCourse(r, true, true, ctx -> {
+            if (!courseSwitch.isEnabled(r.courseId())) {
+                throw new ServiceException(AGENT_DISABLED);
+            }
+            StudyPlan plan = plans.selectActiveForUpdate(r.courseId(), r.userId());
+            if (plan == null) {
+                throw new ServiceException(CourseErrorCodeConstants.STUDY_PLAN_NOT_FOUND);
+            }
+            if (plan.version() != planVersion) {
+                throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
+            }
+            return plan.id();
+        });
+        AuthorizedMistakeTool.Selection selection = null;
+        if (!selected.isEmpty()) {
+            selection = mistakeTool.authorize(
+                    new RecordRequest(r.actor(), r.courseId(), r.meta(), r.path()), selected);
+        }
         try {
             Setup setup = access.inCourse(r, true, true, ctx -> {
                 if (!courseSwitch.isEnabled(r.courseId())) {
@@ -183,14 +198,15 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
                     throw new ServiceException(CourseErrorCodeConstants.COURSE_VERSION_CONFLICT);
                 }
                 List<StudyPlanItem> baseline = items.listByPlan(r.courseId(), plan.id());
-                decisions.invalidatePending(r, "REGENERATED");
                 return new Setup(true, plan.goal(), plan.dailyBudgetMinutes(), plan.startDate(), plan.endDate(),
                         plan, baseline, ctx.member().getJoinedAt(), selected);
             });
             return runProtected(r, AgentScene.PLAN_ADJUSTMENT, setup,
                     profiles.resolve("STUDENT", AgentScene.PLAN_ADJUSTMENT), selection);
         } finally {
-            selection.close();
+            if (selection != null) {
+                selection.close();
+            }
         }
     }
 
@@ -324,6 +340,12 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
                     failRun(state, "FAILED", "TOOL_REJECTED", "TOOL_NOT_ALLOWED",
                             new ServiceException(AGENT_TOOL_REJECTED));
                 }
+                if (tool == AgentToolName.AUTHORIZED_MISTAKE_READ && selection == null) {
+                    recordToolCall(state, r, tool.name(), state.toolRounds + 1, state.toolCalls + 1,
+                            "DENIED", "TOOL_NOT_ALLOWED", null, null, 0L);
+                    failRun(state, "FAILED", "TOOL_REJECTED", "TOOL_NOT_ALLOWED",
+                            new ServiceException(AGENT_TOOL_REJECTED));
+                }
                 if (state.toolRounds >= maxRounds || state.toolCalls >= maxCalls) {
                     recordToolCall(state, r, tool.name(), state.toolRounds + 1, state.toolCalls + 1,
                             "DENIED", "TOOL_LIMIT", toolAction.query().length(), 0, 0L);
@@ -409,107 +431,105 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
 
     private PlanDraft persistDraft(PlanRequest r, RunState state, Setup setup, String reason,
                                    List<StudyPlanRules.DraftItem> proposed) {
-        try {
-            return access.inCourse(r, true, true, ctx -> {
-                if (!courseSwitch.isEnabled(r.courseId())) {
-                    throw new ServiceException(AGENT_DISABLED);
+        return access.inCourse(r, true, true, ctx -> {
+            if (!courseSwitch.isEnabled(r.courseId())) {
+                throw new ServiceException(AGENT_DISABLED);
+            }
+            if (!"STUDENT".equals(ctx.member().getMemberRole())
+                    || !Objects.equals(ctx.member().getJoinedAt(), setup.joined())) {
+                throw access.denied(r, CourseAccessService.REASON_RESOURCE_MISMATCH);
+            }
+            StudyPlan active = plans.selectActiveForUpdate(r.courseId(), r.userId());
+            List<StudyPlanItem> baseline;
+            Long baselinePlanId;
+            if (setup.adjustment()) {
+                if (active == null || setup.targetPlan() == null
+                        || !active.id().equals(setup.targetPlan().id())
+                        || active.version() != setup.targetPlan().version()) {
+                    throw new ServiceException(AGENT_DRAFT_INVALIDATED, "计划已变化，请重新生成");
                 }
-                if (!"STUDENT".equals(ctx.member().getMemberRole())
-                        || !Objects.equals(ctx.member().getJoinedAt(), setup.joined())) {
-                    throw access.denied(r, CourseAccessService.REASON_RESOURCE_MISMATCH);
+                baseline = items.listByPlan(r.courseId(), active.id());
+                baselinePlanId = active.id();
+            } else {
+                Long baseId = setup.targetPlan() == null ? null : setup.targetPlan().id();
+                Integer baseVer = setup.targetPlan() == null ? null : setup.targetPlan().version();
+                if ((baseId == null) != (active == null)
+                        || active != null && (!active.id().equals(baseId) || active.version() != baseVer)) {
+                    throw new ServiceException(AGENT_DRAFT_INVALIDATED, "计划已变化，请重新生成");
                 }
-                StudyPlan active = plans.selectActiveForUpdate(r.courseId(), r.userId());
-                List<StudyPlanItem> baseline;
-                Long baselinePlanId;
-                if (setup.adjustment()) {
-                    if (active == null || setup.targetPlan() == null
-                            || !active.id().equals(setup.targetPlan().id())
-                            || active.version() != setup.targetPlan().version()) {
-                        throw new ServiceException(AGENT_DRAFT_INVALIDATED, "计划已变化，请重新生成");
-                    }
-                    baseline = items.listByPlan(r.courseId(), active.id());
-                    baselinePlanId = active.id();
-                } else {
-                    Long baseId = setup.targetPlan() == null ? null : setup.targetPlan().id();
-                    Integer baseVer = setup.targetPlan() == null ? null : setup.targetPlan().version();
-                    if ((baseId == null) != (active == null)
-                            || active != null && (!active.id().equals(baseId) || active.version() != baseVer)) {
-                        throw new ServiceException(AGENT_DRAFT_INVALIDATED, "计划已变化，请重新生成");
-                    }
-                    baseline = List.of();
-                    baselinePlanId = null;
+                baseline = List.of();
+                baselinePlanId = null;
+            }
+            Map<Long, PlanFacts.TaskFact> taskMap = taskMap(r);
+            Map<Long, KnowledgePoint> pointMap = pointMap(activePoints(r));
+            StudyPlanRules.Validated validated;
+            try {
+                validated = rules.validate(setup.goal(), setup.budget(), setup.startDate(), setup.endDate(),
+                        proposed, baselinePlanId, baselineMap(baseline), taskMap, pointMap, false);
+            } catch (ServiceException ex) {
+                throw new ServiceException(AGENT_OUTPUT_INVALID);
+            }
+            List<PlanPayloadCodec.PayloadItem> payloadItems = payloadItems(validated.items(), baseline);
+            SortedSet<Long> pointIds = new TreeSet<>();
+            for (StudyPlanItem row : baseline) {
+                if ("POINT".equals(row.itemType()) && row.pointId() != null) {
+                    pointIds.add(row.pointId());
                 }
-                Map<Long, PlanFacts.TaskFact> taskMap = taskMap(r);
-                Map<Long, KnowledgePoint> pointMap = pointMap(activePoints(r));
-                StudyPlanRules.Validated validated;
-                try {
-                    validated = rules.validate(setup.goal(), setup.budget(), setup.startDate(), setup.endDate(),
-                            proposed, baselinePlanId, baselineMap(baseline), taskMap, pointMap, false);
-                } catch (ServiceException ex) {
-                    throw new ServiceException(AGENT_OUTPUT_INVALID);
+            }
+            for (var item : payloadItems) {
+                if ("POINT".equals(item.type()) && item.pointId() != null) {
+                    pointIds.add(item.pointId());
                 }
-                List<PlanPayloadCodec.PayloadItem> payloadItems = payloadItems(validated.items(), baseline);
-                SortedSet<Long> pointIds = new TreeSet<>();
-                for (StudyPlanItem row : baseline) {
-                    if ("POINT".equals(row.itemType()) && row.pointId() != null) {
-                        pointIds.add(row.pointId());
-                    }
-                }
-                for (var item : payloadItems) {
-                    if ("POINT".equals(item.type()) && item.pointId() != null) {
-                        pointIds.add(item.pointId());
-                    }
-                }
-                SnapshotResult snapshot = buildSnapshot(r, new ArrayList<>(pointIds), setup.selectedMistakes());
-                if (snapshot.invalidReason() != null) {
-                    throw new ServiceException(AGENT_DRAFT_INVALIDATED);
-                }
-                var payload = new PlanPayloadCodec.Payload(validated.goal(), validated.dailyBudgetMinutes(),
-                        validated.startDate(), validated.endDate(), payloadItems, false);
-                String payloadJson = codec.encode(payload);
-                var diff = codec.diff(baseline, payloadItems);
-                String diffJson = codec.encodeDiff(diff);
-                Map<String, Object> basis = new LinkedHashMap<>();
-                basis.put("goal", validated.goal());
-                basis.put("dailyBudgetMinutes", validated.dailyBudgetMinutes());
-                basis.put("startDate", validated.startDate().toString());
-                basis.put("endDate", validated.endDate().toString());
-                if (setup.adjustment()) {
-                    basis.put("planId", active.id());
-                    basis.put("planVersion", active.version());
-                } else {
-                    basis.put("basePlanId", active == null ? null : active.id());
-                    basis.put("basePlanVersion", active == null ? null : active.version());
-                }
-                List<Map<String, Object>> mistakes = new ArrayList<>();
-                new TreeMap<>(setup.selectedMistakes()).forEach((id, version) -> {
-                    Map<String, Object> ref = new LinkedHashMap<>();
-                    ref.put("id", id);
-                    ref.put("version", version);
-                    mistakes.add(ref);
-                });
-                basis.put("selectedMistakes", mistakes);
-                basis.put("pointIds", new ArrayList<>(pointIds));
-                basis.put("snapshot", snapshot.map());
-                String basisJson = codec.writeJson(basis);
-                LocalDateTime now = now();
-                PlanDraft insert = new PlanDraft(null, r.courseId(), r.userId(), "STUDENT", setup.joined(),
-                        setup.adjustment() ? AgentScene.PLAN_ADJUSTMENT.name() : AgentScene.PLAN_GENERATION.name(),
-                        state.runId, setup.adjustment() ? active.id() : null,
-                        setup.adjustment() ? active.version() : null, payloadJson, null, reason,
-                        basisJson, diffJson, null, "PENDING", false,
-                        now.plus(properties.getDraftTtl()), null, null, null);
-                Long draftId;
-                try {
-                    draftId = drafts.insert(r, setup.joined(), insert, now);
-                } catch (org.springframework.dao.DuplicateKeyException ex) {
-                    throw new ServiceException(AGENT_DRAFT_STATE_CONFLICT);
-                }
-                return drafts.find(r, draftId);
+            }
+            SnapshotResult snapshot = buildSnapshot(r, new ArrayList<>(pointIds), setup.selectedMistakes());
+            if (snapshot.invalidReason() != null) {
+                throw new ServiceException(AGENT_DRAFT_INVALIDATED);
+            }
+            var payload = new PlanPayloadCodec.Payload(validated.goal(), validated.dailyBudgetMinutes(),
+                    validated.startDate(), validated.endDate(), payloadItems, false);
+            String payloadJson = codec.encode(payload);
+            var diff = codec.diff(baseline, payloadItems);
+            String diffJson = codec.encodeDiff(diff);
+            Map<String, Object> basis = new LinkedHashMap<>();
+            basis.put("goal", validated.goal());
+            basis.put("dailyBudgetMinutes", validated.dailyBudgetMinutes());
+            basis.put("startDate", validated.startDate().toString());
+            basis.put("endDate", validated.endDate().toString());
+            if (setup.adjustment()) {
+                basis.put("planId", String.valueOf(active.id()));
+                basis.put("planVersion", active.version());
+            } else {
+                basis.put("basePlanId", active == null ? null : String.valueOf(active.id()));
+                basis.put("basePlanVersion", active == null ? null : active.version());
+            }
+            List<Map<String, Object>> mistakes = new ArrayList<>();
+            new TreeMap<>(setup.selectedMistakes()).forEach((id, version) -> {
+                Map<String, Object> ref = new LinkedHashMap<>();
+                ref.put("id", String.valueOf(id));
+                ref.put("version", version);
+                mistakes.add(ref);
             });
-        } catch (ServiceException ex) {
-            throw ex;
-        }
+            basis.put("selectedMistakes", mistakes);
+            basis.put("pointIds", pointIds.stream().map(String::valueOf).toList());
+            basis.put("snapshot", snapshot.map());
+            String basisJson = codec.writeJson(basis);
+            LocalDateTime now = now();
+            PlanDraft insert = new PlanDraft(null, r.courseId(), r.userId(), "STUDENT", setup.joined(),
+                    setup.adjustment() ? AgentScene.PLAN_ADJUSTMENT.name() : AgentScene.PLAN_GENERATION.name(),
+                    state.runId, setup.adjustment() ? active.id() : null,
+                    setup.adjustment() ? active.version() : null, payloadJson, null, reason,
+                    basisJson, diffJson, null, "PENDING", false,
+                    now.plus(properties.getDraftTtl()), null, null, null);
+            // Only a successfully validated new draft supersedes older pending plan drafts.
+            decisions.invalidatePending(r, "REGENERATED");
+            Long draftId;
+            try {
+                draftId = drafts.insert(r, setup.joined(), insert, now);
+            } catch (org.springframework.dao.DuplicateKeyException ex) {
+                throw new ServiceException(AGENT_DRAFT_STATE_CONFLICT);
+            }
+            return drafts.find(r, draftId);
+        });
     }
 
     private List<PlanPayloadCodec.PayloadItem> payloadItems(List<StudyPlanRules.DraftItem> items,
@@ -567,16 +587,14 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
         if ("ACCEPTED".equals(draft.status())) {
             var payload = new PlanPayloadCodec.Payload(body.goal() == null ? null : body.goal().strip(),
                     body.dailyBudgetMinutes() == null ? 0 : body.dailyBudgetMinutes(), null, null,
-                    requestPayloadItems(body, draft), false);
+                    requestPayloadItems(body), false);
             var finalPayload = codec.decode(draft.finalPlanPayload());
             if (finalPayload == null || !sameVisible(payload, finalPayload)) {
                 return fail(AGENT_DRAFT_ALREADY_DECIDED);
             }
-            StudyPlan applied = draft.appliedPlanId() == null ? null
-                    : plans.findOwned(r.courseId(), r.userId(), draft.appliedPlanId());
             return ok(new PlanDecisionVO(draftId.toString(), "ACCEPTED", draft.modified(),
                     draft.appliedPlanId() == null ? null : draft.appliedPlanId().toString(),
-                    applied == null ? null : applied.version(), UtcTimeUtils.formatUtc(draft.decidedAt())));
+                    acceptedPlanVersion(draft), UtcTimeUtils.formatUtc(draft.decidedAt())));
         }
         if ("REJECTED".equals(draft.status())) {
             return fail(AGENT_DRAFT_ALREADY_DECIDED);
@@ -611,6 +629,7 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
         var finalPayload = new PlanPayloadCodec.Payload(validated.goal(), validated.dailyBudgetMinutes(),
                 original.startDate(), original.endDate(), finalItems, false);
         String finalJson = codec.encode(finalPayload);
+        String finalDiffJson = codec.encodeDiff(codec.diff(baseline, finalItems));
         boolean modified = !sameVisible(original, finalPayload);
         Long appliedPlanId;
         int newVersion;
@@ -638,7 +657,7 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
                     if (old.completed()) {
                         continue;
                     }
-                    if (!sameFields(old, item)) {
+                    if (!StudyPlanRules.sameFields(old, item)) {
                         if (items.updateItem(r.courseId(), active.id(), item.id(), old.version(),
                                 item.date(), item.content(), item.estimatedMinutes(), item.type(),
                                 item.taskId(), item.pointId(), now) != 1) {
@@ -665,7 +684,7 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
             appliedPlanId = newId;
             newVersion = 1;
         }
-        if (drafts.accept(r, draftId, finalJson, modified, appliedPlanId, now) != 1) {
+        if (drafts.accept(r, draftId, finalJson, finalDiffJson, modified, appliedPlanId, now) != 1) {
             throw new ServiceException(AGENT_DRAFT_STATE_CONFLICT);
         }
         PlanDraft updated = withStatus(draft, "ACCEPTED", modified, appliedPlanId, now, null);
@@ -726,26 +745,24 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
             if (draft == null) {
                 throw access.denied(r, CourseAccessService.REASON_RESOURCE_MISMATCH);
             }
-            if ("ACCEPTED".equals(draft.status()) || "REJECTED".equals(draft.status())) {
+            if (!"PENDING".equals(draft.status())) {
                 throw new ServiceException(AGENT_DRAFT_STATE_CONFLICT);
             }
             if (!courseSwitch.isEnabled(r.courseId())) {
                 throw new ServiceException(AGENT_DISABLED);
             }
-            if ("PLAN_ADJUSTMENT".equals(draft.scene())) {
-                StudyPlan active = plans.selectActiveForUpdate(r.courseId(), r.userId());
-                if (active == null || draft.planId() == null || !active.id().equals(draft.planId())
-                        || draft.planVersion() == null || active.version() != draft.planVersion()) {
-                    LocalDateTime now = now();
-                    if ("PENDING".equals(draft.status())) {
-                        drafts.invalidate(r, draftId, "PLAN_CHANGED", now);
-                        PlanDraft updated = withStatus(draft, "INVALIDATED", false, null, now, "PLAN_CHANGED");
-                        decisions.record(r, AuditEventType.AGENT_DRAFT_INVALIDATED, updated, "INVALIDATED",
-                                false, draft.planId(), draft.planVersion(), "PLAN_CHANGED");
-                    }
-                    return new RegenResult(null, AGENT_DRAFT_INVALIDATED);
-                }
-                return new RegenResult(draft, null);
+            LocalDateTime now = now();
+            String invalidReason = invalidationReason(r, draft, ctx, now);
+            String reason = invalidReason == null ? "REGENERATED" : invalidReason;
+            if (drafts.invalidate(r, draftId, reason, now) != 1) {
+                throw new ServiceException(AGENT_DRAFT_STATE_CONFLICT);
+            }
+            PlanDraft updated = withStatus(draft, "INVALIDATED", false, null, now, reason);
+            decisions.record(r, AuditEventType.AGENT_DRAFT_INVALIDATED, updated, "INVALIDATED", false,
+                    draft.planId(), draft.planVersion(), reason);
+            if (invalidReason != null) {
+                ErrorCode code = "EXPIRED".equals(invalidReason) ? AGENT_DRAFT_EXPIRED : AGENT_DRAFT_INVALIDATED;
+                return new RegenResult(null, code);
             }
             return new RegenResult(draft, null);
         });
@@ -789,6 +806,13 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
         if (!"STUDENT".equals(draft.memberRole())
                 || !Objects.equals(ctx.member().getJoinedAt(), draft.memberJoinedAt())) {
             return "MEMBER_CHANGED";
+        }
+        if ("PLAN_GENERATION".equals(draft.scene())) {
+            var generated = codec.decode(draft.planPayload());
+            if (generated == null || generated.startDate() == null
+                    || !generated.startDate().equals(rules.today(clock))) {
+                return "EXPIRED";
+            }
         }
         Basis basis = parseBasis(draft.planBasis());
         if (basis == null) {
@@ -842,11 +866,12 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
         taskFacts.sort(Comparator.comparing(PlanFacts.TaskFact::id));
         for (PlanFacts.TaskFact task : taskFacts) {
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", task.id());
+            row.put("id", String.valueOf(task.id()));
             row.put("taskVersion", task.taskVersion());
             row.put("title", task.title());
             row.put("status", task.status());
             row.put("dueAt", UtcTimeUtils.formatUtc(task.dueAt()));
+            row.put("assignedDueAt", UtcTimeUtils.formatUtc(task.assignedDueAt()));
             row.put("requirement", task.requirement());
             row.put("completionMode", task.completionMode());
             row.put("completed", Boolean.TRUE.equals(task.completed()));
@@ -863,8 +888,8 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
         evals.sort(Comparator.comparing(PlanFacts.EvaluationFact::id));
         for (PlanFacts.EvaluationFact evaluation : evals) {
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", evaluation.id());
-            row.put("taskId", evaluation.taskId());
+            row.put("id", String.valueOf(evaluation.id()));
+            row.put("taskId", String.valueOf(evaluation.taskId()));
             row.put("version", evaluation.version());
             row.put("updatedAt", UtcTimeUtils.formatUtc(evaluation.updatedAt()));
             evaluations.add(row);
@@ -887,7 +912,7 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
                 return new SnapshotResult(null, "POINT_CHANGED");
             }
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", id);
+            row.put("id", String.valueOf(id));
             row.put("version", point.getVersion());
             pointRows.add(row);
         }
@@ -904,7 +929,7 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
                 return new SnapshotResult(null, "RECORD_CHANGED");
             }
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", entry.getKey());
+            row.put("id", String.valueOf(entry.getKey()));
             row.put("version", entry.getValue());
             mistakes.add(row);
         }
@@ -953,8 +978,7 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
         }
     }
 
-    private List<PlanPayloadCodec.PayloadItem> requestPayloadItems(IStudyPlanService.PlanInput body,
-                                                                    PlanDraft draft) {
+    private List<PlanPayloadCodec.PayloadItem> requestPayloadItems(IStudyPlanService.PlanInput body) {
         List<IStudyPlanService.ItemInput> raw = body.items();
         if (raw == null) {
             return List.of();
@@ -1005,13 +1029,11 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
         return true;
     }
 
-    private static boolean sameFields(StudyPlanItem old, StudyPlanRules.DraftItem item) {
-        return old.itemDate().equals(item.date())
-                && old.content().equals(item.content())
-                && old.estimatedMinutes() == item.estimatedMinutes()
-                && old.itemType().equals(item.type())
-                && Objects.equals(old.taskId(), item.taskId())
-                && Objects.equals(old.pointId(), item.pointId());
+    private static Integer acceptedPlanVersion(PlanDraft draft) {
+        if ("PLAN_ADJUSTMENT".equals(draft.scene())) {
+            return draft.planVersion() == null ? null : draft.planVersion() + 1;
+        }
+        return 1;
     }
 
     private PlanDraft withStatus(PlanDraft d, String status, boolean modified, Long appliedPlanId,

@@ -23,12 +23,12 @@
 | 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | E02–E10 已合入 `main`（含 V023–V032 与离线评测资产）；E11（#105）真实对照实验、三端回归及双端联调证据已归档，65 项汇总含 24 项部分/2 项待人工核验/1 项未达标 |
 | M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | E02–E09（V023–V032）及 E10 评测资产已合入 `main`；365 天独立匿名统计留存表与 >50 门待重建课程分页接口仍未实现；E11 证据已归档 |
 | M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | E02–E11 证据与 65 项最终验收总表已登记（`evidence/issue-105.json`：38 通过、24 部分、2 待人工核验 J01/J02、1 未达标 J03；安全 H01–H30：23 通过、7 部分） |
-| M4 正式规格与交付顺序 | [agent-delivery.md](agent-delivery.md) | [父规格 #113](https://github.com/ska1lab/learnloop/issues/113) 采用精简 Q1～Q14。[六张实施票与依赖](agent-delivery.md#实施票与依赖)已重排；MVP-01 #114、MVP-02 #115 和 MVP-03 #117 已实现，真实模型证据待补，MVP-04–06 待实现 |
-| M4 师生工作流与交互 | [agent-workflow.md](agent-workflow.md) | 教师 3 项、学生 4 项，Web 复用页面，H5 新增两个主要页面；MVP-01 任务生成 Web 面板与 MVP-02 批改/提交/评价交互已接入 |
+| M4 正式规格与交付顺序 | [agent-delivery.md](agent-delivery.md) | [父规格 #113](https://github.com/ska1lab/learnloop/issues/113) 采用精简 Q1～Q14。[六张实施票与依赖](agent-delivery.md#实施票与依赖)已重排；MVP-01 #114、MVP-02 #115、MVP-03 #117 和 MVP-04 #124 已实现，真实模型证据待补，MVP-05–06 待实现 |
+| M4 师生工作流与交互 | [agent-workflow.md](agent-workflow.md) | 教师 3 项、学生 4 项，Web 复用页面，H5 新增学习记录与学习计划两个主要页面；MVP-01 任务生成 Web 面板、MVP-02 批改/提交/评价交互与 MVP-04 学习计划页面已接入（真实模型/浏览器待补） |
 | M4 工程契约 | [agent-engineering.md](agent-engineering.md) | 操作边界与测试入口；MVP-01–04 已分配 V033–V039 迁移、`/agent`、提交/批改、`/learning-records` 与 `/study-plan` 接口、`400xxx`/`2010xx`/`2011xx` 错误码 |
-| M4 执行、工具与治理 | [agent-execution.md](agent-execution.md) | 单次上下文、有限工具调用与运行保护；MVP-01 TeacherAgent 只读工具、三轮上限、限流/并发/超时与脱敏运行记录，MVP-02 单份反馈场景复用同一保护与脱敏记录已实现 |
-| M4 权限、检索与共享 | [agent-security.md](agent-security.md) | 受众隔离、当前计划自愿共享、课程总开关；MVP-01 学生受众检索过滤与课程开关后端检查，MVP-02 单份作答输入最小化与课程/本人隔离已实现 |
-| M4 人工确认 | [agent-confirmation.md](agent-confirmation.md) | 统一四态草案、权限复核与事务防重；MVP-01 任务草案确认/拒绝/失效/重试及 M2 草稿联动，MVP-02 反馈草案确认须人工填分并同事务发布评价已实现 |
+| M4 执行、工具与治理 | [agent-execution.md](agent-execution.md) | 单次上下文、有限工具调用与运行保护；MVP-01 TeacherAgent 只读工具、三轮上限、限流/并发/超时与脱敏运行记录，MVP-02 单份反馈与 MVP-04 学习计划场景复用同一保护、工具白名单与脱敏记录已实现 |
+| M4 权限、检索与共享 | [agent-security.md](agent-security.md) | 受众隔离、当前计划自愿共享、课程总开关；MVP-01 学生受众检索过滤与课程开关后端检查，MVP-02 单份作答输入最小化与课程/本人隔离，MVP-04 学习计划本人/课程隔离与授权错题读取已实现（共享待 MVP-05） |
+| M4 人工确认 | [agent-confirmation.md](agent-confirmation.md) | 统一四态草案、权限复核与事务防重；MVP-01 任务草案确认/拒绝/失效/重试及 M2 草稿联动，MVP-02 反馈草案确认须人工填分并同事务发布评价，MVP-04 学习计划整份确认/拒绝/重新生成与来源失效复核已实现 |
 | M4 作业与评价 | [agent-assignments.md](agent-assignments.md) | 一次文本提交、人工评分、单份反馈；MVP-02（#115）已实现后端/Web/Mobile 与受控测试（真实模型/浏览器证据待补） |
 | M4 学习记录 | [agent-learning-records.md](agent-learning-records.md) | MVP-03 笔记与错题统一管理、AI 辅助、授权错题读取已实现，并接入 #124 计划调整 |
 | M4 动态学习计划 | [agent-study-plan.md](agent-study-plan.md) | MVP-04 单课程固定七天、手动维护与完成、AI 生成/调整草案与来源失效复核已实现（受控验证，真实模型/浏览器待补） |

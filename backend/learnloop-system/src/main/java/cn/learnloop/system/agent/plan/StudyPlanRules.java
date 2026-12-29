@@ -108,28 +108,16 @@ public class StudyPlanRules {
                 if (taskId == null || pointId != null) {
                     throw bad("任务型计划项必须且只能关联一个本课任务");
                 }
-                PlanFacts.TaskFact task = tasks.get(taskId);
-                if (task == null || !"PUBLISHED".equals(task.status())) {
-                    throw bad("所选任务不可用、未发布或不属于当前课程与本人");
-                }
-                if (task.dueAt() != null) {
-                    LocalDate dueDate = task.dueAt().toInstant(ZoneOffset.UTC).atZone(BEIJING).toLocalDate();
-                    if (item.date().isAfter(dueDate)) {
-                        throw bad("计划项不能排在任务截止之后");
-                    }
-                }
             } else if ("POINT".equals(type)) {
                 if (pointId == null || taskId != null) {
                     throw bad("知识点型计划项必须且只能关联一个本课知识点");
-                }
-                if (!points.containsKey(pointId)) {
-                    throw bad("所选知识点不可用或不属于当前课程");
                 }
             } else {
                 throw bad("计划项类型只能为 TASK 或 POINT");
             }
             DraftItem next = new DraftItem(item.id(), item.date(), content, item.estimatedMinutes(),
                     type, taskId, pointId);
+            boolean preservedCompleted = false;
             if (baselinePlanId != null && item.id() != null) {
                 StudyPlanItem baseline = baselineItems.get(item.id());
                 if (baseline.completed()) {
@@ -137,6 +125,28 @@ public class StudyPlanRules {
                         throw new ServiceException(CourseErrorCodeConstants.STUDY_PLAN_ITEM_COMPLETED);
                     }
                     retainedCompleted.add(baseline.id());
+                    preservedCompleted = true;
+                }
+            }
+            // Preserved completed items stay visible even when their original task/point later changes;
+            // their source is reported as unavailable instead of blocking unrelated maintenance.
+            if (!preservedCompleted && "TASK".equals(type)) {
+                PlanFacts.TaskFact task = tasks.get(taskId);
+                if (task == null || !"PUBLISHED".equals(task.status())) {
+                    throw bad("所选任务不可用、未发布或不属于当前课程与本人");
+                }
+                if (item.id() == null && Boolean.TRUE.equals(task.completed())) {
+                    throw bad("不能为已完成任务新增计划项");
+                }
+                if (task.dueAt() != null) {
+                    LocalDate dueDate = task.dueAt().toInstant(ZoneOffset.UTC).atZone(BEIJING).toLocalDate();
+                    if (item.date().isAfter(dueDate)) {
+                        throw bad("计划项不能排在任务截止之后");
+                    }
+                }
+            } else if (!preservedCompleted && "POINT".equals(type)) {
+                if (!points.containsKey(pointId)) {
+                    throw bad("所选知识点不可用或不属于当前课程");
                 }
             }
             normalized.add(next);
@@ -227,7 +237,7 @@ public class StudyPlanRules {
         return new GapSummary(unassigned, shortfall, risks, days);
     }
 
-    private static boolean sameFields(StudyPlanItem baseline, DraftItem item) {
+    public static boolean sameFields(StudyPlanItem baseline, DraftItem item) {
         return baseline.itemDate().equals(item.date())
                 && baseline.content().equals(item.content())
                 && baseline.estimatedMinutes() == item.estimatedMinutes()

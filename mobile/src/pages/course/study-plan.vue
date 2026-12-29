@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { MobileKnowledgeTreeNode } from '@/api/courseKnowledge'
 import type { MobileTaskSummary } from '@/api/courseTasks'
-import type { PlanDraft, PlanInputForm, PlanItem, PlanItemInput, PlanItemType, StudyPlan } from '@/api/studyPlan'
+import type { PlanDiffItem, PlanDraft, PlanInputForm, PlanItem, PlanItemInput, PlanItemType, StudyPlan } from '@/api/studyPlan'
 import { computed, ref, watch } from 'vue'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { fetchMobileCourseTasksApi } from '@/api/courseTasks'
@@ -9,6 +9,7 @@ import { learningRecords } from '@/api/learningRecords'
 import { studyPlan } from '@/api/studyPlan'
 import { useCoursePage } from '@/composables/useCoursePage'
 import { useAuthStore } from '@/store/auth'
+import { formatBeijingDateTime } from '@/utils/beijingTime'
 
 definePage({ style: { navigationBarTitleText: '学习计划' } })
 
@@ -48,10 +49,40 @@ const readOnlyMessage = computed(() => readOnly.value ? '当前课程不可编�
 const draftBusy = computed(() => busy.value || generating.value)
 const canConfirmDraft = computed(() => {
   const current = draft.value
-  if (!current || !current.id)
+  if (!current || !current.id || readOnly.value)
     return false
   return !!current.goal?.trim() && Number(current.dailyBudgetMinutes) > 0 && current.items.length > 0
 })
+const diffAdded = computed<PlanDiffItem[]>(() => draft.value?.diff?.added ?? [])
+const diffRemoved = computed<PlanDiffItem[]>(() => draft.value?.diff?.removed ?? [])
+const diffChanged = computed(() => draft.value?.diff?.changed ?? [])
+const basisSummary = computed(() => {
+  const snapshot = draft.value?.basis?.snapshot
+  if (!snapshot)
+    return ''
+  const count = (key: string) => Array.isArray(snapshot[key]) ? (snapshot[key] as unknown[]).length : 0
+  return `任务 ${count('tasks')} 项 · 评价 ${count('evaluations')} 项 · 知识点 ${count('points')} 项 · 授权错题 ${count('mistakes')} 条`
+})
+
+function taskLabel(id?: string | null) {
+  if (!id)
+    return ''
+  return tasks.value.find(task => task.id === id)?.title ?? `任务 ${id}`
+}
+
+function pointLabel(id?: string | null) {
+  if (!id)
+    return ''
+  return points.value.find(point => point.id === id)?.fullPath ?? `知识点 ${id}`
+}
+
+function itemRefLabel(item: { type: string, taskId?: string | null, pointId?: string | null }) {
+  return item.type === 'TASK' ? taskLabel(item.taskId) : pointLabel(item.pointId)
+}
+
+function riskDue(dueAt?: string | null) {
+  return dueAt ? formatBeijingDateTime(dueAt) : ''
+}
 
 function today() {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
@@ -180,6 +211,32 @@ async function savePlan() {
   })
 }
 
+async function startNewPlan() {
+  if (readOnly.value || busy.value)
+    return
+  const value = goal.value.trim()
+  const dailyBudgetMinutes = Number(budget.value)
+  if (!value || !Number.isInteger(dailyBudgetMinutes) || dailyBudgetMinutes < 1 || dailyBudgetMinutes > 1440) {
+    error.value = '请填写学习目标及 1~1440 的每日可用分钟数'
+    return
+  }
+  const token = epoch
+  const result = await uni.showModal({
+    title: '开始新的七天周期？',
+    content: currentPlanNotice(),
+    confirmText: '创建新计划',
+  })
+  if (!result.confirm || token !== epoch || !visible())
+    return
+  await run(() => api.value.create({ goal: value, dailyBudgetMinutes, items: [] }), () => {
+    void refresh()
+  })
+}
+
+function currentPlanNotice() {
+  return '将按今天起连续七天创建新的计划，当前生效计划及已完成记录会保留为已替换，不会被覆盖或删除。'
+}
+
 function openNewItem() {
   if (readOnly.value)
     return
@@ -268,6 +325,18 @@ function choosePoint(event: { detail: { value: string | number } }) {
 
 function chooseTask(event: { detail: { value: string | number } }) {
   itemForm.value.taskId = tasks.value[Number(event.detail.value)]?.id ?? ''
+}
+
+function chooseDraftPoint(index: number, event: { detail: { value: string | number } }) {
+  const item = draft.value?.items[index]
+  if (item)
+    item.pointId = points.value[Number(event.detail.value)]?.id ?? null
+}
+
+function chooseDraftTask(index: number, event: { detail: { value: string | number } }) {
+  const item = draft.value?.items[index]
+  if (item)
+    item.taskId = tasks.value[Number(event.detail.value)]?.id ?? null
 }
 
 function toggleMistake(id: string) {
@@ -368,11 +437,37 @@ function draftForm(): PlanInputForm | undefined {
   }
 }
 
+function addDraftItem() {
+  const current = draft.value
+  if (!current || readOnly.value)
+    return
+  current.items.push({
+    id: null,
+    date: current.startDate || plan.value?.startDate || today(),
+    content: '',
+    estimatedMinutes: 30,
+    type: points.value.length || !tasks.value.length ? 'POINT' : 'TASK',
+    taskId: null,
+    pointId: points.value[0]?.id ?? null,
+    completed: false,
+    completedAt: null,
+    version: 0,
+    sourceAvailable: true,
+  })
+}
+
 async function confirmDraft() {
   const current = draft.value
   const form = draftForm()
+  if (readOnly.value)
+    return
   if (!current?.id || !form) {
     error.value = '请完善草案目标、每日预算和计划项后再确认'
+    return
+  }
+  if (form.items.some(item => !item.date || !item.content.trim() || !Number.isInteger(item.estimatedMinutes)
+    || item.estimatedMinutes < 1 || (item.type === 'TASK' ? !item.taskId : !item.pointId))) {
+    error.value = '请完善每个草案项的日期、内容、预计分钟数和关联对象'
     return
   }
   await run(() => api.value.confirm(current.id as string, form), () => {
@@ -383,7 +478,7 @@ async function confirmDraft() {
 
 async function rejectDraft() {
   const current = draft.value
-  if (!current?.id)
+  if (!current?.id || readOnly.value)
     return
   await run(() => api.value.reject(current.id as string), () => {
     draft.value = undefined
@@ -393,7 +488,7 @@ async function rejectDraft() {
 
 async function regenerateDraft() {
   const current = draft.value
-  if (!current?.id || generating.value)
+  if (!current?.id || generating.value || readOnly.value)
     return
   generating.value = true
   draft.value = undefined
@@ -443,6 +538,9 @@ function closeNotice() {
       </view>
       <button v-if="!readOnly" class="selected mt-3" :disabled="busy" data-testid="plan-save-meta" @click="savePlan">
         {{ plan ? '更新目标与预算' : '创建学习计划' }}
+      </button>
+      <button v-if="plan && !readOnly" class="mt-2" :disabled="busy" data-testid="plan-new-cycle" @click="startNewPlan">
+        开始新的七天周期
       </button>
       <view v-if="plan" class="mt-3 text-12px text-[#5a6663]">
         {{ plan.startDate }} 至 {{ plan.endDate }} · {{ plan.completedCount }}/{{ plan.totalCount }} 已完成
@@ -521,7 +619,7 @@ function closeNotice() {
             </view>
             <view class="mt-1 text-12px text-[#5a6663]">
               {{ item.date }} · {{ item.estimatedMinutes }} 分钟 ·
-              {{ item.type === 'TASK' ? '任务' : '知识点' }}
+              {{ item.type === 'TASK' ? '任务' : '知识点' }}：{{ itemRefLabel(item) }}
             </view>
             <view v-if="!item.sourceAvailable" class="mt-1 text-12px text-[#a23c26]">
               关联来源已变化，请编辑或删除该未完成项。
@@ -549,13 +647,15 @@ function closeNotice() {
           容量与截止提示
         </view>
         <view v-if="plan.gaps.unassignedRequiredTaskIds.length">
-          未安排的必做任务：{{ plan.gaps.unassignedRequiredTaskIds.length }} 项
+          未安排的必做任务：{{ plan.gaps.unassignedRequiredTaskIds.map(id => taskLabel(id)).join('、') }}
         </view>
         <view v-if="plan.gaps.capacityShortfallMinutes > 0">
           时间缺口约 {{ plan.gaps.capacityShortfallMinutes }} 分钟
         </view>
         <view v-for="(risk, index) in plan.gaps.deadlineRisks" :key="index">
-          {{ risk.kind === 'SAME_DAY' ? '截止当天安排' : risk.kind === 'OVERDUE' ? '已过截止' : '未安排任务' }}：{{ risk.title }}（{{ risk.date }}）
+          {{ risk.kind === 'SAME_DAY' ? '截止当天安排' : risk.kind === 'OVERDUE' ? '已过截止' : '未安排任务' }}：{{ risk.title }}（{{ risk.date }}<template v-if="risk.dueAt">
+            ，截止 {{ riskDue(risk.dueAt) }}
+          </template>）
         </view>
       </view>
 
@@ -606,31 +706,88 @@ function closeNotice() {
           收起
         </button>
       </view>
+      <view v-if="readOnly" class="rounded-8px bg-[#f7f8f6] p-2 text-12px text-[#a23c26]" data-testid="plan-draft-readonly">
+        当前课程不可编辑或已归档，草案仅可查看，不能确认、拒绝或重新生成。
+      </view>
+      <view v-if="draft.scene === 'PLAN_GENERATION' && plan" class="rounded-8px bg-[#fef3e2] p-2 text-12px text-[#9a5b13]" data-testid="plan-draft-replace-warning">
+        确认本草案将替换当前生效计划，旧计划及已完成记录保留为已替换。
+      </view>
       <view class="rounded-8px bg-[#f7f8f6] p-2 text-12px text-[#5a6663]">
         依据与理由：{{ draft.reason }}
       </view>
+      <view v-if="basisSummary" class="text-12px text-[#5a6663]" data-testid="plan-draft-basis">
+        依据快照：{{ basisSummary }}
+      </view>
       <view v-if="draft.diff" class="text-12px text-[#5a6663]" data-testid="plan-draft-diff">
-        新增 {{ draft.diff.added?.length ?? 0 }} 项 · 修改 {{ draft.diff.changed?.length ?? 0 }} 项 ·
-        移除 {{ draft.diff.removed?.length ?? 0 }} 项 · 保留已完成 {{ draft.diff.completedPreserved ?? 0 }} 项
+        新增 {{ diffAdded.length }} 项 · 修改 {{ diffChanged.length }} 项 ·
+        移除 {{ diffRemoved.length }} 项 · 保留已完成 {{ draft.diff.completedPreserved ?? 0 }} 项
+      </view>
+      <view v-if="diffAdded.length || diffRemoved.length || diffChanged.length" class="text-12px text-[#5a6663]" data-testid="plan-draft-diff-detail">
+        <view v-for="(entry, index) in diffAdded" :key="`add-${index}`">
+          ＋ {{ entry.date }} {{ entry.content }}（{{ entry.estimatedMinutes }} 分钟）
+        </view>
+        <view v-for="entry in diffChanged" :key="`change-${entry.id}`">
+          ~ {{ entry.before.date }} {{ entry.before.content }} → {{ entry.after.date }} {{ entry.after.content }}
+        </view>
+        <view v-for="(entry, index) in diffRemoved" :key="`remove-${index}`">
+          － {{ entry.date }} {{ entry.content }}（{{ entry.estimatedMinutes }} 分钟）
+        </view>
       </view>
       <view v-if="draft.basis?.selectedMistakes?.length" class="text-12px text-[#5a6663]">
         本次授权错题：{{ draft.basis.selectedMistakes.length }} 条
       </view>
-      <wd-input v-model="draft.goal" placeholder="学习目标" :maxlength="200" :disabled="busy" data-testid="plan-draft-goal" />
-      <wd-input v-model="draft.dailyBudgetMinutes" type="number" placeholder="每日分钟数" :disabled="busy" data-testid="plan-draft-budget" />
+      <wd-input v-model="draft.goal" placeholder="学习目标" :maxlength="200" :disabled="busy || readOnly" data-testid="plan-draft-goal" />
+      <wd-input v-model="draft.dailyBudgetMinutes" type="number" placeholder="每日分钟数" :disabled="busy || readOnly" data-testid="plan-draft-budget" />
       <view v-for="(item, index) in draft.items" :key="item.id ?? `new-${index}`" class="border border-[#e4ebe8] rounded-8px p-2">
         <view class="text-12px text-[#5a6663]">
-          {{ item.date }} · {{ item.type === 'TASK' ? '任务' : '知识点' }}<template v-if="item.completed">
-            · 已完成（保留）
-          </template>
+          {{ item.type === 'TASK' ? '任务' : '知识点' }}：{{ itemRefLabel(item) }} · {{ item.completed ? '已完成（保留）' : '可编辑' }}
         </view>
-        <wd-input v-model="item.content" placeholder="计划内容" :maxlength="500" :disabled="busy" :data-testid="`plan-draft-item-content-${index}`" />
-        <wd-input v-model="item.estimatedMinutes" type="number" placeholder="预计分钟数" :disabled="busy" :data-testid="`plan-draft-item-minutes-${index}`" />
+        <wd-input v-model="item.date" placeholder="日期 YYYY-MM-DD" :maxlength="10" :disabled="busy || readOnly || item.completed" :data-testid="`plan-draft-item-date-${index}`" />
+        <wd-input v-model="item.content" placeholder="计划内容" :maxlength="500" :disabled="busy || readOnly || item.completed" :data-testid="`plan-draft-item-content-${index}`" />
+        <wd-input v-model="item.estimatedMinutes" type="number" placeholder="预计分钟数" :disabled="busy || readOnly || item.completed" :data-testid="`plan-draft-item-minutes-${index}`" />
+        <template v-if="!item.completed">
+          <view class="flex gap-2">
+            <button class="flex-1" :class="{ selected: item.type === 'POINT' }" :disabled="busy || readOnly" @click="item.type = 'POINT'">
+              知识点
+            </button>
+            <button class="flex-1" :class="{ selected: item.type === 'TASK' }" :disabled="busy || readOnly" @click="item.type = 'TASK'">
+              任务
+            </button>
+            <button size="mini" :disabled="busy || readOnly" @click="draft.items.splice(index, 1)">
+              移除
+            </button>
+          </view>
+          <picker
+            v-if="item.type === 'POINT'"
+            :disabled="busy || readOnly"
+            :range="points.map(point => point.fullPath)"
+            :value="Math.max(0, points.findIndex(point => point.id === item.pointId))"
+            @change="chooseDraftPoint(index, $event)"
+          >
+            <view class="border border-[#cfd8d4] rounded-8px p-2 text-[#176956]">
+              {{ pointLabel(item.pointId) || '选择本课知识点' }} ▾
+            </view>
+          </picker>
+          <picker
+            v-else
+            :disabled="busy || readOnly"
+            :range="tasks.map(task => task.title)"
+            :value="Math.max(0, tasks.findIndex(task => task.id === item.taskId))"
+            @change="chooseDraftTask(index, $event)"
+          >
+            <view class="border border-[#cfd8d4] rounded-8px p-2 text-[#176956]">
+              {{ taskLabel(item.taskId) || '选择本课任务' }} ▾
+            </view>
+          </picker>
+        </template>
         <view v-if="!item.sourceAvailable && !item.completed" class="text-12px text-[#a23c26]">
           该来源可能已失效，确认前请核对或重新生成。
         </view>
       </view>
-      <view class="flex gap-2">
+      <button v-if="!readOnly" :disabled="busy" data-testid="plan-draft-add-item" @click="addDraftItem">
+        ＋ 添加草案项
+      </button>
+      <view v-if="!readOnly" class="flex gap-2">
         <button class="selected flex-1" :disabled="busy || !canConfirmDraft" data-testid="plan-draft-confirm" @click="confirmDraft">
           确认整份计划
         </button>
@@ -638,7 +795,7 @@ function closeNotice() {
           拒绝
         </button>
       </view>
-      <button :disabled="busy" data-testid="plan-draft-regenerate" @click="regenerateDraft">
+      <button v-if="!readOnly" :disabled="busy" data-testid="plan-draft-regenerate" @click="regenerateDraft">
         重新生成
       </button>
     </view>

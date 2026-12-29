@@ -6,7 +6,8 @@ public final class PlanFacts {
     private PlanFacts() {
     }
 
-    public record TaskFact(Long id, String title, String status, LocalDateTime dueAt, String requirement,
+    public record TaskFact(Long id, String title, String status, LocalDateTime dueAt,
+                           LocalDateTime assignedDueAt, String requirement,
                            String completionMode, Boolean completed, Integer progressVersion,
                            Boolean submitted, Boolean requiredForStudent, Integer estimatedMinutes,
                            Integer taskVersion) {

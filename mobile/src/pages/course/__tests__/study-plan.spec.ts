@@ -135,6 +135,11 @@ it('creates a manual plan, edits items and keeps completed items locked', async 
   api.deleteItem.mockClear()
   await page.removeItem(page.plan.value.items[0])
   expect(api.deleteItem).not.toHaveBeenCalled()
+
+  api.create.mockResolvedValue(plan({ id: '6', version: 1, items: [] }))
+  await page.startNewPlan()
+  expect(uni.showModal).toHaveBeenCalledWith(expect.objectContaining({ title: '开始新的七天周期？' }))
+  expect(api.create).toHaveBeenLastCalledWith({ goal: '初始目标', dailyBudgetMinutes: 60, items: [] })
 })
 
 it('generates, edits, confirms or rejects a draft and clears it on invalidation', async () => {
@@ -165,6 +170,9 @@ it('generates, edits, confirms or rejects a draft and clears it on invalidation'
   await page.generateAi()
   expect(api.generate).toHaveBeenCalledWith('初始目标', 60)
   expect(page.draft.value.id).toBe('9')
+  page.addDraftItem()
+  expect(page.draft.value.items).toHaveLength(2)
+  page.draft.value.items.pop()
   page.draft.value.items[0].content = '编辑后的 AI 安排'
   page.draft.value.goal = '编辑后的目标'
   api.confirm.mockResolvedValue({ draftId: '9', status: 'ACCEPTED', modified: true, planId: '5', planVersion: 3, decidedAt: '2026-12-30T01:00:00Z' })

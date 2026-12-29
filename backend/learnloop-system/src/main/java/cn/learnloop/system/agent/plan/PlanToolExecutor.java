@@ -39,7 +39,7 @@ public class PlanToolExecutor {
         }
         if (tool == AgentToolName.AUTHORIZED_MISTAKE_READ) {
             if (selection == null) {
-                throw access.denied(r, cn.learnloop.system.course.service.access.CourseAccessService.REASON_RESOURCE_MISMATCH);
+                throw new ServiceException(AgentErrorCodeConstants.AGENT_TOOL_REJECTED);
             }
             Long id;
             try {

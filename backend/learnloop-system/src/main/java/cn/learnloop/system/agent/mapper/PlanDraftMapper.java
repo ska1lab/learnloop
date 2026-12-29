@@ -51,11 +51,13 @@ public interface PlanDraftMapper {
 
     @Update("""
             UPDATE agent_draft SET status='ACCEPTED', final_plan_payload=CAST(#{payload} AS jsonb),
+                   plan_diff=CAST(#{diff} AS jsonb),
                    modified=#{modified}, applied_plan_id=#{planId}, decided_by=#{r.actor.userId},
                    decided_at=#{now}, update_time=#{now}, version=version+1
             WHERE id=#{id} AND """ + OWN + " AND status='PENDING'")
     int accept(@Param("r") PlanRequest r, @Param("id") Long id, @Param("payload") String payload,
-               @Param("modified") boolean modified, @Param("planId") Long planId, @Param("now") LocalDateTime now);
+               @Param("diff") String diff, @Param("modified") boolean modified,
+               @Param("planId") Long planId, @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE agent_draft SET status='REJECTED', final_plan_payload=CAST(#{payload} AS jsonb),

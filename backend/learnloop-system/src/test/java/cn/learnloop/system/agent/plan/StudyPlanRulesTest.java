@@ -71,6 +71,20 @@ class StudyPlanRulesTest {
         var same = List.of(new StudyPlanRules.DraftItem(9L, start, "已完成内容", 20, "POINT", null, 5L));
         var ok = rules.validate("目标", 60, start, end, same, 20L, baseline, tasks, points, true);
         assertEquals(1, ok.items().size());
+        // Preserved completed items no longer block maintenance when their original point is unavailable.
+        var preservedWithoutSource = rules.validate("目标", 60, start, end, same, 20L, baseline, tasks, Map.of(), true);
+        assertEquals(1, preservedWithoutSource.items().size());
+        // But new items still cannot reuse a completed task.
+        var completedTask = task(3L, "已完成任务", LocalDateTime.of(2026, 12, 30, 15, 59), 30, true, true);
+        assertThrows(ServiceException.class, () -> rules.validate("目标", 60, start, end, List.of(
+                new StudyPlanRules.DraftItem(null, start, "重复任务", 30, "TASK", 3L, null)),
+                null, Map.of(), Map.of(3L, completedTask), points, true));
+        // Existing uncompleted items whose task completed later can still be kept/maintained.
+        StudyPlanItem openTask = new StudyPlanItem(11L, 10L, 20L, start, "保留项", 30,
+                "TASK", 3L, null, false, null, 1, null, null);
+        assertEquals(1, rules.validate("目标", 60, start, end, List.of(
+                new StudyPlanRules.DraftItem(11L, start, "保留项", 30, "TASK", 3L, null)),
+                20L, Map.of(11L, openTask), Map.of(3L, completedTask), points, true).items().size());
         var changed = List.of(new StudyPlanRules.DraftItem(9L, start, "被改内容", 20, "POINT", null, 5L));
         ServiceException changedError = assertThrows(ServiceException.class,
                 () -> rules.validate("目标", 60, start, end, changed, 20L, baseline, tasks, points, true));
@@ -87,7 +101,7 @@ class StudyPlanRulesTest {
 
     private static PlanFacts.TaskFact task(long id, String title, LocalDateTime due, int estimated,
                                            boolean required, boolean completed) {
-        return new PlanFacts.TaskFact(id, title, "PUBLISHED", due, "REQUIRED", "SELF_MARK",
+        return new PlanFacts.TaskFact(id, title, "PUBLISHED", due, due, "REQUIRED", "SELF_MARK",
                 completed, 1, false, required, estimated, 1);
     }
 

@@ -389,6 +389,16 @@ class StudyPlanPostgresTest {
         assertEquals(80, okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of())).path("plan").path("dailyBudgetMinutes").asInt());
         assertEquals(0, queryInt("SELECT COUNT(*) FROM course_task_progress WHERE task_id=" + task1));
         assertEquals(0, queryInt("SELECT COUNT(*) FROM course_task_submission WHERE task_id=" + task1));
+
+        // Completed items stay maintainable even after their source point becomes unavailable.
+        exec("UPDATE knowledge_point SET status='ARCHIVED' WHERE id=" + pointA);
+        int maintenanceVersion = okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of()))
+                .path("plan").path("version").asInt();
+        var maintained = okData(send(student, MOBILE_ORIGIN, "PATCH", base,
+                "{\"version\":" + maintenanceVersion + ",\"goal\":\"归档后仍可维护\"}", Map.of()));
+        assertEquals("归档后仍可维护", maintained.path("goal").asText());
+        assertEquals(1, maintained.path("completedCount").asInt());
+        assertFalse(maintained.path("items").get(0).path("sourceAvailable").asBoolean());
     }
 
     @Test
@@ -452,6 +462,18 @@ class StudyPlanPostgresTest {
         assertEquals(400405, json(send(student, MOBILE_ORIGIN, "POST", base + "/drafts/" + draftId + "/confirm",
                 editedConfirm.replace("修订后的复习", "再次修改"), Map.of())).path("code").asInt());
         assertEquals(1, queryInt("SELECT COUNT(*) FROM study_plan WHERE status='ACTIVE'"));
+
+        // Failed generation does not destroy an existing pending draft.
+        CHAT_DEFAULT.set(planJson);
+        var preserved = okData(send(student, MOBILE_ORIGIN, "POST", base + "/generations",
+                "{\"authorized\":true,\"goal\":\"保留候选\",\"dailyBudgetMinutes\":60}", Map.of()));
+        String preservedId = preserved.path("id").asText();
+        CHAT_DEFAULT.set("ERROR");
+        assertEquals(400416, json(send(student, MOBILE_ORIGIN, "POST", base + "/generations",
+                "{\"authorized\":true,\"goal\":\"失败不覆盖\",\"dailyBudgetMinutes\":60}", Map.of())).path("code").asInt());
+        assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id=" + preservedId));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM agent_draft WHERE status='PENDING' AND plan_payload IS NOT NULL"));
+        assertOk(send(student, MOBILE_ORIGIN, "POST", base + "/drafts/" + preservedId + "/reject", null, Map.of()));
 
         // Unauthorized tool for generation is denied and recorded.
         CHAT_DEFAULT.set("{\"action\":\"tool\",\"tool\":\"my_evaluation_query\",\"arguments\":{\"query\":\"*\"}}");
@@ -617,6 +639,37 @@ class StudyPlanPostgresTest {
                 base + "/drafts/" + secondDraft + "/confirm", edited.replace("编辑后的复习", "冲突"), Map.of())).path("code").asInt());
         assertEquals(newVersion, queryInt("SELECT version FROM study_plan WHERE status='ACTIVE'"));
         assertEquals(0, queryInt("SELECT COUNT(*) FROM course_task_progress WHERE task_id=" + task));
+        assertEquals(1, queryInt("SELECT jsonb_array_length(plan_diff->'added') FROM agent_draft WHERE id=" + secondDraft));
+        assertEquals(1, queryInt("SELECT jsonb_array_length(plan_diff->'changed') FROM agent_draft WHERE id=" + secondDraft));
+        assertEquals(0, queryInt("SELECT jsonb_array_length(plan_diff->'removed') FROM agent_draft WHERE id=" + secondDraft));
+        assertEquals(1, queryInt("SELECT (plan_diff->>'completedPreserved')::int FROM agent_draft WHERE id=" + secondDraft));
+
+        // Wrong type/version selections are rejected without creating drafts.
+        long noteId = okData(send(student, MOBILE_ORIGIN, "POST", recordPath,
+                "{\"type\":\"NOTE\",\"title\":\"笔记\",\"body\":\"不参与调整\"}", Map.of())).path("id").asLong();
+        String latestAdjustBase = "{\"authorized\":true,\"planVersion\":" + newVersion + ",\"mistakes\":";
+        assertEquals(403, json(send(student, MOBILE_ORIGIN, "POST", base + "/adjustments",
+                latestAdjustBase + "[{\"id\":" + noteId + ",\"version\":1}]}", Map.of())).path("code").asInt());
+        assertEquals(403, json(send(student, MOBILE_ORIGIN, "POST", base + "/adjustments",
+                latestAdjustBase + "[{\"id\":" + mistakeId + ",\"version\":2}]}", Map.of())).path("code").asInt());
+
+        // Empty selection adjustments no longer depend on learning-record permissions;
+        // selecting a mistake still requires those permissions.
+        try {
+            exec("DELETE FROM sys_role_permission rp USING sys_role r, sys_permission p "
+                    + "WHERE rp.role_id=r.id AND rp.permission_id=p.id AND r.role_code='student' "
+                    + "AND p.permission_code='course:agent:record:generate'");
+            CHAT_DEFAULT.set("{\"action\":\"plan\",\"reason\":\"无需调整\",\"noAdjustment\":true}");
+            var withoutRecords = okData(send(student, MOBILE_ORIGIN, "POST", base + "/adjustments",
+                    latestAdjustBase + "[]}", Map.of()));
+            assertTrue(withoutRecords.path("noAdjustment").asBoolean());
+            assertEquals(403, json(send(student, MOBILE_ORIGIN, "POST", base + "/adjustments",
+                    latestAdjustBase + "[{\"id\":" + mistakeId + ",\"version\":1}]}", Map.of())).path("code").asInt());
+        } finally {
+            exec("INSERT INTO sys_role_permission (role_id, permission_id) SELECT r.id,p.id FROM sys_role r, "
+                    + "sys_permission p WHERE r.role_code='student' AND p.permission_code='course:agent:record:generate' "
+                    + "ON CONFLICT DO NOTHING");
+        }
         assertNotNull(evalTask);
     }
 
@@ -664,6 +717,18 @@ class StudyPlanPostgresTest {
                 confirmAdjustment(completedPlanJson, "初始目标", 60), Map.of())).path("code").asInt());
         assertEquals("TASK_CHANGED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id="
                 + taskDraft.path("id").asText()));
+
+        // TASK_CHANGED after task due-date extension.
+        long extendedTask = seedTask(course, teacherId, studentId, "延期任务",
+                TODAY.plusDays(2).atTime(15, 59), 15, true, "SELF_MARK");
+        var extensionDraft = okData(send(student, MOBILE_ORIGIN, "POST", base + "/adjustments",
+                adjustBodyBase + "2,\"mistakes\":[]}", Map.of()));
+        exec("UPDATE course_task SET due_at=due_at+INTERVAL '1 hour', version=version+1 WHERE id=" + extendedTask);
+        assertEquals(400402, json(send(student, MOBILE_ORIGIN, "POST",
+                base + "/drafts/" + extensionDraft.path("id").asText() + "/confirm",
+                confirmAdjustment(completedPlanJson, "初始目标", 60), Map.of())).path("code").asInt());
+        assertEquals("TASK_CHANGED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id="
+                + extensionDraft.path("id").asText()));
 
         // EVALUATION_CHANGED after evaluation correction.
         var evalDraft = okData(send(student, MOBILE_ORIGIN, "POST", base + "/adjustments",
@@ -757,6 +822,15 @@ class StudyPlanPostgresTest {
         assertEquals("REGENERATED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id="
                 + regenSource.path("id").asText()));
         assertEquals("PENDING", regen.path("status").asText());
+
+        // Regenerating an expired pending draft invalidates it with EXPIRED and fails.
+        exec("UPDATE agent_draft SET create_time=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '2 days', "
+                + "expires_at=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 day' WHERE id="
+                + regen.path("id").asText());
+        assertEquals(400404, json(send(student, MOBILE_ORIGIN, "POST",
+                base + "/drafts/" + regen.path("id").asText() + "/regenerate", null, Map.of())).path("code").asInt());
+        assertEquals("INVALIDATED", queryString("SELECT status FROM agent_draft WHERE id=" + regen.path("id").asText()));
+        assertEquals("EXPIRED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id=" + regen.path("id").asText()));
     }
 
     @Test

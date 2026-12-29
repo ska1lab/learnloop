@@ -117,7 +117,7 @@ erDiagram
 - M4 MVP-01 `#114` 已落地 [V033__create_agent_tables.sql](../../sql/migrations/V033__create_agent_tables.sql) 与 [V034__seed_agent_permissions.sql](../../sql/migrations/V034__seed_agent_permissions.sql)（课程开关、运行、工具、统一草案/证据与教师任务生成权限，详见 [agent-engineering.md](agent-engineering.md)）。
 - M4 MVP-02 `#115` 已落地 V035–V037（任务完成方式与提交/评价两表、Agent 反馈场景扩展、提交/批改/反馈生成权限，详见上文与 [agent-assignments.md](agent-assignments.md)）；不改动已发布 V001–V034。
 - M4 MVP-03 `#117` 已落地 [V038__student_learning_records.sql](../../sql/migrations/V038__student_learning_records.sql)（`learning_record` 私有笔记/错题表、`course:record:manage`/`course:agent:record:generate` 学生权限与 Agent 学生场景扩展；不改动 V001–V037）。
-- M4 MVP-04 `#124` 已落地 [V039__student_study_plans.sql](../../sql/migrations/V039__student_study_plans.sql)（`study_plan`、`study_plan_item`、单一生效部分唯一索引、计划/任务/知识点同课约束与已完成项保护、`agent_run`/`agent_draft` 计划场景与快照/差异列、`uk_plan_pending_draft`、`course:plan:manage`/`course:agent:plan:generate` 仅授予 `student`；全量学生权限 29 项）。
+- M4 MVP-04 `#124` 已落地 [V039__student_study_plans.sql](../../sql/migrations/V039__student_study_plans.sql)（`study_plan`、`study_plan_item`、单一生效部分唯一索引、计划/任务/知识点同课约束、完成状态与完成时间一致 CHECK、`agent_run`/`agent_draft` 计划场景与快照/差异列、`uk_plan_pending_draft`、`course:plan:manage`/`course:agent:plan:generate` 仅授予 `student`；已完成项不可改删由服务层校验与 Mapper `completed=FALSE` 条件保证；全量学生权限 29 项）。
 
 1. 空库执行扩展初始化及全部迁移，重复启动应无新增迁移。使用 V006 及 V012 存量库验证升级，保留 M1 与 M2.1 数据。检查 JAR 内迁移资源。
 2. M2.4 对升级时仍已归档且缺少当前批次快照的课程，按可得数据幂等生成 `UPGRADE_BASELINE`。展示及导出标明“升级时补建”与采集时间，无法还原的历史事实不能推算成原始归档结果。正常归档使用 `ARCHIVE`。

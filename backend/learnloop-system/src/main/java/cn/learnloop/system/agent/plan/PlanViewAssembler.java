@@ -67,11 +67,23 @@ public class PlanViewAssembler {
     }
 
     public List<PlanItemVO> draftItems(PlanPayloadCodec.Payload payload) {
+        return draftItems(payload, null, null);
+    }
+
+    public List<PlanItemVO> draftItems(PlanPayloadCodec.Payload payload,
+                                       Map<Long, PlanFacts.TaskFact> tasks,
+                                       Map<Long, KnowledgePoint> points) {
         if (payload == null || payload.items() == null) {
             return List.of();
         }
         List<PlanItemVO> result = new ArrayList<>();
         for (PlanPayloadCodec.PayloadItem item : payload.items()) {
+            boolean available = true;
+            if (tasks != null && points != null) {
+                available = "TASK".equals(item.type())
+                        ? item.taskId() != null && tasks.containsKey(item.taskId())
+                        : "POINT".equals(item.type()) && item.pointId() != null && points.containsKey(item.pointId());
+            }
             result.add(new PlanItemVO(
                     item.id() == null ? null : item.id().toString(),
                     item.date() == null ? null : item.date().toString(),
@@ -80,12 +92,17 @@ public class PlanViewAssembler {
                     item.pointId() == null ? null : item.pointId().toString(),
                     item.completed(),
                     item.completedAt() == null ? null : UtcTimeUtils.formatUtc(item.completedAt()),
-                    item.version() == null ? 0 : item.version(), true));
+                    item.version() == null ? 0 : item.version(), available));
         }
         return result;
     }
 
     public PlanDraftVO draftVO(PlanDraft draft) {
+        return draftVO(draft, null, null);
+    }
+
+    public PlanDraftVO draftVO(PlanDraft draft, Map<Long, PlanFacts.TaskFact> tasks,
+                               Map<Long, KnowledgePoint> points) {
         var payload = codec.decode(draft.planPayload());
         return new PlanDraftVO(String.valueOf(draft.id()), draft.scene(), draft.status(),
                 payload != null && payload.noAdjustment(),
@@ -93,7 +110,7 @@ public class PlanViewAssembler {
                 payload == null ? null : payload.dailyBudgetMinutes(),
                 payload == null || payload.startDate() == null ? null : payload.startDate().toString(),
                 payload == null || payload.endDate() == null ? null : payload.endDate().toString(),
-                draftItems(payload), draft.planReason(),
+                draftItems(payload, tasks, points), draft.planReason(),
                 codec.parseJson(draft.planBasis()), codec.parseJson(draft.planDiff()),
                 UtcTimeUtils.formatUtc(draft.expiresAt()), draft.modified());
     }

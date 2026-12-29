@@ -36,18 +36,19 @@ public class StudyPlanServiceImpl implements IStudyPlanService {
     public ListVO get(PlanRequest r) {
         return access.inCourse(r, false, false, ctx -> {
             boolean readOnly = !"ONGOING".equals(ctx.course().getStatus());
+            Map<Long, PlanFacts.TaskFact> taskMap = taskMap(r);
+            Map<Long, KnowledgePoint> pointMap = pointMap(r);
             StudyPlan plan = plans.selectActive(r.courseId(), r.userId());
             PlanVO planVO = null;
             if (plan != null) {
                 List<StudyPlanItem> rows = items.listByPlan(r.courseId(), plan.id());
-                Map<Long, PlanFacts.TaskFact> taskMap = taskMap(r);
-                Map<Long, KnowledgePoint> pointMap = pointMap(r);
                 var gap = rules.summarize(plan.startDate(), plan.endDate(), plan.dailyBudgetMinutes(),
                         toDrafts(rows), taskMap);
                 planVO = views.planVO(plan, rows, gap, taskMap, pointMap);
             }
             PlanDraft pending = drafts.selectPending(r);
-            return new ListVO(readOnly, planVO, pending == null ? null : views.draftVO(pending));
+            return new ListVO(readOnly, planVO,
+                    pending == null ? null : views.draftVO(pending, taskMap, pointMap));
         });
     }
 

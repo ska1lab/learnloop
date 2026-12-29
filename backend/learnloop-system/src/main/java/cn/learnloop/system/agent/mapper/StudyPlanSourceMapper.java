@@ -12,7 +12,8 @@ import java.util.List;
 public interface StudyPlanSourceMapper {
 
     @Select("""
-            SELECT t.id, t.title, t.status, t.due_at, t.requirement, t.completion_mode,
+            SELECT t.id, t.title, t.status, t.due_at, a.due_at_assignment AS assigned_due_at,
+                   t.requirement, t.completion_mode,
                    COALESCE(p.completed, FALSE) AS completed,
                    COALESCE(p.version, 1) AS progress_version,
                    EXISTS (

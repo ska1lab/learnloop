@@ -45,13 +45,13 @@ public class PlanPayloadCodec {
 
     public Map<String, Object> itemMap(PayloadItem item) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", item.id());
+        row.put("id", idText(item.id()));
         row.put("date", item.date() == null ? null : item.date().toString());
         row.put("content", item.content());
         row.put("estimatedMinutes", item.estimatedMinutes());
         row.put("type", item.type());
-        row.put("taskId", item.taskId());
-        row.put("pointId", item.pointId());
+        row.put("taskId", idText(item.taskId()));
+        row.put("pointId", idText(item.pointId()));
         row.put("completed", item.completed());
         row.put("completedAt", item.completedAt() == null ? null : item.completedAt().toString());
         row.put("version", item.version());
@@ -160,28 +160,32 @@ public class PlanPayloadCodec {
 
     private static Map<String, Object> baselineMap(StudyPlanItem item) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", item.id());
+        row.put("id", idText(item.id()));
         row.put("date", item.itemDate().toString());
         row.put("content", item.content());
         row.put("estimatedMinutes", item.estimatedMinutes());
         row.put("type", item.itemType());
-        row.put("taskId", item.taskId());
-        row.put("pointId", item.pointId());
+        row.put("taskId", idText(item.taskId()));
+        row.put("pointId", idText(item.pointId()));
         row.put("completed", item.completed());
         return row;
     }
 
     private static Map<String, Object> payloadMap(PayloadItem item) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", item.id());
+        row.put("id", idText(item.id()));
         row.put("date", item.date() == null ? null : item.date().toString());
         row.put("content", item.content());
         row.put("estimatedMinutes", item.estimatedMinutes());
         row.put("type", item.type());
-        row.put("taskId", item.taskId());
-        row.put("pointId", item.pointId());
+        row.put("taskId", idText(item.taskId()));
+        row.put("pointId", idText(item.pointId()));
         row.put("completed", item.completed());
         return row;
+    }
+
+    private static String idText(Long id) {
+        return id == null ? null : String.valueOf(id);
     }
 
     private static String text(JsonNode node) {
