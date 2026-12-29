@@ -616,7 +616,9 @@ E10 24 份 `source.md` 原文长度为 243–389 字（均值 313 字），因�
 
 #### J02 独立测试集（80 道草稿候选）A/B 对照与稳定性复跑
 
-> **重要诚实声明**：当前 120 题为 E10 **草稿候选集（`verified=0`）**；本节指标为 `rag_eval.scoring.score_runs` 计算的真实模型**程序化指标**。正确性/相关性/完整性（0–2）、回答忠实度与引用内容支持率须由人类复核者完成评分，本报告未填入任何合成或代理评分。本地未入库的 `evals/rag/work/outputs/j02-review-packet.jsonl` **当前仅含 B 组且带 `citation_count` 字段**，正式双盲评分前须重新导出合并打乱、不含任何组别特征字段的 A/B 盲评包。
+> **重要诚实声明**：当前 120 题为 E10 **草稿候选集（`verified=0`）**；本节指标为 `rag_eval.scoring.score_runs` 计算的真实模型**程序化指标**。正确性/相关性/完整性（0–2）、回答忠实度与引用内容支持率须由人类复核者完成评分，本报告未填入任何合成或代理评分。
+>
+> **双盲 A/B 评分包重导（2026-12-29，本地未入库）**：已由既有 J02 原始结果合并重导 `evals/rag/work/outputs/j02-ab-blind-packet.jsonl` 与独立映射 `evals/rag/work/outputs/j02-ab-blind-mapping.json`（均在 `.gitignore` 的 `evals/rag/work/` 下，**未修改 `evals/rag/data/`、未重调模型、未执行 `seal-annotation`**）：共 **160 行 = A 组 `plain_model` 80 + B 组 `course_rag` 80**，固定种子 `20261229` 打乱为 `BLIND-001..BLIND-160`；盲评包仅保留 `label/question/prior_turns/reference_answer/required_points/forbidden_content/grading_notes/answer/business_result/status` 及 9 个待人工填写空字段（`reviewer/role/correctness/relevance/completeness/supported_claims/total_claims/supported_citations/reviewed_citations`），严格移除 `group`/`run_id`/`question_id`/`citation_count`/`citations`/`retrieval`/`skipped_chat` 等任何可泄露或识别组别的字段；映射仅保存 `label -> {question_id, run_id, group, split}`，可无损还原并兼容 `rag_eval review-ingest`。校验脚本 `evals/rag/work/validate_j02_ab_blind_packet.py` 通过：160 条/80+80、标签唯一、确定性打乱（A/B 切换 82 次，前 20 条两组混合）、包内零组别键与字面量残留、映射 160/160 无损还原、`rag_eval.review.ingest_reviews` 回灌 160/160。**说明**：A 组 4 条 `FAILED` 记录 `answer`/`business_result` 为 `null`、`status=FAILED`；B 组回答正文中的 `[n]` 引用编号按原文保留（不改写回答），评审员不得以是否带引用编号推断组别，须仅按参考答案与评分标准判分。旧 `evals/rag/work/outputs/j02-review-packet.jsonl`（仅 B 组且含 `citation_count`）已被取代；人工 0–2/忠实度/引用支持率评分仍待人类复核者完成。
 
 | 指标 | 初始目标 | A 组：普通模型 (`plain_model`) | B 组：课程 RAG (`course_rag`) |
 | --- | ---: | ---: | ---: |
@@ -664,6 +666,35 @@ E10 24 份 `source.md` 原文长度为 243–389 字（均值 313 字），因�
   1. 约 **540 ms（21%）** 耗费在 50,000 次 Nested Loop 重复查单行权限表（`sys_user`/`course_member`/`course`/`ai_embedding_space`/`rag_course_index_state`/`course_material_version`，`shared hit=1,199,241`）。
   2. 约 **2,020 ms（79%）** 耗费在 50,000 行 2560 维 TOAST 向量余弦距离扫描（`604 MB` 远超 `128 MB` `shared_buffers`，触发 `read=75,630` 读页）。
   - 后续优化方向：生产配置调大 `shared_buffers`（≥1–2 GB）、将单行授权守卫前移为单次求值/CTE，或在更大规模前评估 HNSW 索引与过滤后召回率。
+
+##### 守卫 CTE 优化与复测（2026-12-29，零迁移、权限契约不变）
+
+- **改动**：`backend/learnloop-system/src/main/resources/mapper/ai/retrieval/RetrievalMapper.xml` 的 `searchTopK`、`countReadyChunks`、`selectAuthorizedChunkIds` 统一使用 `WITH retrieval_guard AS MATERIALIZED (...)`（`course`/`course_member`/`sys_user`/`ai_embedding_space`/`REBUILD_REQUIRED` 单行守卫单次求值）→ `authorized_material_version AS MATERIALIZED`（可见性/`scope`/`CURRENT`+`READY` 资料版本一次筛选）→ `authorized_chunk_set AS MATERIALIZED`（活跃切片集）→ 关联 `rag_document_chunk` 与 `rag_chunk_embedding`，保留 `e.course_id`/`e.space_id`/`e.dimensions` 与全部原权限/隔离条件；**未新增 Flyway 迁移、未引入 HNSW**。
+- **等价性验证**：隔离临时库 `learnloop_j03_opt`（测后已 `DROP DATABASE`，未触碰 `learnloop` 主库）运行本地 `evals/rag/work/j03_guard_equivalence.sql`，30 个场景新/旧 SQL 行数与预期完全一致：角色/非成员/成员状态/账号停用与删除/课程 `PREPARING`/`ARCHIVED`/删除/空间退役与维度/`REBUILD_REQUIRED`/资料可见性/隐藏内容确认/`CURRENT`+`READY`/活跃切片集/资料删除与清理/资料范围（含空集）/知识点 ACTIVE 与 ARCHIVED。CI 向量 SQL `course_id` 过滤护栏与 XML 校验通过。
+- **`EXPLAIN (ANALYZE, BUFFERS)` 对比（5 万切片，同库单次样本）**：
+
+| 项目 | 优化前 | 优化后 |
+| --- | --- | --- |
+| 单行守卫表循环次数 | `course`/`course_member`/`sys_user`/`ai_embedding_space`/`rag_course_index_state`/`course_material_version` 各 `loops=50000` | `retrieval_guard` 内各表 `loops=1`；`authorized_material_version` `loops=1`（20 行）；`authorized_chunk_set` `loops=1`（20 行） |
+| Execution time（单次样本，受 I/O 状态影响） | 4,400.83 ms | 3,815.71 ms |
+| Planning time | 95.98 ms | 18.35 ms |
+| Shared hit / read | 1,195,370 / 79,500 | 598,981 / 75,900（hit **-49.9%**，read 基本不变） |
+
+- **性能复测（10k=30 次、50k=20 次，单位 ms）**：
+
+| 口径 | 规模 | SQL | Min | P50 | P95 | Max | Avg |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 原脚本流程（独立新库，插入后立即计时，受写回/缓存波动影响） | 10k | 旧 | 107.43 | 115.01 | 179.27 | 192.86 | 128.00 |
+| 同上 | 10k | **新** | 64.12 | 68.00 | **72.40** | 74.97 | 68.52 |
+| 同上 | 50k | 旧 | 651.50 | 3,522.18 | 3,977.67 | 4,050.12 | 2,604.41 |
+| 同上 | 50k | **新** | 441.46 | 3,245.52 | **3,605.09** | 3,864.92 | 2,440.11 |
+| 同库交替稳态（页缓存热） | 10k | 旧 | 101.81 | 108.99 | 173.55 | 178.64 | 116.01 |
+| 同上 | 10k | **新** | 63.18 | 68.34 | **78.00** | 81.59 | 69.19 |
+| 同上 | 50k | 旧 | 642.40 | 659.84 | 694.80 | 735.36 | 665.02 |
+| 同上 | 50k | **新** | 437.63 | 462.71 | **488.72** | 520.77 | 466.53 |
+
+- **J03 结论**：沿用原脚本“插入后立即计时”口径，优化后 5 万切片 P95 为 **3,605.09 ms > 1,500 ms（2.40x）**，因此 **J03 保留未达标**，不因页缓存热态交替 P95 `488.72 ms`（旧 SQL `694.80 ms`，降低 29.7%）而改判。守卫 CTE 已把单行守卫从 50,000 次降为 1 次并将 shared hit 降低约 50%，但剩余瓶颈仍是每次查询约 75,900 页（~604 MB）的 2560 维 TOAST 向量全量扫描，超过 `128 MB` `shared_buffers`；生产需提高 `shared_buffers`（≥1–2 GB）或另行审批评估 `halfvec(2560)` HNSW + 过滤后召回（本次未引入迁移）。
+- **回归验证（隔离临时库 `learnloop_j03_tests` + `REDIS_DATABASE=3`）**：定向 `RagQaPostgresTest` 11 + `RagIndexPostgresTest` 17 + `RagGovernancePostgresTest` 6 = **34/34 通过、0 跳过**；完整 `.\backend\mvnw.cmd -f backend/pom.xml -B test package` 为 **723/723 通过、0 失败/错误/跳过**（`common` 4/4、`framework` 11/11、`system` 442/442、`admin` 266/266；45 个 `PostgresTest` 类 165 项真实 PG 测试零跳过），`BUILD SUCCESS`。
 
 #### 真实后端与 Playwright 双端联调实测（`evals/rag/work/run_e11_e2e.py`，本地未入库）
 
@@ -745,7 +776,7 @@ E10 24 份 `source.md` 原文长度为 243–389 字（均值 313 字），因�
 | I05 | 部分 | E07 PG + E11 归档写入拒绝 `200002` | 未在浏览器双端完整点测 C4 复习问答与历史 |
 | J01 | 待人工核验 | E10 工具 + E11 实测调参/阈值表 | 草稿候选集已实测，待人工核验封存与正式 `freeze` |
 | J02 | 待人工核验 | E10 工具 + E11 80 题 A/B + 20×3 稳定性 | 程序化指标已实测，待重构双盲 A/B 包并人工评分 |
-| J03 | 未达标 | E11 PG 10k/50k + 应用接口基准 | 5 项达标；**5 万切片精确检索 P95 `3360.07 ms` > `1500 ms`（2.24x）** |
+| J03 | 未达标 | E11 PG 10k/50k + 应用接口基准 + 2026-12-29 守卫 CTE 优化复测 | 5 项达标；**5 万切片精确检索 P95：原 E11 `3360.07 ms`；守卫 CTE 原流程复测 `3605.09 ms`（仍 > `1500 ms`，2.40x）；页缓存热态交替 `488.72 ms`（旧 `694.80 ms`）；仍保留未达标** |
 
 *(汇总统计：共 **65** 项 — `通过` **38** 项、`部分` **24** 项、`待人工核验` **2** 项（J01、J02）、`未达标` **1** 项（J03）；安全与隐私 H01–H30：**23** 项通过、**7** 项部分（H10、H18、H22、H23、H24、H29、H30），实测零越权与零凭据泄露。)*
 
@@ -765,7 +796,7 @@ E10 24 份 `source.md` 原文长度为 243–389 字（均值 313 字），因�
 
 #### 未完成与待用户裁定事项
 
-1. **120 道 E10 候选题人工封存与 J02 人工双盲评分**：智能体未伪造封存或评分；当前 `evals/rag/work/outputs/j02-review-packet.jsonl` 仅含 B 组且含 `citation_count`，正式评分前请重新导出合并打乱且隐藏组别特征的 A/B 盲评包，再使用 `rag_eval seal-annotation`/`review-ingest` 完成正式评分与 `freeze`。
-2. **5 万切片 2560 维精确检索性能优化**（P95 `3360.07 ms` > `1500 ms`）：建议后续提高 `shared_buffers`、优化 `RetrievalMapper.xml` 单行权限守卫前移，并评估 HNSW + 过滤后召回。
+1. **120 道 E10 候选题人工封存与 J02 人工双盲评分**：智能体未伪造封存或评分；已重导本地未入库 `evals/rag/work/outputs/j02-ab-blind-packet.jsonl`（160 条、`BLIND-001..160`、种子 `20261229`、A/B 各 80、无组别字段）与独立映射 `evals/rag/work/outputs/j02-ab-blind-mapping.json`；`evals/rag/data/` 未改动、未执行 `seal-annotation`。仍需人类复核者完成 0–2/忠实度/引用评分与人工封存，再使用 `rag_eval review-ingest`/`freeze` 完成正式评分与参数冻结。
+2. **5 万切片 2560 维精确检索性能优化**（原 E11 P95 `3360.07 ms` > `1500 ms`）：已完成 `RetrievalMapper.xml` 单行权限/课程/空间守卫 `MATERIALIZED` CTE 优化（零迁移、权限契约不变；守卫 `loops=1`、shared hit -49.9%）；但原流程复测 5 万切片 P95 仍为 `3605.09 ms`（页缓存热态交替 `488.72 ms`），瓶颈为 604 MB TOAST 全量扫描，J03 保留未达标。后续需提高 `shared_buffers`（≥1–2 GB）或另行审批评估 `halfvec(2560)` HNSW + 过滤后召回。
 3. **E09 既登记后续项**：365 天匿名统计日汇总表（ADR-0019）、>50 门待重建课程分页接口、定时维护 cron 真实触发、真机 H5 键盘/安全区与跨浏览器巡检。
 4. **父规格 `#94` 与 Issue `#105` 状态**：均保持开放，等待用户确认最终裁定与合入授权。
