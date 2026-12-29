@@ -217,15 +217,19 @@ router.beforeEach((to) => {
     return { name: ROUTE_NAMES.dashboard }
   }
 
+  const conversationId = to.query.conversationId
+  const hasConversationLink =
+    to.name === ROUTE_NAMES.courseQa &&
+    typeof conversationId === 'string' &&
+    /^[1-9]\d*$/.test(conversationId)
+  const accessRule = hasConversationLink
+    ? { ...to.meta, anyPermission: [...(to.meta.anyPermission ?? []), 'course:qa:query'] }
+    : to.meta
   if (
     !isPublic &&
     to.name !== ROUTE_NAMES.forbidden &&
     to.name !== ROUTE_NAMES.notFound &&
-    (to.meta.allowedUserTypes || to.meta.requiredPermission) &&
-    !canAccessEntry(auth.user, {
-      allowedUserTypes: to.meta.allowedUserTypes,
-      requiredPermission: to.meta.requiredPermission,
-    })
+    !canAccessEntry(auth.user, accessRule)
   ) {
     return {
       name: ROUTE_NAMES.forbidden,

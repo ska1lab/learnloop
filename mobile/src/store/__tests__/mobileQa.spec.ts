@@ -127,6 +127,80 @@ describe('useMobileQaStore', () => {
     expect(store.turns.map(t => t.id)).toEqual(['t1', 't2'])
   })
 
+  it.each(['reset', 'reopen', 'switch'] as const)('clears old restriction state on %s without clearing a new recheck', async (change) => {
+    const store = useMobileQaStore()
+    mockedFetchConversation.mockResolvedValueOnce({ conversation: makeConversation(), turns: [makeTurn()] })
+    await store.openConversation('10', 'c1')
+    const old = deferred<qaApi.MobileQaConversationDetail>()
+    mockedFetchConversation.mockReturnValueOnce(old.promise)
+    const pendingOld = store.revalidateAfterRestriction('10', 'c1')
+    expect(store.restrictionRevalidating).toBe(true)
+
+    if (change === 'reset')
+      store.reset()
+    const nextId = change === 'switch' ? 'c2' : 'c1'
+    const nextDetail = { conversation: makeConversation({ id: nextId }), turns: [makeTurn({ conversationId: nextId })] }
+    mockedFetchConversation.mockResolvedValueOnce(nextDetail)
+    expect(await store.openConversation('10', nextId)).toBe(true)
+    expect(store.restrictionRevalidating).toBe(false)
+
+    const next = deferred<qaApi.MobileQaConversationDetail>()
+    mockedFetchConversation.mockReturnValueOnce(next.promise)
+    const pendingNext = store.revalidateAfterRestriction('10', nextId)
+    old.reject(createHttpError({ type: HttpErrorType.Business, code: 403, statusCode: 403, message: '旧会话已失权' }))
+    expect(await pendingOld).toBe(false)
+    expect(store.restrictionRevalidating).toBe(true)
+    expect(store.forbidden).toBe(false)
+    next.resolve(nextDetail)
+    expect(await pendingNext).toBe(true)
+    expect(store.restrictionRevalidating).toBe(false)
+  })
+
+  it('uses a new follow-up key after a different conversation or a confirmed submit', async () => {
+    const store = useMobileQaStore()
+    const pending = deferred<MobileQaTurn>()
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation: makeConversation(), turns: [] })
+      .mockResolvedValueOnce({ conversation: makeConversation({ id: 'c2' }), turns: [] })
+    await store.openConversation('10', 'c1')
+    mockedSubmit.mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(makeTurn({ id: 't2', conversationId: 'c2' }))
+      .mockResolvedValueOnce(makeTurn({ id: 't3', conversationId: 'c2' }))
+    const old = store.submitFollowUp('10', '同一问题')
+    await store.openConversation('10', 'c2')
+    expect(await store.submitFollowUp('10', '同一问题')).toMatchObject({ id: 't2' })
+    pending.resolve(makeTurn())
+    expect(await old).toBeNull()
+    expect(await store.submitFollowUp('10', '同一问题')).toMatchObject({ id: 't3' })
+    expect(new Set(mockedSubmit.mock.calls.map(call => call[3])).size).toBe(3)
+  })
+
+  it.each(['same course', 'other course'] as const)('keeps unconfirmed keys across A→B→A in the %s', async (scope) => {
+    const courseB = scope === 'same course' ? '10' : '20'
+    const conversationB = scope === 'same course' ? 'c2' : 'c1'
+    const store = useMobileQaStore()
+    mockedFetchConversation.mockImplementation(async (_course, id) => ({
+      conversation: makeConversation({ id }),
+      turns: [],
+    }))
+    mockedSubmit
+      .mockRejectedValueOnce(new Error('network A'))
+      .mockRejectedValueOnce(new Error('network B'))
+      .mockResolvedValueOnce(makeTurn({ id: 'confirmed-a' }))
+      .mockResolvedValueOnce(makeTurn({ id: 'asked-again-a' }))
+    await store.openConversation('10', 'c1')
+    await store.submitFollowUp('10', '同一问题')
+    await store.openConversation(courseB, conversationB)
+    await store.submitFollowUp(courseB, '同一问题')
+    await store.openConversation('10', 'c1')
+    await store.submitFollowUp('10', '同一问题')
+    await store.submitFollowUp('10', '同一问题')
+    const [keyA, keyB, replayA, askedAgainA] = mockedSubmit.mock.calls.map(call => call[3])
+    expect(keyA).not.toBe(keyB)
+    expect(replayA).toBe(keyA)
+    expect(askedAgainA).not.toBe(keyA)
+  })
+
   it('opens protected history, refreshes turn, stops and deletes', async () => {
     mockedFetchConversation.mockResolvedValueOnce({
       conversation: makeConversation(),

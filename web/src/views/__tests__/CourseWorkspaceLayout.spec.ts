@@ -243,5 +243,11 @@ describe('CourseWorkspaceLayout navigation tabs', () => {
       expect(tabIds()).not.toContain(`workspace-tab-${hiddenTab}`)
     }
     expect(tabIds()).toEqual([])
+
+    for (const permission of ['course:qa:ask', 'course:rag:test']) {
+      auth.setSession('token', { ...baseUser, permissions: ['course:course:query', permission] })
+      await flushAsync()
+      expect(tabIds()).toContain(`workspace-tab-${ROUTE_NAMES.courseQa}`)
+    }
   })
 })

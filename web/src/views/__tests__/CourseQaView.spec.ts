@@ -373,32 +373,82 @@ describe('CourseQaView', () => {
     expect(query('qa-protected-banner')).toBeTruthy()
   })
 
-  it('keeps the same Idempotency-Key when retrying a failed turn twice', async () => {
-    mockedFetchConversation.mockResolvedValueOnce({
-      conversation,
-      turns: [
-        makeTurn({
-          executionStatus: 'FAILED',
-          businessResult: null,
-          answerText: null,
-          citations: [],
-        }),
-      ],
-    })
-    mockedSubmit
-      .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
-      .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
+  it.each(['send', 'retry', 'confirmed'] as const)(
+    'distinguishes resending from a new follow-up: %s',
+    async (action) => {
+      mockedFetchConversation.mockResolvedValueOnce({
+        conversation,
+        turns: [
+          makeTurn({
+            executionStatus: 'FAILED',
+            businessResult: null,
+            answerText: null,
+            citations: [],
+          }),
+        ],
+      })
+      mockedSubmit
+        .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
+        .mockRejectedValueOnce(new ApiError({ kind: 'network', code: null, message: '网络异常' }))
+      mount()
+      await flushAsync()
+      ;(query('qa-history-open') as HTMLButtonElement).click()
+      await flushAsync()
+      const send = async () => {
+        const input = query('qa-question-input') as HTMLTextAreaElement
+        input.value = makeTurn().question
+        input.dispatchEvent(new Event('input'))
+        await flushAsync()
+        ;(query('qa-send-btn') as HTMLButtonElement).click()
+        await flushAsync()
+      }
+      await send()
+      if (action === 'retry') {
+        ;(query('qa-retry-btn') as HTMLButtonElement).click()
+        await flushAsync()
+      } else {
+        mockedFetchConversation.mockResolvedValueOnce({
+          conversation,
+          turns: action === 'confirmed' ? [makeTurn(), makeTurn({ id: 't2' })] : [makeTurn()],
+        })
+        ;(query('qa-history-open') as HTMLButtonElement).click()
+        await flushAsync()
+        expect(mockedFetchConversation).toHaveBeenCalledTimes(2)
+        await send()
+      }
+      expect(mockedSubmit).toHaveBeenCalledTimes(2)
+      const [first, next] = mockedSubmit.mock.calls.map((call) => call[3])
+      if (action === 'send') expect(next).toBe(first)
+      else expect(next).not.toBe(first)
+      expect(mockedSubmit.mock.calls[0]?.[3]).toMatch(/^qa-turn-/)
+    },
+  )
+
+  it('keeps pending follow-ups separate when returning from another conversation', async () => {
+    const other = { ...conversation, id: 'c2' }
+    mockedList.mockResolvedValue({ list: [conversation, other], total: 2 })
+    mockedFetchConversation.mockImplementation(async (_, id) => ({
+      conversation: { ...conversation, id },
+      turns: [],
+    }))
+    mockedSubmit.mockRejectedValue(new ApiError({ kind: 'network', code: null, message: '断网' }))
     mount()
     await flushAsync()
-    ;(query('qa-history-open') as HTMLButtonElement).click()
-    await flushAsync()
-    ;(query('qa-retry-btn') as HTMLButtonElement).click()
-    await flushAsync()
-    ;(query('qa-retry-btn') as HTMLButtonElement).click()
-    await flushAsync()
-    expect(mockedSubmit).toHaveBeenCalledTimes(2)
-    expect(mockedSubmit.mock.calls[0]?.[3]).toBe(mockedSubmit.mock.calls[1]?.[3])
-    expect(mockedSubmit.mock.calls[0]?.[3]).toMatch(/^qa-turn-/)
+    for (const id of ['c1', 'c2', 'c1']) {
+      const item = query(`qa-history-item-${id}`)
+      ;(item?.querySelector('[data-testid="qa-history-open"]') as HTMLButtonElement).click()
+      await flushAsync()
+      const input = query('qa-question-input') as HTMLTextAreaElement
+      input.value = '同一个问题'
+      input.dispatchEvent(new Event('input'))
+      await flushAsync()
+      ;(query('qa-send-btn') as HTMLButtonElement).click()
+      await flushAsync()
+    }
+    const [first, otherKey, replay] = mockedSubmit.mock.calls.map((call) => call[3])
+    expect(mockedSubmit).toHaveBeenCalledTimes(3)
+    expect(first).not.toBe(otherKey)
+    expect(replay).toBe(first)
   })
 
   it('masks real content immediately on citation 300408 and restores only after allowed revalidation', async () => {
@@ -1122,6 +1172,84 @@ describe('CourseQaView', () => {
     expect(query('qa-forbidden-alert')).toBeNull()
   })
 
+  it.each(['success', 'failed', 'forbidden'] as const)(
+    'ignores old stop %s after reopening the same conversation with a new active turn',
+    async (outcome) => {
+      vi.useFakeTimers()
+      const nextConversation = { ...conversation, id: 'c2', title: '第二个会话' }
+      mockedList.mockResolvedValue({ list: [conversation, nextConversation], total: 2 })
+      const running = makeTurn({
+        executionStatus: 'GENERATING',
+        businessResult: null,
+        answerText: null,
+        citations: [],
+      })
+      mockedFetchConversation
+        .mockResolvedValueOnce({ conversation, turns: [running] })
+        .mockResolvedValueOnce({ conversation: nextConversation, turns: [] })
+        .mockResolvedValueOnce({
+          conversation,
+          turns: [makeTurn({ executionStatus: 'CANCELLED' }), { ...running, id: 't2' }],
+        })
+      const pending = deferred<QaTurnVO>()
+      mockedCancel.mockReturnValueOnce(pending.promise)
+      mount()
+      await flushAsync()
+      const open = async (id: string) => {
+        const item = query(`qa-history-item-${id}`)
+        ;(item?.querySelector('[data-testid="qa-history-open"]') as HTMLButtonElement).click()
+        await flushAsync()
+      }
+      await open('c1')
+      ;(query('qa-stop-btn') as HTMLButtonElement).click()
+      await flushAsync()
+      expect(mockedCancel).toHaveBeenCalledWith('10', 'c1', 't1')
+      await open('c2')
+      await open('c1')
+
+      if (outcome === 'success') pending.resolve(makeTurn({ executionStatus: 'CANCELLED' }))
+      else if (outcome === 'failed')
+        pending.reject(new ApiError({ kind: 'network', code: null, message: '旧停止请求失败' }))
+      else pending.reject(new ApiError({ kind: 'forbidden', code: 403, message: '旧停止请求失权' }))
+      await flushAsync()
+
+      expect(query('qa-forbidden-alert')).toBeNull()
+      expect(container.textContent).not.toContain('旧停止请求失败')
+      mockedFetchTurn.mockResolvedValueOnce(makeTurn({ id: 't2' }))
+      await vi.advanceTimersByTimeAsync(1500)
+      await flushAsync()
+      expect(mockedFetchTurn).toHaveBeenCalledTimes(1)
+      expect(mockedFetchTurn.mock.calls[0]?.slice(0, 3)).toEqual(['10', 'c1', 't2'])
+    },
+  )
+
+  it('uses a count for a protected Web material scope even when stale option names are cached', async () => {
+    const scoped: QaConversationSummary = {
+      ...conversation,
+      scopeType: 'MATERIALS',
+      materialIds: ['m1'],
+    }
+    mockedList.mockResolvedValueOnce({ list: [scoped], total: 1 })
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: scoped,
+      turns: [
+        makeTurn({
+          protectedContent: true,
+          protectionReason: 'RESTRICTED',
+          answerText: null,
+          citations: [],
+        }),
+      ],
+    })
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-history-item-c1')?.textContent).toContain('1 份')
+    expect(query('qa-history-item-c1')?.textContent).not.toContain(material.name)
+    expect(container.textContent).not.toContain(material.name)
+  })
+
   it('polls active turns with backoff, recovers from transient errors and stops at terminal state', async () => {
     vi.useFakeTimers()
     mockedFetchConversation.mockResolvedValueOnce({
@@ -1363,6 +1491,16 @@ describe('CourseQaView', () => {
     expect(query('qa-answer-body')?.textContent).toContain('索引加速查询')
     expect((query('qa-send-btn') as HTMLButtonElement).disabled).toBe(true)
     expect(query('qa-retry-btn')).toBeNull()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    mockedFetchTurn.mockResolvedValueOnce(makeTurn({ answerText: '复核后的只读回答[1]' }))
+    ;(query('qa-copy-with-sources-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedFetchTurn).toHaveBeenCalledExactlyOnceWith('10', 'c1', 't1')
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('复核后的只读回答[1]'),
+    )
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('第一章 课件'))
     expect(mockedCreate).not.toHaveBeenCalled()
     expect(mockedSubmit).not.toHaveBeenCalled()
     expect(mockedFetchMaterials).not.toHaveBeenCalled()
@@ -1728,6 +1866,102 @@ describe('CourseQaView', () => {
     await vi.advanceTimersByTimeAsync(20000)
     await flushAsync()
     expect(mockedFetchTurn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['protected', 'stop first'],
+    ['forbidden', 'stop first'],
+    ['protected', 'copy first'],
+    ['forbidden', 'copy first'],
+    ['allowed', 'stop first'],
+  ] as const)('handles a %s copy recheck when %s', async (result, order) => {
+    const original = makeTurn()
+    const generating = makeTurn({
+      id: 't2',
+      executionStatus: 'GENERATING',
+      businessResult: null,
+      answerText: null,
+      citations: [],
+    })
+    const copy = deferred<QaTurnVO>()
+    const stop = deferred<QaTurnVO>()
+    const recheck = deferred<{ conversation: QaConversationSummary; turns: QaTurnVO[] }>()
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [original, generating] })
+      .mockReturnValueOnce(recheck.promise)
+    mockedFetchTurn.mockReturnValueOnce(copy.promise)
+    mockedCancel.mockReturnValueOnce(stop.promise)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    mount()
+    await flushAsync()
+    query('qa-history-open')!.click()
+    await flushAsync()
+    query('qa-copy-with-sources-btn')!.click()
+    query('qa-stop-btn')!.click()
+    const finishStop = async () => {
+      stop.resolve({ ...generating, executionStatus: 'CANCELLED' })
+      await flushAsync()
+    }
+    if (order === 'stop first') await finishStop()
+    const protectedTurn = makeTurn({ protectedContent: true, answerText: null, citations: [] })
+    if (result === 'forbidden') {
+      copy.reject(new ApiError({ kind: 'forbidden', code: 403, message: '课程已失权' }))
+    } else {
+      copy.resolve(
+        result === 'protected' ? protectedTurn : makeTurn({ answerText: '旧复核结果[1]' }),
+      )
+    }
+    await flushAsync()
+    if (result === 'forbidden') {
+      expect(container.textContent).toContain('课程已失权')
+      expect(container.textContent).not.toContain('索引加速查询')
+      expect(container.textContent).not.toContain('第一章 课件')
+      expect(query('qa-history-open')).toBeNull()
+    } else if (result === 'protected') {
+      expect(mockedFetchConversation).toHaveBeenCalledTimes(2)
+      expect(container.textContent).not.toContain('索引加速查询')
+      expect(container.textContent).not.toContain('第一章 课件')
+      expect(query('qa-copy-with-sources-btn')).toBeNull()
+    } else {
+      expect(container.textContent).toContain('索引加速查询')
+      expect(container.textContent).not.toContain('旧复核结果')
+    }
+    if (order === 'copy first') await finishStop()
+    if (result === 'protected') {
+      recheck.resolve({ conversation, turns: [protectedTurn, generating] })
+      await flushAsync()
+    }
+    if (result !== 'forbidden') expect(query('qa-turn-t2')?.textContent).toContain('已停止')
+    else expect(query('qa-turn-t2')).toBeNull()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('honors a 403 from the current in-flight poll after stopping', async () => {
+    vi.useFakeTimers()
+    const generating = makeTurn({
+      id: 't2',
+      executionStatus: 'GENERATING',
+      businessResult: null,
+      answerText: null,
+      citations: [],
+    })
+    const poll = deferred<QaTurnVO>()
+    mockedFetchConversation.mockResolvedValueOnce({ conversation, turns: [makeTurn(), generating] })
+    mockedFetchTurn.mockReturnValueOnce(poll.promise)
+    mockedCancel.mockResolvedValueOnce({ ...generating, executionStatus: 'CANCELLED' })
+    mount()
+    await flushAsync()
+    query('qa-history-open')!.click()
+    await flushAsync()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(mockedFetchTurn).toHaveBeenCalledExactlyOnceWith('10', 'c1', 't2')
+    query('qa-stop-btn')!.click()
+    await flushAsync()
+    poll.reject(new ApiError({ kind: 'forbidden', code: 403, message: '轮询发现已失权' }))
+    await flushAsync()
+    expect(query('qa-forbidden-alert')?.textContent).toContain('轮询发现已失权')
+    expect(container.textContent).not.toContain('第一章 课件')
   })
 
   it('keeps the stopped final state when revalidation resolves before the stop response', async () => {

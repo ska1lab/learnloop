@@ -181,15 +181,10 @@ export function qaPollDelayMs(attempt: number): number {
   return Math.min(1500 * Math.max(1, attempt), 5000)
 }
 
-export function qaScopeLabel(
-  scope: QaScope,
-  materialNames: Record<string, string> = {},
-  knowledgeNames: Record<string, string> = {},
-): string {
+export function qaScopeLabel(scope: QaScope, knowledgeNames: Record<string, string> = {}): string {
   if (scope.type === 'ALL_COURSE') return QA_SCOPE_TYPE_LABELS.ALL_COURSE
   if (scope.type === 'MATERIALS') {
-    const names = (scope.materialIds ?? []).map((id) => materialNames[id] ?? '指定资料')
-    return `${QA_SCOPE_TYPE_LABELS.MATERIALS}：${names.join('、')}`
+    return `${QA_SCOPE_TYPE_LABELS.MATERIALS}（${scope.materialIds?.length ?? 0} 份）`
   }
   const name = knowledgeNames[scope.knowledgePointId ?? ''] ?? ''
   return name

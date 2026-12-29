@@ -48,7 +48,7 @@ const permissionsKey = computed(() => mobileQaPermissionsKey(authStore.user))
 const courseId = ref('')
 const conversationId = ref('')
 const scope = ref<MobileQaScope>({ type: 'ALL_COURSE' })
-const scopeDisplayName = ref('')
+const knowledgePointName = ref('')
 const question = ref('')
 const copyError = ref('')
 const selectedCitation = ref<{ turn: MobileQaTurn, citation: MobileQaCitation } | null>(null)
@@ -59,7 +59,6 @@ const historyLoading = ref(false)
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollSeq = 0
-let pollAttempt = 0
 let visible = false
 let restoredScrollY = 0
 let contextEpoch = 0
@@ -98,7 +97,7 @@ const lastTurn = computed(() => turns.value[turns.value.length - 1] ?? null)
 const canSubmit = computed(() => {
   if (!canAsk.value || qaStore.submitting || qaStore.forbidden || !courseId.value)
     return false
-  if (conversationId.value && (!historyLoaded.value || historyFailed.value))
+  if (conversationId.value && (historyLoading.value || !historyLoaded.value || historyFailed.value))
     return false
   if (validateMobileQaQuestion(question.value))
     return false
@@ -114,10 +113,10 @@ const displayScopeLabel = computed(() => {
         materialIds: activeConversation.value.materialIds,
         knowledgePointId: activeConversation.value.scopeKnowledgePointId ?? undefined,
       },
-      scopeDisplayName.value || undefined,
+      knowledgePointName.value || undefined,
     )
   }
-  return mobileQaScopeLabel(scope.value, scopeDisplayName.value || undefined)
+  return mobileQaScopeLabel(scope.value, knowledgePointName.value || undefined)
 })
 const activeTurn = computed(() => turns.value.find(turn => isActiveMobileQaTurn(turn)) ?? null)
 const citationNeedsDismiss = computed(() => {
@@ -173,6 +172,7 @@ function updateConversationQuery(nextConversationId: string) {
     conversationId: nextConversationId,
   }
   delete nextQuery.fresh
+  delete nextQuery.materialName
   void router.replace({ path: routePath, query: nextQuery })
 }
 
@@ -201,7 +201,6 @@ function schedulePoll(turn: MobileQaTurn, attempt = 0) {
     && authStamp === authIdentityKey.value
     && courseId.value === targetCourse
     && conversationId.value === targetConversation
-  pollAttempt = attempt
   pollTimer = setTimeout(async () => {
     pollTimer = null
     if (!lifecycleCurrent() || seq !== pollSeq)
@@ -268,9 +267,18 @@ async function refresh() {
       qaStore.activeError = '当前账号没有查看会话详情的权限'
       return
     }
+    clearPoll()
     historyLoading.value = true
     historyFailed.value = false
-    const loaded = await qaStore.openConversation(targetCourse, targetConversation, isCurrent)
+    const loaded = await qaStore.openConversation(
+      targetCourse,
+      targetConversation,
+      isCurrent,
+      (confirmedQuestion) => {
+        if (question.value.trim() === confirmedQuestion)
+          question.value = ''
+      },
+    )
     if (!isCurrent())
       return
     historyLoading.value = false
@@ -306,7 +314,7 @@ function applyQuery(options: Record<string, unknown>): boolean {
   if (nextCourse === courseId.value && nextConversation === conversationId.value) {
     if (nextCourse) {
       scope.value = parseScope(options)
-      scopeDisplayName.value = readOption(options.materialName) || readOption(options.knowledgePointName)
+      knowledgePointName.value = readOption(options.knowledgePointName)
     }
     return false
   }
@@ -316,7 +324,7 @@ function applyQuery(options: Record<string, unknown>): boolean {
   conversationId.value = nextConversation
   courseId.value = nextCourse
   scope.value = parseScope(options)
-  scopeDisplayName.value = readOption(options.materialName) || readOption(options.knowledgePointName)
+  knowledgePointName.value = readOption(options.knowledgePointName)
   question.value = ''
   localActionError.value = ''
   copyError.value = ''
@@ -354,7 +362,7 @@ function isActionCurrent(
     && conversationId.value === targetConversation
 }
 
-async function sendQuestion() {
+async function sendQuestion(retry = false) {
   if (!canSubmit.value)
     return
   localActionError.value = ''
@@ -380,7 +388,7 @@ async function sendQuestion() {
       return
     }
     const lifecycleGuard = () => isPageLifecycleCurrent(context, authStamp)
-    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion, lifecycleGuard)
+    turn = await qaStore.submitFollowUp(targetCourse, targetQuestion, lifecycleGuard, retry)
     if (!turn)
       return
     if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
@@ -431,29 +439,22 @@ function isCurrentTurn(turn: MobileQaTurn): boolean {
 }
 
 async function stopTurn(turn: MobileQaTurn) {
-  if (!courseId.value || !canCancel.value || !isCurrentTurn(turn))
+  if (!courseId.value || !canCancel.value || qaStore.busyTurnId || !isCurrentTurn(turn))
     return
   const targetCourse = courseId.value
   const targetConversation = conversationId.value
   const context = contextEpoch
   const authStamp = authIdentityKey.value
   clearPoll()
-  const updated = await qaStore.stopTurn(
-    targetCourse,
-    turn.id,
-    () => isPageLifecycleCurrent(context, authStamp),
-  )
-  if (!isActionCurrent(context, authStamp, targetCourse, targetConversation))
+  const seq = refreshSeq
+  const isCurrent = () =>
+    seq === refreshSeq && isActionCurrent(context, authStamp, targetCourse, targetConversation)
+  await qaStore.stopTurn(targetCourse, turn.id, isCurrent)
+  if (!isCurrent())
     return
-  clearPoll()
-  if (updated?.protectedContent)
-    dismissCitationForProtection()
-  if (updated && isActiveMobileQaTurn(updated)) {
-    schedulePoll(updated, 1)
-  }
-  else if (!updated && isActiveMobileQaTurn(turn) && !qaStore.forbidden) {
-    schedulePoll(turn, 1)
-  }
+  const running = activeTurn.value
+  if (running && !qaStore.forbidden)
+    schedulePoll(running, 1)
 }
 
 async function retryLastTurn() {
@@ -464,7 +465,7 @@ async function retryLastTurn() {
     return
   question.value = target.question
   await nextTick()
-  await sendQuestion()
+  await sendQuestion(true)
 }
 
 async function copyTurn(turn: MobileQaTurn, withSources: boolean) {
@@ -538,7 +539,7 @@ function handleCitationForbidden(message?: string) {
   qaStore.handleForbidden(message, courseId.value)
 }
 
-async function handleCitationRestricted() {
+function handleCitationRestricted() {
   const targetCourse = courseId.value
   const targetConversation = conversationId.value
   const context = contextEpoch
@@ -546,25 +547,22 @@ async function handleCitationRestricted() {
   dismissCitationForProtection()
   clearPoll()
   // revalidateAfterRestriction 在第一个 await 前同步遮罩当前正文/引用/复制入口。
-  const revalidation = qaStore.revalidateAfterRestriction(
+  return qaStore.revalidateAfterRestriction(
     targetCourse,
     targetConversation,
     () => isActionCurrent(context, authStamp, targetCourse, targetConversation),
   )
-  const loaded = await revalidation
-  if (!isActionCurrent(context, authStamp, targetCourse, targetConversation)) {
-    return
-  }
-  if (qaStore.forbidden) {
+}
+
+watch(() => qaStore.restrictionRevalidating, (revalidating) => {
+  if (revalidating) {
     clearPoll()
     return
   }
-  if (loaded) {
-    const running = turns.value.find(turn => isActiveMobileQaTurn(turn))
-    if (running && !qaStore.busyTurnId)
-      schedulePoll(running)
-  }
-}
+  const running = activeTurn.value
+  if (running && !qaStore.busyTurnId && !qaStore.forbidden && !qaStore.activeError)
+    schedulePoll(running)
+})
 
 function openCitation(turn: MobileQaTurn, citation: MobileQaCitation) {
   if (!canQuery.value || turn.protectedContent || citation.masked || !citation.id || !isCurrentTurn(turn))
@@ -640,7 +638,7 @@ function resetForIdentityChange() {
   historyFailed.value = false
   historyLoading.value = false
   scope.value = { type: 'ALL_COURSE' }
-  scopeDisplayName.value = ''
+  knowledgePointName.value = ''
   courseId.value = ''
   conversationId.value = ''
   qaStore.reset()
@@ -658,9 +656,18 @@ watch(permissionsKey, (nextKey, previousKey) => {
 }, { flush: 'sync' })
 
 // #ifdef H5
+function removeLegacyMaterialName() {
+  if (!('materialName' in route.query))
+    return
+  const query = { ...route.query }
+  delete query.materialName
+  void router.replace({ path: routePath, query })
+}
+
 watch(() => route.query, async (query) => {
   if (!visible || route.path !== routePath)
     return
+  removeLegacyMaterialName()
   if (applyQuery(query as Record<string, unknown>)) {
     await onRouteReady()
   }
@@ -675,6 +682,7 @@ onShow(() => {
   visible = true
   // #ifdef H5
   if (route.path === routePath) {
+    removeLegacyMaterialName()
     applyQuery(route.query as Record<string, unknown>)
   }
   // #endif
@@ -703,7 +711,6 @@ defineExpose({
   courseId,
   conversationId,
   scope,
-  scopeDisplayName,
   question,
   turns,
   activeConversation,
@@ -819,7 +826,7 @@ defineExpose({
             class="m-0 h-40px flex-1 rounded-10px border-none bg-[#1f5e5b] text-13px text-white font-500"
             :disabled="!canSubmit"
             data-testid="qa-chat-send-btn"
-            @click="sendQuestion"
+            @click="sendQuestion()"
           >
             {{ qaStore.submitting ? '提交中…' : activeConversation ? '发送追问' : '开始提问' }}
           </button>

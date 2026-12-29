@@ -122,6 +122,7 @@ function query(testId: string): HTMLElement | null {
 }
 
 const defaultPermissions = [
+  'course:course:list',
   'course:qa:list',
   'course:qa:query',
   'course:qa:ask',
@@ -369,7 +370,7 @@ describe('qa hub page', () => {
     const auth = useAuthStore()
     auth.setSession('token', {
       ...auth.user!,
-      permissions: ['course:qa:list', 'course:qa:query', 'course:qa:ask', 'course:material:list'],
+      permissions: ['course:course:list', 'course:qa:list', 'course:qa:query', 'course:qa:ask', 'course:material:list'],
     })
     mockedMaterials.mockResolvedValue([makeMaterial('m1')])
     mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
@@ -383,7 +384,7 @@ describe('qa hub page', () => {
 
     auth.setSession('token', {
       ...auth.user!,
-      permissions: ['course:qa:list', 'course:qa:query', 'course:qa:ask'],
+      permissions: ['course:course:list', 'course:qa:list', 'course:qa:query', 'course:qa:ask'],
     })
     await flushAsync()
     // 真实权限收窄后旧课程/选课/历史缓存必须立即清空。
@@ -478,7 +479,7 @@ describe('qa hub page', () => {
     const auth = useAuthStore()
     auth.setSession('token', {
       ...auth.user!,
-      permissions: ['course:qa:list', 'course:qa:query', 'course:qa:ask'],
+      permissions: ['course:course:list', 'course:qa:list', 'course:qa:query', 'course:qa:ask'],
     })
     mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
     await mountPage()
@@ -501,7 +502,7 @@ describe('qa hub page', () => {
 
   it('allows list-only users to select a course and view history without query permission', async () => {
     const auth = useAuthStore()
-    auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list'] })
+    auth.setSession('token', { ...auth.user!, permissions: ['course:course:list', 'course:qa:list'] })
     mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
     await mountPage()
     expect(mockedCourses).toHaveBeenCalledTimes(1)
@@ -522,7 +523,7 @@ describe('qa hub page', () => {
 
   it('allows list+update without query to rename history without reading conversation detail', async () => {
     const auth = useAuthStore()
-    auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list', 'course:qa:update'] })
+    auth.setSession('token', { ...auth.user!, permissions: ['course:course:list', 'course:qa:list', 'course:qa:update'] })
     mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
     mockedRename.mockResolvedValueOnce({ ...makeConversation('c1'), title: '新标题' })
     await mountPage()
@@ -543,7 +544,7 @@ describe('qa hub page', () => {
 
   it('allows list+delete without query to confirm and delete history', async () => {
     const auth = useAuthStore()
-    auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list', 'course:qa:delete'] })
+    auth.setSession('token', { ...auth.user!, permissions: ['course:course:list', 'course:qa:list', 'course:qa:delete'] })
     mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
     mockedDelete.mockResolvedValueOnce()
     await mountPage()
@@ -558,9 +559,52 @@ describe('qa hub page', () => {
     expect(useMobileQaStore().forbidden).toBe(false)
   })
 
-  it('allows list+ask without query to open the scope sheet and navigate to chat without detail requests', async () => {
+  it('passes material IDs without material names when confirming a new scope', async () => {
+    mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
+    mockedMaterials.mockResolvedValue([makeMaterial('m1')])
+    await mountPage()
+    ;(query('qa-new-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-scope-materials') as HTMLButtonElement).click()
+    await flushAsync()
+    const option = query('qa-material-option-m1')
+    expect(option?.textContent).toContain('资料m1')
+    option!.click()
+    await flushAsync()
+    ;(query('qa-scope-confirm') as HTMLButtonElement).click()
+    expect(uni.navigateTo).toHaveBeenCalledWith({
+      url: '/pages/qa/chat?courseId=1&scopeType=MATERIALS&fresh=1&materialIds=m1',
+    })
+  })
+
+  it('skips the course picker request without course-list permission', async () => {
     const auth = useAuthStore()
     auth.setSession('token', { ...auth.user!, permissions: ['course:qa:list', 'course:qa:ask'] })
+    await mountPage()
+    expect(mockedCourses).not.toHaveBeenCalled()
+    expect(mockedList).not.toHaveBeenCalled()
+  })
+
+  it('selects a course and starts a new chat with ask but no history permission', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', { ...auth.user!, permissions: ['course:course:list', 'course:qa:ask'] })
+    mockedCourses.mockResolvedValue({ list: [makeCourse('1'), makeCourse('2')], total: 2 })
+    await mountPage()
+    query('qa-course-option-2')!.click()
+    await flushAsync()
+    expect(useMobileQaStore().courseId).toBe('2')
+    query('qa-new-btn')!.click()
+    await flushAsync()
+    query('qa-scope-confirm')!.click()
+    await flushAsync()
+    expect(uni.navigateTo).toHaveBeenCalledWith({ url: '/pages/qa/chat?courseId=2&scopeType=ALL_COURSE&fresh=1' })
+    expect(mockedList).not.toHaveBeenCalled()
+    expect(mockedConversation).not.toHaveBeenCalled()
+  })
+
+  it('allows list+ask without query to open the scope sheet and navigate to chat without detail requests', async () => {
+    const auth = useAuthStore()
+    auth.setSession('token', { ...auth.user!, permissions: ['course:course:list', 'course:qa:list', 'course:qa:ask'] })
     mockedCourses.mockResolvedValue({ list: [makeCourse('1')], total: 1 })
     await mountPage()
     ;(query('qa-new-btn') as HTMLButtonElement).click()

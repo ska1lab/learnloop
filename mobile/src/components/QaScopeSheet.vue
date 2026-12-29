@@ -18,7 +18,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  confirm: [scope: MobileQaScope, materialName?: string, knowledgePointName?: string]
+  confirm: [scope: MobileQaScope, knowledgePointName?: string]
 }>()
 
 const scopeType = ref<MobileQaScopeType>('ALL_COURSE')
@@ -66,13 +66,10 @@ function confirm() {
   if (validation.value)
     return
   const normalized = normalizeMobileQaScope(scope.value)
-  const materialName = normalized.type === 'MATERIALS'
-    ? props.materials.find(item => item.id === normalized.materialIds?.[0])?.name
-    : undefined
   const knowledgePointName = normalized.type === 'KNOWLEDGE_POINT'
     ? props.knowledgePoints.find(item => item.id === normalized.knowledgePointId)?.name
     : undefined
-  emit('confirm', normalized, materialName, knowledgePointName)
+  emit('confirm', normalized, knowledgePointName)
 }
 </script>
 

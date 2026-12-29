@@ -90,13 +90,11 @@ async function run() {
   const seq = ++runSeq
   const targetCourse = props.courseId
   const targetAuth = authContextKey.value
-  const targetPermissions = permissionsKey.value
   const isCurrent = () =>
     !unmounted &&
     seq === runSeq &&
     props.courseId === targetCourse &&
-    authContextKey.value === targetAuth &&
-    permissionsKey.value === targetPermissions
+    authContextKey.value === targetAuth
   loading.value = true
   error.value = ''
   try {
@@ -115,8 +113,7 @@ async function run() {
     }
     error.value = describeQaError(err, '检索诊断失败')
   } finally {
-    if (seq === runSeq && authContextKey.value === targetAuth && props.courseId === targetCourse)
-      loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

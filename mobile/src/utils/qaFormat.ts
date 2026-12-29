@@ -177,16 +177,13 @@ export function splitMobileQaAnswerCitations(
   return segments
 }
 
-export function mobileQaScopeLabel(scope: MobileQaScope, materialName?: string): string {
+export function mobileQaScopeLabel(scope: MobileQaScope, knowledgePointName?: string): string {
   if (scope.type === 'ALL_COURSE')
     return MOBILE_QA_SCOPE_LABELS.ALL_COURSE
-  if (scope.type === 'MATERIALS') {
-    if (materialName)
-      return `${MOBILE_QA_SCOPE_LABELS.MATERIALS}：${materialName}`
-    return `${MOBILE_QA_SCOPE_LABELS.MATERIALS}（${(scope.materialIds ?? []).length} 份）`
-  }
-  if (materialName)
-    return `${MOBILE_QA_SCOPE_LABELS.KNOWLEDGE_POINT}：${materialName}`
+  if (scope.type === 'MATERIALS')
+    return `${MOBILE_QA_SCOPE_LABELS.MATERIALS}（${scope.materialIds?.length ?? 0} 份）`
+  if (knowledgePointName)
+    return `${MOBILE_QA_SCOPE_LABELS.KNOWLEDGE_POINT}：${knowledgePointName}`
   return MOBILE_QA_SCOPE_LABELS.KNOWLEDGE_POINT
 }
 

@@ -32,6 +32,8 @@ export const ROUTE_NAMES = {
 
 export type AppRouteName = (typeof ROUTE_NAMES)[keyof typeof ROUTE_NAMES]
 
+const QA_ENTRY_PERMISSIONS = ['course:qa:list', 'course:qa:ask', 'course:rag:test'] as const
+
 export interface AppPageDefinition {
   /** 相对于父路由（或根路径）的路由 path */
   path: string
@@ -45,6 +47,9 @@ export interface AppPageDefinition {
   allowedUserTypes?: Array<'teacher' | 'admin'>
   /** 访问该路由所需的后端权限标识 */
   requiredPermission?: string
+  /** 除必需权限外，至少持有其中一项操作权限 */
+  anyPermission?: readonly string[]
+  allPermissions?: readonly string[]
   /** 规划中的后端接口前缀（占位页展示） */
   apiPrefix?: string
   /** 设计硬约束说明（占位页展示） */
@@ -133,7 +138,8 @@ export const APP_PAGES = {
     title: '课程问答',
     group: '课程管理',
     allowedUserTypes: ['teacher'],
-    requiredPermission: 'course:qa:list',
+    requiredPermission: 'course:course:query',
+    anyPermission: QA_ENTRY_PERMISSIONS,
     apiPrefix: '/api/web/courses/:courseId/conversations',
     constraint: '检索前校验课程成员与资料可见性；回答仅展示服务端引用并按当前权限实时保护',
     summary: '课程问答历史、提问范围、追问、引用原文定位与教师检索诊断。',
@@ -234,7 +240,8 @@ export const APP_PAGES = {
     title: '课程问答',
     group: '课程资源与答疑',
     allowedUserTypes: ['teacher'],
-    requiredPermission: 'course:qa:list',
+    allPermissions: ['course:course:list', 'course:course:query'],
+    anyPermission: QA_ENTRY_PERMISSIONS,
     apiPrefix: '/api/web/courses/:courseId/conversations',
     constraint: '先选择授权课程；检索前校验课程成员关系，引用按当前权限实时保护',
     summary: '先选择一门授权授课课程，再进入课程问答完成试问、追问、引用核对与检索诊断。',
@@ -333,6 +340,8 @@ export function toRouteMeta(name: AppRouteName) {
     ...(page.requiredPermission !== undefined
       ? { requiredPermission: page.requiredPermission }
       : {}),
+    ...(page.allPermissions !== undefined ? { allPermissions: page.allPermissions } : {}),
+    ...(page.anyPermission !== undefined ? { anyPermission: page.anyPermission } : {}),
     ...(page.apiPrefix !== undefined ? { apiPrefix: page.apiPrefix } : {}),
     ...(page.constraint !== undefined ? { constraint: page.constraint } : {}),
     ...(page.summary !== undefined ? { summary: page.summary } : {}),

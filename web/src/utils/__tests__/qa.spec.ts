@@ -76,8 +76,9 @@ describe('qa utils', () => {
   })
 
   it('formats scope labels and backed-off poll delays', () => {
-    expect(qaScopeLabel({ type: 'MATERIALS', materialIds: ['1'] }, { '1': '讲义' })).toBe(
-      '指定资料：讲义',
+    expect(qaScopeLabel({ type: 'MATERIALS', materialIds: ['1'] })).toBe('指定资料（1 份）')
+    expect(qaScopeLabel({ type: 'KNOWLEDGE_POINT', knowledgePointId: '2' }, { '2': '索引' })).toBe(
+      '指定知识点：索引',
     )
     expect(qaScopeLabel({ type: 'ALL_COURSE' })).toBe('全课资料')
     expect(qaPollDelayMs(1)).toBe(1500)

@@ -7,6 +7,7 @@ import { createSSRApp, effectScope, nextTick, reactive, ssrContextKey, unref } f
 import * as materialApi from '@/api/materials'
 import { createHttpError } from '@/http/tools/enum'
 import MaterialDetail from '@/pages/course/material-detail.vue'
+import { useAuthStore } from '@/store/auth'
 import { useMobileMaterialsStore } from '@/store/mobileMaterials'
 import * as pdfPreview from '@/utils/pdfPreview'
 
@@ -163,6 +164,25 @@ describe('materialDetail page', () => {
     scope.stop()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('navigates to material-scoped QA with its ID and without its name', async () => {
+    useAuthStore().setSession('token', {
+      username: 'S001',
+      displayName: '学生',
+      role: 'student',
+      userType: 'student',
+      permissions: ['course:qa:ask'],
+    })
+    mockedDetail.mockResolvedValueOnce(makeDetail())
+    const navigateTo = vi.fn()
+    vi.stubGlobal('uni', { ...uni, navigateTo })
+    const page = setupPage({ courseId: '101', materialId: 'm1' })
+    await vi.waitFor(() => expect(useMobileMaterialsStore().currentDetail?.id).toBe('m1'))
+    page.askAboutMaterial()
+    expect(navigateTo).toHaveBeenCalledExactlyOnceWith({
+      url: '/pages/qa/chat?courseId=101&scopeType=MATERIALS&materialIds=m1&fresh=1',
+    })
   })
 
   it('loads detail and TXT/Markdown original as plain UTF-8 text without HTML execution', async () => {

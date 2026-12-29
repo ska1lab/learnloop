@@ -101,6 +101,32 @@ describe('QaRetrievalDiagnosticPanel context guards', () => {
     vi.restoreAllMocks()
   })
 
+  it('preserves results on added permissions and honors a current forbidden response', async () => {
+    const onForbidden = vi.fn()
+    mountPanel(onForbidden)
+    mockedRun.mockResolvedValueOnce(makeResult('首次检索', '受限结果'))
+    await askDiagnostic('首次检索')
+    expect(container.textContent).toContain('受限结果')
+
+    const pending = deferred<QaRetrievalTestResult>()
+    mockedRun.mockReturnValueOnce(pending.promise)
+    await askDiagnostic('再次检索')
+    const auth = useAuthStore()
+    auth.setSession('renewed-token', {
+      ...auth.user!,
+      permissions: [...(auth.user?.permissions ?? []), 'course:qa:query'],
+    })
+    await flush()
+    expect(container.textContent).toContain('受限结果')
+    pending.reject(
+      new ApiError({ kind: 'forbidden', code: 403, httpStatus: 403, message: '课程访问已撤销' }),
+    )
+    await flush()
+    expect(container.textContent).not.toContain('受限结果')
+    expect(onForbidden).toHaveBeenCalledOnce()
+    expect(onForbidden).toHaveBeenCalledWith('课程访问已撤销')
+  })
+
   function mountPanel(onForbidden = vi.fn()) {
     app = createApp(QaRetrievalDiagnosticPanel, {
       courseId: '10',

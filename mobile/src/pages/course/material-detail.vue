@@ -549,7 +549,7 @@ function askAboutMaterial() {
     return
   closePreview()
   uni.navigateTo({
-    url: `/pages/qa/chat?courseId=${encodeURIComponent(courseId.value)}&scopeType=MATERIALS&materialIds=${encodeURIComponent(current.id)}&materialName=${encodeURIComponent(current.name)}&fresh=1`,
+    url: `/pages/qa/chat?courseId=${encodeURIComponent(courseId.value)}&scopeType=MATERIALS&materialIds=${encodeURIComponent(current.id)}&fresh=1`,
   })
 }
 

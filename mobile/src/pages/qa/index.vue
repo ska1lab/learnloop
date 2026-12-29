@@ -51,6 +51,7 @@ const permissionsKey = computed(() => mobileQaPermissionsKey(authStore.user))
 const canList = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:list'))
 const canQuery = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:query'))
 const canAsk = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:ask'))
+const canListCourses = computed(() => (authStore.user?.permissions ?? []).includes('course:course:list'))
 const canUpdate = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:update'))
 const canDelete = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:delete'))
 const optionsLoading = ref(false)
@@ -85,7 +86,7 @@ function appendCourses(list: MobileCourseCard[]) {
 }
 
 async function loadCourses(mode: 'first' | 'more' = 'first') {
-  if (!canList.value)
+  if (!canListCourses.value || (!canList.value && !canAsk.value))
     return
   const loadMore = mode === 'more'
   if (loadMore) {
@@ -166,7 +167,7 @@ async function loadCourses(mode: 'first' | 'more' = 'first') {
     if (nextId !== selectedCourseId.value) {
       await selectCourse(nextId)
     }
-    else if (nextId) {
+    else if (nextId && canList.value) {
       qaStore.pageNo = 1
       await qaStore.loadConversations(nextId)
     }
@@ -207,18 +208,19 @@ async function selectCourse(courseId: string) {
   }
   rememberCourse(courseId)
   qaStore.setCourse(courseId)
-  await qaStore.loadConversations(courseId)
+  if (canList.value)
+    await qaStore.loadConversations(courseId)
 }
 
 async function searchConversations() {
-  if (!selectedCourseId.value)
+  if (!canList.value || !selectedCourseId.value)
     return
   qaStore.pageNo = 1
   await qaStore.loadConversations(selectedCourseId.value)
 }
 
 async function loadMoreConversations() {
-  if (!selectedCourseId.value || qaStore.listLoading || qaStore.pageNo >= qaStore.totalPages)
+  if (!canList.value || !selectedCourseId.value || qaStore.listLoading || qaStore.pageNo >= qaStore.totalPages)
     return
   qaStore.pageNo += 1
   await qaStore.loadConversations(selectedCourseId.value)
@@ -345,7 +347,7 @@ function buildChatUrl(params: Record<string, string>) {
   return `/pages/qa/chat?${query}`
 }
 
-function handleScopeConfirm(scope: MobileQaScope, materialName?: string, knowledgePointName?: string) {
+function handleScopeConfirm(scope: MobileQaScope, knowledgePointName?: string) {
   if (!selectedCourseId.value)
     return
   scopeSheetOpen.value = false
@@ -356,8 +358,6 @@ function handleScopeConfirm(scope: MobileQaScope, materialName?: string, knowled
   }
   if (scope.type === 'MATERIALS') {
     params.materialIds = (scope.materialIds ?? []).join(',')
-    if (materialName)
-      params.materialName = materialName
   }
   else if (scope.type === 'KNOWLEDGE_POINT') {
     params.knowledgePointId = scope.knowledgePointId ?? ''
@@ -504,7 +504,7 @@ onShow(() => {
     </view>
 
     <!-- 课程选择 -->
-    <view class="ll-card mb-3 p-4" data-testid="qa-course-picker">
+    <view v-if="canAsk || canList" class="ll-card mb-3 p-4" data-testid="qa-course-picker">
       <view class="mb-2 text-13px text-[#17211f] font-600">
         选择课程
       </view>
@@ -517,7 +517,10 @@ onShow(() => {
           重试
         </button>
       </view>
-      <view v-if="!coursesLoading && !coursesError && courses.length === 0" class="text-12px text-[#5a6663]" data-testid="qa-courses-empty">
+      <view v-if="!canListCourses" class="text-12px text-[#5a6663]">
+        当前账号没有查看课程列表的权限
+      </view>
+      <view v-else-if="!coursesLoading && !coursesError && courses.length === 0" class="text-12px text-[#5a6663]" data-testid="qa-courses-empty">
         当前没有可访问的课程
       </view>
       <view v-else-if="courses.length > 0" class="flex flex-wrap gap-2">
@@ -560,7 +563,7 @@ onShow(() => {
       </button>
     </view>
 
-    <template v-else>
+    <template v-else-if="canList">
       <!-- 搜索 -->
       <view class="ll-card mb-3 flex items-center gap-2 p-3">
         <input

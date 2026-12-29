@@ -24,6 +24,8 @@ export interface AccessRule {
   allowedUserTypes?: Array<'teacher' | 'admin'>
   /** 所需操作权限（未设置则不额外要求系统管理权限） */
   requiredPermission?: string
+  allPermissions?: readonly string[]
+  anyPermission?: readonly string[]
 }
 
 export interface NavItem extends AccessRule {
@@ -52,11 +54,13 @@ export interface WorkbenchShortcut extends AccessRule {
   implemented?: boolean
 }
 
-function getPageAccessRule(routeName: AppRouteName): AccessRule {
+export function getPageAccessRule(routeName: AppRouteName): AccessRule {
   const page: AppPageDefinition = APP_PAGES[routeName]
   return {
     ...(page.allowedUserTypes ? { allowedUserTypes: [...page.allowedUserTypes] } : {}),
     ...(page.requiredPermission ? { requiredPermission: page.requiredPermission } : {}),
+    ...(page.allPermissions ? { allPermissions: page.allPermissions } : {}),
+    ...(page.anyPermission ? { anyPermission: page.anyPermission } : {}),
   }
 }
 
@@ -199,13 +203,14 @@ export function canAccessEntry(user: UserInfo | null, rule: AccessRule): boolean
       return false
     }
   }
-  if (rule.requiredPermission) {
-    const perms = user.permissions ?? []
-    if (!perms.includes(rule.requiredPermission)) {
-      return false
-    }
+  const permissions = user.permissions ?? []
+  if (rule.requiredPermission && !permissions.includes(rule.requiredPermission)) {
+    return false
   }
-  return true
+  if (rule.allPermissions?.some((permission) => !permissions.includes(permission))) return false
+  return (
+    !rule.anyPermission || rule.anyPermission.some((permission) => permissions.includes(permission))
+  )
 }
 
 export function getVisibleNavGroups(user: UserInfo | null): NavGroup[] {

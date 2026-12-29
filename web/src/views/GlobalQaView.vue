@@ -14,7 +14,8 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { ROUTE_NAMES } from '@/config/pages'
+import { canAccessEntry } from '@/config/navigation'
+import { APP_PAGES, ROUTE_NAMES } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
 import { formatCourseRole, formatCourseSemester, type CourseCard } from '@/types/course'
 
@@ -36,6 +37,7 @@ const retryMode = ref<'first' | 'more'>('first')
 let loadSeq = 0
 
 async function loadCourses(mode: 'first' | 'more' = 'first') {
+  if (!canAccessEntry(authStore.user, APP_PAGES[ROUTE_NAMES.qa])) return
   const loadMore = mode === 'more'
   if (loadMore) {
     if (loading.value || loadingMore.value || courses.value.length >= total.value) return

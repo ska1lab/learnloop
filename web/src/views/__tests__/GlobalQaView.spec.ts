@@ -78,7 +78,7 @@ describe('GlobalQaView course pagination', () => {
       role: 'teacher',
       userType: 'teacher',
       roles: ['teacher'],
-      permissions: ['course:course:query'],
+      permissions: ['course:course:list', 'course:course:query', 'course:qa:list'],
     })
   })
 

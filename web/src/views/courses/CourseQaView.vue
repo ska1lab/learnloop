@@ -121,9 +121,6 @@ let activeAbort: AbortController | null = null
 let unmounted = false
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
-const materialNames = computed(() =>
-  Object.fromEntries(materials.value.map((item) => [item.id, item.name])),
-)
 const knowledgeNames = computed(() =>
   Object.fromEntries(
     knowledgePoints.value
@@ -150,7 +147,14 @@ const activeTurn = computed(() => turns.value.find((turn) => isActiveQaTurn(turn
 const lastTurn = computed(() => turns.value[turns.value.length - 1] ?? null)
 
 const createKeyState = ref<{ fingerprint: string; key: string } | null>(null)
-const turnKeyState = ref<{ fingerprint: string; key: string } | null>(null)
+interface PendingFollowUp {
+  question: string
+  key: string
+  priorTurnIds: Set<string>
+  acceptedTurnId?: string
+}
+const pendingFollowUps = new Map<string, PendingFollowUp>()
+const followUpId = (course: string, conversation: string) => `${course}:${conversation}`
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
@@ -202,7 +206,7 @@ function conversationScope(item: QaConversationSummary): QaScope {
 }
 
 function historyScopeLabel(item: QaConversationSummary): string {
-  return qaScopeLabel(conversationScope(item), materialNames.value, knowledgeNames.value)
+  return qaScopeLabel(conversationScope(item), knowledgeNames.value)
 }
 
 function readRouteConversationId(): string {
@@ -250,6 +254,10 @@ function abortActive() {
 
 function handleForbidden(message?: string) {
   forbidden.value = true
+  createKeyState.value = null
+  for (const id of pendingFollowUps.keys()) {
+    if (id.startsWith(`${courseId.value}:`)) pendingFollowUps.delete(id)
+  }
   forbiddenMessage.value = message || '无权访问该课程问答，或已不再是该课程成员（403）'
   listSeq += 1
   optionSeq += 1
@@ -454,6 +462,21 @@ function replaceTurn(updated: QaTurnVO) {
   turns.value.push(updated)
 }
 
+function applyProtectedTurn(updated: QaTurnVO, stale: boolean) {
+  const current = turns.value.find((item) => item.id === updated.id)
+  if (!current) return
+  // 权限结论仍有效，但迟到的状态不得覆盖更新的轮次。
+  const base = stale || (!isActiveQaTurn(current) && isActiveQaTurn(updated)) ? current : updated
+  replaceTurn(
+    maskQaTurn({
+      ...base,
+      protectionReason: updated.protectionReason,
+      protectionMessage: updated.protectionMessage,
+    }),
+  )
+  startRestrictionRevalidation()
+}
+
 function schedulePoll(turn: QaTurnVO, attempt = 0) {
   if (!canQuery.value) {
     clearPoll()
@@ -470,36 +493,29 @@ function schedulePoll(turn: QaTurnVO, attempt = 0) {
     const targetCourse = courseId.value
     const targetConversation = activeConversation.value?.id
     const authStamp = authIdentityKey.value
+    const contextSeq = activeSeq
     if (!targetConversation) return
+    const isCurrent = () =>
+      !unmounted &&
+      contextSeq === activeSeq &&
+      authStamp === authIdentityKey.value &&
+      courseId.value === targetCourse &&
+      activeConversation.value?.id === targetConversation
     pollTimer = setTimeout(async () => {
       pollTimer = null
-      if (
-        unmounted ||
-        seq !== pollSeq ||
-        authStamp !== authIdentityKey.value ||
-        courseId.value !== targetCourse ||
-        activeConversation.value?.id !== targetConversation
-      )
-        return
+      if (!isCurrent() || seq !== pollSeq) return
       try {
         const updated = await fetchQaTurnApi(targetCourse, targetConversation, turn.id)
-        if (
-          unmounted ||
-          seq !== pollSeq ||
-          authStamp !== authIdentityKey.value ||
-          courseId.value !== targetCourse ||
-          activeConversation.value?.id !== targetConversation
-        )
-          return
+        if (!isCurrent()) return
         if (!isTurnForRequest(updated, targetCourse, targetConversation, turn.id)) {
-          activeError.value = '服务端返回的轮次数据与当前课程或会话不一致'
+          if (seq === pollSeq) activeError.value = '服务端返回的轮次数据与当前课程或会话不一致'
           return
         }
         if (updated.protectedContent) {
-          replaceTurn(updated)
-          startRestrictionRevalidation()
+          applyProtectedTurn(updated, seq !== pollSeq)
           return
         }
+        if (seq !== pollSeq) return
         activeError.value = ''
         replaceTurn(updated)
         if (isActiveQaTurn(updated)) {
@@ -508,19 +524,12 @@ function schedulePoll(turn: QaTurnVO, attempt = 0) {
           void loadConversations(false)
         }
       } catch (err) {
-        if (
-          unmounted ||
-          seq !== pollSeq ||
-          authStamp !== authIdentityKey.value ||
-          courseId.value !== targetCourse ||
-          activeConversation.value?.id !== targetConversation
-        )
-          return
-        if (isApiError(err) && err.kind === 'canceled') return
+        if (!isCurrent()) return
         if (isApiError(err) && err.kind === 'forbidden') {
           handleForbidden(err.message)
           return
         }
+        if (seq !== pollSeq || (isApiError(err) && err.kind === 'canceled')) return
         activeError.value = describeQaError(err, '刷新问答状态失败，请稍后重试')
         const transient =
           isApiError(err) &&
@@ -718,6 +727,19 @@ async function openConversation(item: QaConversationSummary) {
       activeError.value = '服务端返回的会话数据与当前课程或会话不一致'
       return
     }
+    const id = followUpId(targetCourse, item.id)
+    const pending = pendingFollowUps.get(id)
+    if (
+      pending &&
+      detail.turns.some((turn) =>
+        pending.acceptedTurnId
+          ? turn.id === pending.acceptedTurnId
+          : turn.question === pending.question && !pending.priorTurnIds.has(turn.id),
+      )
+    ) {
+      pendingFollowUps.delete(id)
+      if (question.value.trim() === pending.question) question.value = ''
+    }
     historyGuardId.value = ''
     activeConversation.value = detail.conversation
     turns.value = detail.turns
@@ -768,7 +790,7 @@ function startNewConversation() {
   createKeyState.value = null
 }
 
-async function submitQuestion() {
+async function submitQuestion(retry = false) {
   if (historyGuardId.value) {
     actionError.value = '历史会话尚未加载成功，请稍后重试刷新'
     return
@@ -825,7 +847,6 @@ async function submitQuestion() {
       turns.value = [started.turn]
       syncConversationQuery(started.conversation.id)
       question.value = ''
-      turnKeyState.value = null
       notice.value = '已创建会话并提交问题'
       void loadConversations(false)
       if (started.turn.protectedContent) {
@@ -835,13 +856,20 @@ async function submitQuestion() {
       }
     } else {
       const conversationId = targetConversationId
-      const fingerprint = `${conversationId}:${trimmed}`
-      const key =
-        turnKeyState.value?.fingerprint === fingerprint
-          ? turnKeyState.value.key
-          : createQaIdempotencyKey('qa-turn')
-      turnKeyState.value = { fingerprint, key }
-      const created = await submitQaTurnApi(targetCourse, conversationId, trimmed, key)
+      const id = followUpId(targetCourse, conversationId)
+      const previous = pendingFollowUps.get(id)
+      const request: PendingFollowUp =
+        !retry && previous?.question === trimmed
+          ? previous
+          : {
+              question: trimmed,
+              key: createQaIdempotencyKey('qa-turn'),
+              priorTurnIds: new Set(turns.value.map((turn) => turn.id)),
+            }
+      pendingFollowUps.set(id, request)
+      const created = await submitQaTurnApi(targetCourse, conversationId, trimmed, request.key)
+      const valid = isTurnForConversation(created, targetCourse, conversationId)
+      if (valid && pendingFollowUps.get(id) === request) request.acceptedTurnId = created.id
       if (
         unmounted ||
         courseId.value !== targetCourse ||
@@ -850,11 +878,11 @@ async function submitQuestion() {
         activeConversation.value?.id !== conversationId
       )
         return
-      if (!isTurnForConversation(created, targetCourse, conversationId)) {
+      if (!valid) {
         actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
         return
       }
-      turnKeyState.value = null
+      pendingFollowUps.delete(id)
       replaceTurn(created)
       question.value = ''
       notice.value = '已提交追问'
@@ -890,18 +918,19 @@ async function stopTurn(turn: QaTurnVO) {
   const targetConversation = activeConversation.value.id
   const targetTurn = turn.id
   const authStamp = authIdentityKey.value
+  const contextSeq = activeSeq
+  const isCurrent = () =>
+    !unmounted &&
+    contextSeq === activeSeq &&
+    authStamp === authIdentityKey.value &&
+    courseId.value === targetCourse &&
+    activeConversation.value?.id === targetConversation
   clearPoll()
-  busyTurnId.value = turn.id
+  busyTurnId.value = targetTurn
   actionError.value = ''
   try {
     const updated = await cancelQaTurnApi(targetCourse, targetConversation, targetTurn)
-    if (
-      unmounted ||
-      authStamp !== authIdentityKey.value ||
-      courseId.value !== targetCourse ||
-      activeConversation.value?.id !== targetConversation
-    )
-      return
+    if (!isCurrent()) return
     if (!isTurnForRequest(updated, targetCourse, targetConversation, targetTurn)) {
       actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
       return
@@ -912,13 +941,7 @@ async function stopTurn(turn: QaTurnVO) {
     notice.value = '已请求停止当前问答'
     if (updated.protectedContent) startRestrictionRevalidation()
   } catch (err) {
-    if (
-      unmounted ||
-      authStamp !== authIdentityKey.value ||
-      courseId.value !== targetCourse ||
-      activeConversation.value?.id !== targetConversation
-    )
-      return
+    if (!isCurrent()) return
     if (isApiError(err) && err.kind === 'forbidden') {
       handleForbidden(err.message)
       return
@@ -927,14 +950,7 @@ async function stopTurn(turn: QaTurnVO) {
     const current = turns.value.find((item) => item.id === targetTurn)
     if (current && isActiveQaTurn(current)) schedulePoll(current, 1)
   } finally {
-    if (
-      !unmounted &&
-      courseId.value === targetCourse &&
-      activeConversation.value?.id === targetConversation &&
-      busyTurnId.value === targetTurn
-    ) {
-      busyTurnId.value = ''
-    }
+    if (isCurrent() && busyTurnId.value === targetTurn) busyTurnId.value = ''
   }
 }
 
@@ -943,7 +959,7 @@ async function retryLastTurn() {
   if (!target || !activeConversation.value || submitting.value || historyGuardId.value) return
   question.value = target.question
   await nextTick()
-  await submitQuestion()
+  await submitQuestion(true)
 }
 
 async function removeConversation(item: QaConversationSummary) {
@@ -958,7 +974,9 @@ async function removeConversation(item: QaConversationSummary) {
   actionError.value = ''
   try {
     await deleteQaConversationApi(targetCourse, item.id)
-    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
+    if (unmounted || authStamp !== authIdentityKey.value) return
+    pendingFollowUps.delete(followUpId(targetCourse, item.id))
+    if (courseId.value !== targetCourse) return
     if (
       activeConversation.value?.id === item.id ||
       turns.value.some((turn) => turn.conversationId === item.id)
@@ -1015,33 +1033,35 @@ async function renameConversation(item: QaConversationSummary) {
 }
 
 async function copyTurn(turn: QaTurnVO, withSources: boolean) {
-  if (!canQuery.value || !turns.value.some((item) => item.id === turn.id)) return
+  const targetConversationId = activeConversation.value?.id
+  if (!targetConversationId || !canQuery.value || !turns.value.some((item) => item.id === turn.id))
+    return
   const targetCourse = courseId.value
-  const targetConversationId = activeConversation.value?.id ?? turn.conversationId
   const revision = turnRevision
+  const contextSeq = activeSeq
   const authStamp = authIdentityKey.value
+  const isCurrent = () =>
+    !unmounted &&
+    contextSeq === activeSeq &&
+    authStamp === authIdentityKey.value &&
+    courseId.value === targetCourse &&
+    activeConversation.value?.id === targetConversationId
   actionError.value = ''
   try {
     // 复制前重新拉取轮次，按当前权限复核是否仍可查看正文。
     const latest = await fetchQaTurnApi(targetCourse, targetConversationId, turn.id)
-    if (
-      unmounted ||
-      authStamp !== authIdentityKey.value ||
-      revision !== turnRevision ||
-      courseId.value !== targetCourse ||
-      activeConversation.value?.id !== targetConversationId
-    )
-      return
+    if (!isCurrent()) return
     if (!isTurnForRequest(latest, targetCourse, targetConversationId, turn.id)) {
-      actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
+      if (revision === turnRevision)
+        actionError.value = '服务端返回的轮次数据与当前课程或会话不一致'
       return
     }
     if (latest.protectedContent) {
-      replaceTurn(latest)
-      startRestrictionRevalidation()
+      applyProtectedTurn(latest, revision !== turnRevision)
       actionError.value = '当前回答受保护，无法复制'
       return
     }
+    if (revision !== turnRevision) return
     const existing = turns.value.find((item) => item.id === latest.id)
     const safe = preserveQaProtection(existing, latest)
     replaceTurn(safe)
@@ -1062,29 +1082,14 @@ async function copyTurn(turn: QaTurnVO, withSources: boolean) {
       return
     }
     await navigator.clipboard.writeText(text)
-    if (
-      unmounted ||
-      authStamp !== authIdentityKey.value ||
-      revision !== turnRevision ||
-      courseId.value !== targetCourse ||
-      activeConversation.value?.id !== targetConversationId
-    )
-      return
-    notice.value = '已复制到剪贴板'
+    if (isCurrent() && revision === turnRevision) notice.value = '已复制到剪贴板'
   } catch (err) {
-    if (
-      unmounted ||
-      authStamp !== authIdentityKey.value ||
-      revision !== turnRevision ||
-      courseId.value !== targetCourse ||
-      activeConversation.value?.id !== targetConversationId
-    )
-      return
+    if (!isCurrent()) return
     if (isApiError(err) && err.kind === 'forbidden') {
       handleForbidden(err.message)
       return
     }
-    actionError.value = describeQaError(err, '复制失败，请重试')
+    if (revision === turnRevision) actionError.value = describeQaError(err, '复制失败，请重试')
   }
 }
 
@@ -1130,7 +1135,7 @@ function resetLocalForIdentityChange() {
   optionsError.value = ''
   historyGuardId.value = ''
   createKeyState.value = null
-  turnKeyState.value = null
+  pendingFollowUps.clear()
   syncConversationQuery(null)
 }
 
@@ -1187,7 +1192,6 @@ watch(
     optionsError.value = ''
     historyGuardId.value = ''
     createKeyState.value = null
-    turnKeyState.value = null
     resetInFlightState()
     if (!courseId.value) return
     void loadConversations()
@@ -1285,8 +1289,9 @@ onBeforeUnmount(() => {
         <AlertDescription>{{ notice }}</AlertDescription>
       </Alert>
 
-      <div class="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+      <div class="grid gap-4" :class="{ 'lg:grid-cols-[280px_minmax(0,1fr)]': canList }">
         <aside
+          v-if="canList"
           class="flex flex-col gap-3 rounded-xl border border-border bg-card p-3"
           data-testid="qa-history-panel"
         >
@@ -1414,9 +1419,7 @@ onBeforeUnmount(() => {
                 {{ activeConversation ? activeConversation.title : '新建课程问答会话' }}
               </h2>
               <Badge v-if="activeConversation" variant="outline" data-testid="qa-active-scope">
-                {{
-                  qaScopeLabel(conversationScope(activeConversation), materialNames, knowledgeNames)
-                }}
+                {{ historyScopeLabel(activeConversation) }}
               </Badge>
             </div>
 
@@ -1444,7 +1447,7 @@ onBeforeUnmount(() => {
                 class="rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
                 placeholder="输入你想问的课程问题..."
                 data-testid="qa-question-input"
-                @keydown.ctrl.enter.prevent="submitQuestion"
+                @keydown.ctrl.enter.prevent="submitQuestion()"
               />
             </label>
 
@@ -1454,7 +1457,7 @@ onBeforeUnmount(() => {
                 size="sm"
                 :disabled="!canSubmit"
                 data-testid="qa-send-btn"
-                @click="submitQuestion"
+                @click="submitQuestion()"
               >
                 <Loader2 v-if="submitting" class="size-3.5 animate-spin" />
                 <span>{{
