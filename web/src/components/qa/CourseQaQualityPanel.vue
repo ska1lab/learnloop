@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useAuthStore } from '@/stores/auth'
 import type { CourseQaQualityPreset, CourseQaQualityVO } from '@/types/qa'
 import { isApiError } from '@/utils/request'
 
@@ -18,6 +19,16 @@ const props = defineProps<{
 const emit = defineEmits<{
   forbidden: [message?: string]
 }>()
+
+const authStore = useAuthStore()
+const authScopeKey = computed(() =>
+  [
+    authStore.user?.id ?? '',
+    authStore.loginEpoch,
+    (authStore.user?.permissions ?? []).includes('course:qa:quality') ? '1' : '0',
+  ].join('|'),
+)
+let unmounted = false
 
 const preset = ref<CourseQaQualityPreset>('LAST_7_DAYS')
 const fromDate = ref('')
@@ -69,6 +80,7 @@ async function loadQuality() {
   }
   abortInFlight()
   const mySeq = seq
+  const stamp = authScopeKey.value
   const controller = new AbortController()
   abortController = controller
   loading.value = true
@@ -80,10 +92,11 @@ async function loadQuality() {
         : { preset: preset.value },
       controller.signal,
     )
-    if (mySeq !== seq) return
+    if (unmounted || mySeq !== seq || stamp !== authScopeKey.value) return
     quality.value = data
   } catch (err) {
-    if (mySeq !== seq || controller.signal.aborted) return
+    if (unmounted || mySeq !== seq || stamp !== authScopeKey.value || controller.signal.aborted)
+      return
     if (isApiError(err) && err.kind === 'forbidden') {
       quality.value = null
       emit('forbidden', err.message || '无权查看本课程问答质量汇总')
@@ -92,7 +105,7 @@ async function loadQuality() {
     quality.value = null
     error.value = isApiError(err) ? err.message : '加载课程问答质量汇总失败，请稍后重试'
   } finally {
-    if (mySeq === seq) {
+    if (!unmounted && mySeq === seq) {
       loading.value = false
       abortController = null
     }
@@ -101,23 +114,34 @@ async function loadQuality() {
 
 function selectPreset(next: CourseQaQualityPreset) {
   preset.value = next
-  if (next !== 'CUSTOM') {
-    void loadQuality()
+  error.value = ''
+  filterError.value = ''
+  if (next === 'CUSTOM') {
+    abortInFlight()
+    loading.value = false
+    quality.value = null
+    return
   }
+  void loadQuality()
 }
 
 const hasAnyQa = computed(() => (quality.value?.effectiveTurnCount ?? 0) > 0)
 
 watch(
-  () => props.courseId,
+  [() => props.courseId, authScopeKey],
   () => {
+    abortInFlight()
     quality.value = null
+    error.value = ''
+    filterError.value = ''
+    if (!props.courseId || !authScopeKey.value.endsWith('|1')) return
     void loadQuality()
   },
   { immediate: true },
 )
 
 onBeforeUnmount(() => {
+  unmounted = true
   abortInFlight()
 })
 </script>

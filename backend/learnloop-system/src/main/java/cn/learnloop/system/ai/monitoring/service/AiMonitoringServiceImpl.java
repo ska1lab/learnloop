@@ -194,6 +194,9 @@ public class AiMonitoringServiceImpl implements IAiMonitoringService {
             if (!"COMPLETED".equals(existing.getState())) {
                 throw new ServiceException(IndexErrorCodeConstants.INDEX_IDEMPOTENCY_IN_PROGRESS);
             }
+            if (existing.getExpiresAt() == null || !existing.getExpiresAt().isAfter(nowUtc())) {
+                throw new ServiceException(IndexErrorCodeConstants.INDEX_IDEMPOTENCY_CONFLICT);
+            }
             return readStoredResult(existing.getResponseJson());
         } catch (ServiceException ex) {
             throw ex;
@@ -316,6 +319,9 @@ public class AiMonitoringServiceImpl implements IAiMonitoringService {
         } else {
             AiModelConfigVersion activeEmbedding = aiVersionMapper.selectActiveByModelType(AiModelType.EMBEDDING.name());
             Long activeSpaceId = activeEmbedding == null ? null : activeEmbedding.getEmbeddingSpaceId();
+            if (activeSpaceId == null) {
+                throw new ServiceException(IndexErrorCodeConstants.INDEX_REBUILD_NOT_AVAILABLE);
+            }
             List<CourseMaterialVersion> versions = stateMapper.selectCurrentVersionsForRebuild(courseId);
             boolean activeBlocked = false;
             if (versions != null) {

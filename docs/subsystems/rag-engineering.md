@@ -350,10 +350,10 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 ### 接口与配置
 
 - `PUT/DELETE W/M /conversations/{conversationId}/turns/{turnId}/feedback`（`course:qa:feedback`）：仅本人未受保护的 `COMPLETED` 且 `ANSWERED`/`PARTIALLY_ANSWERED`/`INSUFFICIENT_EVIDENCE` 轮次可提交、修改或撤回；`QaTurnVO.feedback` 在受保护或撤回时不返回。
-- `GET W /qa-quality?preset=LAST_7_DAYS|LAST_30_DAYS|SEMESTER|CUSTOM&fromDate=&toDate=`（`course:qa:quality`）：仅统计学生有效问答，排除教师试问、技术故障、超时、取消及其他 5 种业务结果；参与学生 `<5` 或有效反馈学生 `<5` 时分别隐藏对应细分并返回 `null`（不以 `0` 替代）；空分母返回 `null`；不含姓名、账号、个人次数、正文或自由文本说明。
+- `GET W /qa-quality?preset=LAST_7_DAYS|LAST_30_DAYS|SEMESTER|CUSTOM&fromDate=&toDate=`（`course:qa:quality`）：复用 `QaAccessGuard`（含 DB `sys_session` 与课程可见性复核）；仅统计学生有效问答，排除教师试问、技术故障、超时、取消及其他 5 种业务结果；参与学生 `<5` 或有效反馈学生 `<5` 时分别隐藏对应细分并返回 `null`（不以 `0` 替代）；空分母返回 `null`；不含姓名、账号、个人次数、正文或自由文本说明。**已知限制**：当前直接基于 `rag_qa_turn`/`rag_qa_feedback` 实时聚合，已删除满 30 天并永久清理的会话不再计入 365 天统计窗口；独立匿名日汇总表留待后续补齐。
 - `GET /api/web/system/ai-monitoring/overview`（`system:ai-monitoring:query` + `ManagementScopeGuard.requireIndependentAdminScope`）：返回全局停用态、生效模型（仅掩码）、当日（北京时间自然日）调用/成功/失败/重试/平均与 P95 耗时、token 用量（无用量时 `usageProvided=false`）、用途与失败分类统计、索引队列、待重建课程最小标识（仅 `courseId`/`courseNo`/`courseStatus`/`indexState`/目标计数）、近期配置变更、近期脱敏异常与恢复建议告警。
-- `POST /api/web/system/ai-monitoring/courses/{courseId}/rebuild`（`system:ai-monitoring:rebuild` + `ManagementScopeGuard.requireIndependentAdminScope` + 强制 `Idempotency-Key`）：按课程触发维护性重建（允许 `PREPARING`/`ONGOING`/`ARCHIVED`，不改变教学内容与归档快照），幂等记录 `ai_idempotency_record`（`AI_ADMIN_COURSE_REBUILD`，过期 `IN_PROGRESS` 自动回收）。
-- 留存配置：`application.yaml` 追加 `learnloop.ai.retention.*`（`enabled`/`cron`/`zone`/`invocation-log-retention: P90D`/`index-job-retention: P90D`/`batch-size`/`max-batches-per-run`）；`AiGovernanceMaintenanceService` 分批（`REQUIRES_NEW` + `FOR UPDATE SKIP LOCKED`）清理到期调用明细、终态索引任务及过期幂等记录，跳过在途任务与 `sys_audit_outbox`；`QaMaintenanceService` 防御性跳过仍含活动轮次的已删除会话。
+- `POST /api/web/system/ai-monitoring/courses/{courseId}/rebuild`（`system:ai-monitoring:rebuild` + `ManagementScopeGuard.requireIndependentAdminScope` + 强制 `Idempotency-Key`）：按课程触发维护性重建（允许 `PREPARING`/`ONGOING`/`ARCHIVED`，不改变教学内容与归档快照），非暂停课程缺有效 Embedding 空间时 fail-closed 拒绝（`300208`），幂等记录 `ai_idempotency_record`（`AI_ADMIN_COURSE_REBUILD`，过期 `IN_PROGRESS` 自动回收，竞态重放同样校验 `expiresAt`）。
+- 留存配置：`application.yaml` 追加 `learnloop.ai.retention.*`（`enabled`/`cron`/`zone`/`invocation-log-retention: P90D`/`index-job-retention: P90D`/`batch-size`/`max-batches-per-run`）；`AiGovernanceMaintenanceService` 校验正数保留周期后分批（`REQUIRES_NEW` + `FOR UPDATE SKIP LOCKED`）清理到期调用明细、终态索引任务（保留仍关联未解决 `FAILED` 重建目标的任务）及过期幂等记录，跳过在途任务与 `sys_audit_outbox`；`QaMaintenanceService` 防御性跳过仍含活动轮次的已删除会话。
 
 ### 源码与前端位置
 

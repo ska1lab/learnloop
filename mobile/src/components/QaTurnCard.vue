@@ -78,8 +78,17 @@ function submitFeedback() {
     ? { rating: 'UNHELPFUL', reasonCode: feedbackReason.value, comment: comment || null }
     : { rating: 'HELPFUL', reasonCode: null, comment: comment || null }
   emit('feedbackSubmit', payload)
-  feedbackOpen.value = false
 }
+
+watch(
+  () => [props.turn.feedback?.version, props.turn.feedback?.updatedAt],
+  ([nextVersion, nextUpdatedAt], [prevVersion, prevUpdatedAt]) => {
+    if (nextVersion !== prevVersion || nextUpdatedAt !== prevUpdatedAt) {
+      feedbackOpen.value = false
+      feedbackLocalError.value = ''
+    }
+  },
+)
 
 watch(
   () => [props.turn.id, props.turn.protectedContent, props.canFeedback],
@@ -308,6 +317,7 @@ const failureText = computed(() => {
             <button
               class="m-0 h-28px rounded-8px px-3 text-11px"
               :class="feedbackRating === 'HELPFUL' ? 'bg-[#1f5e5b] text-white' : 'border border-[#cfd8d4] bg-white text-[#17211f]'"
+              :data-testid="`qa-chat-feedback-rating-helpful-${turn.id}`"
               @click="feedbackRating = 'HELPFUL'"
             >
               有帮助
@@ -315,6 +325,7 @@ const failureText = computed(() => {
             <button
               class="m-0 h-28px rounded-8px px-3 text-11px"
               :class="feedbackRating === 'UNHELPFUL' ? 'bg-[#1f5e5b] text-white' : 'border border-[#cfd8d4] bg-white text-[#17211f]'"
+              :data-testid="`qa-chat-feedback-rating-unhelpful-${turn.id}`"
               @click="feedbackRating = 'UNHELPFUL'"
             >
               无帮助
@@ -339,7 +350,7 @@ const failureText = computed(() => {
             placeholder="可选说明（最多 300 字）"
             :data-testid="`qa-chat-feedback-comment-${turn.id}`"
           />
-          <view v-if="feedbackLocalError" class="mt-1 text-11px text-[#b43e32]">
+          <view v-if="feedbackLocalError" class="mt-1 text-11px text-[#b43e32]" :data-testid="`qa-chat-feedback-error-${turn.id}`">
             {{ feedbackLocalError }}
           </view>
           <view class="mt-2 flex gap-2">
@@ -354,6 +365,7 @@ const failureText = computed(() => {
             <button
               class="m-0 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]"
               :disabled="busy"
+              :data-testid="`qa-chat-feedback-cancel-${turn.id}`"
               @click="feedbackOpen = false"
             >
               取消

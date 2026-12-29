@@ -566,13 +566,13 @@ N1–N8 各指定对应单份资料，F1–F3 沿用原会话，R1–R4 全课�
 
 | 编号 | 本批自动化证据与结论 | 跨任务待补 / 未运行 |
 | --- | --- | --- |
-| B01–B05 | `MaterialDetailSheet.vue` 补齐未清理 `HISTORY` 版本恢复为候选版本按钮（二次确认 + `Idempotency-Key`）；既有 `CourseMaterialPostgresTest` 与 `RagIndexPostgresTest` 在全量构建中回归通过 | 真实浏览器点击恢复操作及到期清理 UI 巡检待 E11 |
+| B01–B05 | `MaterialDetailSheet.vue` 补齐未清理、无在途候选版本的 `HISTORY` 版本恢复按钮（二次确认 + `Idempotency-Key`）；既有 `CourseMaterialPostgresTest` 与 `RagIndexPostgresTest` 在全量构建中回归通过 | `MaterialDetailSheet` 恢复交互单测、真实浏览器点击恢复操作及到期清理 UI 巡检待 E11 |
 | D02 | `RagGovernancePostgresTest` 验证独立管理员按课程（含 `ARCHIVED` 归档课程）触发维护性重建、幂等重放与 `AI_MAINTENANCE_REBUILD_REQUESTED` 审计 | 真实向量空间切换配合真实模型重建与浏览器演示待 E11 |
 | G01 | `QaFeedbackRulesTest`、`QaQualityCalculatorTest`、`RagGovernancePostgresTest` 验证本人反馈提交/修改/撤回、教师试问与失败/取消/超时排除、空分母返回 `null`（前端显示“暂无数据”） | 真实浏览器学生反馈与教师汇总联动待 E11 |
-| G02 | `RagGovernancePostgresTest` 验证按 5 类用途、次数、耗时（平均/P95）、重试次数（`todayTotalRetries`/`totalRetries`）、token 用量已提供/未提供（`usageProvided=false` 显示“未提供”） | 真实供应商返回 token 用量实测待 E11 |
-| G03 | `RagGovernancePostgresTest` 验证 `AiGovernanceMaintenanceService.runOnce()`（90 天调用明细/终态索引任务/过期幂等）与 `QaMaintenanceService.runOnce()`（30 天已删除会话）重复运行幂等，在途任务与 `sys_audit_outbox` 不受影响 | 定时 cron 真实触发未单独等待运行 |
+| G02 | `RagGovernancePostgresTest` 覆盖全部 5 类 `AiCallPurpose` 用途、次数、耗时（平均/P95）、重试次数（`todayTotalRetries`/`totalRetries`）、token 用量已提供/未提供（`usageProvided=false` 显示“未提供”） | 真实供应商返回 token 用量实测待 E11 |
+| G03 | `RagGovernancePostgresTest` 验证 `AiGovernanceMaintenanceService.runOnce()`（90 天调用明细/终态索引任务/过期幂等）与 `QaMaintenanceService.runOnce()`（30 天已删除会话）重复运行幂等，在途任务、含活动轮次的已删会话、关联未解决 `FAILED` 重建目标的任务与 `sys_audit_outbox` 不受影响 | 定时 cron 真实触发未运行；365 天匿名日汇总独立表尚未建表（当前质量汇总实时查询，30 天已清理会话不再计入） |
 | H09 | `RagGovernancePostgresTest` 验证兼管教师直访 `/api/web/system/ai-monitoring/overview` 与 `/rebuild` 均 HTTP 403 并记 `MANAGEMENT_SCOPE_DENIED`；Web `navigation.spec.ts` 与 `SystemAiMonitoringView.spec.ts` 验证入口隐藏与直接拦截；`types/audit.ts` 保持兼管教师 7 项账号事件白名单不变 | 真实浏览器兼管教师直访 URL 巡检待 E11 |
-| H19 | `RagGovernancePostgresTest` 验证他人提交/撤回反馈返回 `300401` 不泄露存在性；失败轮次反馈返回 `300501` | 无额外缺口 |
+| H19 | `RagGovernancePostgresTest` 验证他人提交（`PUT`）与撤回（`DELETE`）反馈均返回 `300401` 不泄露存在性；失败轮次反馈返回 `300501` | `CANCELLED`/`TIMED_OUT`/受保护轮次 HTTP 级反馈拒绝用例待 E11 补充 |
 | H26 | `RagGovernancePostgresTest` 验证运行概览与质量汇总响应不含学生问题、自由文本说明、资料名或明文凭据；`SystemAiMonitoringView.spec.ts` 验证仅展示 `credentialMask` | 真实供应商异常响应抓包巡检待 E11 |
 | H28 | `RagGovernancePostgresTest` 与 `QaQualityCalculatorTest` 验证 4 人 vs 5 人参与问答、5 人参与问答 + 4 人 vs 5 人反馈两类独立隐私阈值（低于 5 人返回 `null` 而非 `0`），撤回跌回 4 人后立即重新隐藏；Web `CourseQaQualityPanel.spec.ts` 验证双提示文案 | 真实浏览器阈值切换演示待 E11 |
 | H29 | `RagGovernancePostgresTest` 注入 `sys_audit_log` 触发器故障验证管理员维护性重建整体回滚并返回 HTTP `503`、`rag_index_job` 无残留 | 资料普通变更/收权审计故障注入仍待 E11 |

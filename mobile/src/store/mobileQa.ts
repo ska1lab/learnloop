@@ -133,6 +133,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       protectionReason: permanent ? 'PURGED' : (turn.protectionReason ?? 'RESTRICTED'),
       protectionMessage: turn.protectionMessage || message,
       answerText: null,
+      feedback: null,
       citations: turn.citations.map(citation => ({
         number: citation.number,
         versionNo: citation.versionNo,
@@ -941,6 +942,13 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
         return false
       if (isForbiddenMobileQaError(err)) {
         handleForbidden(describeMobileQaError(err, '无权提交反馈'), targetCourse)
+        return false
+      }
+      if (isMobileApiError(err) && err.code === 300501) {
+        turns.value = turns.value.map(item =>
+          item.id === targetTurn ? maskTurn(item, '该轮次当前不可评价或依据已受限，已重新校验') : item,
+        )
+        void revalidateAfterRestriction(targetCourse, targetConversation)
         return false
       }
       actionError.value = describeMobileQaError(err, '提交反馈失败')

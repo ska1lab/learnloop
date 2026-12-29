@@ -880,7 +880,8 @@ public class QaServiceImpl implements IQaService {
         QaProtectionState protection = QaProtectionState.NONE;
         if (QaExecutionStatus.COMPLETED.name().equals(turn.getExecutionStatus())
                 && (QaBusinessResult.ANSWERED.name().equals(turn.getBusinessResult())
-                || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult()))) {
+                || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult())
+                || QaBusinessResult.INSUFFICIENT_EVIDENCE.name().equals(turn.getBusinessResult()))) {
             protection = evidenceAuthorizer.evaluateTurnProtection(turn, memberRole);
         }
         vo.setProtectedContent(protection != QaProtectionState.NONE);
@@ -976,7 +977,8 @@ public class QaServiceImpl implements IQaService {
                 QaProtectionState protection = QaProtectionState.NONE;
                 if (QaExecutionStatus.COMPLETED.name().equals(turn.getExecutionStatus())
                         && (QaBusinessResult.ANSWERED.name().equals(turn.getBusinessResult())
-                        || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult()))) {
+                        || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult())
+                        || QaBusinessResult.INSUFFICIENT_EVIDENCE.name().equals(turn.getBusinessResult()))) {
                     protection = evidenceAuthorizer.evaluateTurnProtection(turn, context.member().getMemberRole());
                 }
                 if (!QaFeedbackRules.isEligibleTurn(

@@ -200,8 +200,9 @@ async function downloadOriginal() {
 }
 
 function canRestoreVersion(version: MaterialVersion): boolean {
-  if (!detail.value || detail.value.deleted) return false
+  if (!detail.value || detail.value.deleted || detail.value.purgedAt) return false
   if (!props.canReplace || props.readOnlyCourse) return false
+  if (detail.value.versions.some((v) => v.state === 'CANDIDATE')) return false
   return version.state === 'HISTORY'
 }
 
@@ -693,6 +694,7 @@ watch(
                         size="sm"
                         class="h-7"
                         :disabled="restoringVersionId === version.id"
+                        :data-testid="`material-version-restore-cancel-${version.id}`"
                         @click="confirmRestoreVersionId = ''"
                       >
                         取消

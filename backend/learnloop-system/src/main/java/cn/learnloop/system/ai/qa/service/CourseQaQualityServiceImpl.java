@@ -12,11 +12,7 @@ import cn.learnloop.system.ai.qa.mapper.QaQualityMapper;
 import cn.learnloop.system.ai.qa.support.QaQualityCalculator;
 import cn.learnloop.system.ai.qa.support.QaQuotaRules;
 import cn.learnloop.system.course.domain.entity.Course;
-import cn.learnloop.system.course.domain.enums.CourseMemberRole;
-import cn.learnloop.system.course.service.access.CourseAccessContext;
-import cn.learnloop.system.course.service.access.CourseAccessRequirement;
-import cn.learnloop.system.course.service.access.CourseAccessService;
-import cn.learnloop.system.system.mapper.SysPermissionMapper;
+import cn.learnloop.system.course.mapper.CourseMapper;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -49,8 +45,8 @@ public class CourseQaQualityServiceImpl implements ICourseQaQualityService {
     private static final String PRESET_SEMESTER = "SEMESTER";
     private static final String PRESET_CUSTOM = "CUSTOM";
 
-    private final CourseAccessService courseAccessService;
-    private final SysPermissionMapper permissionMapper;
+    private final QaAccessGuard accessGuard;
+    private final CourseMapper courseMapper;
     private final QaQualityMapper qualityMapper;
     private final Clock clock;
 
@@ -63,20 +59,17 @@ public class CourseQaQualityServiceImpl implements ICourseQaQualityService {
                                               CourseQaQualityQueryBO query,
                                               HttpRequestMeta meta,
                                               String requestPath) {
-        CourseAccessRequirement requirement = new CourseAccessRequirement(
-                CourseMemberRole.TEACHER, false, null, "VIEW_COURSE_QA_QUALITY");
-        CourseAccessContext context = courseAccessService.requireAccess(
-                actor, courseId, requirement, meta, requestPath);
+        QaAccessGuard.QaPrincipal principal = accessGuard.require(
+                actor, courseId, "VIEW_COURSE_QA_QUALITY", "course:qa:quality", meta, requestPath);
+        if ("STUDENT".equals(principal.memberRole())) {
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        }
         try {
-            List<String> perms = permissionMapper.selectPermissionCodesByUserId(actor.getUserId());
-            if (perms == null || !perms.contains("course:qa:quality")) {
-                courseAccessService.recordAccessDenied(
-                        actor, courseId, context.course().getCourseNo(),
-                        "VIEW_COURSE_QA_QUALITY", CourseAccessService.REASON_PERMISSION_REVOKED,
-                        meta, requestPath, null);
+            Course course = courseMapper.selectActiveById(courseId);
+            if (course == null) {
                 throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
             }
-            DateWindow window = resolveWindow(query, context.course());
+            DateWindow window = resolveWindow(query, course);
             LocalDateTime fromUtc = window.fromDate().atStartOfDay().minusHours(8);
             LocalDateTime toUtcExclusive = window.toDate().plusDays(1).atStartOfDay().minusHours(8);
             QaQualityAggregateRow row = qualityMapper.aggregateStudentQuality(courseId, fromUtc, toUtcExclusive);

@@ -86,7 +86,9 @@ const canDiagnose = computed(() => hasPermission('course:rag:test'))
 const canFeedback = computed(() => hasPermission('course:qa:feedback'))
 const canQuality = computed(() => hasPermission('course:qa:quality'))
 const canPreviewMaterial = computed(() => hasPermission('course:material:query'))
-const activeTab = ref<'chat' | 'quality'>('chat')
+const defaultQaTab = (): 'chat' | 'quality' =>
+  canQuality.value && !canList.value && !canAsk.value && !canDiagnose.value ? 'quality' : 'chat'
+const activeTab = ref<'chat' | 'quality'>(defaultQaTab())
 const feedbackBusyTurnId = ref('')
 
 const conversations = ref<QaConversationSummary[]>([])
@@ -278,6 +280,8 @@ function handleForbidden(message?: string) {
   turns.value = []
   selectedCitation.value = null
   historyGuardId.value = ''
+  feedbackBusyTurnId.value = ''
+  activeTab.value = defaultQaTab()
   listLoading.value = false
   optionsLoading.value = false
   activeLoading.value = false
@@ -304,6 +308,7 @@ function maskQaTurn(turn: QaTurnVO, message = '部分依据当前不可访问，
     protectionReason: permanent ? 'PURGED' : (turn.protectionReason ?? 'RESTRICTED'),
     protectionMessage: turn.protectionMessage || message,
     answerText: null,
+    feedback: null,
     citations: turn.citations.map((citation) => ({
       number: citation.number,
       versionNo: citation.versionNo,
@@ -1143,6 +1148,8 @@ function resetLocalForIdentityChange() {
   optionsError.value = ''
   historyGuardId.value = ''
   createKeyState.value = null
+  feedbackBusyTurnId.value = ''
+  activeTab.value = defaultQaTab()
   pendingFollowUps.clear()
   syncConversationQuery(null)
 }
@@ -1260,9 +1267,18 @@ async function handleFeedbackSubmit(turn: QaTurnVO, payload: QaFeedbackSubmitPay
       handleForbidden(err.message)
       return
     }
+    if (isApiError(err) && err.businessCode === 300501) {
+      turns.value = turns.value.map((item) =>
+        item.id === turn.id ? maskQaTurn(item, '该轮次当前不可评价或依据已受限，已重新校验') : item,
+      )
+      startRestrictionRevalidation()
+      return
+    }
     actionError.value = describeQaError(err, '提交反馈失败')
   } finally {
-    if (feedbackBusyTurnId.value === turn.id) feedbackBusyTurnId.value = ''
+    if (authStamp === authIdentityKey.value && feedbackBusyTurnId.value === turn.id) {
+      feedbackBusyTurnId.value = ''
+    }
   }
 }
 
@@ -1297,7 +1313,9 @@ async function handleFeedbackWithdraw(turn: QaTurnVO) {
     }
     actionError.value = describeQaError(err, '撤回反馈失败')
   } finally {
-    if (feedbackBusyTurnId.value === turn.id) feedbackBusyTurnId.value = ''
+    if (authStamp === authIdentityKey.value && feedbackBusyTurnId.value === turn.id) {
+      feedbackBusyTurnId.value = ''
+    }
   }
 }
 

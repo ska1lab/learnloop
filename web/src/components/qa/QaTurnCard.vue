@@ -91,8 +91,17 @@ function submitFeedback() {
       ? { rating: 'UNHELPFUL', reasonCode: feedbackReason.value, comment: comment || null }
       : { rating: 'HELPFUL', reasonCode: null, comment: comment || null }
   emit('feedbackSubmit', payload)
-  feedbackOpen.value = false
 }
+
+watch(
+  () => [props.turn.feedback?.version, props.turn.feedback?.updatedAt],
+  ([nextVersion, nextUpdatedAt], [prevVersion, prevUpdatedAt]) => {
+    if (nextVersion !== prevVersion || nextUpdatedAt !== prevUpdatedAt) {
+      feedbackOpen.value = false
+      feedbackLocalError.value = ''
+    }
+  },
+)
 
 watch(
   () => [props.turn.id, props.turn.protectedContent, props.canFeedback],
@@ -355,6 +364,7 @@ const refusalHint = computed(() => {
               type="button"
               size="sm"
               :variant="feedbackRating === 'HELPFUL' ? 'default' : 'outline'"
+              :data-testid="`qa-feedback-rating-helpful-${turn.id}`"
               @click="feedbackRating = 'HELPFUL'"
             >
               有帮助
@@ -363,6 +373,7 @@ const refusalHint = computed(() => {
               type="button"
               size="sm"
               :variant="feedbackRating === 'UNHELPFUL' ? 'default' : 'outline'"
+              :data-testid="`qa-feedback-rating-unhelpful-${turn.id}`"
               @click="feedbackRating = 'UNHELPFUL'"
             >
               无帮助
@@ -393,7 +404,13 @@ const refusalHint = computed(() => {
             placeholder="可选说明（最多 300 字）"
             :data-testid="`qa-feedback-comment-${turn.id}`"
           />
-          <p v-if="feedbackLocalError" class="text-destructive">{{ feedbackLocalError }}</p>
+          <p
+            v-if="feedbackLocalError"
+            class="text-destructive"
+            :data-testid="`qa-feedback-error-${turn.id}`"
+          >
+            {{ feedbackLocalError }}
+          </p>
           <div class="flex items-center gap-2">
             <Button
               type="button"
@@ -409,6 +426,7 @@ const refusalHint = computed(() => {
               size="sm"
               variant="outline"
               :disabled="feedbackBusy"
+              :data-testid="`qa-feedback-cancel-${turn.id}`"
               @click="feedbackOpen = false"
             >
               取消

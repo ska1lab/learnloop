@@ -65,14 +65,32 @@ function abortInFlight() {
   seq += 1
 }
 
+const authIdentityKey = computed(() =>
+  [
+    authStore.user?.id ?? '',
+    authStore.loginEpoch,
+    authStore.user?.userType ?? '',
+    [...(authStore.user?.roles ?? [])].sort().join(','),
+    [...(authStore.user?.permissions ?? [])].sort().join(','),
+  ].join('|'),
+)
+let unmounted = false
+
 async function loadOverview() {
   if (!canQuery.value) {
+    abortInFlight()
     forbidden.value = true
     overview.value = null
+    error.value = ''
+    confirmCourseId.value = ''
+    rebuildingCourseId.value = ''
+    actionError.value = ''
+    notice.value = ''
     return
   }
   abortInFlight()
   const mySeq = seq
+  const stamp = authIdentityKey.value
   const controller = new AbortController()
   abortController = controller
   loading.value = true
@@ -80,19 +98,23 @@ async function loadOverview() {
   forbidden.value = false
   try {
     const data = await fetchAiRuntimeOverviewApi(controller.signal)
-    if (mySeq !== seq) return
+    if (unmounted || mySeq !== seq || stamp !== authIdentityKey.value) return
     overview.value = data
   } catch (err) {
-    if (mySeq !== seq || controller.signal.aborted) return
+    if (unmounted || mySeq !== seq || stamp !== authIdentityKey.value || controller.signal.aborted)
+      return
+    overview.value = null
     if (isApiError(err) && err.kind === 'forbidden') {
       forbidden.value = true
-      overview.value = null
+      confirmCourseId.value = ''
+      actionError.value = ''
+      notice.value = ''
       error.value = err.message || '仅独立管理员可查看 AI 运行概览'
       return
     }
     error.value = isApiError(err) ? err.message : '加载运行概览失败，请稍后重试'
   } finally {
-    if (mySeq === seq) {
+    if (!unmounted && mySeq === seq) {
       loading.value = false
       abortController = null
     }
@@ -101,31 +123,42 @@ async function loadOverview() {
 
 async function confirmRebuild(courseId: string) {
   if (!canRebuild.value || rebuildingCourseId.value) return
+  const stamp = authIdentityKey.value
   rebuildingCourseId.value = courseId
   actionError.value = ''
   notice.value = ''
   try {
     const result = await triggerAdminCourseRebuildApi(courseId, createQaIdempotencyKey())
+    if (unmounted || stamp !== authIdentityKey.value) return
     confirmCourseId.value = ''
     notice.value = `已为课程 ${courseId} 提交 ${result.enqueuedCount} 个维护性重建任务。`
     await loadOverview()
   } catch (err) {
+    if (unmounted || stamp !== authIdentityKey.value) return
     if (isApiError(err) && err.kind === 'forbidden') {
+      abortInFlight()
       forbidden.value = true
       overview.value = null
+      confirmCourseId.value = ''
+      actionError.value = ''
+      notice.value = ''
       error.value = err.message || '无权触发维护性重建'
       return
     }
     actionError.value = isApiError(err) ? err.message : '触发维护性重建失败'
   } finally {
-    rebuildingCourseId.value = ''
+    if (!unmounted && stamp === authIdentityKey.value && rebuildingCourseId.value === courseId) {
+      rebuildingCourseId.value = ''
+    }
   }
 }
 
-watch([() => authStore.user?.id, () => authStore.loginEpoch], () => {
+watch(authIdentityKey, () => {
   abortInFlight()
   overview.value = null
+  error.value = ''
   confirmCourseId.value = ''
+  rebuildingCourseId.value = ''
   actionError.value = ''
   notice.value = ''
   void loadOverview()
@@ -136,6 +169,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   abortInFlight()
 })
 </script>
@@ -475,7 +509,13 @@ onBeforeUnmount(() => {
                     >
                       {{ rebuildingCourseId === course.courseId ? '提交中…' : '确认重建' }}
                     </Button>
-                    <Button type="button" size="sm" variant="outline" @click="confirmCourseId = ''">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      :data-testid="`ai-rebuild-cancel-${course.courseId}`"
+                      @click="confirmCourseId = ''"
+                    >
                       取消
                     </Button>
                   </template>
@@ -507,8 +547,8 @@ onBeforeUnmount(() => {
               </p>
               <div v-else class="flex flex-col gap-1.5">
                 <div
-                  v-for="item in overview.recentFailures"
-                  :key="item.traceId"
+                  v-for="(item, index) in overview.recentFailures"
+                  :key="`${item.traceId}-${item.startedAt}-${item.purpose}-${index}`"
                   class="rounded-md border border-border/70 p-2"
                 >
                   <div class="flex flex-wrap items-center justify-between gap-2">

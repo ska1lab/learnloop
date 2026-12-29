@@ -198,6 +198,10 @@ class RagGovernancePostgresTest {
                 "/api/mobile/courses/" + courseId + "/conversations/" + stuConvs[0] + "/turns/" + stuTurns[0] + "/feedback",
                 "{\"rating\":\"HELPFUL\"}", Map.of());
         assertEquals(300401, crossUserFb.path("code").asInt());
+        JsonNode crossUserWithdraw = sendJson(stu1Token, MOBILE_ORIGIN, "DELETE",
+                "/api/mobile/courses/" + courseId + "/conversations/" + stuConvs[0] + "/turns/" + stuTurns[0] + "/feedback",
+                null, Map.of());
+        assertEquals(300401, crossUserWithdraw.path("code").asInt());
 
         // Failed turn cannot receive feedback
         JsonNode failedFb = sendJson(stu0Token, MOBILE_ORIGIN, "PUT",
@@ -276,16 +280,18 @@ class RagGovernancePostgresTest {
         assertFalse(overviewNoTokens.path("tokenUsage").path("usageProvided").asBoolean());
 
         insertInvocation(modelConfigId, modelVersionId, "CITATION_REPAIR", "CHAT", now, 200, true, null, 1, 200, 120, 40);
+        insertInvocation(modelConfigId, modelVersionId, "RETRIEVAL_DIAGNOSTIC", "EMBEDDING", now, 80, true, null, 0, 200, 10, 0);
+        insertInvocation(modelConfigId, modelVersionId, "ADMIN_CONNECTIVITY_TEST", "CHAT", now, 90, true, null, 0, 200, 5, 5);
         HttpResponse<byte[]> overviewResp = send(adminToken, WEB_ORIGIN, "GET",
                 "/api/web/system/ai-monitoring/overview", null, Map.of());
         String overviewRaw = new String(overviewResp.body(), StandardCharsets.UTF_8);
         assertFalse(overviewRaw.contains("学生敏感问题"));
         assertFalse(overviewRaw.contains("隐私自由文本说明"));
         JsonNode overviewData = JSON.readTree(overviewRaw).path("data");
-        assertEquals(3, overviewData.path("todayTotalCalls").asInt());
+        assertEquals(5, overviewData.path("todayTotalCalls").asInt());
         assertEquals(3, overviewData.path("todayTotalRetries").asInt());
         assertTrue(overviewData.path("tokenUsage").path("usageProvided").asBoolean());
-        assertEquals(160, overviewData.path("tokenUsage").path("totalTokens").asInt());
+        assertEquals(180, overviewData.path("tokenUsage").path("totalTokens").asInt());
         assertEquals(5, overviewData.path("purposeStats").size());
 
         // D02 + H29: admin maintenance rebuild on archived course + idempotency + audit failure rollback
@@ -346,10 +352,24 @@ class RagGovernancePostgresTest {
                 + "VALUES ('outbox-gov-1', 'AI_MODEL_DISABLED', '{}'::jsonb, 0, ?, ?)",
                 Timestamp.valueOf(now), Timestamp.valueOf(expired));
 
-        // Deleted conversation older than 30 days
+        // Deleted conversation older than 30 days (with terminal turn) vs active turn guard
         long delConv = insertConversation(courseId, students[0], "待清理会话");
         insertTurn(courseId, delConv, students[0], "待清理问题", "COMPLETED", "ANSWERED", now.minusDays(35));
         exec("UPDATE rag_conversation SET deleted = TRUE, deleted_at = ? WHERE id = ?", Timestamp.valueOf(now.minusDays(31)), delConv);
+
+        long delActiveConv = insertConversation(courseId, students[1], "含活动轮次已删会话");
+        insertTurn(courseId, delActiveConv, students[1], "活动问题", "PENDING", null, now.minusDays(35));
+        exec("UPDATE rag_conversation SET deleted = TRUE, deleted_at = ? WHERE id = ?", Timestamp.valueOf(now.minusDays(31)), delActiveConv);
+
+        // Old FAILED job linked to an unresolved FAILED rebuild target must be retained
+        long keptMat = insertMaterial(archivedCourse, "未解决失败目标资料");
+        long keptVer = insertMaterialVersion(archivedCourse, keptMat, 1, "CURRENT", "FAILED");
+        exec("UPDATE course_material SET current_version_id = ? WHERE id = ?", keptVer, keptMat);
+        exec("INSERT INTO rag_course_rebuild_target (course_id, space_id, material_id, version_id, state) VALUES (?, ?, ?, ?, 'FAILED')",
+                archivedCourse, spaceId, keptMat, keptVer);
+        exec("INSERT INTO rag_index_job (course_id, material_id, version_id, job_kind, status, finished_at, create_time, update_time) "
+                + "VALUES (?, ?, ?, 'REBUILD', 'FAILED', ?, ?, ?)",
+                archivedCourse, keptMat, keptVer, Timestamp.valueOf(expired), Timestamp.valueOf(expired), Timestamp.valueOf(expired));
 
         AiGovernanceMaintenanceResult firstRun = governanceMaintenanceService.runOnce();
         assertTrue(firstRun.invocationLogsDeleted() >= 1);
@@ -357,6 +377,7 @@ class RagGovernancePostgresTest {
         assertTrue(firstRun.expiredIdempotencyDeleted() >= 1);
         assertEquals(0L, queryLong("SELECT COUNT(*) FROM ai_invocation_log WHERE id = " + oldLogId));
         assertEquals(1L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE course_id = " + archivedCourse + " AND status = 'PENDING'"));
+        assertEquals(1L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE course_id = " + archivedCourse + " AND version_id = " + keptVer + " AND status = 'FAILED'"));
         assertEquals(1L, queryLong("SELECT COUNT(*) FROM sys_audit_outbox WHERE event_id = 'outbox-gov-1'"));
 
         AiGovernanceMaintenanceResult secondRun = governanceMaintenanceService.runOnce();
@@ -368,6 +389,7 @@ class RagGovernancePostgresTest {
         assertEquals(0, qaMaintenanceService.runOnce());
         assertEquals(0L, queryLong("SELECT COUNT(*) FROM rag_qa_turn WHERE conversation_id = " + delConv));
         assertNotNull(queryString("SELECT purged_at::text FROM rag_conversation WHERE id = " + delConv));
+        assertEquals(1L, queryLong("SELECT COUNT(*) FROM rag_qa_turn WHERE conversation_id = " + delActiveConv));
     }
 
     private long insertUser(String username, String realName, String userType, String... roles) throws Exception {

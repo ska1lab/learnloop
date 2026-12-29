@@ -13,13 +13,6 @@
         WHERE turn_id = #{turnId}
     </select>
 
-    <select id="selectByTurnIdForUpdate" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaFeedback" flushCache="true">
-        SELECT <include refid="feedbackColumns"/>
-        FROM rag_qa_feedback
-        WHERE turn_id = #{turnId}
-        FOR UPDATE
-    </select>
-
     <select id="selectActiveByTurnIds" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaFeedback" flushCache="true">
         SELECT <include refid="feedbackColumns"/>
         FROM rag_qa_feedback

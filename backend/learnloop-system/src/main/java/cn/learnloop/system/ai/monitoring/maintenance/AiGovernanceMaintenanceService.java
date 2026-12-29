@@ -32,6 +32,14 @@ public class AiGovernanceMaintenanceService {
     public AiGovernanceMaintenanceResult runOnce() {
         LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).truncatedTo(ChronoUnit.MICROS);
         AiProperties.Retention retention = aiProperties.getRetention();
+        if (retention.getInvocationLogRetention() == null
+                || retention.getInvocationLogRetention().isZero()
+                || retention.getInvocationLogRetention().isNegative()
+                || retention.getIndexJobRetention() == null
+                || retention.getIndexJobRetention().isZero()
+                || retention.getIndexJobRetention().isNegative()) {
+            throw new IllegalArgumentException("AI retention durations must be positive");
+        }
         LocalDateTime invocationCutoff = now.minus(retention.getInvocationLogRetention());
         LocalDateTime indexJobCutoff = now.minus(retention.getIndexJobRetention());
         int batchSize = Math.max(1, retention.getBatchSize());

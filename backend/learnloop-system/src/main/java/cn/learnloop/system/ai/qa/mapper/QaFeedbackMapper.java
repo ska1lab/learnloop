@@ -12,8 +12,6 @@ public interface QaFeedbackMapper {
 
     RagQaFeedback selectByTurnId(@Param("turnId") Long turnId);
 
-    RagQaFeedback selectByTurnIdForUpdate(@Param("turnId") Long turnId);
-
     List<RagQaFeedback> selectActiveByTurnIds(@Param("turnIds") List<Long> turnIds,
                                               @Param("userId") Long userId);
 

@@ -161,5 +161,11 @@ describe('SystemAiMonitoringView', () => {
     expect(container.querySelector('[data-testid="ai-monitoring-notice"]')?.textContent).toContain(
       '3 个维护性重建任务',
     )
+
+    // Same account loses independent-admin status -> clears overview and shows forbidden
+    auth.user = { ...auth.user!, userType: 'teacher', roles: ['teacher', 'admin'] }
+    await settle()
+    expect(container.querySelector('[data-testid="ai-monitoring-forbidden"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="ai-monitoring-chat-model"]')).toBeNull()
   })
 })
