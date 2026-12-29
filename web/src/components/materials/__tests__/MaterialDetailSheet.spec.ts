@@ -24,6 +24,10 @@ vi.mock('@/utils/materialFiles', async (importOriginal) => {
   return { ...actual, triggerBlobDownload: vi.fn() }
 })
 
+vi.mock('@/components/rag/IndexPreviewPanel.vue', () => ({
+  default: { name: 'IndexPreviewPanelStub', render: () => null },
+}))
+
 function makeVersion(overrides: Partial<MaterialVersion> = {}): MaterialVersion {
   return {
     id: 'v1',

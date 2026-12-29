@@ -1,6 +1,6 @@
 # M3 课程资料、模型与问答工程契约
 
-> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）、独立文档解析组件（M3-E04，#98）、三端页面（M3-E05，#99：管理员模型配置 Web、教师资料 Web、学生资料 H5）、索引执行（M3-E06，#100，`indexing` 非 parser 子包、`/api/web/courses/{courseId}/rag-index`、`V027–V028`）与课程问答后端（M3-E07，#101，`retrieval` / `qa` 子包、Web/Mobile `/api/{web,mobile}/courses/{courseId}/...`、`V029–V030`）已实现；E08 页面接线与 E09 反馈/质量/运行治理仍待实现。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
+> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）、独立文档解析组件（M3-E04，#98）、三端页面（M3-E05，#99：管理员模型配置 Web、教师资料 Web、学生资料 H5）、索引执行（M3-E06，#100，`indexing` 非 parser 子包、`/api/web/courses/{courseId}/rag-index`、`V027–V028`）与课程问答后端（M3-E07，#101，`retrieval` / `qa` 子包、Web/Mobile `/api/{web,mobile}/courses/{courseId}/...`、`V029–V030`）及 M3-E08 教师 Web/学生 H5 问答闭环（#102，问答页、范围/追问、引用定位、检索诊断、索引进度与结构化预览接线）已实现；E09 反馈/质量/运行治理仍待实现。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
 
 ## 模块与数据模型
 
@@ -38,7 +38,7 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 | 资源路径 | 操作边界 |
 | --- | --- |
 | W、M 下的 `/materials` | 教师查阅、上传、编辑、替换、删除、恢复及确认隐藏内容（`POST .../versions/{versionId}/confirm-hidden-content`）；另有 `/quota` 与 `GET .../versions/{versionId}/original`。学生仅查阅和下载获授权的资料。E03 已实现后端接口，Web/H5 页面待接入 |
-| W 下的 `/rag-index` | 本课教师维护索引（E06 已实现 `GET /`、`GET /materials/{materialId}/versions/{versionId}/preview`、`POST /rebuild`、`POST /jobs/{jobId}/retry`、`POST /jobs/{jobId}/cancel`、`POST /rebuild/targets/{targetId}/exclude`、`POST /materials/{materialId}/versions/{versionId}/restore`；要求 `course:rag:{list,rebuild,retry,cancel,exclude}` 与教师课程成员，恢复版本要求 `course:material:replace`；Web `IndexProgressPanel` 组件已提供但尚未接入页面路由） |
+| W 下的 `/rag-index` | 本课教师维护索引（E06 已实现 `GET /`、`GET /materials/{materialId}/versions/{versionId}/preview`、`POST /rebuild`、`POST /jobs/{jobId}/retry`、`POST /jobs/{jobId}/cancel`、`POST /rebuild/targets/{targetId}/exclude`、`POST /materials/{materialId}/versions/{versionId}/restore`；要求 `course:rag:{list,rebuild,retry,cancel,exclude}` 与教师课程成员，恢复版本要求 `course:material:replace`；Web `IndexProgressPanel` 已接入课程资料页并展示结构化预览） |
 | W、M 下的 `/conversations` | 本人会话与历史。首问可在一次请求中原子创建会话和首轮 |
 | `/conversations/{conversationId}/turns` | 同一课程路径下本人提交、查询轮次及管理本人反馈 |
 | `/conversations/{conversationId}/turns/{turnId}/citations/{citationId}` | 同一课程路径下核对本人轮次及原文授权 |

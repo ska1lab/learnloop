@@ -10,8 +10,8 @@ import {
   FileText,
   LayoutDashboard,
   ListChecks,
+  MessageCircleQuestion,
   MonitorSmartphone,
-  Quote,
   ShieldCheck,
   Users,
 } from 'lucide-vue-next'
@@ -24,6 +24,8 @@ export interface AccessRule {
   allowedUserTypes?: Array<'teacher' | 'admin'>
   /** 所需操作权限（未设置则不额外要求系统管理权限） */
   requiredPermission?: string
+  allPermissions?: readonly string[]
+  anyPermission?: readonly string[]
 }
 
 export interface NavItem extends AccessRule {
@@ -52,11 +54,13 @@ export interface WorkbenchShortcut extends AccessRule {
   implemented?: boolean
 }
 
-function getPageAccessRule(routeName: AppRouteName): AccessRule {
+export function getPageAccessRule(routeName: AppRouteName): AccessRule {
   const page: AppPageDefinition = APP_PAGES[routeName]
   return {
     ...(page.allowedUserTypes ? { allowedUserTypes: [...page.allowedUserTypes] } : {}),
     ...(page.requiredPermission ? { requiredPermission: page.requiredPermission } : {}),
+    ...(page.allPermissions ? { allPermissions: page.allPermissions } : {}),
+    ...(page.anyPermission ? { anyPermission: page.anyPermission } : {}),
   }
 }
 
@@ -109,8 +113,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: '课程资源与答疑',
     items: [
       createNavItem(ROUTE_NAMES.materials, FileText),
-      createNavItem(ROUTE_NAMES.ragSandbox, FileSearch),
-      createNavItem(ROUTE_NAMES.citations, Quote),
+      createNavItem(ROUTE_NAMES.qa, MessageCircleQuestion),
     ],
   },
   {
@@ -141,10 +144,11 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
     true,
   ),
   createShortcut(
-    ROUTE_NAMES.ragSandbox,
-    '知识库与 RAG',
-    '课程级 pgvector 向量检索、原文引用与拒答验证。',
+    ROUTE_NAMES.qa,
+    '课程问答与 RAG',
+    '按课程完成试问、追问、引用原文定位与教师检索诊断。',
     FileSearch,
+    true,
   ),
   createShortcut(
     ROUTE_NAMES.agentApprovals,
@@ -199,13 +203,14 @@ export function canAccessEntry(user: UserInfo | null, rule: AccessRule): boolean
       return false
     }
   }
-  if (rule.requiredPermission) {
-    const perms = user.permissions ?? []
-    if (!perms.includes(rule.requiredPermission)) {
-      return false
-    }
+  const permissions = user.permissions ?? []
+  if (rule.requiredPermission && !permissions.includes(rule.requiredPermission)) {
+    return false
   }
-  return true
+  if (rule.allPermissions?.some((permission) => !permissions.includes(permission))) return false
+  return (
+    !rule.anyPermission || rule.anyPermission.some((permission) => permissions.includes(permission))
+  )
 }
 
 export function getVisibleNavGroups(user: UserInfo | null): NavGroup[] {

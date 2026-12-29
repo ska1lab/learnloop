@@ -14,6 +14,7 @@ import {
   fetchMaterialOriginalBlobApi,
 } from '@/api/materials'
 import MaterialPreviewPanel from '@/components/materials/MaterialPreviewPanel.vue'
+import IndexPreviewPanel from '@/components/rag/IndexPreviewPanel.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -39,14 +40,18 @@ import {
 } from '@/utils/materialFiles'
 import { isApiError } from '@/utils/request'
 
-const props = defineProps<{
-  open: boolean
-  courseId: string
-  materialId: string | null
-  canUpdate: boolean
-  canDownload: boolean
-  readOnlyCourse: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    courseId: string
+    materialId: string | null
+    canUpdate: boolean
+    canDownload: boolean
+    readOnlyCourse: boolean
+    canViewIndex?: boolean
+  }>(),
+  { canViewIndex: true },
+)
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
@@ -62,6 +67,7 @@ const notice = ref('')
 const downloading = ref(false)
 const confirmingHidden = ref(false)
 const showHiddenConfirm = ref(false)
+const previewVersionId = ref('')
 let loadSeq = 0
 let abortController: AbortController | null = null
 let downloadAbort: AbortController | null = null
@@ -108,6 +114,7 @@ async function loadDetail() {
   actionError.value = ''
   notice.value = ''
   showHiddenConfirm.value = false
+  previewVersionId.value = ''
   if (!props.open || !props.materialId) {
     detail.value = null
     loading.value = false
@@ -536,6 +543,13 @@ watch(
                 </p>
               </div>
 
+              <IndexPreviewPanel
+                v-if="currentVersion && props.canViewIndex"
+                :course-id="courseId"
+                :material-id="detail.id"
+                :version-id="currentVersion.id"
+                @forbidden="handlePreviewForbidden"
+              />
               <MaterialPreviewPanel
                 v-if="currentVersion"
                 :course-id="courseId"
@@ -592,14 +606,34 @@ watch(
                 >
                   失败信息：{{ version.failureCode || '' }} {{ version.failureReason || '' }}
                 </p>
+                <Button
+                  v-if="props.canViewIndex && version.id !== currentVersion?.id"
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="mt-1.5 h-7"
+                  :data-testid="`material-version-preview-btn-${version.id}`"
+                  @click="previewVersionId = previewVersionId === version.id ? '' : version.id"
+                >
+                  {{ previewVersionId === version.id ? '收起结构化预览' : '查看结构化预览' }}
+                </Button>
+                <IndexPreviewPanel
+                  v-if="
+                    props.canViewIndex &&
+                    previewVersionId === version.id &&
+                    version.id !== currentVersion?.id
+                  "
+                  class="mt-2"
+                  :course-id="courseId"
+                  :material-id="detail.id"
+                  :version-id="version.id"
+                  @forbidden="handlePreviewForbidden"
+                />
               </div>
               <p v-if="detail.versions.length === 0" class="text-xs text-muted-foreground">
                 暂无版本记录
               </p>
             </div>
-            <p class="text-[11px] text-muted-foreground">
-              索引进度与结构化内容预览将在后续任务接入；此处仅展示后端已返回的状态。
-            </p>
           </section>
         </template>
       </div>

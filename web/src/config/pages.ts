@@ -7,6 +7,7 @@ export const ROUTE_NAMES = {
   courseMembers: 'course-members',
   courseKnowledge: 'course-knowledge',
   courseMaterials: 'course-materials',
+  courseQa: 'course-qa',
   courseTasks: 'course-tasks',
   courseTaskNew: 'course-task-new',
   courseTaskEdit: 'course-task-edit',
@@ -16,8 +17,7 @@ export const ROUTE_NAMES = {
   tasks: 'tasks',
   analytics: 'analytics',
   materials: 'materials',
-  ragSandbox: 'rag-sandbox',
-  citations: 'citations',
+  qa: 'qa',
   agentTeacher: 'agent-teacher',
   agentApprovals: 'agent-approvals',
   systemUsers: 'system-users',
@@ -32,6 +32,8 @@ export const ROUTE_NAMES = {
 
 export type AppRouteName = (typeof ROUTE_NAMES)[keyof typeof ROUTE_NAMES]
 
+const QA_ENTRY_PERMISSIONS = ['course:qa:list', 'course:qa:ask', 'course:rag:test'] as const
+
 export interface AppPageDefinition {
   /** 相对于父路由（或根路径）的路由 path */
   path: string
@@ -45,6 +47,9 @@ export interface AppPageDefinition {
   allowedUserTypes?: Array<'teacher' | 'admin'>
   /** 访问该路由所需的后端权限标识 */
   requiredPermission?: string
+  /** 除必需权限外，至少持有其中一项操作权限 */
+  anyPermission?: readonly string[]
+  allPermissions?: readonly string[]
   /** 规划中的后端接口前缀（占位页展示） */
   apiPrefix?: string
   /** 设计硬约束说明（占位页展示） */
@@ -127,6 +132,17 @@ export const APP_PAGES = {
     apiPrefix: '/api/web/courses/:courseId/materials',
     constraint: '双重权限：RBAC + 课程成员关系校验；原件私有存储，预览与下载按次鉴权',
     summary: '管理当前课程的资料元数据、版本记录、知识点关联与原件查阅。',
+  },
+  [ROUTE_NAMES.courseQa]: {
+    path: 'qa',
+    title: '课程问答',
+    group: '课程管理',
+    allowedUserTypes: ['teacher'],
+    requiredPermission: 'course:course:query',
+    anyPermission: QA_ENTRY_PERMISSIONS,
+    apiPrefix: '/api/web/courses/:courseId/conversations',
+    constraint: '检索前校验课程成员与资料可见性；回答仅展示服务端引用并按当前权限实时保护',
+    summary: '课程问答历史、提问范围、追问、引用原文定位与教师检索诊断。',
   },
   [ROUTE_NAMES.courseTasks]: {
     path: 'tasks',
@@ -219,23 +235,16 @@ export const APP_PAGES = {
     constraint: '先选择授权课程，再按课程级资料权限元数据与双重权限访问原件',
     summary: '先选择一门授权授课课程，再管理该课程的教学资料、上传原件与处理状态。',
   },
-  [ROUTE_NAMES.ragSandbox]: {
-    path: 'rag-sandbox',
-    title: '检索测试',
+  [ROUTE_NAMES.qa]: {
+    path: 'qa',
+    title: '课程问答',
     group: '课程资源与答疑',
     allowedUserTypes: ['teacher'],
-    apiPrefix: '/api/web/rag/query',
-    constraint: '检索前校验课程成员关系，依据不足时明确拒答',
-    summary: '验证课程级 pgvector 相似度召回结果、引用片段位置与拒答阈值表现。',
-  },
-  [ROUTE_NAMES.citations]: {
-    path: 'citations',
-    title: '引用审计',
-    group: '课程资源与答疑',
-    allowedUserTypes: ['teacher'],
-    apiPrefix: '/api/web/rag/citations',
-    constraint: '每条回答须附资料名、片段摘要与页码/位置出处',
-    summary: '抽检课程问答引用溯源完整性，定位低置信度或未命中片段的提问。',
+    allPermissions: ['course:course:list', 'course:course:query'],
+    anyPermission: QA_ENTRY_PERMISSIONS,
+    apiPrefix: '/api/web/courses/:courseId/conversations',
+    constraint: '先选择授权课程；检索前校验课程成员关系，引用按当前权限实时保护',
+    summary: '先选择一门授权授课课程，再进入课程问答完成试问、追问、引用核对与检索诊断。',
   },
   [ROUTE_NAMES.agentTeacher]: {
     path: 'agent-teacher',
@@ -331,6 +340,8 @@ export function toRouteMeta(name: AppRouteName) {
     ...(page.requiredPermission !== undefined
       ? { requiredPermission: page.requiredPermission }
       : {}),
+    ...(page.allPermissions !== undefined ? { allPermissions: page.allPermissions } : {}),
+    ...(page.anyPermission !== undefined ? { anyPermission: page.anyPermission } : {}),
     ...(page.apiPrefix !== undefined ? { apiPrefix: page.apiPrefix } : {}),
     ...(page.constraint !== undefined ? { constraint: page.constraint } : {}),
     ...(page.summary !== undefined ? { summary: page.summary } : {}),

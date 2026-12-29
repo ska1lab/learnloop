@@ -9,6 +9,7 @@ import {
 import { formatMobileKnowledgeDifficulty } from '@/api/courseKnowledge'
 import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
 import { useCoursePage } from '@/composables/useCoursePage'
+import { useAuthStore } from '@/store/auth'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
 
@@ -19,6 +20,10 @@ definePage({
 })
 
 const knowledgeStore = useMobileKnowledgeStore()
+const authStore = useAuthStore()
+const canAskQuestion = computed(() =>
+  (authStore.user?.permissions ?? []).includes('course:qa:ask'),
+)
 const courseId = ref('')
 const pointId = ref('')
 
@@ -45,6 +50,15 @@ function goBack() {
     fail() {
       goBackToCourseList()
     },
+  })
+}
+
+function askAboutKnowledge() {
+  const current = detail.value
+  if (!current || !courseId.value || !canAskQuestion.value)
+    return
+  uni.navigateTo({
+    url: `/pages/qa/chat?courseId=${encodeURIComponent(courseId.value)}&scopeType=KNOWLEDGE_POINT&knowledgePointId=${encodeURIComponent(pointId.value)}&knowledgePointName=${encodeURIComponent(current.name)}&fresh=1`,
   })
 }
 
@@ -180,6 +194,14 @@ useCoursePage('pointId', (course, point) => {
             预计时长：{{ detail.estimatedMinutes }} 分钟
           </view>
         </view>
+        <button
+          v-if="canAskQuestion"
+          class="m-0 mt-3 h-38px w-full rounded-10px border-none bg-[#1f5e5b] text-13px text-white font-500"
+          data-testid="qa-knowledge-ask-btn"
+          @click="askAboutKnowledge"
+        >
+          针对本知识点提问
+        </button>
       </view>
 
       <!-- 说明与学习目标 -->
@@ -323,9 +345,9 @@ useCoursePage('pointId', (course, point) => {
         </view>
       </view>
 
-      <!-- 其他模块提示 -->
+      <!-- 问答入口提示 -->
       <view class="px-1 pt-1 text-center text-11px text-[#5a6663] leading-relaxed">
-        课程资料与智能问答将在后续模块开放。
+        可点击上方按钮针对本知识点提问，回答仅依据当前课程资料并附原文引用。
       </view>
     </template>
   </view>

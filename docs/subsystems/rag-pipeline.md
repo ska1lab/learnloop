@@ -1,6 +1,6 @@
 # 课程级 RAG 问答与引用追溯
 
-> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端、M3-E04 独立文档解析组件（#98）、M3-E05 三端页面（#99：管理员模型配置 Web、教师资料 Web、学生资料 H5，已合入 main）、M3-E06 索引执行、向量存储、版本切换与重建（#100）与 M3-E07 授权检索、异步问答、拒答与引用保护（#101）后端已实现（含持久化轮次队列与有界工作线程、授权 pgvector 检索、证据选择、引用校验与一次性交付、历史直接/间接依赖保护、永久清理与教师纯检索诊断，并已在真实 PostgreSQL 17 + pgvector、Redis 与本地受控模型 HTTP 替身下通过集成测试）；Web/Mobile 问答页面接线属 E08，反馈/质量/运行治理属 E09，真实模型与浏览器验收属 E11；见[阶段、任务依赖及范围](rag-delivery.md)。
+> 状态：**需求与设计基线已冻结**。M3-E03 课程资料管理、私有原件与授权查阅（#97）后端、M3-E04 独立文档解析组件（#98）、M3-E05 三端页面（#99：管理员模型配置 Web、教师资料 Web、学生资料 H5，已合入 main）、M3-E06 索引执行、向量存储、版本切换与重建（#100）与 M3-E07 授权检索、异步问答、拒答与引用保护（#101）后端已实现并合入 main（含持久化轮次队列与有界工作线程、授权 pgvector 检索、证据选择、引用校验与一次性交付、历史直接/间接依赖保护、永久清理与教师纯检索诊断，并已在真实 PostgreSQL 17 + pgvector、Redis 与本地受控模型 HTTP 替身下通过集成测试）；M3-E08（#102）教师 Web 与学生 H5 问答闭环、检索诊断、引用定位、索引进度与结构化预览接线已实现；反馈/质量/运行治理属 E09，真实模型与浏览器正式验收属 E11；见[阶段、任务依赖及范围](rag-delivery.md)。
 
 ## 职责与边界
 
@@ -35,7 +35,7 @@
   - 历史引用应能够识别对应的资料版本及原始片段。
   - 历史引用展示仍须遵守当前访问权限；资料删除或权限撤销后，不得继续泄露受限原文。
 
-## 师生共用交互（E05 基础资料页面与 E07 问答后端已实现，问答页面待 E08）
+## 师生共用交互（E05 基础资料页面、E07 问答后端与 E08 问答页面闭环已实现）
 
 - **会话历史**。首问受理后取问题前 30 字作标题，手动改名最多 50 字，不调用模型拟题，也不从回答或受限资料取名。本人可按课程筛选、搜标题、按最近活动倒序分页（每页 20 条）、继续提问和确认删除单个会话。首版不提供置顶、收藏、分组、公开分享或导出。
 - **异步问答**。按[轮次执行规则](../adr/0018-asynchronous-course-qa-turns.md)提交，初始每 1.5 秒轮询一次，随后逐步降低频率，不接 SSE 或 WebSocket。离页或结束时停止轮询，返回时重新鉴权并恢复进度。只向匹配当前课程、会话和轮次的页面展示结果，丢弃迟到的旧页面响应。
@@ -44,17 +44,17 @@
 
 ### 教师 Web
 
-E05 已把[分组入口](../../web/src/config/pages.ts)更名为“课程资源与答疑”并提供全局“课程资料”（`GlobalMaterialsView.vue`，选课后进入课程工作区）与工作区“教学资料”页签；课程问答、问答质量与检索测试/引用审计仍为待实现占位，不提供假入口。E07 已提供 `POST /api/web/courses/{courseId}/retrieval-tests` 纯检索诊断与完整试问所需的 Web QA 接口，待 E08 接线。
+E05 已把[分组入口](../../web/src/config/pages.ts)更名为“课程资源与答疑”并提供全局“课程资料”与工作区“教学资料”页签；E08 移除原 `/api/web/rag/*` 假占位，提供全局“课程问答”（`GlobalQaView.vue`，选课后进入工作区）与工作区“课程问答”（`CourseQaView.vue`）页签，支持历史会话搜索/重命名/删除、新建会话（全课/1–5 份资料/单知识点范围）、追问、停止、重试、复制前复核、引用抽屉（旧版标识/原文位置/前后片段展开）与教师检索诊断（`POST /api/web/courses/{courseId}/retrieval-tests`）。回答与片段仅按服务端引用做安全文本插值，不使用 `v-html`，不展示 `failureCode`、内部 ID 或向量距离；问答质量汇总仍属 E09。全局选课要求课程列表和课程详情权限，工作区要求课程详情权限；在此基础上，具备问答列表、提问或检索诊断任一权限可进入。仅有问答查询权限的教师可通过携带合法会话编号的工作区链接回看本人会话。前端按 `course:qa:list/query/ask/update/delete/cancel`、`course:rag:test`、`course:material:list/query` 与 `course:knowledge:list` 独立裁剪入口/操作；仅具备 `course:qa:ask` 时创建/追问后不自动调用需 `course:qa:query` 的轮询或会话详情接口；缺少辅助资料或知识点权限时跳过对应选项接口，不误判为整课失权；真实账号切换、登出或权限收窄清空本地问答、引用与诊断子组件状态及其在途请求，正常同账号续期保留合法状态。诊断组件按身份变化、权限收窄和切课清除旧状态。仅新增权限时，仍处理同一身份和课程收到的 403。停止操作绑定本次打开会话的代次，离开再返回同一会话时，旧请求不能干扰新轮次。两端固定资料范围和 Web 历史范围标签仅显示资料份数。停止只使旧状态更新失效；同一打开上下文中的在途轮询或复制复核若返回 403 仍须清课，返回受保护轮次仍须遮罩并重新复核。所有创建、追问、历史详情、轮询、停止、复制复核与撤权重校验响应均严格校验 `courseId`、`conversationId`、`turnId/id` 归属；引用详情按实际 `id/number` 与请求 citation 比对；该防御性校验不代表真实后端曾发生跨课程越权。撤回受限响应（`300408` 或权威响应明确 `protectedContent=true`）统一进入同步 fail-closed 遮罩与会话重新校验流程，旧活动快照不得回滚已更新终态、不得解除保护或重启轮询，`PURGED` 与保护标记不回退。
 
-已实现资料页：配额与可筛选表格，设全部资料、处理中、索引失败、回收站四个视图；详情抽屉展示基本信息、知识点、版本历史及当前版本原件的基础预览/下载，并提供编辑、替换、隐藏内容确认、删除/恢复操作（批量上传并发 2、逐文件反馈，不提供索引重试或候选激活按钮）。索引进度、结构化预览与重试按钮随 E06/E08 接入。问答页分为历史、对话与输入、证据与诊断三栏，窄屏用抽屉收纳侧栏（待 E08）。
+已实现资料页：配额与可筛选表格，设全部资料、处理中、索引失败、回收站四个视图；详情抽屉展示基本信息、知识点、版本历史及当前版本原件的基础预览/下载，并提供编辑、替换、隐藏内容确认、删除/恢复操作（批量上传并发 2、逐文件反馈）。E08 已在课程资料页接入 `IndexProgressPanel`（索引进度、自动轮询、重建/重试/取消/排除），并在资料详情当前版本与历史版本接入 `IndexPreviewPanel`（结构化块、表格、代码、覆盖率与告警、`300209` 空态），纯文本插值且无 `v-html`。课程问答页分为历史、对话与输入、证据与诊断区域。
 
-检索诊断和引用核对仅面向本人试问。仅检索模式调用向量化与检索，跳过对话模型。完整试问走正式问答链路。两者沿用相同授权和阈值，展示实际检索文本、范围、来源、版本、命中原文、位置、分数、阈值、最终入选情况、耗时及适用的拒答原因。不展示密钥、内部地址、完整系统提示词或他人问答。
+检索诊断和引用核对仅面向本人试问。仅检索模式调用向量化与检索，跳过对话模型。完整试问走正式问答链路。两者沿用相同授权和阈值，展示实际检索文本、范围、来源、版本、命中原文、位置、分数、阈值、最终入选情况、耗时及适用的拒答原因。不展示密钥、内部地址、完整系统提示词或他人问答。契约边界：`QaTurnVO` 不返回该轮实际检索/证据元数据，独立“检索诊断”为另行重新检索，不冒充原轮次诊断；`QaCitationDetailVO` 不含资料格式/原文件名，当前版本完整预览复用受限资料页或资料详情入口，不新增后端字段。
 
 ### 学生 H5
 
-保留首页、课程、[答疑](../../mobile/src/pages/qa/index.vue)、我的四个 Tab。首次进入答疑先选有权访问的课程，之后记住最近有效课程，提供新建、最近会话和全部历史。失权时清除所选课程及相关缓存。E05 已在课程详情知识点与进度之间实现“资料”页签（搜索、分类筛选、分页列表、详情、PDF Range 分页预览、TXT/MD 纯文本预览、原件下载；403/`300105`/`300108`/`300109` 清缓存并提示失权/失效）。从资料或知识点详情按范围提问仍待 E08。
+保留首页、课程、[答疑](../../mobile/src/pages/qa/index.vue)、我的四个 Tab。首次进入答疑先选有权访问的课程，之后按登录身份记住最近有效课程（支持末页课程恢复），提供新建、最近会话和全部历史。首页选课要求 `course:course:list` 和问答 `list` 或 `ask`，仅有 `ask` 时不请求历史列表；`list+update`/`list+delete` 无需 `course:qa:query` 即可重命名/确认删除，`query` 独立控制详情、轮询和复制复核，`ask` 独立控制创建与追问。失权、登出、切号或同账号权限收窄时清除所选课程及相关缓存；正常同账号续期保留合法状态；缺少辅助 `course:material:list`/`course:knowledge:list` 权限时跳过对应范围选项请求，不误清整课问答历史。E05 已在课程详情知识点与进度之间实现“资料”页签（搜索、分类筛选、分页列表、详情、PDF Range 分页预览、TXT/MD 纯文本预览、原件下载；403/`300105`/`300108`/`300109` 清缓存并提示失权/失效）。E08 已在资料详情与知识点详情加入按范围提问入口（`qa-material-ask-btn`/`qa-knowledge-ask-btn`），并把 `/pages/qa/index` 实现为答疑首页（选课程、记住最近有效课程、搜索/分页历史、新建范围选择与删除确认）。
 
-独立对话页持续显示提问范围，安全渲染 Markdown、公式和代码。引用使用底部弹层，关闭后恢复滚动位置，输入区适配软键盘与安全区。支持停止、重试和追问，拒答时引导调整问题或查阅资料。隐藏向量距离、内部标识和技术诊断信息（待 E08）。
+E08 已实现独立对话页 `pages/qa/chat.vue`：持续显示固定提问范围，指定资料仅传递 ID 并清除旧链接中的 `materialName`，历史与回答使用纯文本安全插值，引用使用底部弹层（仅按 `citationId` 读取，支持旧版标识、前后片段展开；打开锁定页面滚动、关闭恢复原滚动位置与 body overflow），支持首次提问创建会话后直接追问、失败后重试、停止、复制前复核和 1.5s→5s 降频轮询；刷新/返回按会话 ID 恢复进度，403 清空当前课程问答缓存并保留登录会话与其他课程。收到 `300408` 或复制复核权威返回 `protectedContent=true` 先同步遮罩全部风险轮次正文、资料名与复制/引用入口，再复核服务端最新授权结果并保留 `PURGED` 永久保护；隐藏/重新显示同会话、同引用 ID 的 onHide/onShow 生命周期会清理引用弹层、失效在途详情请求并在重新点击时重新授权请求。onHide/onUnload/上下文与身份变化及 goBack/goHub 导航前同步使旧页面操作失效：迟到创建结果不得路由替换、旧复制结果不得写剪贴板、旧失败/403 不得污染新页面、旧请求不得恢复滚动或轮询；离开页面不调用取消生成，onHide/onUnload 后重新进入同一新建页仍保留未完成创建幂等键，返回按合法状态恢复。两端按课程和会话分别保留最后一条待确认追问：同文网络重发沿用原键，点击轮次“重试”按主动重问使用新键。刷新历史后优先按已知轮次 ID 确认，否则按新增的同文轮次判断；确认后清除待确认键及仍匹配的草稿。仅保留于 Web 页面实例或 H5 Store 内存，不跨整页重载或账号。重置或切换会话时失效旧复核并清除其忙碌标记，当前复核成功后仅恢复仍可访问的活动轮次轮询。`ask` 无 `query` 时创建/追问成功不自动轮询/读取详情；`query` 无 `ask` 时只读/复制不触发写入。切号/登出/权限收窄清理页面局部引用弹层与滚动锁，正常同账号续期保留合法状态。拒答/故障/受保护状态分别展示引导，隐藏向量距离、内部标识、`failureCode` 与技术诊断信息。
 
 ### 独立管理员 Web
 
@@ -69,7 +69,7 @@ E05 已在系统管理实现“模型配置”（`SystemAiModelsView.vue`，独�
 - 已实现解析组件（M3-E04 #98）：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/indexing/parser/`。入口 `MaterialDocumentParser.parse(ParseInput, ParseLimits)` 只接收已授权文件名与字节（不接收路径或 URL），输出不可变 `ParsedMaterial`（原文单元、切片、预览、覆盖、告警、Office 信号），失败抛 `MaterialParseException(ParseFailureCode)`；不访问数据库、网络或模型。
 - 已实现索引执行（M3-E06 #100）：`indexing/service/`（`IndexJobWorker`、`IndexJobClaimService`、`IndexJobRunner`、`IndexPublishService`、`IndexingEmbeddingSpaceSwitchSupport`、`IndexPurgeHook`、`RagIndexServiceImpl`、`IndexCourseStateService`）与 `indexing/support/`；`docs/subsystems/rag-engineering.md` 记录部署、配置、错误码与接口契约。
 - XML SQL：`backend/learnloop-system/src/main/resources/mapper/ai/`（E03 位于 `material/`，E06 位于 `indexing/`，E07 位于 `retrieval/` 与 `qa/`）
-- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`；E03 已实现 `WebCourseMaterialController` 与 `MobileCourseMaterialController`，E06 已实现 `WebCourseRagIndexController`，E07 已实现 `WebCourseQaController` 与 `MobileCourseQaController`；E06 进度组件 `web/src/components/rag/IndexProgressPanel.vue` 尚未接入页面，E07 问答 API 尚未接入 Web/H5 页面）
+- 控制器：`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/{web,mobile}/`（路由规划 `/api/web/**`、`/api/mobile/**`；E03 已实现 `WebCourseMaterialController` 与 `MobileCourseMaterialController`，E06 已实现 `WebCourseRagIndexController`，E07 已实现 `WebCourseQaController` 与 `MobileCourseQaController`；E06 进度组件已由 E08 接入课程资料页，E07 问答 API 已由 E08 接入 Web/H5 问答页面）
 - 前端（M3-E05 #99）：Web 模型配置位于 `web/src/{types/aiModel.ts,api/aiModels.ts,utils/aiModelForm.ts,components/ai/,views/SystemAiModelsView.vue}`；Web 资料位于 `web/src/{types/material.ts,api/materials.ts,utils/materialFiles.ts,utils/pdfPreview.ts,components/materials/,views/GlobalMaterialsView.vue,views/courses/CourseMaterialsView.vue}`；Mobile 资料位于 `mobile/src/{http/,api/materials.ts,store/mobileMaterials.ts,components/MobileMaterialTab.vue,pages/course/detail.vue,pages/course/material-detail.vue,utils/pdfPreview.ts}`；PDF.js 本地资源由两端 `vite.config.ts` 复制至构建产物 `vendor/pdfjs/`，无外部 CDN。
 
 ## 待补充（业务开发落地后）

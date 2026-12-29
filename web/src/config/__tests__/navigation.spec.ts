@@ -45,13 +45,13 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'teacher',
       userType: 'teacher',
       roles: ['teacher'],
-      permissions: ['course:course:list', 'course:course:query'],
+      permissions: ['course:course:list', 'course:course:query', 'course:qa:list'],
     }
 
     const routes = routeNames(getVisibleNavGroups(teacher))
     expect(routes).toContain(ROUTE_NAMES.dashboard)
     expect(routes).toContain(ROUTE_NAMES.courses)
-    expect(routes).toContain(ROUTE_NAMES.ragSandbox)
+    expect(routes).toContain(ROUTE_NAMES.qa)
     expect(routes).toContain(ROUTE_NAMES.agentApprovals)
     expect(routes).not.toContain(ROUTE_NAMES.systemUsers)
     expect(routes).not.toContain(ROUTE_NAMES.systemSessions)

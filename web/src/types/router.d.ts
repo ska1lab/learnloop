@@ -12,6 +12,9 @@ declare module 'vue-router' {
     allowedUserTypes?: Array<'teacher' | 'admin'>
     /** 访问该路由所需的后端权限标识 */
     requiredPermission?: string
+    /** 除必需权限外，至少持有其中一项操作权限 */
+    anyPermission?: readonly string[]
+    allPermissions?: readonly string[]
     /** 规划中的后端接口前缀（占位页展示） */
     apiPrefix?: string
     /** 设计硬约束说明（占位页展示） */

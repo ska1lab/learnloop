@@ -59,6 +59,9 @@ vi.mock('@/components/materials/MaterialEditSheet.vue', () => ({
 vi.mock('@/components/materials/MaterialReplaceSheet.vue', () => ({
   default: { name: 'MaterialReplaceSheetStub', render: () => null },
 }))
+vi.mock('@/components/rag/IndexProgressPanel.vue', () => ({
+  default: { name: 'IndexProgressPanelStub', render: () => null },
+}))
 
 const ALL_PERMISSIONS = [
   'course:material:list',
@@ -253,7 +256,7 @@ describe('CourseMaterialsView', () => {
     expect(byTestId('material-delete-btn-m1')).toBeTruthy()
     expect(byTestId('material-detail-btn-m1')).toBeTruthy()
     expect(byTestId('material-download-btn-m1')).toBeTruthy()
-    expect(byTestId('materials-later-hint').textContent).toContain('不提供重试或激活入口')
+    expect(byTestId('materials-index-hint').textContent).toContain('课程索引进度')
     const buttons = Array.from(document.body.querySelectorAll('button')).map(
       (button) => button.textContent ?? '',
     )

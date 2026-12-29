@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest'
 import type { RouteMeta } from 'vue-router'
-import { NAV_GROUPS, WORKBENCH_SHORTCUTS } from '@/config/navigation'
+import { getVisibleNavGroups, NAV_GROUPS, WORKBENCH_SHORTCUTS } from '@/config/navigation'
 import { APP_PAGES, ROUTE_NAMES, type AppPageDefinition } from '@/config/pages'
 import { router } from '@/router'
 import { useAuthStore } from '@/stores/auth'
@@ -402,6 +402,53 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.systemAiModels)
     expect(await router.push('/courses/42/materials?admin=1')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+  })
+
+  it.each(['course:qa:ask', 'course:rag:test'] as const)(
+    'allows %s without QA history through real navigation',
+    async (permission) => {
+      setActivePinia(createPinia())
+      const auth = seedAuthenticatedSession({
+        permissions: ['course:course:list', 'course:course:query', permission],
+      })
+      expect(await router.push('/qa?from=sidebar')).toBeUndefined()
+      expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.qa)
+      expect(await router.push('/courses/42/qa')).toBeUndefined()
+      expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courseQa)
+      expect(
+        getVisibleNavGroups(auth.user).flatMap((group) =>
+          group.items.map((item) => item.routeName),
+        ),
+      ).toContain(ROUTE_NAMES.qa)
+    },
+  )
+
+  it('hides the global QA picker when the course workspace cannot be opened', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession({ permissions: ['course:course:list', 'course:qa:ask'] })
+    expect(await router.push('/qa?from=no-workspace')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(
+      getVisibleNavGroups(auth.user).flatMap((group) => group.items.map((item) => item.routeName)),
+    ).not.toContain(ROUTE_NAMES.qa)
+  })
+
+  it('allows only a linked conversation when query is the sole QA permission', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession({
+      permissions: ['course:course:list', 'course:course:query', 'course:qa:query'],
+    })
+    expect(await router.push('/courses/42/qa?conversationId=123')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courseQa)
+    expect(await router.push('/courses/42/qa')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(
+      await router.push('/courses/42/qa?conversationId=123&conversationId=456'),
+    ).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(
+      getVisibleNavGroups(auth.user).flatMap((group) => group.items.map((item) => item.routeName)),
+    ).not.toContain(ROUTE_NAMES.qa)
   })
 
   it('requires course:material:list permission for teacher course materials route', async () => {
