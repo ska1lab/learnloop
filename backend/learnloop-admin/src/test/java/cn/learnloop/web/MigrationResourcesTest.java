@@ -50,7 +50,8 @@ class MigrationResourcesTest {
             "V035__extend_course_task_for_submission_evaluation.sql",
             "V036__extend_agent_for_submission_feedback.sql",
             "V037__seed_assignment_feedback_permissions.sql",
-            "V038__student_learning_records.sql"
+            "V038__student_learning_records.sql",
+            "V039__student_study_plans.sql"
     );
 
     @Test

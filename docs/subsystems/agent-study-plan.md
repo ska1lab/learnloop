@@ -24,3 +24,14 @@
 6. 任务、知识点和依据仍有效，来源变化需重新复核。
 
 容量不足列出未安排任务、时间缺口和截止风险，禁止虚构时间或改教师截止。无跨课时间协调、时段锁定、加权优先级、休息算法或日历。
+
+## MVP-04 实现（#124）
+
+- 迁移：[V039](../../sql/migrations/V039__student_study_plans.sql) 创建 `study_plan`、`study_plan_item` 并使用部分唯一索引 `uk_study_plan_active` 保证同课程同学生至多一份 `ACTIVE` 计划；`study_plan_item` 以复合外键绑定同课任务或知识点，已完成项不可修改/删除；仅授予 `student` `course:plan:manage`、`course:agent:plan:generate`。
+- 公开入口：`/api/mobile/courses/{courseId}/study-plan`（全部 `no-store`、严格未知字段拒绝）。`GET` 返回 `{readOnly, plan, pendingDraft}`；`POST` 创建并替换当前生效计划；`PATCH` 修改目标/每日预算；`POST /items`、`PATCH /items/{itemId}?version=`、`DELETE /items/{itemId}?version=`、`PUT /items/{itemId}/completion` 维护未完成项并标记完成。`POST /generations`（`{authorized:true,goal,dailyBudgetMinutes}`）、`POST /adjustments`（`{authorized:true,planVersion,mistakes:[{id,version}]}`）生成/调整草案；`POST /drafts/{draftId}/confirm|reject|regenerate` 作决定。确认前不写正式计划项。
+- 规则：服务端按北京时间今日起连续七天（调整沿用原窗口）；每项 1~1440 分钟、每日合计不超过每日预算；日期必须在窗口内；任务型只能关联本人本课已发布任务且不得排在截止之后（截止当天返回精确截止风险），知识点型只能关联本课有效启用知识点；全部来源由服务端复核，不信任客户端/模型输入。`PATCH`、计划项增删改与完成都会递增计划版本，并失效待确认计划草案（`PLAN_CHANGED`）；已完成项保持原样且不得覆盖；计划完成不写入任务进度或提交。
+- AI 草案：`StudentAgent` 生成场景仅允许 `COURSE_TASK_QUERY`/`KNOWLEDGE_POINT_QUERY`；调整场景增加 `MY_EVALUATION_QUERY`/`AUTHORIZED_MISTAKE_READ`/`STUDY_PLAN_QUERY`。每次运行最多 3 轮工具，沿用 `AgentRuntimeGuard`、`AgentChatGateway`、课程开关与脱敏运行/工具记录。调整仅向模型提供学生本次选择的错题编号，内容必须经 `AuthorizedMistakeTool.Selection.read(id)` 读取并写 `AGENT_MISTAKE_READ` 审计；无变更时返回 `noAdjustment=true` 与理由，不建草案、不改计划。
+- 草案与失效：计划草案复用 `agent_draft` 四态及 `AGENT_DRAFT_CONFIRMED/REJECTED/INVALIDATED` 审计，新增 `plan_payload/final_plan_payload/plan_basis/plan_diff` 等字段保存依据与增删改差异。确认时在锁内重验权限、开关、有效期、成员加入时点、目标计划版本，以及任务版本/状态/进度、评价版本、知识点版本与本次授权错题版本（快照变化分别失效为 `TASK_CHANGED`/`EVALUATION_CHANGED`/`POINT_CHANGED`/`RECORD_CHANGED`）；来源、进度、任务撤回、评价更正或错题变化后旧建议不能覆盖现状。同内容重复确认返回原计划，异内容或拒绝后确认返回 `400405`；编辑后的整份计划先校验再原子写入，失败全部回滚。
+- 错误码：`201101` 尚无生效计划、`201102` 已完成计划项不可修改或删除、`201103` 计划项不存在；计划版本冲突 `200901`，归档写入 `200002`，助手通用错误沿用 `400401`–`400416`。
+- 主要源码：[StudyPlanServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/agent/plan/StudyPlanServiceImpl.java)、[StudyPlanAgentServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/agent/plan/StudyPlanAgentServiceImpl.java)、[StudyPlanRules](../../backend/learnloop-system/src/main/java/cn/learnloop/system/agent/plan/StudyPlanRules.java)、[MobileStudyPlanController](../../backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileStudyPlanController.java)、Mobile [study-plan.vue](../../mobile/src/pages/course/study-plan.vue) 与 [studyPlan.ts](../../mobile/src/api/studyPlan.ts)。
+- 验证：`StudyPlanRulesTest`、`AgentOutputParserTest`、`AgentDraftPolicyTest`、`MobileStudyPlanControllerTest`、`StudyPlanPostgresTest`、`FlywayMigrationPostgresTest`；真实模型与真实 H5 浏览器未运行，按受控 HTTP 替身与接口/页面组件测试登记，详见[验收矩阵](agent-acceptance.md)。

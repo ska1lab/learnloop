@@ -53,7 +53,7 @@ public class AuditLogService {
             "enqueuedCount",
             "draftId", "runId", "draftStatus", "decision", "modified", "scene",
             "invalidatedReason", "evaluationId", "submissionId", "studentId", "score",
-            "previousScore", "feedbackChanged", "evaluationVersion"
+            "previousScore", "feedbackChanged", "evaluationVersion", "planId", "planVersion"
     );
 
     private static final Object OUTBOX_FLUSH_SYNC_KEY = new Object();

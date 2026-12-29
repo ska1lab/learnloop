@@ -155,3 +155,8 @@
 | `2008xx` 导入 | `200801` 文件或行数超限、`200802` 模板无效、`200803` 预览已变化 | 修正文件或重新预览 |
 | `2009xx` 通用 | `200901` 版本冲突、`200902` 幂等键参数冲突 | 保留本地输入，提示重新加载后核对 |
 | `2010xx` 作业与评价（MVP-02 #115） | `201001` 作业已提交不能重复提交、`201002` 当前任务完成方式不允许该操作（作业型手动完成/撤销或非作业型提交评价）、`201003` 已超过截止时间不能提交、`201004` 该作答已发布评价需使用修正 | 保留本地输入；重复/截止刷新任务详情核对，人工评价修正按版本重新加载；详见 [agent-assignments.md](agent-assignments.md) |
+| `2011xx` 学习计划（MVP-04 #124） | `201101` 尚无生效学习计划、`201102` 已完成计划项不可修改或删除、`201103` 计划项不存在或不属于当前计划 | 刷新计划后重试；草案失效/版本冲突按错误码重新生成或重载；详见 [agent-study-plan.md](agent-study-plan.md) |
+
+## M4 学习计划 Mobile 接口（MVP-04 #124）
+
+前缀 `M = /api/mobile/courses/{courseId}/study-plan`，全部响应 `no-store` 且严格拒绝未知字段；接口基础权限 `course:plan:manage`，AI 入口（`POST M/generations`、`POST M/adjustments`、`POST M/drafts/{id}/confirm|reject|regenerate`）另需 `course:agent:plan:generate`，仅学生角色持有。支持 `GET M` 查询本人当前生效计划、容量/截止提示与待确认草案；`POST M`/`PATCH M` 创建/更新目标与每日预算并替换旧生效计划；`POST M/items`、`PATCH M/items/{itemId}?version=`、`DELETE M/items/{itemId}?version=`、`PUT M/items/{itemId}/completion` 维护计划项与完成状态（已完成项不可改删；完成不代交作业）；`POST M/generations`、`POST M/adjustments` 生成可编辑草案（调整授权错题按 `{id,version}` 本次选择）；`POST M/drafts/{id}/confirm|reject|regenerate` 整份确认、拒绝、重新生成。业务与安全细则见 [agent-study-plan.md](agent-study-plan.md) 与 [agent-engineering.md](agent-engineering.md)。

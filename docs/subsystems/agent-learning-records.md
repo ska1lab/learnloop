@@ -17,4 +17,4 @@ H5 在课程概览进入 `pages/course/learning-records`。学生先保存手写
 
 采纳后 `learning_record.accepted_draft_id` 指向已采纳草案，编辑后的生成文本仍受全部输入证据约束。列表只给出手写摘要，打开详情、拒绝后恢复详情及决定时复核资料及版本、隐藏内容、活动切片与知识点关联。任一来源不可用时隐藏整个生成部分和引用，手写字段保持独立。修改手写记录会解除原采纳关联。更新、删除和受理重新生成时使旧待确认草案失效，后续模型失败也不会恢复旧候选。
 
-`AuthorizedMistakeTool.authorize` 由服务端按单次请求的选择集合和版本建立授权。调用方须在请求结束时关闭 `Selection`。工具 `read(id)` 仅返回题目、标题、错误作答及手写分析，复核会话、成员加入时点、开关及版本，审计 `AGENT_MISTAKE_READ` 不含正文。#124 负责接入计划调整，本票未开放独立工具 HTTP 接口。
+`AuthorizedMistakeTool.authorize` 由服务端按单次请求的选择集合和版本建立授权。调用方须在请求结束时关闭 `Selection`。工具 `read(id)` 仅返回题目、标题、错误作答及手写分析，复核会话、成员加入时点、开关及版本，审计 `AGENT_MISTAKE_READ` 不含正文。MVP-04（#124）已在计划调整的 `AUTHORIZED_MISTAKE_READ` 工具中接入该授权与关闭流程，仍未开放独立工具 HTTP 接口。

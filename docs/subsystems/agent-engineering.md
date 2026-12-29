@@ -110,6 +110,26 @@
 
 入口为 `backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileLearningRecordController.java`，事务和授权见 `backend/learnloop-system/src/main/java/cn/learnloop/system/agent/record/`。H5 使用 `mobile/src/api/learningRecords.ts` 和 `mobile/src/pages/course/learning-records.vue`。授权错题工具与来源保护见[统一学习记录](agent-learning-records.md)。
 
+## MVP-04 学习计划（#124）
+
+`V039__student_study_plans.sql` 新增 `study_plan`（单一生效部分唯一索引 `uk_study_plan_active`、七天内日期 CHECK、目标/预算 CHECK、`ACTIVE/REPLACED`）、`study_plan_item`（同课任务/知识点复合外键、类型与时长 CHECK、已完成状态保护），为 `agent_run` 扩展 `PLAN_GENERATION`/`PLAN_ADJUSTMENT` 学生场景，为 `agent_draft` 增加 `plan_id/plan_version/plan_payload/final_plan_payload/plan_reason/plan_basis/plan_diff/applied_plan_id` 及计划草案形状/终态 CHECK、`uk_plan_pending_draft`；仅向 `student` 授予 `course:plan:manage`、`course:agent:plan:generate`（`admin`/`teacher` 不获得）。学生角色权限数变为 29（管理员 26、教师 65 不变）。
+
+公开接口前缀 `M = /api/mobile/courses/{courseId}/study-plan`（全部 `no-store`、严格未知字段拒绝；`course:plan:manage` 为接口基础权限，AI 四个入口另需 `course:agent:plan:generate`）：
+
+| 方法和路径 | 公开契约 |
+| --- | --- |
+| `GET M` | `{readOnly, plan, pendingDraft}`；`readOnly` 表示课程非 `ONGOING`；`plan` 含 `goal/dailyBudgetMinutes/startDate/endDate/version/source/items/completedCount/totalCount/completionPercent/gaps`（容量缺口、未安排必做任务与截止风险），无计划为 `null` |
+| `POST M`、`PATCH M` | 创建/更新目标与每日预算；创建从服务端北京今日起连续七天并替换旧 `ACTIVE` 计划（旧项与完成记录保留，状态 `REPLACED`）；`PATCH` 必须带当前 `version` |
+| `POST M/items`、`PATCH M/items/{id}?version=`、`DELETE M/items/{id}?version=`、`PUT M/items/{id}/completion` | 新增/修改/删除未完成计划项、标记完成（`{completed:true,version}`）；已完成项不可改删并返回 `201102`；每次变更递增计划版本并使待确认计划草案失效 |
+| `POST M/generations` | 严格 `{authorized:true,goal,dailyBudgetMinutes}`；返回 PENDING 生成草案，含可编辑目标/预算/七天计划项、理由、依据与差异，不写正式计划 |
+| `POST M/adjustments` | 严格 `{authorized:true,planVersion,mistakes:[{id,version}]}`；无调整返回 `noAdjustment=true` 与理由且不建草案；有调整返回 PENDING 草案并保存依据/差异 |
+| `POST M/drafts/{id}/confirm` | 严格整份 `{goal,dailyBudgetMinutes,items}`（已有项带 `id`）；锁内复核并原子写入新计划/调整，同内容重试幂等、异内容 `400405` |
+| `POST M/drafts/{id}/reject`、`POST M/drafts/{id}/regenerate` | 拒绝保留原计划且幂等；重新生成使旧候选择失效并复用原请求参数 |
+
+规则与来源：`StudyPlanRules` 统一校验七天窗口、正时长与每日预算、任务截止、课程与本人归属、知识点有效性及已完成项保护；容量不足返回未安排必做任务/时长缺口/截止风险。`StudyPlanAgentServiceImpl` 复用 `StudentAgent` 配置、`AgentRuntimeGuard`、`AgentChatGateway`、课程开关与脱敏运行/工具记录；生成工具为 `COURSE_TASK_QUERY`/`KNOWLEDGE_POINT_QUERY`，调整增加 `MY_EVALUATION_QUERY`/`AUTHORIZED_MISTAKE_READ`/`STUDY_PLAN_QUERY`，错题内容必须经 `AuthorizedMistakeTool.Selection.read` 授权读取并写 `AGENT_MISTAKE_READ`。确认/拒绝/重新生成复核快照，来源变化分别以 `TASK_CHANGED`、`EVALUATION_CHANGED`、`POINT_CHANGED`、`RECORD_CHANGED`、`PLAN_CHANGED`、`MEMBER_CHANGED`、`EXPIRED` 失效草案。新增业务错误码 `201101`（尚无生效计划）、`201102`（已完成项不可修改/删除）、`201103`（计划项不存在）；版本冲突 `200901`、归档写入 `200002`、助手错误沿用 `400xxx`。
+
+源码：`backend/learnloop-system/src/main/java/cn/learnloop/system/agent/plan/`（规则、服务、草案决策、提示词、工具、视图）、`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileStudyPlanController.java`；H5 页面 `mobile/src/pages/course/study-plan.vue`（课程详情概览入口 `course-study-plan`）与 `mobile/src/api/studyPlan.ts`。验证见 `StudyPlanRulesTest`、`AgentOutputParserTest`、`AgentDraftPolicyTest`、`MobileStudyPlanControllerTest`、`StudyPlanPostgresTest`、`FlywayMigrationPostgresTest`、`MigrationResourcesTest` 及 Mobile 页面/API 测试；真实模型与真实 H5 浏览器未运行。
+
 ## 验证入口
 
 从真实身份的页面和 API 判断能否完成业务及拒绝后的可见状态。沿用 CourseTaskDraftPostgresTest、CourseTaskPublishPostgresTest、MobileCourseTaskPostgresTest、CourseAnalyticsPostgresTest 同类测试的真实数据库边界，验证跨角色访问、唯一性、事务失败及重试。对真实模型验证授权工具和来源，对故障采用可控输入验证超时及畸形输出。测试允许等价路径，不断言内部方法调用顺序。按[验收矩阵](agent-acceptance.md)归档。

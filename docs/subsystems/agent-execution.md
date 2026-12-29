@@ -3,6 +3,8 @@
 > **MVP-01 已实现**：TeacherAgent 只读检索工具白名单、最多 3 轮/4 次调用、限流/并发/超时/模型停用保护与脱敏运行记录，详见 [agent-engineering.md](agent-engineering.md)。
 >
 > **MVP-02 已实现**：`SUBMISSION_FEEDBACK` 场景复用同一执行与保护链路，仅读取选中单份作答与 `STUDENT` 受众全课资料；模型输出严格禁止 `score` 字段和任何分数建议；`agent_run.point_id` 在反馈场景为空。
+>
+> **MVP-04 已实现**：`PLAN_GENERATION`/`PLAN_ADJUSTMENT` 沿用 `StudentAgent`、工具轮次与运行保护；生成仅开放任务/知识点只读查询，调整增加本人评价、授权错题读取与本人计划查询工具；工具结果与模型输出均经服务端权限、来源与计划规则复核，拒绝、重新生成、无调整与失效分支均写脱敏运行记录。
 
 ## 一次请求
 

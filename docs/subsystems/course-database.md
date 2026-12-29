@@ -1,6 +1,6 @@
 # M2 课程数据模型与迁移
 
-> **M2.1（4 张表）、M2.2（2 张知识点表）、M2.3（6 张任务表）与 M2.4（2 张学情快照表，含 T11 P1 趋势、待关注与受控导出）均已实现**。V007–V022 的迁移与权限见下文（V019 补充教师撤回/进度查询权限，V020 仅补充学情统计/本人概览权限种子，V021 创建快照两表与不可变触发器且不改变权限，V022 仅新增并授予教师 `course:analytics:export` 权限）。M4 MVP-01/02 追加 V033–V037（Agent 表/权限、任务完成方式与提交/评价两表、Agent 反馈扩展及权限）；全量断言当前为 `V001–V037` 37 次迁移，`admin=26`、`teacher=65`、`student=25`（详见 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java)）。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
+> **M2.1（4 张表）、M2.2（2 张知识点表）、M2.3（6 张任务表）与 M2.4（2 张学情快照表，含 T11 P1 趋势、待关注与受控导出）均已实现**。V007–V022 的迁移与权限见下文（V019 补充教师撤回/进度查询权限，V020 仅补充学情统计/本人概览权限种子，V021 创建快照两表与不可变触发器且不改变权限，V022 仅新增并授予教师 `course:analytics:export` 权限）。M4 MVP-01/02/03/04 追加 V033–V039（Agent 表/权限、任务完成方式与提交/评价两表、Agent 反馈扩展及权限、私有学习记录、七天学习计划与权限）；全量断言当前为 `V001–V039` 39 次迁移，`admin=26`、`teacher=65`、`student=29`（详见 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java)）。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
 
 ## 关系与存储约定
 
@@ -116,7 +116,9 @@ erDiagram
 - M3 E02–E10 已落地 V023–V032（AI 模型/资料/索引/问答与治理权限，详见 [rag-engineering.md](rag-engineering.md)）。
 - M4 MVP-01 `#114` 已落地 [V033__create_agent_tables.sql](../../sql/migrations/V033__create_agent_tables.sql) 与 [V034__seed_agent_permissions.sql](../../sql/migrations/V034__seed_agent_permissions.sql)（课程开关、运行、工具、统一草案/证据与教师任务生成权限，详见 [agent-engineering.md](agent-engineering.md)）。
 - M4 MVP-02 `#115` 已落地 V035–V037（任务完成方式与提交/评价两表、Agent 反馈场景扩展、提交/批改/反馈生成权限，详见上文与 [agent-assignments.md](agent-assignments.md)）；不改动已发布 V001–V034。
+- M4 MVP-03 `#117` 已落地 [V038__student_learning_records.sql](../../sql/migrations/V038__student_learning_records.sql)（`learning_record` 私有笔记/错题表、`course:record:manage`/`course:agent:record:generate` 学生权限与 Agent 学生场景扩展；不改动 V001–V037）。
+- M4 MVP-04 `#124` 已落地 [V039__student_study_plans.sql](../../sql/migrations/V039__student_study_plans.sql)（`study_plan`、`study_plan_item`、单一生效部分唯一索引、计划/任务/知识点同课约束与已完成项保护、`agent_run`/`agent_draft` 计划场景与快照/差异列、`uk_plan_pending_draft`、`course:plan:manage`/`course:agent:plan:generate` 仅授予 `student`；全量学生权限 29 项）。
 
 1. 空库执行扩展初始化及全部迁移，重复启动应无新增迁移。使用 V006 及 V012 存量库验证升级，保留 M1 与 M2.1 数据。检查 JAR 内迁移资源。
 2. M2.4 对升级时仍已归档且缺少当前批次快照的课程，按可得数据幂等生成 `UPGRADE_BASELINE`。展示及导出标明“升级时补建”与采集时间，无法还原的历史事实不能推算成原始归档结果。正常归档使用 `ARCHIVE`。
-3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（M2 阶段为 22 次迁移；当前含 V023–V037 后全量为 37 次迁移、`V001 → V037` 36 次迁移、`V006 → V037` 31 次迁移、`V012 → V037` 25 次迁移、`V015 → V037` 22 次迁移、`V017 → V037` 20 次迁移、`V022 → V037` 15 次迁移；`admin`=26、`teacher`=65、`student`=25，管理员无 `course:` 权限、无通配符；快照两表存在且带不可变触发器）。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 核对类路径打包资源完整包含 `V001–V037`。演示数据单独初始化，见[验收方案](course-acceptance.md)。
+3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（M2 阶段为 22 次迁移；当前含 V023–V039 后全量为 39 次迁移、`V001 → V039` 38 次迁移、`V006 → V039` 33 次迁移、`V012 → V039` 27 次迁移、`V015 → V039` 24 次迁移、`V017 → V039` 22 次迁移、`V022 → V039` 17 次迁移；`admin`=26、`teacher`=65、`student`=29，管理员无 `course:` 权限、无通配符；快照两表存在且带不可变触发器，`study_plan`/`study_plan_item` 与计划唯一索引存在）。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 核对类路径打包资源完整包含 `V001–V039`。演示数据单独初始化，见[验收方案](course-acceptance.md)。

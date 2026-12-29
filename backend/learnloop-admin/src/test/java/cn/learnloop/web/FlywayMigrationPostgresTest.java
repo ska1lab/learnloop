@@ -83,7 +83,8 @@ class FlywayMigrationPostgresTest {
             "course:material:list", "course:material:query", "course:material:download",
             "course:qa:ask", "course:qa:list", "course:qa:query",
             "course:qa:update", "course:qa:delete", "course:qa:cancel",
-            "course:qa:feedback", "course:task:submit", "course:record:manage", "course:agent:record:generate"
+            "course:qa:feedback", "course:task:submit", "course:record:manage", "course:agent:record:generate",
+            "course:plan:manage", "course:agent:plan:generate"
     );
 
     private static Set<String> expectedAdminPermissions() {
@@ -110,7 +111,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(38, first.migrationsExecuted);
+            assertEquals(39, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -143,6 +144,10 @@ class FlywayMigrationPostgresTest {
                         "ai_model_config", "ai_model_config_version", "ai_embedding_space",
                         "ai_runtime_control", "ai_invocation_log", "ai_idempotency_record"
                 )));
+                assertTrue(tables.containsAll(Set.of("study_plan", "study_plan_item", "agent_draft")));
+                assertTrue(queryStrings(stmt,
+                        "SELECT indexname FROM pg_indexes WHERE schemaname='public'")
+                        .containsAll(Set.of("uk_study_plan_active", "uk_plan_pending_draft")));
                 assertEquals(1, queryInt(stmt,
                         "SELECT COUNT(*) FROM ai_runtime_control WHERE id = 1 AND global_disabled = FALSE AND version = 1"));
 
@@ -562,7 +567,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(32, upgrade.migrationsExecuted);
+            assertEquals(33, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -627,7 +632,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(37, upgrade.migrationsExecuted);
+            assertEquals(38, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -687,7 +692,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(26, upgrade.migrationsExecuted);
+            assertEquals(27, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -789,7 +794,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(23, upgrade.migrationsExecuted);
+            assertEquals(24, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -865,7 +870,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(21, upgrade.migrationsExecuted);
+            assertEquals(22, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -888,7 +893,7 @@ class FlywayMigrationPostgresTest {
                 Set<String> studentPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
                 assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);
-                assertEquals(27, studentPerms.size());
+                assertEquals(29, studentPerms.size());
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -932,7 +937,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(16, upgrade.migrationsExecuted);
+            assertEquals(17, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)

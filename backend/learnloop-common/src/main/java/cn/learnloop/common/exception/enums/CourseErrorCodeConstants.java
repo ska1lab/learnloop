@@ -56,4 +56,9 @@ public interface CourseErrorCodeConstants {
     ErrorCode COURSE_TASK_COMPLETION_MODE_NOT_ALLOWED = new ErrorCode(201002, "当前任务完成方式不支持该操作");
     ErrorCode COURSE_TASK_SUBMISSION_PAST_DUE = new ErrorCode(201003, "已超过截止时间，不能提交作业");
     ErrorCode COURSE_TASK_EVALUATION_ALREADY_EXISTS = new ErrorCode(201004, "该作答已发布评价，请使用修正操作");
+
+    // ========== 2011xx 七天学习计划（M4 MVP-04 #124） ==========
+    ErrorCode STUDY_PLAN_NOT_FOUND = new ErrorCode(201101, "当前课程尚无生效学习计划");
+    ErrorCode STUDY_PLAN_ITEM_COMPLETED = new ErrorCode(201102, "已完成计划项不可修改或删除");
+    ErrorCode STUDY_PLAN_ITEM_NOT_FOUND = new ErrorCode(201103, "计划项不存在或不属于当前计划");
 }
