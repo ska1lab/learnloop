@@ -5,5 +5,7 @@ package cn.learnloop.system.agent.domain.enums;
  */
 public enum AgentScene {
     TASK_GENERATION,
-    SUBMISSION_FEEDBACK
+    SUBMISSION_FEEDBACK,
+    NOTE_ORGANIZE,
+    MISTAKE_ANALYZE
 }

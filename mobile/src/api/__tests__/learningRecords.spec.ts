@@ -1,0 +1,19 @@
+// @vitest-environment node
+import { expect, it, vi } from 'vitest'
+import { learningRecords } from '@/api/learningRecords'
+import { http } from '@/http/http'
+
+vi.mock('@/http/http', () => ({ http: vi.fn() }))
+
+it('keeps identity and generated text out of manual writes and never retries generation automatically', async () => {
+  const api = learningRecords('42')
+  const note = { type: 'NOTE' as const, title: '笔记', body: '原文', pointId: null, generated: '受限内容', ownerId: 9 }
+  await api.save(note)
+  await api.generate('7', 2)
+  await api.confirm('9', 2, '编辑结果')
+  const [save, generate, confirm] = vi.mocked(http).mock.calls.map(([options]) => options)
+  expect(save.data).toEqual({ type: 'NOTE', title: '笔记', body: '原文', pointId: null })
+  expect(generate).toMatchObject({ url: '/api/mobile/courses/42/learning-records/7/generate', method: 'POST', data: { authorized: true, version: 2 } })
+  expect(generate.idempotentRetry).not.toBe(true)
+  expect(confirm.data).toEqual({ version: 2, text: '编辑结果' })
+})

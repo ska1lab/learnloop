@@ -15,7 +15,7 @@
 
 ## MVP-01 已实现范围（#114）
 
-已落地教师任务生成至 M2 草稿确认的后端、Web、迁移与测试；其余六个场景、课程开关设置页/API（MVP-05）、作业/记录/计划/摘要及 Mobile 生产改动未实现。
+本单元落地教师任务生成至 M2 草稿确认的后端、Web、迁移与测试。
 
 ### 迁移、表与权限
 
@@ -58,7 +58,7 @@
 
 ## MVP-02 已实现范围（#115）
 
-已落地任务完成方式、单次文本提交、教师逐份批改、人工评价发布/修正、单份反馈助手草案与 Mobile H5 提交/评价查看；真实模型供应商与真实浏览器/H5 联调证据待补录。范围与页面见[作业与评价](agent-assignments.md)、[工作流](agent-workflow.md)。其余 MVP 单元（学习记录、计划、摘要、课程开关设置页）仍未实现。
+已落地任务完成方式、单次文本提交、教师逐份批改、人工评价发布/修正、单份反馈助手草案与 Mobile H5 提交/评价查看；真实模型供应商与真实浏览器/H5 联调证据待补录。范围与页面见[作业与评价](agent-assignments.md)、[工作流](agent-workflow.md)。
 
 ### 迁移、表与权限
 
@@ -93,6 +93,21 @@
 - `AgentFeedbackServiceImpl` 复用 `TeacherAgent` 配置（白名单仍仅 `COURSE_EVIDENCE_SEARCH`）、`AgentAccessGuard`、`AgentRuntimeGuard`、`AgentCourseSwitchService`、`RetrievalService`（`RetrievalScope.allCourse()` + `audienceRole=STUDENT`）、`AgentChatGateway`（`task_ref=agent-submission-feedback`）与 `AgentOutputParser.parseFeedback`；输入只含当前任务要求、选中单份作答与学生可见课程证据，不读取其他学生作答或教师专用/跨课资料。
 - 反馈草案确认在课程行锁内复核成员加入时点、任务版本、提交、尚无评价、证据资料版本/可见性/隐藏内容/切片；生成时同一目标新草案使该教师同一课程/任务/提交的旧待确认草案 `INVALIDATED/REGENERATED`。模型输出 `score` 字段或数字分数/得分/打分/评分/给分/等级等表述按 `400410` 拒绝且不保存草案；模型不可用、超时、证据不足、输出无效或草案失效时保留手写反馈与人工评分路径。
 - 评价发布/修正与反馈确认复用课程全局锁序 `sys_user -> course -> course_member -> sys_session -> course_task -> course_task_assignment -> course_task_progress`；提交与完成同事务、同时间戳，并发提交由课程行锁与唯一约束保证只成功一次；审计失败整单回滚且不在持锁事务内开独立审计事务（反馈确认直接复用外层草案事务写入评价，不再嵌套独立事务；拒绝/越权审计在事务回滚后记录）。
+
+## MVP-03 学习记录（#117）
+
+`V038__student_learning_records.sql` 新增 `learning_record`，扩展 `agent_run`、`agent_draft` 的学生场景与记录版本约束。学生持有 `course:record:manage` 并为当前课程有效成员时可访问本人记录。归档后只读。后三项助手操作另需 `course:agent:record:generate`。前缀为 `/api/mobile/courses/{courseId}/learning-records`，响应禁止缓存。
+
+| 方法和路径 | 公开契约 |
+| --- | --- |
+| `GET`、`GET /{id}` | 本人列表、详情。手写字段与 `generated`、`citations` 分离，引用含资料 ID、名称、位置、原文片段 |
+| `POST`、`PUT /{id}` | `type` 取 `NOTE` 或 `MISTAKE`，必填 `title`（120 字以内）、`body`，可选单个 `pointId`。仅错题填写必需的 `wrongAnswer` 及可选 `analysis`。正文、作答、分析各至多 5000 字。更新必须提供 `version`，类型不可变 |
+| `DELETE /{id}?version=…` | 按当前版本删除，旧版本不得覆盖或删除新记录 |
+| `POST /{id}/generate` | `{authorized:true,version}` 生成或重新生成，返回 `{id,text,citations}`。`NOTE_ORGANIZE` 直接整理，`MISTAKE_ANALYZE` 先受控检索。证据不足 `400409`，模型不可用 `400408`，故障 `400416` |
+| `POST /drafts/{id}/confirm` | `{version,text}` 按生成时记录版本确认并返回记录 ID。同内容重试返回原 ID，冲突拒绝 |
+| `POST /drafts/{id}/reject` | 拒绝并返回记录 ID。无正式记录更新 |
+
+授权错题工具与来源保护见[统一学习记录](agent-learning-records.md)。
 
 ## 验证入口
 

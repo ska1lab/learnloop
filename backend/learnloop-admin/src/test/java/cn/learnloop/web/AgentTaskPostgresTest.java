@@ -1,6 +1,10 @@
 package cn.learnloop.web;
 
+import cn.learnloop.common.exception.ServiceException;
+import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.agent.config.AgentProperties;
+import cn.learnloop.system.agent.record.AuthorizedMistakeTool;
+import cn.learnloop.system.agent.record.RecordRequest;
 import cn.learnloop.system.ai.indexing.service.IndexJobClaimService;
 import cn.learnloop.system.ai.indexing.service.IndexJobRunner;
 import cn.learnloop.web.support.TestRedisClientFactory;
@@ -57,6 +61,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -108,6 +114,9 @@ class AgentTaskPostgresTest {
 
     @Autowired
     private AgentProperties agentProperties;
+
+    @Autowired
+    private AuthorizedMistakeTool mistakeTool;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -243,7 +252,11 @@ class AgentTaskPostgresTest {
             }
             String model = extractModel(body);
             String content;
-            if ("INSUFFICIENT".equals(mode)) {
+            if ("NOTE".equals(mode)) {
+                content = "{\"note\":\"整理后的笔记\"}";
+            } else if ("MISTAKE".equals(mode)) {
+                content = "{\"cause\":\"遗漏需求\",\"approach\":\"先获取需求\",\"advice\":\"检查范围\",\"citations\":[1]}";
+            } else if ("INSUFFICIENT".equals(mode)) {
                 content = "{\"action\":\"insufficient_evidence\"}";
             } else if ("INVALID".equals(mode)) {
                 content = "not-a-json-object";
@@ -407,6 +420,157 @@ class AgentTaskPostgresTest {
         } finally {
             redisson.shutdown();
         }
+    }
+
+    @Test
+    void learningRecordsArePrivateAndCourseScoped() throws Exception {
+        seedUser("lr_teacher", "Teacher", "teacher", "teacher");
+        long owner = seedUser("lr_owner", "Owner", "student", "student");
+        long peer = seedUser("lr_peer", "Peer", "student", "student");
+        String teacher = login(WEB_ORIGIN, "lr_teacher", "/api/web/auth/login");
+        String student = login(MOBILE_ORIGIN, "lr_owner", "/api/mobile/auth/login");
+        String other = login(MOBILE_ORIGIN, "lr_peer", "/api/mobile/auth/login");
+        long course = createOpenCourse(teacher, "Private", "A", owner);
+        insertStudentMember(course, peer);
+        long second = createOpenCourse(teacher, "Second", "B", owner);
+        long point = createPoint(teacher, course, "知识点");
+        String path = "/api/mobile/courses/" + course + "/learning-records";
+        String note = "{\"type\":\"NOTE\",\"title\":\"笔记\",\"body\":\"私人内容\"}";
+        String id = okData(send(student, MOBILE_ORIGIN, "POST", path, note, Map.of())).path("id").asString();
+        String item = path + "/" + id;
+        assertEquals("私人内容", okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of())).path("body").asString());
+        assertTrue(okData(send(other, MOBILE_ORIGIN, "GET", path, null, Map.of())).isEmpty());
+        for (String token : List.of(other, teacher)) {
+            var denied = send(token, MOBILE_ORIGIN, "GET", item, null, Map.of());
+            assertNotEquals(0, json(denied).path("code").asInt());
+            assertFalse(json(denied).toString().contains("私人内容"));
+        }
+        String update = note.replace("私人内容", "更新").replace("}", ",\"version\":1,\"pointId\":" + point + "}");
+        assertEquals("更新", okData(send(student, MOBILE_ORIGIN, "PUT", item, update, Map.of())).path("body").asString());
+        for (String invalid : List.of(note.replace("NOTE", "MISTAKE"), note.replace("}", ",\"pointIds\":[1,2]}"),
+                note.replace("}", ",\"pointId\":" + createPoint(teacher, second, "他课") + "}"))) {
+            assertNotEquals(0, json(send(student, MOBILE_ORIGIN, "POST", path, invalid, Map.of())).path("code").asInt());
+        }
+        assertOk(send(student, MOBILE_ORIGIN, "DELETE", item + "?version=2", null, Map.of()));
+        assertTrue(okData(send(student, MOBILE_ORIGIN, "GET", path, null, Map.of())).isEmpty());
+    }
+
+    @Test
+    void learningRecordsNoteDecisionsKeepOriginal() throws Exception {
+        seedUser("lr_admin", "Admin", "admin", "admin");
+        seedUser("lr_teacher", "Teacher", "teacher", "teacher");
+        long owner = seedUser("lr_student", "Student", "student", "student");
+        String teacher = login(WEB_ORIGIN, "lr_teacher", "/api/web/auth/login");
+        String student = login(MOBILE_ORIGIN, "lr_student", "/api/mobile/auth/login");
+        configureChatModel(login(WEB_ORIGIN, "lr_admin", "/api/web/auth/login"), "lr-chat", "chat-a");
+        CHAT_MODE.set("NOTE");
+        CHAT_HITS.set(0);
+        long course = createOpenCourse(teacher, "Notes", "Class", owner);
+        String path = "/api/mobile/courses/" + course + "/learning-records";
+        String note = "{\"type\":\"NOTE\",\"title\":\"笔记\",\"body\":\"原始内容\"}";
+        String item = path + "/" + okData(send(student, MOBILE_ORIGIN, "POST", path, note, Map.of())).path("id").asString();
+        String consent = "{\"authorized\":true,\"version\":1}";
+        assertNotEquals(0, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate", "{}", Map.of())).path("code").asInt());
+        assertEquals(0, CHAT_HITS.get());
+        String drafts = path + "/drafts/";
+        var preview = okData(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of()));
+        assertEquals("整理后的笔记", preview.path("text").asString());
+        String reject = drafts + preview.path("id").asString() + "/reject";
+        assertOk(send(student, MOBILE_ORIGIN, "POST", reject, "{}", Map.of()));
+        var before = okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of()));
+        assertEquals(1, before.path("version").asInt());
+        assertEquals("原始内容", before.path("body").asString());
+        var next = okData(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of()));
+        String confirm = drafts + next.path("id").asString() + "/confirm";
+        String decision = "{\"text\":\"编辑采纳\",\"version\":1}";
+        assertOk(send(student, MOBILE_ORIGIN, "POST", confirm, decision, Map.of()));
+        assertOk(send(student, MOBILE_ORIGIN, "POST", confirm, decision, Map.of()));
+        assertNotEquals(0, json(send(student, MOBILE_ORIGIN, "POST", confirm, decision.replace("编辑", "重复"), Map.of())).path("code").asInt());
+        var after = okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of()));
+        assertEquals(2, after.path("version").asInt());
+        assertEquals("原始内容", after.path("body").asString());
+        assertEquals("编辑采纳", after.path("generated").asString());
+        var pending = okData(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent.replace("1", "2"), Map.of()));
+        String stale = drafts + pending.path("id").asString() + "/confirm";
+        assertOk(send(student, MOBILE_ORIGIN, "PUT", item, note.replace("}", ",\"version\":2}"), Map.of()));
+        assertNotEquals(0, json(send(student, MOBILE_ORIGIN, "POST", stale, decision.replace("1", "2"), Map.of())).path("code").asInt());
+        CHAT_MODE.set("INVALID");
+        assertEquals(400410, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent.replace("1", "3"), Map.of())).path("code").asInt());
+        assertEquals(3, okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of())).path("version").asInt());
+        assertEquals(0, EMBED_HITS.get());
+    }
+
+    @Test
+    void learningRecordsHideGeneratedAnalysisOnRevocation() throws Exception {
+        seedUser("lr_admin", "Admin", "admin", "admin");
+        seedUser("lr_teacher", "Teacher", "teacher", "teacher");
+        long owner = seedUser("lr_student", "Student", "student", "student");
+        String teacher = login(WEB_ORIGIN, "lr_teacher", "/api/web/auth/login");
+        String student = login(MOBILE_ORIGIN, "lr_student", "/api/mobile/auth/login");
+        String admin = login(WEB_ORIGIN, "lr_admin", "/api/web/auth/login");
+        configureEmbeddingModel(admin, "lr-embed", "embed-a");
+        configureChatModel(admin, "lr-chat", "chat-a");
+        CHAT_MODE.set("MISTAKE");
+        long course = createOpenCourse(teacher, "Mistakes", "Class", owner);
+        String path = "/api/mobile/courses/" + course + "/learning-records";
+        String mistake = """
+                {"type":"MISTAKE","title":"需求","body":"需求分析步骤","wrongAnswer":"只写文档","analysis":"我的分析"}
+                """;
+        String item = path + "/" + okData(send(student, MOBILE_ORIGIN, "POST", path, mistake, Map.of())).path("id").asString();
+        String consent = "{\"authorized\":true,\"version\":1}";
+        assertEquals(400409, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of())).path("code").asInt());
+        long material = Long.parseLong(uploadMaterial(teacher, course, "讲义", "public.txt", "需求分析包括需求获取、分析与规格说明。", "lr-public"));
+        grantVisibility(teacher, course, material, "ALL_COURSE");
+        indexNextJob();
+        var draft = okData(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of()));
+        assertTrue(draft.path("text").asString().contains("先获取需求"));
+        assertTrue(draft.path("citations").toString().contains("讲义"));
+        String confirm = path + "/drafts/" + draft.path("id").asString() + "/confirm";
+        assertOk(send(student, MOBILE_ORIGIN, "POST", confirm, "{\"text\":\"受限分析\",\"version\":1}", Map.of()));
+        assertTrue(okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of())).toString().contains("受限分析"));
+        var pending = okData(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent.replace("1", "2"), Map.of()));
+        grantVisibility(teacher, course, material, "TEACHER_ONLY");
+        String stale = path + "/drafts/" + pending.path("id").asString() + "/confirm";
+        assertEquals(400402, json(send(student, MOBILE_ORIGIN, "POST", stale, "{\"text\":\"重试\",\"version\":2}", Map.of())).path("code").asInt());
+        for (String url : List.of(path, item)) {
+            String visible = okData(send(student, MOBILE_ORIGIN, "GET", url, null, Map.of())).toString();
+            assertFalse(visible.contains("受限分析") || visible.contains("讲义"));
+            assertTrue(visible.contains("我的分析") && visible.contains("只写文档"));
+        }
+    }
+
+    @Test
+    void learningRecordsToolConsumesOnlyThisSelection() throws Exception {
+        seedUser("lr_teacher", "Teacher", "teacher", "teacher");
+        long owner = seedUser("lr_owner", "Owner", "student", "student");
+        long peer = seedUser("lr_peer", "Peer", "student", "student");
+        String teacher = login(WEB_ORIGIN, "lr_teacher", "/api/web/auth/login");
+        String student = login(MOBILE_ORIGIN, "lr_owner", "/api/mobile/auth/login");
+        String other = login(MOBILE_ORIGIN, "lr_peer", "/api/mobile/auth/login");
+        long course = createOpenCourse(teacher, "Records", "Class", owner);
+        insertStudentMember(course, peer);
+        String path = "/api/mobile/courses/" + course + "/learning-records";
+        String mistake = "{\"type\":\"MISTAKE\",\"title\":\"复习\",\"body\":\"私人题目\",\"wrongAnswer\":\"原答\"}";
+        String note = "{\"type\":\"NOTE\",\"title\":\"笔记\",\"body\":\"原文\"}";
+        long selected = okData(send(student, MOBILE_ORIGIN, "POST", path, mistake, Map.of())).path("id").asLong();
+        long unselected = okData(send(student, MOBILE_ORIGIN, "POST", path, mistake, Map.of())).path("id").asLong();
+        long foreign = okData(send(other, MOBILE_ORIGIN, "POST", path, mistake, Map.of())).path("id").asLong();
+        long notebook = okData(send(student, MOBILE_ORIGIN, "POST", path, note, Map.of())).path("id").asLong();
+        var actor = new LoginUser();
+        actor.setUserId(owner);
+        actor.setClientType("Mobile");
+        actor.setUserType("student");
+        actor.setSessionId(queryLong("SELECT id FROM sys_session WHERE user_id=" + owner));
+        var request = new RecordRequest(actor, course, null, path);
+        var grant = mistakeTool.authorize(request, Map.of(selected, 1));
+        assertEquals("原答", grant.read(selected).wrongAnswer());
+        assertThrows(ServiceException.class, () -> grant.read(unselected));
+        assertThrows(ServiceException.class, () -> mistakeTool.authorize(request, Map.of(foreign, 1)));
+        assertThrows(ServiceException.class, () -> mistakeTool.authorize(request, Map.of(notebook, 1)));
+        assertThrows(ServiceException.class, () -> mistakeTool.authorize(request, Map.of()).read(selected));
+        assertEquals(1, queryInt("SELECT count(*) FROM sys_audit_log WHERE event_type='AGENT_MISTAKE_READ' AND detail::text NOT LIKE '%原答%'"));
+        exec("UPDATE course_member SET joined_at=joined_at+interval '1 second' WHERE course_id=" + course + " AND user_id=" + owner);
+        assertThrows(ServiceException.class, () -> grant.read(selected));
     }
 
     @Test

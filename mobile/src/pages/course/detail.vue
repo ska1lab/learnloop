@@ -349,6 +349,14 @@ function clearCourseView() {
 
       <!-- 概览：课程信息 + 教师团队（严禁展示同学名单） -->
       <template v-if="activeTab === 'overview'">
+        <navigator
+          v-if="authStore.user?.permissions?.includes('course:record:manage')"
+          :url="`/pages/course/learning-records?courseId=${encodeURIComponent(courseId)}`"
+          class="ll-card mb-3 flex items-center justify-between p-4" data-testid="course-learning-records"
+        >
+          <text class="text-15px font-600">学习记录</text>
+          <text class="text-13px text-[#176956]">私人笔记与错题 ›</text>
+        </navigator>
         <view class="ll-card mb-3 p-4">
           <view class="mb-2 text-14px text-[#17211f] font-600">
             课程简介与目标
