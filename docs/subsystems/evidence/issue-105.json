@@ -1410,7 +1410,50 @@
         }
       ]
     },
-    "blindReviewPacketLocal": "evals/rag/work/outputs/j02-review-packet.jsonl (gitignored)",
+    "blindReviewPacketLocal": "evals/rag/work/outputs/j02-ab-blind-packet.jsonl (gitignored)",
+    "blindReviewMappingLocal": "evals/rag/work/outputs/j02-ab-blind-mapping.json (gitignored)",
+    "blindReviewExport": {
+      "date": "2026-12-29",
+      "seed": 20261229,
+      "rows": 160,
+      "labels": "BLIND-001..BLIND-160",
+      "groups": {
+        "plain_model": 80,
+        "course_rag": 80
+      },
+      "packetFields": [
+        "label",
+        "question",
+        "prior_turns",
+        "reference_answer",
+        "required_points",
+        "forbidden_content",
+        "grading_notes",
+        "answer",
+        "business_result",
+        "status",
+        "reviewer",
+        "role",
+        "correctness",
+        "relevance",
+        "completeness",
+        "supported_claims",
+        "total_claims",
+        "supported_citations",
+        "reviewed_citations"
+      ],
+      "mappingFields": [
+        "label",
+        "question_id",
+        "run_id",
+        "group",
+        "split"
+      ],
+      "validation": "evals/rag/work/validate_j02_ab_blind_packet.py PASS: 160 rows (80 plain_model + 80 course_rag), labels unique, deterministic shuffle seed 20261229 (A/B transitions=82, first 20 mixed), zero group-identifying keys/literals, mapping lossless 160/160, rag_eval.review.ingest_reviews round-trip 160/160",
+      "citationMarkerPolicy": "Group B answer text preserves [n] citation markers verbatim without rewriting; reviewers must not infer group from citation marker presence or format and must grade only against the reference answer and rubric.",
+      "artifactsCommitted": false,
+      "note": "Local gitignored export only; evals/rag/data untouched (120 draft candidates remain verified=0), no model calls, no seal-annotation run."
+    },
     "typicalSuccessCase": {
       "qid": "E10-Q003",
       "businessResult": "ANSWERED",
@@ -1436,7 +1479,7 @@
         }
       ]
     },
-    "reviewPacketCaveat": "Local gitignored packet (evals/rag/work/outputs/j02-review-packet.jsonl) currently contains Group B (course_rag) only and includes citation_count; rebuild a combined shuffled A/B packet without group-identifying fields before formal human blind grading."
+    "reviewPacketCaveat": "Combined shuffled A/B blind packet exported locally at evals/rag/work/outputs/j02-ab-blind-packet.jsonl (160 rows, BLIND-001..BLIND-160, seed 20261229) with separate mapping at evals/rag/work/outputs/j02-ab-blind-mapping.json; packet removes group/run_id/question_id/citation_count/citations/retrieval/skipped_chat and other source-identifying fields. The old local evals/rag/work/outputs/j02-review-packet.jsonl (Group B only, citation_count) is superseded. Human 0-2/fidelity/citation grading and annotation seals remain pending."
   },
   "j03": {
     "pgEnvironment": {
@@ -1506,6 +1549,138 @@
         "max_ms": 3180.4,
         "avg_ms": 2237.6
       }
+    },
+    "optimizationFollowup": {
+      "date": "2026-12-29",
+      "status": "未达标",
+      "scope": "RetrievalMapper.xml searchTopK/countReadyChunks/selectAuthorizedChunkIds refactored to MATERIALIZED guard/material/chunk-set CTEs; no Flyway migration, no permission contract change",
+      "environment": {
+        "postgres": "PostgreSQL 17.12 + pgvector (Docker), always same container as E11",
+        "sharedBuffers": "128MB",
+        "workMem": "4MB",
+        "maxParallelWorkersPerGather": 2,
+        "dimensions": 2560,
+        "temporaryDatabases": [
+          "learnloop_j03_opt (dropped after measurement)",
+          "learnloop_j03_opt_fresh (dropped after measurement)"
+        ],
+        "mainDatabaseUntouched": true
+      },
+      "explainComparison": {
+        "note": "Single EXPLAIN (ANALYZE, BUFFERS) sample each on the same 50k-chunk temp dataset; execution time also varies with page-cache/writeback state, so buffer and loops facts are the primary optimization evidence.",
+        "before": {
+          "executionMs": 4400.83,
+          "planningMs": 95.98,
+          "sharedHit": 1195370,
+          "sharedRead": 79500,
+          "guardLoops": "course, course_member, sys_user, ai_embedding_space, rag_course_index_state, course_material_version each loops=50000"
+        },
+        "after": {
+          "executionMs": 3815.71,
+          "planningMs": 18.35,
+          "sharedHit": 598981,
+          "sharedRead": 75900,
+          "sharedHitReductionPct": 49.9,
+          "guardLoops": "course, course_member, sys_user, ai_embedding_space, rag_course_index_state each loops=1 inside MATERIALIZED retrieval_guard; authorized_material_version loops=1 (20 rows); authorized_chunk_set loops=1 (20 rows)",
+          "remainingReadNote": "~75,900 shared read pages per query (~604 MB TOAST vector scan) unchanged structurally"
+        }
+      },
+      "freshDbRetestOriginalFlow": {
+        "method": "Same flow as j03_pgvector_bench.sql (insert then time; 10k=30 samples, 50k=20 samples) in isolated fresh databases; old and new were sequential fresh runs, immediately after bulk insert, so page-cache/writeback variance is high.",
+        "old": {
+          "10k": {
+            "samples": 30,
+            "minMs": 107.43,
+            "p50Ms": 115.01,
+            "p95Ms": 179.27,
+            "maxMs": 192.86,
+            "avgMs": 128.0
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 651.5,
+            "p50Ms": 3522.18,
+            "p95Ms": 3977.67,
+            "maxMs": 4050.12,
+            "avgMs": 2604.41
+          }
+        },
+        "new": {
+          "10k": {
+            "samples": 30,
+            "minMs": 64.12,
+            "p50Ms": 68.0,
+            "p95Ms": 72.4,
+            "maxMs": 74.97,
+            "avgMs": 68.52
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 441.46,
+            "p50Ms": 3245.52,
+            "p95Ms": 3605.09,
+            "maxMs": 3864.92,
+            "avgMs": 2440.11
+          }
+        },
+        "verdict": "50k P95 3605.09 ms still exceeds 1500 ms target (2.40x); J03 remains below target"
+      },
+      "pairedWarmAlternating": {
+        "method": "Old and new exact searchTopK queries alternated per sample on the same 50k temp dataset after warm-up/equivalence setup (10k=30 samples each, 50k=20 samples each); page-cache-resident steady state.",
+        "old": {
+          "10k": {
+            "samples": 30,
+            "minMs": 101.81,
+            "p50Ms": 108.99,
+            "p95Ms": 173.55,
+            "maxMs": 178.64,
+            "avgMs": 116.01
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 642.4,
+            "p50Ms": 659.84,
+            "p95Ms": 694.8,
+            "maxMs": 735.36,
+            "avgMs": 665.02
+          }
+        },
+        "new": {
+          "10k": {
+            "samples": 30,
+            "minMs": 63.18,
+            "p50Ms": 68.34,
+            "p95Ms": 78.0,
+            "maxMs": 81.59,
+            "avgMs": 69.19
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 437.63,
+            "p50Ms": 462.71,
+            "p95Ms": 488.72,
+            "maxMs": 520.77,
+            "avgMs": 466.53
+          }
+        },
+        "p95ReductionPct": {
+          "10k": 55.06,
+          "50k": 29.66
+        },
+        "caveat": "Warm page-cache result shows the guard CTE benefit but does not override the conservative fresh-run 3605.09 ms P95 verdict; 604 MB TOAST scan still dominates under 128 MB shared_buffers."
+      },
+      "guardEquivalence": {
+        "scenarios": 30,
+        "passed": 30,
+        "script": "evals/rag/work/j03_guard_equivalence.sql (local gitignored)",
+        "coverage": "course_id/space_id/dimensions, member_role/member_status, user enabled/deleted, course PREPARING/ARCHIVED/deleted, space retired/dimensions, REBUILD_REQUIRED, visibility TEACHER_ONLY/ALL_COURSE, hidden unconfirmed/confirmed, CURRENT/READY version, active chunk_set, material deleted/purged, MATERIALS scope (non-empty/empty), KNOWLEDGE_POINT scope ACTIVE/ARCHIVED"
+      },
+      "regression": {
+        "targeted": "RagQaPostgresTest 11 + RagIndexPostgresTest 17 + RagGovernancePostgresTest 6 = 34 passed, 0 skipped (isolated base DB learnloop_j03_tests + REDIS_DATABASE=3)",
+        "fullBuild": "723 passed (common 4/4, framework 11/11, system 442/442, admin 266/266), 0 failures, 0 errors, 0 skipped; 45 PostgresTest classes / 165 tests all ran; BUILD SUCCESS",
+        "command": ".\\backend\\mvnw.cmd -f backend/pom.xml -B test package"
+      },
+      "remainingBottleneck": "Exact search must scan all 50k 2560-dim embeddings (~604 MB TOAST; ~75,900 shared read pages/query) which exceeds 128 MB shared_buffers. Cold/writeback-active fresh run remains >1500 ms even after guard CTE. Production options: raise shared_buffers (>=1-2 GB) or evaluate halfvec(2560) HNSW with filtered-recall validation; no migration/HNSW introduced in this task."
     }
   },
   "liveE2e": {
