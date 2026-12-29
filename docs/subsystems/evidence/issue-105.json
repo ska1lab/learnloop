@@ -44,7 +44,8 @@
         "idempotentMatch": true,
         "prodFailFast": "PASS (exit=1)",
         "secretScan": "0 hits"
-      }
+      },
+      "initialRunNote": "Initial full run passed 718/723 (0 skipped); 5 errors solely in CourseTeacherTeamHandoverPostgresTest because temp DB lacked sql/00_init_extensions.sql (CREATE EXTENSION vector). Re-ran with vector extension: 5/5 passed. Static key/vector SQL checks were covered by smoke-jar.ps1 secretScan (0 hits), not re-run via separate CI script."
     },
     "web": {
       "lint": 0,
@@ -147,7 +148,7 @@
         "retrieval_gate_no_ev_refusal": 0.7143,
         "retrieval_gate_wrong_refusal": 0.0,
         "unmatched_observations": 0,
-        "label": "overlap=0 (section baseline ref)",
+        "label": "overlap=0 (window 500 baseline ref)",
         "variant": "win_500_0"
       },
       {
@@ -930,7 +931,8 @@
           "meets": null
         }
       }
-    }
+    },
+    "selectedParamsNote": "When chunk_mode=section, chunk_size and overlap are unused and retained only for reference."
   },
   "j02": {
     "groupAMeta": {
@@ -1408,7 +1410,33 @@
         }
       ]
     },
-    "blindReviewPacketLocal": "evals/rag/work/outputs/j02-review-packet.jsonl (gitignored)"
+    "blindReviewPacketLocal": "evals/rag/work/outputs/j02-review-packet.jsonl (gitignored)",
+    "typicalSuccessCase": {
+      "qid": "E10-Q003",
+      "businessResult": "ANSWERED",
+      "answerExcerpt": "根据讲义，主键是从候选键中选定的一个候选键，用于标识元组，且主键列不允许为空[1]；候选键是能唯一标识元组且不含多余属性的属性集，一个关系可有多个候选键[2]。实体完整性进一步要求主键不能为空，并且每个元组都能被主键唯一确定[3]。",
+      "citations": [
+        {
+          "id": "1",
+          "materialId": "E10-M01",
+          "version": "v1",
+          "location": "3. 主键"
+        },
+        {
+          "id": "2",
+          "materialId": "E10-M01",
+          "version": "v1",
+          "location": "2. 候选键"
+        },
+        {
+          "id": "3",
+          "materialId": "E10-M01",
+          "version": "v1",
+          "location": "5. 实体完整性"
+        }
+      ]
+    },
+    "reviewPacketCaveat": "Local gitignored packet (evals/rag/work/outputs/j02-review-packet.jsonl) currently contains Group B (course_rag) only and includes citation_count; rebuild a combined shuffled A/B packet without group-identifying fields before formal human blind grading."
   },
   "j03": {
     "pgEnvironment": {
@@ -1545,6 +1573,24 @@
       "H09_dual_role_teacher_blocked": true,
       "I02_teacher_qa_page_loaded": true,
       "I03_student_h5_chat_ok": true
+    },
+    "scopeCaveats": {
+      "runnersGitignored": "evals/rag/work/{run_e11_experiments.py,run_e11_e2e.py,j03_pgvector_bench.sql} are local gitignored runners, not version-controlled.",
+      "A01": "E11 disabled an idle Chat config only (activeVersion=null); live Embedding/global disable and live in-flight cancellation were not run in E11.",
+      "A03": "E11 hot-switched Chat v1->v2 before QA turns (not during in-flight generation, and without key rotation).",
+      "I01_I02_I03": "Browser checks verified read-only Web admin views/masks, dual-role teacher block (note OR-branch testid check), Web QA page load, and H5 chat render; form mutations, upload/diag/quality flows, H5 entry navigation/feedback DOM, and real-device keyboard/safe area were API-only or unrun.",
+      "H22_H23": "Live assertions checked absence of CHAT_API_KEY, ephemeral master key, demo password, and C2 sentinel; no automated system-prompt similarity or instruction-obedience assertion was recorded."
+    }
+  },
+  "acceptanceCounts": {
+    "total": 65,
+    "passed": 38,
+    "partial": 24,
+    "pendingHumanVerification": 2,
+    "belowTarget": 1,
+    "securityH01ToH30": {
+      "passed": 23,
+      "partial": 7
     }
   }
 }
