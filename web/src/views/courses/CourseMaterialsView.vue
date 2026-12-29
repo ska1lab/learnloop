@@ -1242,6 +1242,7 @@ onBeforeUnmount(() => {
       :material-id="detailMaterialId"
       :can-update="canUpdate"
       :can-download="canDownload"
+      :can-replace="canReplace"
       :read-only-course="!isCourseWritable"
       :can-view-index="canViewIndex"
       @update:open="detailOpen = $event"

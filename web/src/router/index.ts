@@ -176,6 +176,12 @@ const routes: RouteRecordRaw[] = [
         meta: toRouteMeta(ROUTE_NAMES.systemAiModels),
       },
       {
+        path: APP_PAGES[ROUTE_NAMES.systemAiMonitoring].path,
+        name: ROUTE_NAMES.systemAiMonitoring,
+        component: () => import('@/views/SystemAiMonitoringView.vue'),
+        meta: toRouteMeta(ROUTE_NAMES.systemAiMonitoring),
+      },
+      {
         path: APP_PAGES[ROUTE_NAMES.profile].path,
         name: ROUTE_NAMES.profile,
         component: () => import('@/views/ProfileView.vue'),

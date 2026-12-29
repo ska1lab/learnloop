@@ -5,12 +5,14 @@ import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.ai.qa.domain.bo.QaAskBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaConversationQueryBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaCreateConversationBO;
+import cn.learnloop.system.ai.qa.domain.bo.QaFeedbackSubmitBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaRenameConversationBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaRetrievalTestBO;
 import cn.learnloop.system.ai.qa.domain.vo.QaCitationDetailVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationDetailVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationStartVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationSummaryVO;
+import cn.learnloop.system.ai.qa.domain.vo.QaFeedbackVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaRetrievalTestVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaTurnVO;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
@@ -85,4 +87,19 @@ public interface IQaService {
                                        QaRetrievalTestBO bo,
                                        HttpRequestMeta meta,
                                        String requestPath);
+
+    QaFeedbackVO submitFeedback(LoginUser actor,
+                                Long courseId,
+                                Long conversationId,
+                                Long turnId,
+                                QaFeedbackSubmitBO bo,
+                                HttpRequestMeta meta,
+                                String requestPath);
+
+    void withdrawFeedback(LoginUser actor,
+                          Long courseId,
+                          Long conversationId,
+                          Long turnId,
+                          HttpRequestMeta meta,
+                          String requestPath);
 }

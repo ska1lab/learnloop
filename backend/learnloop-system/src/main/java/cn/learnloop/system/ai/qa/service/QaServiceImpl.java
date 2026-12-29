@@ -1,6 +1,7 @@
 package cn.learnloop.system.ai.qa.service;
 
 import cn.learnloop.common.exception.ServiceException;
+import cn.learnloop.common.exception.enums.AiGovernanceErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.common.exception.enums.QaErrorCodeConstants;
 import cn.learnloop.common.pojo.PageResult;
@@ -16,9 +17,11 @@ import cn.learnloop.system.ai.qa.config.QaProperties;
 import cn.learnloop.system.ai.qa.domain.bo.QaAskBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaConversationQueryBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaCreateConversationBO;
+import cn.learnloop.system.ai.qa.domain.bo.QaFeedbackSubmitBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaRenameConversationBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaRetrievalTestBO;
 import cn.learnloop.system.ai.qa.domain.entity.RagConversation;
+import cn.learnloop.system.ai.qa.domain.entity.RagQaFeedback;
 import cn.learnloop.system.ai.qa.domain.entity.RagQaTurn;
 import cn.learnloop.system.ai.qa.domain.enums.QaBusinessResult;
 import cn.learnloop.system.ai.qa.domain.enums.QaExecutionStatus;
@@ -32,14 +35,17 @@ import cn.learnloop.system.ai.qa.domain.vo.QaConversationDetailVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationRow;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationStartVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationSummaryVO;
+import cn.learnloop.system.ai.qa.domain.vo.QaFeedbackVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaRetrievalCandidateVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaRetrievalTestVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaTurnVO;
 import cn.learnloop.system.ai.qa.mapper.QaConversationMapper;
 import cn.learnloop.system.ai.qa.mapper.QaEvidenceMapper;
+import cn.learnloop.system.ai.qa.mapper.QaFeedbackMapper;
 import cn.learnloop.system.ai.qa.mapper.QaTurnMapper;
 import cn.learnloop.system.ai.qa.service.QaAccessGuard.QaPrincipal;
 import cn.learnloop.system.ai.qa.support.CitationValidator;
+import cn.learnloop.system.ai.qa.support.QaFeedbackRules;
 import cn.learnloop.system.ai.qa.support.QaQuotaRules;
 import cn.learnloop.system.ai.qa.support.QaTurnStateMachine;
 import cn.learnloop.system.ai.retrieval.domain.RetrievalOutcome;
@@ -92,6 +98,7 @@ public class QaServiceImpl implements IQaService {
     private final QaConversationMapper conversationMapper;
     private final QaTurnMapper turnMapper;
     private final QaEvidenceMapper evidenceMapper;
+    private final QaFeedbackMapper feedbackMapper;
     private final QaEvidenceAuthorizer evidenceAuthorizer;
     private final QaTurnControlRegistry controlRegistry;
     private final QaRetrievalDiagnosticRateLimiter retrievalDiagnosticRateLimiter;
@@ -251,9 +258,21 @@ public class QaServiceImpl implements IQaService {
             throw new ServiceException(QaErrorCodeConstants.QA_CONVERSATION_NOT_FOUND);
         }
         List<RagQaTurn> turns = turnMapper.selectByConversationId(courseId, conversationId);
+        Map<Long, RagQaFeedback> feedbackByTurn = new LinkedHashMap<>();
+        if (!turns.isEmpty()) {
+            List<Long> turnIds = turns.stream().map(RagQaTurn::getId).toList();
+            List<RagQaFeedback> feedbackRows = feedbackMapper.selectActiveByTurnIds(turnIds, principal.userId());
+            if (feedbackRows != null) {
+                for (RagQaFeedback row : feedbackRows) {
+                    if (row != null && row.getTurnId() != null) {
+                        feedbackByTurn.put(row.getTurnId(), row);
+                    }
+                }
+            }
+        }
         List<QaTurnVO> turnVOs = new ArrayList<>(turns.size());
         for (RagQaTurn turn : turns) {
-            turnVOs.add(toTurnVO(turn, principal.memberRole()));
+            turnVOs.add(toTurnVO(turn, principal.memberRole(), feedbackByTurn.get(turn.getId())));
         }
         return new QaConversationDetailVO(toSummary(conversation), turnVOs);
     }
@@ -461,7 +480,12 @@ public class QaServiceImpl implements IQaService {
         if (turn == null) {
             throw new ServiceException(QaErrorCodeConstants.QA_TURN_NOT_FOUND);
         }
-        return toTurnVO(turn, principal.memberRole());
+        RagQaFeedback feedback = feedbackMapper.selectByTurnId(turnId);
+        if (feedback != null && (!Boolean.FALSE.equals(feedback.getWithdrawn())
+                || !Objects.equals(feedback.getUserId(), principal.userId()))) {
+            feedback = null;
+        }
+        return toTurnVO(turn, principal.memberRole(), feedback);
     }
 
     @Override
@@ -837,6 +861,10 @@ public class QaServiceImpl implements IQaService {
     }
 
     private QaTurnVO toTurnVO(RagQaTurn turn, String memberRole) {
+        return toTurnVO(turn, memberRole, null);
+    }
+
+    private QaTurnVO toTurnVO(RagQaTurn turn, String memberRole, RagQaFeedback feedback) {
         QaTurnVO vo = new QaTurnVO();
         vo.setId(String.valueOf(turn.getId()));
         vo.setConversationId(String.valueOf(turn.getConversationId()));
@@ -852,7 +880,8 @@ public class QaServiceImpl implements IQaService {
         QaProtectionState protection = QaProtectionState.NONE;
         if (QaExecutionStatus.COMPLETED.name().equals(turn.getExecutionStatus())
                 && (QaBusinessResult.ANSWERED.name().equals(turn.getBusinessResult())
-                || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult()))) {
+                || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult())
+                || QaBusinessResult.INSUFFICIENT_EVIDENCE.name().equals(turn.getBusinessResult()))) {
             protection = evidenceAuthorizer.evaluateTurnProtection(turn, memberRole);
         }
         vo.setProtectedContent(protection != QaProtectionState.NONE);
@@ -900,6 +929,149 @@ public class QaServiceImpl implements IQaService {
             }
             vo.setCitations(citations);
         }
+        if (feedback != null
+                && !Boolean.TRUE.equals(vo.getProtectedContent())
+                && Boolean.FALSE.equals(feedback.getWithdrawn())
+                && QaFeedbackRules.isEligibleTurn(turn.getExecutionStatus(), turn.getBusinessResult(), false)) {
+            vo.setFeedback(toFeedbackVO(feedback));
+        }
+        return vo;
+    }
+
+    @Override
+    public QaFeedbackVO submitFeedback(LoginUser actor,
+                                       Long courseId,
+                                       Long conversationId,
+                                       Long turnId,
+                                       QaFeedbackSubmitBO bo,
+                                       HttpRequestMeta meta,
+                                       String requestPath) {
+        QaPrincipal principal = accessGuard.require(
+                actor, courseId, "SUBMIT_QA_FEEDBACK", "course:qa:feedback", meta, requestPath);
+        if (bo == null) {
+            throw new ServiceException(AiGovernanceErrorCodeConstants.QA_FEEDBACK_INVALID, "请求体不能为空");
+        }
+        if (bo.hasUnknownFields()) {
+            throw new ServiceException(AiGovernanceErrorCodeConstants.QA_FEEDBACK_INVALID, "请求包含不支持的字段");
+        }
+        QaFeedbackRules.ValidationResult validated = QaFeedbackRules.validate(
+                bo.getRating(), bo.getReasonCode(), bo.getComment());
+        if (!validated.valid()) {
+            throw new ServiceException(AiGovernanceErrorCodeConstants.QA_FEEDBACK_INVALID, validated.errorMessage());
+        }
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            return tx.execute(status -> {
+                CourseAccessContext context = accessGuard.lock(
+                        actor, courseId, "SUBMIT_QA_FEEDBACK", "course:qa:feedback", meta, requestPath);
+                RagConversation conversation = conversationMapper.selectOwnedActiveForUpdate(
+                        courseId, conversationId, principal.userId());
+                if (conversation == null) {
+                    throw new ServiceException(QaErrorCodeConstants.QA_CONVERSATION_NOT_FOUND);
+                }
+                RagQaTurn turn = turnMapper.selectOwnedByConversation(
+                        courseId, conversationId, turnId, principal.userId());
+                if (turn == null) {
+                    throw new ServiceException(QaErrorCodeConstants.QA_TURN_NOT_FOUND);
+                }
+                requireFeedbackEligibleTurn(turn, context.member().getMemberRole());
+                LocalDateTime now = nowUtc();
+                RagQaFeedback feedback = new RagQaFeedback();
+                feedback.setCourseId(courseId);
+                feedback.setConversationId(conversationId);
+                feedback.setTurnId(turnId);
+                feedback.setUserId(principal.userId());
+                feedback.setRating(validated.rating().name());
+                feedback.setReasonCode(validated.reason() == null ? null : validated.reason().name());
+                feedback.setComment(validated.comment());
+                feedback.setWithdrawn(Boolean.FALSE);
+                feedback.setCreator(String.valueOf(principal.userId()));
+                feedback.setUpdater(String.valueOf(principal.userId()));
+                feedback.setCreateTime(now);
+                feedback.setUpdateTime(now);
+                int affected = feedbackMapper.upsertFeedback(feedback);
+                if (affected != 1) {
+                    throw new ServiceException(AiGovernanceErrorCodeConstants.QA_FEEDBACK_NOT_ELIGIBLE);
+                }
+                RagQaFeedback saved = feedbackMapper.selectByTurnId(turnId);
+                return toFeedbackVO(saved);
+            });
+        } catch (CourseAccessDeniedInTxException ex) {
+            accessGuard.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[qa][submit feedback db error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public void withdrawFeedback(LoginUser actor,
+                                 Long courseId,
+                                 Long conversationId,
+                                 Long turnId,
+                                 HttpRequestMeta meta,
+                                 String requestPath) {
+        QaPrincipal principal = accessGuard.require(
+                actor, courseId, "WITHDRAW_QA_FEEDBACK", "course:qa:feedback", meta, requestPath);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            tx.executeWithoutResult(status -> {
+                CourseAccessContext context = accessGuard.lock(
+                        actor, courseId, "WITHDRAW_QA_FEEDBACK", "course:qa:feedback", meta, requestPath);
+                RagConversation conversation = conversationMapper.selectOwnedActiveForUpdate(
+                        courseId, conversationId, principal.userId());
+                if (conversation == null) {
+                    throw new ServiceException(QaErrorCodeConstants.QA_CONVERSATION_NOT_FOUND);
+                }
+                RagQaTurn turn = turnMapper.selectOwnedByConversation(
+                        courseId, conversationId, turnId, principal.userId());
+                if (turn == null) {
+                    throw new ServiceException(QaErrorCodeConstants.QA_TURN_NOT_FOUND);
+                }
+                requireFeedbackEligibleTurn(turn, context.member().getMemberRole());
+                LocalDateTime now = nowUtc();
+                int updated = feedbackMapper.withdrawFeedback(
+                        courseId, conversationId, turnId, principal.userId(),
+                        String.valueOf(principal.userId()), now);
+                if (updated != 1) {
+                    throw new ServiceException(AiGovernanceErrorCodeConstants.QA_FEEDBACK_NOT_FOUND);
+                }
+            });
+        } catch (CourseAccessDeniedInTxException ex) {
+            accessGuard.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[qa][withdraw feedback db error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    private void requireFeedbackEligibleTurn(RagQaTurn turn, String memberRole) {
+        QaProtectionState protection = QaProtectionState.NONE;
+        if (QaExecutionStatus.COMPLETED.name().equals(turn.getExecutionStatus())
+                && (QaBusinessResult.ANSWERED.name().equals(turn.getBusinessResult())
+                || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult())
+                || QaBusinessResult.INSUFFICIENT_EVIDENCE.name().equals(turn.getBusinessResult()))) {
+            protection = evidenceAuthorizer.evaluateTurnProtection(turn, memberRole);
+        }
+        if (!QaFeedbackRules.isEligibleTurn(
+                turn.getExecutionStatus(), turn.getBusinessResult(), protection != QaProtectionState.NONE)) {
+            throw new ServiceException(AiGovernanceErrorCodeConstants.QA_FEEDBACK_NOT_ELIGIBLE);
+        }
+    }
+
+    private QaFeedbackVO toFeedbackVO(RagQaFeedback feedback) {
+        QaFeedbackVO vo = new QaFeedbackVO();
+        vo.setRating(feedback.getRating());
+        vo.setReasonCode(feedback.getReasonCode());
+        vo.setComment(feedback.getComment());
+        vo.setUpdatedAt(UtcTimeUtils.formatUtc(feedback.getUpdateTime()));
+        vo.setVersion(feedback.getVersion());
         return vo;
     }
 

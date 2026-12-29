@@ -1,10 +1,25 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { AlertCircle, Check, Copy, RefreshCw, ShieldAlert, Square } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  RefreshCw,
+  ShieldAlert,
+  Square,
+  ThumbsDown,
+  ThumbsUp,
+} from 'lucide-vue-next'
 import QaAnswerBody from '@/components/qa/QaAnswerBody.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import type { QaCitationVO, QaTurnVO } from '@/types/qa'
+import {
+  QA_FEEDBACK_REASONS,
+  type QaCitationVO,
+  type QaFeedbackReason,
+  type QaFeedbackSubmitPayload,
+  type QaTurnVO,
+} from '@/types/qa'
 import {
   QA_BUSINESS_RESULT_LABELS,
   QA_EXECUTION_STATUS_LABELS,
@@ -18,17 +33,86 @@ const props = withDefaults(
     canRetry?: boolean
     canStop?: boolean
     canCopy?: boolean
+    canFeedback?: boolean
+    feedbackBusy?: boolean
     busy?: boolean
   }>(),
-  { canCopy: true },
+  { canCopy: true, canFeedback: false, feedbackBusy: false },
 )
 
 const emit = defineEmits<{
   citation: [citation: QaCitationVO]
   copy: [withSources: boolean]
+  feedbackSubmit: [payload: QaFeedbackSubmitPayload]
+  feedbackWithdraw: []
   retry: []
   stop: []
 }>()
+
+const feedbackOpen = ref(false)
+const feedbackRating = ref<'HELPFUL' | 'UNHELPFUL'>('HELPFUL')
+const feedbackReason = ref<QaFeedbackReason>('INACCURATE')
+const feedbackComment = ref('')
+const feedbackLocalError = ref('')
+
+const canShowFeedback = computed(
+  () =>
+    props.canFeedback &&
+    !props.turn.protectedContent &&
+    props.turn.executionStatus === 'COMPLETED' &&
+    (props.turn.businessResult === 'ANSWERED' ||
+      props.turn.businessResult === 'PARTIALLY_ANSWERED' ||
+      props.turn.businessResult === 'INSUFFICIENT_EVIDENCE'),
+)
+
+const feedbackReasonLabel = computed(() => {
+  const code = props.turn.feedback?.reasonCode
+  if (!code) return ''
+  return QA_FEEDBACK_REASONS.find((item) => item.value === code)?.label ?? code
+})
+
+function openFeedbackForm(rating: 'HELPFUL' | 'UNHELPFUL') {
+  feedbackRating.value = rating
+  feedbackReason.value = props.turn.feedback?.reasonCode ?? 'INACCURATE'
+  feedbackComment.value = props.turn.feedback?.comment ?? ''
+  feedbackLocalError.value = ''
+  feedbackOpen.value = true
+}
+
+function submitFeedback() {
+  feedbackLocalError.value = ''
+  const comment = feedbackComment.value.trim()
+  if (comment.length > 300) {
+    feedbackLocalError.value = '反馈说明不能超过 300 字'
+    return
+  }
+  const payload: QaFeedbackSubmitPayload =
+    feedbackRating.value === 'UNHELPFUL'
+      ? { rating: 'UNHELPFUL', reasonCode: feedbackReason.value, comment: comment || null }
+      : { rating: 'HELPFUL', reasonCode: null, comment: comment || null }
+  emit('feedbackSubmit', payload)
+}
+
+watch(
+  () => [props.turn.feedback?.version, props.turn.feedback?.updatedAt],
+  ([nextVersion, nextUpdatedAt], [prevVersion, prevUpdatedAt]) => {
+    if (nextVersion !== prevVersion || nextUpdatedAt !== prevUpdatedAt) {
+      feedbackOpen.value = false
+      feedbackLocalError.value = ''
+    }
+  },
+)
+
+watch(
+  () => [props.turn.id, props.turn.protectedContent, props.canFeedback],
+  () => {
+    if (props.turn.protectedContent || !props.canFeedback) {
+      feedbackOpen.value = false
+      feedbackComment.value = ''
+      feedbackLocalError.value = ''
+    }
+  },
+)
 
 const active = computed(() => isActiveQaTurn(props.turn))
 const hasAnswer = computed(
@@ -207,6 +291,149 @@ const refusalHint = computed(() => {
       <p v-if="failureText" class="text-xs text-destructive" data-testid="qa-turn-failure">
         {{ failureText }}
       </p>
+
+      <div
+        v-if="canShowFeedback"
+        class="flex flex-col gap-2 border-t border-border/60 pt-2.5 text-xs"
+        :data-testid="`qa-feedback-section-${turn.id}`"
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <template v-if="turn.feedback">
+            <Badge
+              :variant="turn.feedback.rating === 'HELPFUL' ? 'secondary' : 'outline'"
+              :data-testid="`qa-feedback-badge-${turn.id}`"
+            >
+              {{ turn.feedback.rating === 'HELPFUL' ? '已评价：有帮助' : '已评价：无帮助' }}
+              <template v-if="feedbackReasonLabel">（{{ feedbackReasonLabel }}）</template>
+            </Badge>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              :disabled="feedbackBusy"
+              :data-testid="`qa-feedback-edit-${turn.id}`"
+              @click="openFeedbackForm(turn.feedback.rating)"
+            >
+              修改反馈
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              :disabled="feedbackBusy"
+              :data-testid="`qa-feedback-withdraw-${turn.id}`"
+              @click="emit('feedbackWithdraw')"
+            >
+              撤回反馈
+            </Button>
+          </template>
+          <template v-else>
+            <span class="text-muted-foreground">这个回答有帮助吗？</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="feedbackBusy"
+              :data-testid="`qa-feedback-helpful-${turn.id}`"
+              @click="openFeedbackForm('HELPFUL')"
+            >
+              <ThumbsUp class="size-3.5" />
+              <span>有帮助</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="feedbackBusy"
+              :data-testid="`qa-feedback-unhelpful-${turn.id}`"
+              @click="openFeedbackForm('UNHELPFUL')"
+            >
+              <ThumbsDown class="size-3.5" />
+              <span>无帮助</span>
+            </Button>
+          </template>
+        </div>
+
+        <div
+          v-if="feedbackOpen"
+          class="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3"
+          :data-testid="`qa-feedback-form-${turn.id}`"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              :variant="feedbackRating === 'HELPFUL' ? 'default' : 'outline'"
+              :data-testid="`qa-feedback-rating-helpful-${turn.id}`"
+              @click="feedbackRating = 'HELPFUL'"
+            >
+              有帮助
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              :variant="feedbackRating === 'UNHELPFUL' ? 'default' : 'outline'"
+              :data-testid="`qa-feedback-rating-unhelpful-${turn.id}`"
+              @click="feedbackRating = 'UNHELPFUL'"
+            >
+              无帮助
+            </Button>
+          </div>
+          <div v-if="feedbackRating === 'UNHELPFUL'" class="flex flex-wrap gap-1.5">
+            <button
+              v-for="reason in QA_FEEDBACK_REASONS"
+              :key="reason.value"
+              type="button"
+              class="rounded-md border px-2 py-1 text-xs"
+              :class="
+                feedbackReason === reason.value
+                  ? 'border-primary bg-primary/10 text-primary'
+                  : 'border-border bg-background text-foreground'
+              "
+              :data-testid="`qa-feedback-reason-${reason.value}`"
+              @click="feedbackReason = reason.value"
+            >
+              {{ reason.label }}
+            </button>
+          </div>
+          <textarea
+            v-model="feedbackComment"
+            rows="2"
+            maxlength="300"
+            class="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs"
+            placeholder="可选说明（最多 300 字）"
+            :data-testid="`qa-feedback-comment-${turn.id}`"
+          />
+          <p
+            v-if="feedbackLocalError"
+            class="text-destructive"
+            :data-testid="`qa-feedback-error-${turn.id}`"
+          >
+            {{ feedbackLocalError }}
+          </p>
+          <div class="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              :disabled="feedbackBusy"
+              :data-testid="`qa-feedback-submit-${turn.id}`"
+              @click="submitFeedback"
+            >
+              {{ feedbackBusy ? '提交中…' : '提交反馈' }}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              :disabled="feedbackBusy"
+              :data-testid="`qa-feedback-cancel-${turn.id}`"
+              @click="feedbackOpen = false"
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      </div>
     </template>
 
     <div v-if="canRetry && !active" class="flex">

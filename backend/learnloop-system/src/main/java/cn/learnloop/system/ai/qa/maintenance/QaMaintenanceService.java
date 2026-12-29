@@ -68,6 +68,10 @@ public class QaMaintenanceService {
                 || conversation.getDeletedAt().isAfter(cutoff)) {
             return 0;
         }
+        List<Long> activeTurns = conversationMapper.selectActiveTurnIdsByConversation(id);
+        if (activeTurns != null && !activeTurns.isEmpty()) {
+            return 0;
+        }
         conversationMapper.deleteConversationMaterialsByConversation(id);
         conversationMapper.deleteTurnsByConversation(id);
         return conversationMapper.markPurged(id, "qa-maintenance", now);

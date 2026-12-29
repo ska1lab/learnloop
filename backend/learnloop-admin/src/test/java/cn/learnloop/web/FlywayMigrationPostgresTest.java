@@ -7,6 +7,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -58,14 +59,16 @@ class FlywayMigrationPostgresTest {
             "course:rag:cancel", "course:rag:exclude",
             "course:rag:test",
             "course:qa:ask", "course:qa:list", "course:qa:query",
-            "course:qa:update", "course:qa:delete", "course:qa:cancel"
+            "course:qa:update", "course:qa:delete", "course:qa:cancel",
+            "course:qa:feedback", "course:qa:quality"
     );
 
     private static final Set<String> EXPECTED_M3_AI_ADMIN_PERMISSIONS = Set.of(
             "system:ai-model:list", "system:ai-model:query", "system:ai-model:create",
             "system:ai-model:update", "system:ai-model:delete", "system:ai-model:test",
             "system:ai-model:activate", "system:ai-model:disable",
-            "system:ai-model:emergency-disable", "system:ai-model:emergency-restore"
+            "system:ai-model:emergency-disable", "system:ai-model:emergency-restore",
+            "system:ai-monitoring:query", "system:ai-monitoring:rebuild"
     );
 
     private static final Set<String> EXPECTED_M2_STUDENT_PERMISSIONS = Set.of(
@@ -77,7 +80,8 @@ class FlywayMigrationPostgresTest {
             "course:analytics:me",
             "course:material:list", "course:material:query", "course:material:download",
             "course:qa:ask", "course:qa:list", "course:qa:query",
-            "course:qa:update", "course:qa:delete", "course:qa:cancel"
+            "course:qa:update", "course:qa:delete", "course:qa:cancel",
+            "course:qa:feedback"
     );
 
     private static Set<String> expectedAdminPermissions() {
@@ -104,7 +108,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(30, first.migrationsExecuted);
+            assertEquals(32, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -130,7 +134,8 @@ class FlywayMigrationPostgresTest {
                         "rag_chunk_set", "rag_document_chunk", "rag_chunk_embedding",
                         "rag_course_index_state", "rag_course_rebuild_target",
                         "rag_conversation", "rag_conversation_material", "rag_qa_turn",
-                        "rag_qa_evidence", "rag_qa_citation", "rag_qa_turn_history"
+                        "rag_qa_evidence", "rag_qa_citation", "rag_qa_turn_history",
+                        "rag_qa_feedback"
                 )));
                 assertTrue(tables.containsAll(Set.of(
                         "ai_model_config", "ai_model_config_version", "ai_embedding_space",
@@ -138,6 +143,9 @@ class FlywayMigrationPostgresTest {
                 )));
                 assertEquals(1, queryInt(stmt,
                         "SELECT COUNT(*) FROM ai_runtime_control WHERE id = 1 AND global_disabled = FALSE AND version = 1"));
+
+                // P3-01: verify chk_rag_qa_feedback_reason strictly rejects UNHELPFUL + NULL
+                verifyFeedbackReasonConstraints(tempUrl, user, password);
 
                 assertEquals(3, queryInt(stmt, "SELECT COUNT(*) FROM sys_role"));
                 assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE '%*%'"));
@@ -552,7 +560,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(24, upgrade.migrationsExecuted);
+            assertEquals(26, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -617,7 +625,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(29, upgrade.migrationsExecuted);
+            assertEquals(31, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -677,7 +685,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(18, upgrade.migrationsExecuted);
+            assertEquals(20, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -779,7 +787,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(15, upgrade.migrationsExecuted);
+            assertEquals(17, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -855,7 +863,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(13, upgrade.migrationsExecuted);
+            assertEquals(15, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -878,7 +886,7 @@ class FlywayMigrationPostgresTest {
                 Set<String> studentPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
                 assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);
-                assertEquals(23, studentPerms.size());
+                assertEquals(24, studentPerms.size());
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -922,7 +930,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(8, upgrade.migrationsExecuted);
+            assertEquals(10, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -944,7 +952,8 @@ class FlywayMigrationPostgresTest {
                         "rag_chunk_set", "rag_document_chunk", "rag_chunk_embedding",
                         "rag_course_index_state", "rag_course_rebuild_target",
                         "rag_conversation", "rag_conversation_material", "rag_qa_turn",
-                        "rag_qa_evidence", "rag_qa_citation", "rag_qa_turn_history"
+                        "rag_qa_evidence", "rag_qa_citation", "rag_qa_turn_history",
+                        "rag_qa_feedback"
                 )));
 
                 Set<String> indexes = queryStrings(stmt,
@@ -967,12 +976,18 @@ class FlywayMigrationPostgresTest {
                         "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'course:rag:%' AND r.role_code = 'teacher'"));
                 assertEquals(0, queryInt(stmt,
                         "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'course:rag:%' AND r.role_code <> 'teacher'"));
-                assertEquals(6, queryInt(stmt,
+                assertEquals(8, queryInt(stmt,
                         "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE 'course:qa:%'"));
-                assertEquals(12, queryInt(stmt,
+                assertEquals(15, queryInt(stmt,
                         "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'course:qa:%' AND r.role_code IN ('teacher', 'student')"));
                 assertEquals(0, queryInt(stmt,
                         "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'course:qa:%' AND r.role_code = 'admin'"));
+                assertEquals(2, queryInt(stmt,
+                        "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE 'system:ai-monitoring:%'"));
+                assertEquals(2, queryInt(stmt,
+                        "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'system:ai-monitoring:%' AND r.role_code = 'admin'"));
+                assertEquals(0, queryInt(stmt,
+                        "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'system:ai-monitoring:%' AND r.role_code <> 'admin'"));
 
                 Set<String> teacherPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");
@@ -988,6 +1003,121 @@ class FlywayMigrationPostgresTest {
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
+        }
+    }
+
+    private static void verifyFeedbackReasonConstraints(String tempUrl, String user, String password) throws SQLException {
+        try (Connection conn = DriverManager.getConnection(tempUrl, user, password)) {
+            long uid;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO sys_user (username, password_hash, real_name, user_type, status, must_change_password)
+                    VALUES ('chk_fb_stu', 'x', '约束测试学生', 'student', 'ENABLED', FALSE) RETURNING id
+                    """); ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                uid = rs.getLong(1);
+            }
+            conn.setAutoCommit(false);
+            try (Statement s = conn.createStatement()) {
+                s.execute("SET CONSTRAINTS fk_course_owner_member DEFERRED");
+            }
+            long cid;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO course (course_no, name, class_name, academic_year, term, start_date, end_date, owner_user_id, status, lifecycle_history)
+                    VALUES ('CHK-FB', '约束测试课', '一班', 2026, 'FIRST', CURRENT_DATE, CURRENT_DATE + 30, ?, 'ONGOING', '[]'::jsonb) RETURNING id
+                    """)) {
+                ps.setLong(1, uid);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    cid = rs.getLong(1);
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                    VALUES (?, ?, 'TEACHER', 'ACTIVE', 'COURSE_CREATE')
+                    """)) {
+                ps.setLong(1, cid);
+                ps.setLong(2, uid);
+                ps.executeUpdate();
+            }
+            conn.commit();
+            conn.setAutoCommit(true);
+
+            long convId;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO rag_conversation (course_id, user_id, title, scope_type)
+                    VALUES (?, ?, '约束会话', 'ALL_COURSE') RETURNING id
+                    """)) {
+                ps.setLong(1, cid);
+                ps.setLong(2, uid);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    convId = rs.getLong(1);
+                }
+            }
+            long t1 = insertFeedbackConstraintTurn(conn, cid, convId, uid, "k1");
+            long t2 = insertFeedbackConstraintTurn(conn, cid, convId, uid, "k2");
+
+            assertCheckViolation(conn, cid, convId, t1, uid, "UNHELPFUL", null);
+            assertCheckViolation(conn, cid, convId, t1, uid, "UNHELPFUL", "BOGUS");
+            assertCheckViolation(conn, cid, convId, t1, uid, "HELPFUL", "INACCURATE");
+
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO rag_qa_feedback (course_id, conversation_id, turn_id, user_id, rating, reason_code)
+                    VALUES (?, ?, ?, ?, 'HELPFUL', NULL), (?, ?, ?, ?, 'UNHELPFUL', 'INACCURATE')
+                    """)) {
+                ps.setLong(1, cid);
+                ps.setLong(2, convId);
+                ps.setLong(3, t1);
+                ps.setLong(4, uid);
+                ps.setLong(5, cid);
+                ps.setLong(6, convId);
+                ps.setLong(7, t2);
+                ps.setLong(8, uid);
+                assertEquals(2, ps.executeUpdate());
+            }
+        }
+    }
+
+    private static long insertFeedbackConstraintTurn(Connection conn, long cid, long convId, long uid, String key) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO rag_qa_turn (
+                    course_id, conversation_id, user_id, request_key, request_hash, question,
+                    execution_status, business_result, accepted_at, deadline_at, auth_session_id
+                ) VALUES (?, ?, ?, ?, ?, 'q', 'COMPLETED', 'ANSWERED', CURRENT_TIMESTAMP AT TIME ZONE 'UTC',
+                          (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '3 minutes', 1) RETURNING id
+                """)) {
+            ps.setLong(1, cid);
+            ps.setLong(2, convId);
+            ps.setLong(3, uid);
+            ps.setString(4, key);
+            ps.setString(5, "a".repeat(64));
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    private static void assertCheckViolation(Connection conn, long cid, long convId, long turnId,
+                                             long uid, String rating, String reasonCode) {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO rag_qa_feedback (course_id, conversation_id, turn_id, user_id, rating, reason_code)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """)) {
+            ps.setLong(1, cid);
+            ps.setLong(2, convId);
+            ps.setLong(3, turnId);
+            ps.setLong(4, uid);
+            ps.setString(5, rating);
+            if (reasonCode == null) {
+                ps.setNull(6, java.sql.Types.VARCHAR);
+            } else {
+                ps.setString(6, reasonCode);
+            }
+            ps.executeUpdate();
+            throw new AssertionError("Expected CHECK violation for " + rating + " / " + reasonCode);
+        } catch (SQLException ex) {
+            assertEquals("23514", ex.getSQLState(), "Unexpected SQLState for " + rating + "/" + reasonCode);
         }
     }
 

@@ -1,6 +1,7 @@
 import type {
   MobileQaConversationDetail,
   MobileQaConversationSummary,
+  MobileQaFeedbackPayload,
   MobileQaScope,
   MobileQaTurn,
 } from '@/api/qa'
@@ -14,7 +15,9 @@ import {
   fetchMobileQaTurnApi,
   listMobileQaConversationsApi,
   renameMobileQaConversationApi,
+  submitMobileQaFeedbackApi,
   submitMobileQaTurnApi,
+  withdrawMobileQaFeedbackApi,
 } from '@/api/qa'
 import { isMobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
@@ -68,6 +71,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
   let submitSeq = 0
   let turnEpoch = 0
   let restrictSeq = 0
+  let feedbackOpSeq = 0
   let createKeyState: { fingerprint: string, key: string } | null = null
   interface PendingFollowUp {
     question: string
@@ -130,6 +134,7 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
       protectionReason: permanent ? 'PURGED' : (turn.protectionReason ?? 'RESTRICTED'),
       protectionMessage: turn.protectionMessage || message,
       answerText: null,
+      feedback: null,
       citations: turn.citations.map(citation => ({
         number: citation.number,
         versionNo: citation.versionNo,
@@ -906,6 +911,139 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     },
   )
 
+  async function submitFeedback(
+    targetCourse: string,
+    targetConversation: string,
+    targetTurn: string,
+    payload: MobileQaFeedbackPayload,
+    isActive?: () => boolean,
+  ): Promise<boolean> {
+    const stamp = authKey()
+    if (!targetCourse || !targetConversation || !targetTurn || busyTurnId.value)
+      return false
+    const seq = activeSeq
+    const epoch = turnEpoch
+    const opSeq = ++feedbackOpSeq
+    const isCurrent = () =>
+      seq === activeSeq
+      && isSameContext(stamp, targetCourse)
+      && activeConversation.value?.id === targetConversation
+      && (!isActive || isActive())
+    busyTurnId.value = targetTurn
+    actionError.value = ''
+    notice.value = ''
+    try {
+      const saved = await submitMobileQaFeedbackApi(
+        targetCourse,
+        targetConversation,
+        targetTurn,
+        payload,
+      )
+      if (!isCurrent() || epoch !== turnEpoch)
+        return false
+      const target = turns.value.find(item => item.id === targetTurn)
+      if (!target || target.protectedContent)
+        return false
+      turnEpoch += 1
+      turns.value = turns.value.map(item =>
+        item.id === targetTurn && !item.protectedContent ? { ...item, feedback: saved } : item,
+      )
+      notice.value = '反馈已保存，感谢你的评价。'
+      return true
+    }
+    catch (err) {
+      if (!isCurrent())
+        return false
+      if (isForbiddenMobileQaError(err)) {
+        handleForbidden(describeMobileQaError(err, '无权提交反馈'), targetCourse)
+        return false
+      }
+      if (isMobileApiError(err) && err.code === 300501) {
+        turnEpoch += 1
+        turns.value = turns.value.map(item =>
+          item.id === targetTurn ? maskTurn(item, '该轮次当前不可评价或依据已受限，已重新校验') : item,
+        )
+        void revalidateAfterRestriction(targetCourse, targetConversation, isActive)
+        return false
+      }
+      actionError.value = describeMobileQaError(err, '提交反馈失败')
+      return false
+    }
+    finally {
+      if (
+        opSeq === feedbackOpSeq
+        && seq === activeSeq
+        && isSameContext(stamp, targetCourse)
+        && activeConversation.value?.id === targetConversation
+        && busyTurnId.value === targetTurn
+      ) {
+        busyTurnId.value = ''
+      }
+    }
+  }
+
+  async function withdrawFeedback(
+    targetCourse: string,
+    targetConversation: string,
+    targetTurn: string,
+    isActive?: () => boolean,
+  ): Promise<boolean> {
+    const stamp = authKey()
+    if (!targetCourse || !targetConversation || !targetTurn || busyTurnId.value)
+      return false
+    const seq = activeSeq
+    const epoch = turnEpoch
+    const opSeq = ++feedbackOpSeq
+    const isCurrent = () =>
+      seq === activeSeq
+      && isSameContext(stamp, targetCourse)
+      && activeConversation.value?.id === targetConversation
+      && (!isActive || isActive())
+    busyTurnId.value = targetTurn
+    actionError.value = ''
+    notice.value = ''
+    try {
+      await withdrawMobileQaFeedbackApi(targetCourse, targetConversation, targetTurn)
+      if (!isCurrent() || epoch !== turnEpoch)
+        return false
+      turnEpoch += 1
+      turns.value = turns.value.map(item =>
+        item.id === targetTurn ? { ...item, feedback: null } : item,
+      )
+      notice.value = '反馈已撤回。'
+      return true
+    }
+    catch (err) {
+      if (!isCurrent())
+        return false
+      if (isForbiddenMobileQaError(err)) {
+        handleForbidden(describeMobileQaError(err, '无权撤回反馈'), targetCourse)
+        return false
+      }
+      if (isMobileApiError(err) && err.code === 300501) {
+        turnEpoch += 1
+        turns.value = turns.value.map(item =>
+          item.id === targetTurn ? maskTurn(item, '该轮次当前不可评价或依据已受限，已重新校验') : item,
+        )
+        void revalidateAfterRestriction(targetCourse, targetConversation, isActive)
+        return false
+      }
+      actionError.value = describeMobileQaError(err, '撤回反馈失败')
+      return false
+    }
+    finally {
+      if (
+        opSeq === feedbackOpSeq
+        && seq === activeSeq
+        && isSameContext(stamp, targetCourse)
+        && activeConversation.value?.id === targetConversation
+        && busyTurnId.value === targetTurn
+      ) {
+        busyTurnId.value = ''
+      }
+    }
+  }
+
   return {
     courseId,
     conversations,
@@ -940,6 +1078,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     submitFollowUp,
     refreshTurn,
     stopTurn,
+    submitFeedback,
+    withdrawFeedback,
     deleteConversation,
     renameConversation,
     revalidateAfterRestriction,

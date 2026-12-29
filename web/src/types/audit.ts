@@ -17,6 +17,28 @@ export type AuditEventType =
   | 'ROLE_REVOKED'
   | 'ACCESS_DENIED'
   | 'MANAGEMENT_SCOPE_DENIED'
+  | 'AI_MODEL_CONFIG_CREATED'
+  | 'AI_MODEL_CONFIG_UPDATED'
+  | 'AI_MODEL_CONFIG_DELETED'
+  | 'AI_MODEL_VERSION_TESTED'
+  | 'AI_MODEL_ACTIVATED'
+  | 'AI_MODEL_DISABLED'
+  | 'AI_MODEL_EMERGENCY_DISABLED'
+  | 'AI_MODEL_EMERGENCY_RESTORED'
+  | 'AI_MAINTENANCE_REBUILD_REQUESTED'
+  | 'MATERIAL_UPLOADED'
+  | 'MATERIAL_UPDATED'
+  | 'MATERIAL_VISIBILITY_GRANTED'
+  | 'MATERIAL_VISIBILITY_REVOKED'
+  | 'MATERIAL_VERSION_REPLACED'
+  | 'MATERIAL_HIDDEN_CONTENT_CONFIRMED'
+  | 'MATERIAL_DELETED'
+  | 'MATERIAL_RESTORED'
+  | 'MATERIAL_PURGED'
+  | 'RAG_INDEX_REBUILD_REQUESTED'
+  | 'RAG_INDEX_JOB_RETRIED'
+  | 'RAG_INDEX_JOB_CANCELLED'
+  | 'RAG_INDEX_REBUILD_TARGET_EXCLUDED'
 
 export type AuditResult = 'SUCCESS' | 'FAILURE'
 
@@ -44,6 +66,28 @@ export const ALL_AUDIT_EVENT_TYPES: AuditEventOption[] = [
   { value: 'ROLE_REVOKED', label: '撤销角色' },
   { value: 'ACCESS_DENIED', label: '拒绝访问' },
   { value: 'MANAGEMENT_SCOPE_DENIED', label: '超出管理范围' },
+  { value: 'AI_MODEL_CONFIG_CREATED', label: '新增模型配置' },
+  { value: 'AI_MODEL_CONFIG_UPDATED', label: '更新模型配置' },
+  { value: 'AI_MODEL_CONFIG_DELETED', label: '删除模型配置' },
+  { value: 'AI_MODEL_VERSION_TESTED', label: '测试模型版本' },
+  { value: 'AI_MODEL_ACTIVATED', label: '启用模型版本' },
+  { value: 'AI_MODEL_DISABLED', label: '停用模型' },
+  { value: 'AI_MODEL_EMERGENCY_DISABLED', label: '全局紧急停用模型' },
+  { value: 'AI_MODEL_EMERGENCY_RESTORED', label: '恢复全局模型' },
+  { value: 'AI_MAINTENANCE_REBUILD_REQUESTED', label: '管理员触发维护重建' },
+  { value: 'MATERIAL_UPLOADED', label: '上传课程资料' },
+  { value: 'MATERIAL_UPDATED', label: '更新课程资料' },
+  { value: 'MATERIAL_VISIBILITY_GRANTED', label: '开放资料可见性' },
+  { value: 'MATERIAL_VISIBILITY_REVOKED', label: '收回资料可见性' },
+  { value: 'MATERIAL_VERSION_REPLACED', label: '替换资料版本' },
+  { value: 'MATERIAL_HIDDEN_CONTENT_CONFIRMED', label: '确认隐藏内容' },
+  { value: 'MATERIAL_DELETED', label: '删除课程资料' },
+  { value: 'MATERIAL_RESTORED', label: '恢复课程资料' },
+  { value: 'MATERIAL_PURGED', label: '永久清理资料' },
+  { value: 'RAG_INDEX_REBUILD_REQUESTED', label: '请求重建索引' },
+  { value: 'RAG_INDEX_JOB_RETRIED', label: '重试索引任务' },
+  { value: 'RAG_INDEX_JOB_CANCELLED', label: '取消索引任务' },
+  { value: 'RAG_INDEX_REBUILD_TARGET_EXCLUDED', label: '排除重建目标' },
 ]
 
 /**

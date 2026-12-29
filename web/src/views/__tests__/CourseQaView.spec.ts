@@ -13,7 +13,9 @@ import {
   listQaConversationsApi,
   renameQaConversationApi,
   runQaRetrievalTestApi,
+  submitQaFeedbackApi,
   submitQaTurnApi,
+  withdrawQaFeedbackApi,
 } from '@/api/qa'
 import { useAuthStore } from '@/stores/auth'
 import type { KnowledgeTree } from '@/types/courseKnowledge'
@@ -70,6 +72,8 @@ vi.mock('@/api/qa', () => ({
   cancelQaTurnApi: vi.fn(),
   fetchQaCitationApi: vi.fn(),
   runQaRetrievalTestApi: vi.fn(),
+  submitQaFeedbackApi: vi.fn(),
+  withdrawQaFeedbackApi: vi.fn(),
 }))
 
 const mockedList = vi.mocked(listQaConversationsApi)
@@ -77,6 +81,8 @@ const mockedCreate = vi.mocked(createQaConversationApi)
 const mockedFetchConversation = vi.mocked(fetchQaConversationApi)
 const mockedFetchTurn = vi.mocked(fetchQaTurnApi)
 const mockedSubmit = vi.mocked(submitQaTurnApi)
+const mockedSubmitFeedback = vi.mocked(submitQaFeedbackApi)
+const mockedWithdrawFeedback = vi.mocked(withdrawQaFeedbackApi)
 const mockedCitation = vi.mocked(fetchQaCitationApi)
 const mockedCancel = vi.mocked(cancelQaTurnApi)
 const mockedFetchMaterials = vi.mocked(fetchMaterialsApi)
@@ -2548,5 +2554,189 @@ describe('CourseQaView', () => {
     expect(options).toHaveLength(5099)
     expect(query('qa-material-option-m-5100')).toBeTruthy()
     expect(query('qa-material-option-m-100')).toBeTruthy()
+  })
+
+  it('guards feedback PUT/DELETE against late responses, conversation switch, and 300501 on withdraw', async () => {
+    const auth = useAuthStore()
+    auth.user = {
+      ...auth.user!,
+      permissions: [...(auth.user?.permissions ?? []), 'course:qa:feedback'],
+    }
+    const c2 = { ...conversation, id: 'c2', title: '第二个会话' }
+    const turnA = makeTurn({
+      id: 't1',
+      conversationId: 'c1',
+      answerText: '会话A答案[1]',
+      feedback: null,
+    })
+    const turnB = makeTurn({
+      id: 't1',
+      conversationId: 'c2',
+      answerText: '会话B答案[1]',
+      feedback: null,
+    })
+    mockedList.mockResolvedValue({ list: [conversation, c2], total: 2 })
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [turnA] })
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [
+          {
+            ...turnA,
+            protectedContent: true,
+            protectionReason: 'RESTRICTED',
+            answerText: null,
+            feedback: null,
+          },
+        ],
+      })
+    const latePut = deferred<{
+      rating: 'HELPFUL'
+      reasonCode: null
+      comment: null
+      updatedAt: string
+      version: number
+    }>()
+    mockedSubmitFeedback.mockReturnValueOnce(latePut.promise)
+    mockedCitation.mockRejectedValueOnce(
+      new ApiError({ kind: 'business', code: 300408, businessCode: 300408, message: '受保护' }),
+    )
+    mount()
+    await flushAsync()
+    ;(query('qa-history-open') as HTMLButtonElement).click()
+    await flushAsync()
+
+    // 1. PUT in flight -> turn gets protected -> late PUT resolves and must NOT write back feedback
+    ;(query('qa-feedback-helpful-t1') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-feedback-submit-t1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(mockedSubmitFeedback).toHaveBeenCalledTimes(1)
+    ;(query('qa-citation-chip-1') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-protected-banner')).not.toBeNull()
+    latePut.resolve({
+      rating: 'HELPFUL',
+      reasonCode: null,
+      comment: null,
+      updatedAt: '2026-12-29T00:00:00Z',
+      version: 1,
+    })
+    await flushAsync()
+    expect(query('qa-feedback-badge-t1')).toBeNull()
+    expect(query('qa-protected-banner')).not.toBeNull()
+
+    // 2. Withdraw returns 300501 -> immediately masks turn & revalidates
+    const turnWithFb = makeTurn({
+      id: 't2',
+      conversationId: 'c1',
+      answerText: '待撤回答案[1]',
+      feedback: {
+        rating: 'HELPFUL',
+        reasonCode: null,
+        comment: null,
+        updatedAt: '2026-12-29T00:00:00Z',
+        version: 1,
+      },
+    })
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [turnWithFb] })
+      .mockResolvedValueOnce({
+        conversation,
+        turns: [
+          {
+            ...turnWithFb,
+            protectedContent: true,
+            protectionReason: 'RESTRICTED',
+            answerText: null,
+            feedback: null,
+          },
+        ],
+      })
+    ;(
+      query('qa-history-item-c1')?.querySelector(
+        '[data-testid="qa-history-open"]',
+      ) as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    mockedWithdrawFeedback.mockRejectedValueOnce(
+      new ApiError({ kind: 'business', code: 300501, businessCode: 300501, message: '受限' }),
+    )
+    ;(query('qa-feedback-withdraw-t2') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-protected-banner')).not.toBeNull()
+    expect(query('qa-feedback-badge-t2')).toBeNull()
+
+    // 3. Submit in conv A -> switch to conv B -> A returns 300501 -> conv B MUST stay unmasked
+    const staleA = deferred<{
+      rating: 'HELPFUL'
+      reasonCode: null
+      comment: null
+      updatedAt: string
+      version: number
+    }>()
+    mockedFetchConversation
+      .mockResolvedValueOnce({ conversation, turns: [turnA] })
+      .mockResolvedValueOnce({ conversation: c2, turns: [turnB] })
+    ;(
+      query('qa-history-item-c1')?.querySelector(
+        '[data-testid="qa-history-open"]',
+      ) as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    mockedSubmitFeedback.mockReturnValueOnce(staleA.promise)
+    ;(query('qa-feedback-helpful-t1') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-feedback-submit-t1') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(
+      query('qa-history-item-c2')?.querySelector(
+        '[data-testid="qa-history-open"]',
+      ) as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    staleA.reject(
+      new ApiError({ kind: 'business', code: 300501, businessCode: 300501, message: '旧会话受限' }),
+    )
+    await flushAsync()
+    expect(query('qa-protected-banner')).toBeNull()
+    expect(container.textContent).toContain('会话B答案')
+
+    // 4. Late copy revalidation started before withdraw completes must NOT restore withdrawn feedback
+    const fbBeforeWithdraw = {
+      rating: 'HELPFUL' as const,
+      reasonCode: null,
+      comment: null,
+      updatedAt: '2026-12-29T00:00:00Z',
+      version: 1,
+    }
+    const turnWithCopyFb = makeTurn({
+      id: 't3',
+      conversationId: 'c1',
+      answerText: '待复制再撤回[1]',
+      feedback: fbBeforeWithdraw,
+    })
+    const staleCopyTurn = deferred<QaTurnVO>()
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation,
+      turns: [turnWithCopyFb],
+    })
+    mockedFetchTurn.mockReturnValueOnce(staleCopyTurn.promise)
+    mockedWithdrawFeedback.mockResolvedValueOnce(undefined)
+    ;(
+      query('qa-history-item-c1')?.querySelector(
+        '[data-testid="qa-history-open"]',
+      ) as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(query('qa-feedback-badge-t3')).not.toBeNull()
+    ;(query('qa-copy-answer-btn') as HTMLButtonElement).click()
+    await flushAsync()
+    ;(query('qa-feedback-withdraw-t3') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(query('qa-feedback-badge-t3')).toBeNull()
+    staleCopyTurn.resolve(turnWithCopyFb)
+    await flushAsync()
+    expect(query('qa-feedback-badge-t3')).toBeNull()
   })
 })

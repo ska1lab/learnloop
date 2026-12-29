@@ -61,7 +61,8 @@ public interface AiIdempotencyRecordMapper extends BaseMapper<AiIdempotencyRecor
 
     @Update("""
             UPDATE ai_idempotency_record
-            SET state = 'IN_PROGRESS', request_hash = #{requestHash}, created_at = #{now},
+            SET state = 'IN_PROGRESS', response_code = NULL, response_json = NULL,
+                request_hash = #{requestHash}, created_at = #{now},
                 updated_at = #{now}, expires_at = #{expiresAt}
             WHERE id = #{id} AND state = 'COMPLETED' AND expires_at <= #{now}
             """)

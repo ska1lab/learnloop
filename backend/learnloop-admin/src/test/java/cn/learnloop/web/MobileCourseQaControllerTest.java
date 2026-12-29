@@ -7,6 +7,7 @@ import cn.learnloop.framework.handler.GlobalExceptionHandler;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationDetailVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationStartVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationSummaryVO;
+import cn.learnloop.system.ai.qa.domain.vo.QaFeedbackVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaTurnVO;
 import cn.learnloop.system.ai.qa.service.IQaService;
 import cn.learnloop.web.controller.mobile.MobileCourseQaController;
@@ -32,6 +33,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -60,6 +62,8 @@ class MobileCourseQaControllerTest {
         assertEquals("@ss.hasPermission('course:qa:query')", preAuthorize("getTurn"));
         assertEquals("@ss.hasPermission('course:qa:cancel')", preAuthorize("cancelTurn"));
         assertEquals("@ss.hasPermission('course:qa:query')", preAuthorize("getCitation"));
+        assertEquals("@ss.hasPermission('course:qa:feedback')", preAuthorize("submitFeedback"));
+        assertEquals("@ss.hasPermission('course:qa:feedback')", preAuthorize("withdrawFeedback"));
         boolean hasDiagnostic = false;
         for (Method method : MobileCourseQaController.class.getDeclaredMethods()) {
             if (method.getName().contains("Retrieval")) {
@@ -67,6 +71,27 @@ class MobileCourseQaControllerTest {
             }
         }
         assertEquals(false, hasDiagnostic);
+    }
+
+    @Test
+    void mobileFeedbackEndpointsDelegateWithNoStore() throws Exception {
+        QaFeedbackVO feedback = new QaFeedbackVO();
+        feedback.setRating("UNHELPFUL");
+        feedback.setReasonCode("INACCURATE");
+        when(service.submitFeedback(isNull(), eq(20L), eq(11L), eq(21L), any(), any(), any()))
+                .thenReturn(feedback);
+
+        mockMvc.perform(put("/api/mobile/courses/20/conversations/11/turns/21/feedback")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rating\":\"UNHELPFUL\",\"reasonCode\":\"INACCURATE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.reasonCode").value("INACCURATE"));
+
+        mockMvc.perform(delete("/api/mobile/courses/20/conversations/11/turns/21/feedback"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verify(service).withdrawFeedback(isNull(), eq(20L), eq(11L), eq(21L), any(), any());
     }
 
     @Test

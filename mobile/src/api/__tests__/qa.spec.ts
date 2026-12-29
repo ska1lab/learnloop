@@ -6,7 +6,9 @@ import {
   fetchMobileQaCitationApi,
   fetchMobileQaTurnApi,
   listMobileQaConversationsApi,
+  submitMobileQaFeedbackApi,
   submitMobileQaTurnApi,
+  withdrawMobileQaFeedbackApi,
 } from '@/api/qa'
 import { http, httpRaw } from '@/http/http'
 
@@ -64,5 +66,26 @@ describe('mobile qa api', () => {
       url: '/api/mobile/courses/10/conversations/20/turns/30',
       cancelSignal: controller.signal,
     }))
+  })
+
+  it('submits and withdraws feedback via mobile turn feedback endpoints', async () => {
+    await submitMobileQaFeedbackApi('10', '20', '30', {
+      rating: 'UNHELPFUL',
+      reasonCode: 'FALSE_REFUSAL',
+      comment: '讲义有相关定义',
+    })
+    expect(mockedHttp).toHaveBeenLastCalledWith({
+      url: '/api/mobile/courses/10/conversations/20/turns/30/feedback',
+      method: 'PUT',
+      data: { rating: 'UNHELPFUL', reasonCode: 'FALSE_REFUSAL', comment: '讲义有相关定义' },
+      hideErrorToast: true,
+    })
+
+    await withdrawMobileQaFeedbackApi('10', '20', '30')
+    expect(mockedRaw).toHaveBeenLastCalledWith({
+      url: '/api/mobile/courses/10/conversations/20/turns/30/feedback',
+      method: 'DELETE',
+      hideErrorToast: true,
+    })
   })
 })
