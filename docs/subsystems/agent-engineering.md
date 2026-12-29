@@ -100,14 +100,15 @@
 
 | 方法和路径 | 公开契约 |
 | --- | --- |
-| `GET`、`GET /{id}` | 本人列表、详情。手写字段与 `generated`、`citations` 分离，引用含资料 ID、名称、位置、原文片段 |
+| `GET` | `{readOnly,items}`，仅返回本人记录 ID、类型、标题和正文前 80 字。可独立于知识点树权限使用 |
+| `GET /{id}` | 本人详情。手写字段与 `generated`、`citations` 分离，引用含资料 ID、名称、位置、原文片段。时间按 UTC 带 `Z` 返回 |
 | `POST`、`PUT /{id}` | `type` 取 `NOTE` 或 `MISTAKE`，必填 `title`（120 字以内）、`body`，可选单个 `pointId`。仅错题填写必需的 `wrongAnswer` 及可选 `analysis`。正文、作答、分析各至多 5000 字。更新必须提供 `version`，类型不可变 |
 | `DELETE /{id}?version=…` | 按当前版本删除，旧版本不得覆盖或删除新记录 |
 | `POST /{id}/generate` | `{authorized:true,version}` 生成或重新生成，返回 `{id,text,citations}`。`NOTE_ORGANIZE` 直接整理，`MISTAKE_ANALYZE` 先受控检索。证据不足 `400409`，模型不可用 `400408`，故障 `400416` |
 | `POST /drafts/{id}/confirm` | `{version,text}` 按生成时记录版本确认并返回记录 ID。同内容重试返回原 ID，冲突拒绝 |
 | `POST /drafts/{id}/reject` | 拒绝并返回记录 ID。无正式记录更新 |
 
-授权错题工具与来源保护见[统一学习记录](agent-learning-records.md)。
+入口为 `backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileLearningRecordController.java`，事务和授权见 `backend/learnloop-system/src/main/java/cn/learnloop/system/agent/record/`。H5 使用 `mobile/src/api/learningRecords.ts` 和 `mobile/src/pages/course/learning-records.vue`。授权错题工具与来源保护见[统一学习记录](agent-learning-records.md)。
 
 ## 验证入口
 

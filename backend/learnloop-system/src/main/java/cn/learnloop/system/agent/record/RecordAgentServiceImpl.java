@@ -51,7 +51,11 @@ public class RecordAgentServiceImpl implements IRecordAgentService {
 
     public DraftVO generate(RecordRequest r, Long id, GenerateBO body) {
         if (!Boolean.TRUE.equals(body.authorized())) throw new ServiceException(BAD_REQUEST);
-        var target = access.inCourse(r, true, true, ctx -> target(r, id, body.version(), ctx));
+        var target = access.inCourse(r, true, true, ctx -> {
+            var snapshot = target(r, id, body.version(), ctx);
+            decisions.invalidate(r, id, "REGENERATED");
+            return snapshot;
+        });
         var scene = "NOTE".equals(target.row.type()) ? AgentScene.NOTE_ORGANIZE : AgentScene.MISTAKE_ANALYZE;
         var run = start(r, target.row, scene);
         var control = new AiCallControl();
@@ -61,15 +65,13 @@ public class RecordAgentServiceImpl implements IRecordAgentService {
             try (var lease = runtime.acquireConcurrency(r.userId())) {
                 var profile = profiles.resolve(run.getMemberRole(), scene);
                 if (profile == null) throw new ServiceException(AGENT_TOOL_REJECTED);
-                recheck(r, target, List.of(), false);
+                recheck(r, target, null);
                 var sources = evidence.search(run, target.row, control);
-                recheck(r, target, sources, true);
+                recheck(r, target, sources);
                 var spec = prompt(profile.agentName(), target.row, sources);
                 var text = generateText(run, spec, control, sources);
                 return access.inCourse(r, true, true, ctx -> {
-                    if (!target.equals(target(r, id, body.version(), ctx)) || !evidence.valid(r, target.row, sources)) {
-                        throw new ServiceException(AGENT_DRAFT_INVALIDATED);
-                    }
+                    validateSnapshot(r, target, ctx, sources);
                     checkDeadline(control);
                     decisions.invalidate(r, id, "REGENERATED");
                     var draftId = drafts.insert(run, target.row, target.joined, target.pointVersion, text, now().plus(properties.getDraftTtl()));
@@ -89,10 +91,14 @@ public class RecordAgentServiceImpl implements IRecordAgentService {
         }
     }
 
-    private void recheck(RecordRequest r, Target target, List<AgentDraftEvidence> sources, boolean checkSources) {
+    private void validateSnapshot(RecordRequest r, Target target, CourseAccessContext ctx, List<AgentDraftEvidence> sources) {
+        if (!target.equals(target(r, target.row.id(), target.row.version(), ctx))
+                || sources != null && !evidence.valid(r, target.row, sources)) throw new ServiceException(AGENT_DRAFT_INVALIDATED);
+    }
+
+    private void recheck(RecordRequest r, Target target, List<AgentDraftEvidence> sources) {
         access.inCourse(r, true, true, ctx -> {
-            if (!target.equals(target(r, target.row.id(), target.row.version(), ctx))
-                    || checkSources && !evidence.valid(r, target.row, sources)) throw new ServiceException(AGENT_DRAFT_INVALIDATED);
+            validateSnapshot(r, target, ctx, sources);
             return true;
         });
     }
@@ -115,7 +121,7 @@ public class RecordAgentServiceImpl implements IRecordAgentService {
         run.setModelConfigId(result.configId());
         run.setModelVersionId(result.configVersionId());
         checkDeadline(control);
-        if (!result.success()) throw new ServiceException(AGENT_MODEL_UNAVAILABLE, "模型不可用，可继续手动编辑");
+        if (!result.success()) throw RecordEvidence.modelFailure(result.failureCategory(), control);
         try {
             var node = json.readTree(result.value());
             if (!sources.isEmpty()) {
@@ -184,17 +190,19 @@ public class RecordAgentServiceImpl implements IRecordAgentService {
             var draft = drafts.find(r, id);
             if (draft == null) throw access.denied(r, CourseAccessService.REASON_RESOURCE_MISMATCH);
             var row = access.owned(r, draft.recordId());
-            if (!draft.memberJoinedAt().equals(ctx.member().getJoinedAt())) throw new ServiceException(AGENT_DRAFT_INVALIDATED);
+            if (!draft.memberJoinedAt().equals(ctx.member().getJoinedAt())) {
+                if ("PENDING".equals(draft.status())) decisions.finish(r, draft, null, "MEMBER_CHANGED");
+                return null;
+            }
             if (body != null && !draft.recordVersion().equals(body.version())) throw new ServiceException(AGENT_DRAFT_STATE_CONFLICT);
             if (!"PENDING".equals(draft.status())) {
                 if ("REJECTED".equals(draft.status()) && body == null || "ACCEPTED".equals(draft.status())
                         && body != null && body.text().equals(draft.finalText())) return row.id().toString();
                 throw new ServiceException(AGENT_DRAFT_ALREADY_DECIDED);
             }
-            if (!now().isBefore(draft.expiresAt()) || !row.version().equals(draft.recordVersion())
-                    || !Objects.equals(draft.pointVersion(), access.pointVersion(r, row.pointId()))
-                    || !evidence.valid(r, row, evidence.load(r, draft.id()))) {
-                decisions.finish(r, draft, null, "SOURCE_CHANGED");
+            String reason = invalidationReason(r, draft, row);
+            if (reason != null) {
+                decisions.finish(r, draft, null, reason);
                 return null;
             }
             if (body != null && !courseSwitch.isEnabled(r.courseId())) throw new ServiceException(AGENT_DISABLED);
@@ -203,5 +211,12 @@ public class RecordAgentServiceImpl implements IRecordAgentService {
         });
         if (result == null) throw new ServiceException(AGENT_DRAFT_INVALIDATED);
         return result;
+    }
+
+    private String invalidationReason(RecordRequest r, RecordDraft draft, LearningRecord row) {
+        if (!now().isBefore(draft.expiresAt())) return "EXPIRED";
+        if (!row.version().equals(draft.recordVersion())) return "RECORD_CHANGED";
+        if (!Objects.equals(draft.pointVersion(), access.activePointVersion(r, row.pointId()))) return "POINT_CHANGED";
+        return evidence.valid(r, row, evidence.load(r, draft.id())) ? null : "SOURCE_CHANGED";
     }
 }

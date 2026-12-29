@@ -6,6 +6,7 @@ import cn.learnloop.system.agent.domain.entity.AgentDraftEvidence;
 import cn.learnloop.system.agent.domain.entity.AgentRun;
 import cn.learnloop.system.agent.mapper.AgentDraftEvidenceMapper;
 import cn.learnloop.system.ai.domain.enums.AiCallPurpose;
+import cn.learnloop.system.ai.domain.enums.AiFailureCategory;
 import cn.learnloop.system.ai.material.mapper.CourseMaterialMapper;
 import cn.learnloop.system.ai.material.mapper.CourseMaterialVersionMapper;
 import cn.learnloop.system.ai.retrieval.domain.*;
@@ -29,6 +30,17 @@ class RecordEvidence {
     private final CourseMaterialVersionMapper versions;
     private final AgentDraftEvidenceMapper evidence;
 
+    static ServiceException modelFailure(AiFailureCategory category, AiCallControl control) {
+        if (control.isCancelled() || control.remainingMillis() <= 0 || category == AiFailureCategory.TIMEOUT) {
+            return new ServiceException(AGENT_TIMEOUT);
+        }
+        return switch (category) {
+            case MODEL_UNAVAILABLE, CREDENTIAL_UNAVAILABLE, CANCELLED ->
+                    new ServiceException(AGENT_MODEL_UNAVAILABLE, "模型不可用，可继续手动编辑");
+            case null, default -> new ServiceException(AGENT_RUN_FAILED, "模型调用失败，可继续手动编辑");
+        };
+    }
+
     static ServiceException insufficient() {
         return new ServiceException(AGENT_INSUFFICIENT_EVIDENCE, "当前可见资料依据不足，无法分析错题");
     }
@@ -43,6 +55,8 @@ class RecordEvidence {
         switch (result.status()) {
             case NO_AVAILABLE_MATERIAL -> throw insufficient();
             case ACCESS_DENIED -> throw new ServiceException(FORBIDDEN);
+            case MODEL_UNAVAILABLE -> throw modelFailure(AiFailureCategory.MODEL_UNAVAILABLE, control);
+            case FAILED -> throw modelFailure(result.failureCategory(), control);
             case READY -> { }
             default -> throw new ServiceException(AGENT_RUN_FAILED, "资料检索暂不可用，可继续手动分析");
         }

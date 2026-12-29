@@ -3,6 +3,8 @@ package cn.learnloop.system.agent.record;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.system.agent.domain.entity.AgentDraftEvidence;
+import cn.learnloop.system.agent.domain.entity.LearningRecordEntity;
+import java.time.ZoneOffset;
 import cn.learnloop.system.agent.mapper.LearningRecordMapper;
 import cn.learnloop.system.agent.mapper.RecordDraftMapper;
 import lombok.RequiredArgsConstructor;
@@ -18,8 +20,8 @@ public class LearningRecordServiceImpl implements ILearningRecordService {
     private final RecordDecisions decisions;
     private final RecordEvidence evidence;
 
-    public List<LearningRecordVO> list(RecordRequest r) {
-        return access.inCourse(r, false, false, ctx -> records.list(r).stream().map(row -> view(r, row)).toList());
+    public ListVO list(RecordRequest r) {
+        return access.inCourse(r, false, false, ctx -> new ListVO(!"ONGOING".equals(ctx.course().getStatus()), records.list(r)));
     }
 
     public LearningRecordVO get(RecordRequest r, Long id) {
@@ -29,9 +31,22 @@ public class LearningRecordServiceImpl implements ILearningRecordService {
     public LearningRecordVO save(RecordRequest r, Long id, LearningRecordBO body) {
         return access.inCourse(r, true, false, ctx -> {
             access.pointVersion(r, body.pointId());
-            if (id == null) return view(r, access.owned(r, records.create(r, body)));
+            if (id == null) {
+                var entity = writeEntity(r);
+                entity.setCreator(r.userId().toString());
+                entity.setCourseId(r.courseId());
+                entity.setOwnerId(r.userId());
+                entity.setType(body.type());
+                entity.setTitle(body.title());
+                entity.setBody(body.body());
+                entity.setWrongAnswer(body.wrongAnswer());
+                entity.setAnalysis(body.analysis());
+                entity.setPointId(body.pointId());
+                records.insert(entity);
+                return view(r, access.owned(r, entity.getId()));
+            }
             access.owned(r, id);
-            checkUpdate(records.edit(r, id, body));
+            checkUpdate(records.edit(r, id, body, writeEntity(r)));
             decisions.invalidate(r, id, "RECORD_CHANGED");
             return view(r, access.owned(r, id));
         });
@@ -40,10 +55,16 @@ public class LearningRecordServiceImpl implements ILearningRecordService {
     public boolean delete(RecordRequest r, Long id, int version) {
         return access.inCourse(r, true, false, ctx -> {
             access.owned(r, id);
-            checkUpdate(records.delete(r, id, version));
+            checkUpdate(records.softDelete(r, id, version, writeEntity(r)));
             decisions.invalidate(r, id, "RECORD_DELETED");
             return true;
         });
+    }
+
+    private LearningRecordEntity writeEntity(RecordRequest request) {
+        var entity = new LearningRecordEntity();
+        entity.setUpdater(request.userId().toString());
+        return entity;
     }
 
     private void checkUpdate(int updated) {
@@ -56,7 +77,8 @@ public class LearningRecordServiceImpl implements ILearningRecordService {
         boolean visible = draft != null && draft.recordId().equals(row.id()) && "ACCEPTED".equals(draft.status())
                 && evidence.valid(r, row, sources);
         return new LearningRecordVO(row.id().toString(), row.type(), row.title(), row.body(), row.wrongAnswer(),
-                row.analysis(), row.pointId() == null ? null : row.pointId().toString(), row.version(), row.createTime(), row.updateTime(),
+                row.analysis(), row.pointId() == null ? null : row.pointId().toString(), row.version(),
+                row.createTime().toInstant(ZoneOffset.UTC), row.updateTime().toInstant(ZoneOffset.UTC),
                 visible ? draft.finalText() : null, visible ? evidence.citations(sources) : List.of());
     }
 }

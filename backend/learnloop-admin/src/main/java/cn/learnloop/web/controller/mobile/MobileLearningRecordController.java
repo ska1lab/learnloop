@@ -10,7 +10,6 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
-import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -30,7 +29,7 @@ public class MobileLearningRecordController {
     }
 
     @GetMapping
-    public CommonResult<List<LearningRecordVO>> list(@PathVariable("courseId") Long courseId) {
+    public CommonResult<ILearningRecordService.ListVO> list(@PathVariable("courseId") Long courseId) {
         return CommonResult.success(records.list(context(courseId)));
     }
 

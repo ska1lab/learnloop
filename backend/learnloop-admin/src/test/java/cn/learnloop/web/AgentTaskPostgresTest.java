@@ -439,7 +439,11 @@ class AgentTaskPostgresTest {
         String id = okData(send(student, MOBILE_ORIGIN, "POST", path, note, Map.of())).path("id").asString();
         String item = path + "/" + id;
         assertEquals("私人内容", okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of())).path("body").asString());
-        assertTrue(okData(send(other, MOBILE_ORIGIN, "GET", path, null, Map.of())).isEmpty());
+        assertTrue(okData(send(other, MOBILE_ORIGIN, "GET", path, null, Map.of())).path("items").isEmpty());
+        var summary = okData(send(student, MOBILE_ORIGIN, "GET", path, null, Map.of()));
+        assertFalse(summary.path("readOnly").asBoolean(true));
+        assertEquals(id, summary.path("items").get(0).path("id").asString());
+        assertTrue(okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of())).path("updateTime").asString().endsWith("Z"));
         for (String token : List.of(other, teacher)) {
             var denied = send(token, MOBILE_ORIGIN, "GET", item, null, Map.of());
             assertNotEquals(0, json(denied).path("code").asInt());
@@ -452,7 +456,8 @@ class AgentTaskPostgresTest {
             assertNotEquals(0, json(send(student, MOBILE_ORIGIN, "POST", path, invalid, Map.of())).path("code").asInt());
         }
         assertOk(send(student, MOBILE_ORIGIN, "DELETE", item + "?version=2", null, Map.of()));
-        assertTrue(okData(send(student, MOBILE_ORIGIN, "GET", path, null, Map.of())).isEmpty());
+        assertTrue(okData(send(student, MOBILE_ORIGIN, "GET", path, null, Map.of())).path("items").isEmpty());
+        assertEquals(1, queryInt("SELECT count(*) FROM learning_record WHERE deleted AND creator='" + owner + "' AND updater=creator AND update_time>create_time"));
     }
 
     @Test
@@ -477,6 +482,7 @@ class AgentTaskPostgresTest {
         assertEquals("整理后的笔记", preview.path("text").asString());
         String reject = drafts + preview.path("id").asString() + "/reject";
         assertOk(send(student, MOBILE_ORIGIN, "POST", reject, "{}", Map.of()));
+        assertOk(send(student, MOBILE_ORIGIN, "POST", reject, "{}", Map.of()));
         var before = okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of()));
         assertEquals(1, before.path("version").asInt());
         assertEquals("原始内容", before.path("body").asString());
@@ -498,6 +504,92 @@ class AgentTaskPostgresTest {
         assertEquals(400410, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent.replace("1", "3"), Map.of())).path("code").asInt());
         assertEquals(3, okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of())).path("version").asInt());
         assertEquals(0, EMBED_HITS.get());
+    }
+
+    @Test
+    void learningRecordsInvalidateReplacedAndStaleDrafts() throws Exception {
+        seedUser("lr_admin", "Admin", "admin", "admin");
+        seedUser("lr_teacher", "Teacher", "teacher", "teacher");
+        long owner = seedUser("lr_student", "Student", "student", "student");
+        String teacher = login(WEB_ORIGIN, "lr_teacher", "/api/web/auth/login");
+        String student = login(MOBILE_ORIGIN, "lr_student", "/api/mobile/auth/login");
+        configureChatModel(login(WEB_ORIGIN, "lr_admin", "/api/web/auth/login"), "lr-chat", "chat-a");
+        long course = createOpenCourse(teacher, "Notes", "Class", owner);
+        String path = "/api/mobile/courses/" + course + "/learning-records";
+        String consent = "{\"authorized\":true,\"version\":1}";
+        for (String reason : List.of("MEMBER_CHANGED", "POINT_CHANGED", "REGENERATED")) {
+            CHAT_MODE.set("NOTE");
+            long point = createPoint(teacher, course, reason);
+            String note = "{\"type\":\"NOTE\",\"title\":\"笔记\",\"body\":\"原文\",\"pointId\":" + point + "}";
+            String item = path + "/" + okData(send(student, MOBILE_ORIGIN, "POST", path, note, Map.of())).path("id").asString();
+            long draft = okData(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of())).path("id").asLong();
+            switch (reason) {
+                case "MEMBER_CHANGED" -> exec("UPDATE course_member SET joined_at=joined_at+interval '1 second' WHERE course_id=" + course + " AND user_id=" + owner);
+                case "POINT_CHANGED" -> exec("UPDATE knowledge_point SET deleted=true WHERE id=" + point);
+                default -> {
+                    CHAT_MODE.set("INVALID");
+                    assertEquals(400410, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of())).path("code").asInt());
+                }
+            }
+            String confirm = path + "/drafts/" + draft + "/confirm";
+            assertNotEquals(0, json(send(student, MOBILE_ORIGIN, "POST", confirm, "{\"text\":\"旧建议\",\"version\":1}", Map.of())).path("code").asInt());
+            assertEquals("INVALIDATED", queryString("SELECT status FROM agent_draft WHERE id=" + draft));
+            assertEquals(reason, queryString("SELECT invalidated_reason FROM agent_draft WHERE id=" + draft));
+            assertEquals(1, okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of())).path("version").asInt());
+        }
+        assertEquals(3, queryInt("SELECT count(*) FROM sys_audit_log WHERE event_type='AGENT_DRAFT_INVALIDATED'"));
+    }
+
+    @Test
+    void learningRecordsDecisionsAreAtomicAndFailuresKeepOriginal() throws Exception {
+        seedUser("lr_admin", "Admin", "admin", "admin");
+        seedUser("lr_teacher", "Teacher", "teacher", "teacher");
+        long owner = seedUser("lr_student", "Student", "student", "student");
+        String teacher = login(WEB_ORIGIN, "lr_teacher", "/api/web/auth/login");
+        String student = login(MOBILE_ORIGIN, "lr_student", "/api/mobile/auth/login");
+        configureChatModel(login(WEB_ORIGIN, "lr_admin", "/api/web/auth/login"), "lr-chat", "chat-a");
+        long course = createOpenCourse(teacher, "Notes", "Class", owner);
+        String path = "/api/mobile/courses/" + course + "/learning-records";
+        String note = "{\"type\":\"NOTE\",\"title\":\"笔记\",\"body\":\"原文\"}";
+        String item = path + "/" + okData(send(student, MOBILE_ORIGIN, "POST", path, note, Map.of())).path("id").asString();
+        String consent = "{\"authorized\":true,\"version\":1}";
+        CHAT_MODE.set("ERROR");
+        assertEquals(400416, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of())).path("code").asInt());
+        CHAT_MODE.set("SLOW");
+        CountDownLatch release = new CountDownLatch(1);
+        CHAT_RELEASE.set(release);
+        var timeout = agentProperties.getRunTimeout();
+        try {
+            agentProperties.setRunTimeout(Duration.ofMillis(500));
+            assertEquals(400413, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of())).path("code").asInt());
+        } finally {
+            release.countDown();
+            CHAT_RELEASE.set(null);
+            agentProperties.setRunTimeout(timeout);
+        }
+        CHAT_MODE.set("NOTE");
+        long id = okData(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent, Map.of())).path("id").asLong();
+        String draft = path + "/drafts/" + id;
+        String decision = "{\"text\":\"采纳\",\"version\":1}";
+        try {
+            exec("CREATE FUNCTION fail_record_audit() RETURNS trigger AS $$ BEGIN IF NEW.event_type='AGENT_DRAFT_CONFIRMED' THEN "
+                    + "RAISE EXCEPTION 'injected failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql");
+            exec("CREATE TRIGGER fail_record BEFORE INSERT ON sys_audit_log FOR EACH ROW EXECUTE FUNCTION fail_record_audit()");
+            assertEquals(503, send(student, MOBILE_ORIGIN, "POST", draft + "/confirm", decision, Map.of()).statusCode());
+            assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id=" + id));
+            assertEquals(1, queryInt("SELECT count(*) FROM learning_record WHERE version=1 AND accepted_draft_id IS NULL"));
+        } finally {
+            exec("DROP TRIGGER IF EXISTS fail_record ON sys_audit_log");
+            exec("DROP FUNCTION IF EXISTS fail_record_audit()");
+        }
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var accept = pool.submit(() -> send(student, MOBILE_ORIGIN, "POST", draft + "/confirm", decision, Map.of()));
+            var reject = pool.submit(() -> send(student, MOBILE_ORIGIN, "POST", draft + "/reject", "{}", Map.of()));
+            boolean accepted = json(accept.get(15, TimeUnit.SECONDS)).path("code").asInt() == 0;
+            assertNotEquals(accepted, json(reject.get(15, TimeUnit.SECONDS)).path("code").asInt() == 0);
+            assertEquals(accepted ? 2 : 1, queryInt("SELECT version FROM learning_record"));
+            assertEquals(1, queryInt("SELECT count(*) FROM sys_audit_log WHERE event_type IN ('AGENT_DRAFT_CONFIRMED','AGENT_DRAFT_REJECTED')"));
+        }
     }
 
     @Test
@@ -535,13 +627,14 @@ class AgentTaskPostgresTest {
         for (String url : List.of(path, item)) {
             String visible = okData(send(student, MOBILE_ORIGIN, "GET", url, null, Map.of())).toString();
             assertFalse(visible.contains("受限分析") || visible.contains("讲义"));
-            assertTrue(visible.contains("我的分析") && visible.contains("只写文档"));
+            assertEquals(url.equals(item), visible.contains("我的分析"));
+            assertEquals(url.equals(item), visible.contains("只写文档"));
         }
     }
 
     @Test
     void learningRecordsToolConsumesOnlyThisSelection() throws Exception {
-        seedUser("lr_teacher", "Teacher", "teacher", "teacher");
+        long teacherId = seedUser("lr_teacher", "Teacher", "teacher", "teacher");
         long owner = seedUser("lr_owner", "Owner", "student", "student");
         long peer = seedUser("lr_peer", "Peer", "student", "student");
         String teacher = login(WEB_ORIGIN, "lr_teacher", "/api/web/auth/login");
@@ -562,6 +655,16 @@ class AgentTaskPostgresTest {
         actor.setUserType("student");
         actor.setSessionId(queryLong("SELECT id FROM sys_session WHERE user_id=" + owner));
         var request = new RecordRequest(actor, course, null, path);
+        long second = createOpenCourse(teacher, "Other", "Class", owner);
+        var otherCourse = new RecordRequest(actor, second, null, path);
+        assertThrows(ServiceException.class, () -> mistakeTool.authorize(otherCourse, Map.of(selected, 1)));
+        var instructor = new LoginUser();
+        instructor.setUserId(teacherId);
+        instructor.setClientType("Web");
+        instructor.setUserType("teacher");
+        instructor.setSessionId(queryLong("SELECT id FROM sys_session WHERE user_id=" + teacherId));
+        var teacherRequest = new RecordRequest(instructor, course, null, path);
+        assertThrows(ServiceException.class, () -> mistakeTool.authorize(teacherRequest, Map.of(selected, 1)));
         var grant = mistakeTool.authorize(request, Map.of(selected, 1));
         assertEquals("原答", grant.read(selected).wrongAnswer());
         assertThrows(ServiceException.class, () -> grant.read(unselected));

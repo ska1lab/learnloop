@@ -29,10 +29,12 @@ export interface RecordDraft {
   citations: Citation[]
 }
 
+export type RecordSummary = Pick<LearningRecord, 'id' | 'type' | 'title' | 'body'>
+
 export function learningRecords(courseId: string) {
   const base = `/api/mobile/courses/${encodeURIComponent(courseId)}/learning-records`
   return {
-    list: () => http<LearningRecord[]>({ url: base, method: 'GET' }),
+    list: () => http<{ items: RecordSummary[], readOnly: boolean }>({ url: base, method: 'GET' }),
     get: (id: string) => http<LearningRecord>({ url: `${base}/${id}`, method: 'GET' }),
     save(form: RecordForm, current?: LearningRecord) {
       const { type, title, body, pointId, wrongAnswer, analysis } = form

@@ -10,6 +10,7 @@ CREATE TABLE learning_record (
     accepted_draft_id BIGINT,
     version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    creator VARCHAR(64) NOT NULL, updater VARCHAR(64) NOT NULL,
     create_time TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
     update_time TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
     UNIQUE (course_id, owner_id, id),

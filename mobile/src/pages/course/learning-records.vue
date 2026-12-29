@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { MobileKnowledgeTreeNode } from '@/api/courseKnowledge'
-import type { LearningRecord, RecordDraft, RecordForm } from '@/api/learningRecords'
+import type { LearningRecord, RecordDraft, RecordForm, RecordSummary } from '@/api/learningRecords'
 import { computed, ref, watch } from 'vue'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { learningRecords } from '@/api/learningRecords'
@@ -11,7 +11,8 @@ definePage({ style: { navigationBarTitleText: '学习记录' } })
 
 const auth = useAuthStore()
 const courseId = ref('')
-const rows = ref<LearningRecord[]>([])
+const rows = ref<RecordSummary[]>([])
+const generating = ref(false)
 const points = ref<MobileKnowledgeTreeNode[]>([])
 const tab = ref<RecordForm['type']>('NOTE')
 const tabs = [{ type: 'NOTE', label: '笔记' }, { type: 'MISTAKE', label: '错题' }] as const
@@ -41,6 +42,7 @@ function close() {
 
 function clear() {
   epoch++
+  generating.value = false
   busy.value = false
   rows.value = []
   points.value = []
@@ -74,28 +76,19 @@ function fail(e: unknown) {
 
 async function refresh() {
   clear()
+  await run(() => api.value.list(), (records) => {
+    rows.value = records.items
+    readOnly.value = records.readOnly
+  }, true)
+  if (error.value || !auth.user?.permissions?.includes('course:knowledge:list'))
+    return
   const token = epoch
-  busy.value = true
-  error.value = ''
-  try {
-    const [records, tree] = await Promise.all([api.value.list(), fetchMobileKnowledgeTreeApi(courseId.value)])
-    if (token !== epoch || !visible())
-      return
-    rows.value = records
+  const tree = await fetchMobileKnowledgeTreeApi(courseId.value).catch(() => undefined)
+  if (tree && token === epoch && visible())
     points.value = flatten(tree.nodes)
-    readOnly.value = tree.readOnly
-  }
-  catch (e) {
-    if (token === epoch)
-      fail(e)
-  }
-  finally {
-    if (token === epoch)
-      busy.value = false
-  }
 }
 
-async function openRecord(row?: LearningRecord) {
+async function openRecord(row?: RecordSummary) {
   if (busy.value)
     return
   if (!row) {
@@ -148,7 +141,8 @@ async function save() {
     return
   }
   await run(() => api.value.save(form.value, current.value), (row) => {
-    rows.value = [row, ...rows.value.filter(item => item.id !== row.id)]
+    const { id, type, title, body } = row
+    rows.value = [{ id, type, title, body: body.slice(0, 80) }, ...rows.value.filter(item => item.id !== id)]
     populate(row)
   })
 }
@@ -171,11 +165,17 @@ async function generate() {
   const token = epoch
   const content = mistake.value ? '将题目和错误作答发送给模型，结合本课可见资料分析。' : '将标题和正文发送给模型，仅整理这次笔记。'
   const consent = await uni.showModal({ title: '授权本次 AI 处理？', content: `${content}预览不会改动原文。`, confirmText: '授权生成' })
-  if (!consent.confirm || token !== epoch || !visible())
+  if (!consent.confirm || token !== epoch || !visible() || busy.value || current.value !== row)
     return
+  generating.value = true
+  draft.value = undefined
+  row.generated = undefined
+  row.citations = []
   await run(() => api.value.generate(row.id, row.version), (preview) => {
     draft.value = preview
   })
+  if (token === epoch)
+    generating.value = false
 }
 
 async function decide(accept: boolean) {
@@ -183,11 +183,18 @@ async function decide(accept: boolean) {
   const row = current.value
   if (!preview || !row)
     return
-  await run(() => accept ? api.value.confirm(preview.id, row.version, preview.text) : api.value.reject(preview.id), () => {
+  if (accept) {
+    await run(() => api.value.confirm(preview.id, row.version, preview.text), () => void refresh())
+    return
+  }
+  const token = epoch
+  await run(async () => {
+    await api.value.reject(preview.id)
+    if (token !== epoch || !visible())
+      return
     draft.value = undefined
-    if (accept)
-      void refresh()
-  })
+    return api.value.get(row.id)
+  }, populate)
 }
 
 function choosePoint(event: { detail: { value: string | number } }) {
@@ -248,50 +255,75 @@ function choosePoint(event: { detail: { value: string | number } }) {
         <text>我的分析（可选）</text>
         <wd-textarea v-model="form.analysis" auto-height :maxlength="5000" :readonly="readOnly || !!draft || busy" data-testid="record-analysis" />
       </template>
-      <view v-if="draft" class="rounded-3 bg-[#edf7f2] p-3">
-        <view class="mb-2 font-600">
-          AI 建议 · 可编辑
+      <view v-if="generating" role="status" data-testid="record-generating">
+        正在生成建议，请稍候…
+      </view>
+      <view :class="draft ? 'preview-panel' : 'contents'" :role="draft ? 'dialog' : undefined">
+        <view v-if="draft" class="rounded-3 bg-[#edf7f2] p-3">
+          <view v-if="error" role="alert">
+            {{ error }}
+          </view>
+          <view class="mb-2 font-600">
+            AI 建议 · 可编辑
+          </view>
+          <wd-textarea v-model="draft.text" auto-height :maxlength="5000" :readonly="busy" data-testid="record-preview" />
+          <text class="text-12px">采纳后单独保存，保留手写原文，仅自己可见。</text>
         </view>
-        <wd-textarea v-model="draft.text" auto-height :maxlength="5000" :readonly="busy" data-testid="record-preview" />
-        <text class="text-12px">采纳后单独保存，保留手写原文，仅自己可见。</text>
-      </view>
-      <view v-else-if="current?.generated" class="whitespace-pre-wrap rounded-3 bg-[#edf7f2] p-3">
-        <view class="font-600">
-          已采纳的 AI 内容
-        </view>{{ current.generated }}
-      </view>
-      <view v-for="(source, index) in citations" :key="index" class="border-l-3 border-[#67a996] pl-3 text-13px text-[#465851]">
-        <view class="font-600">
-          {{ source.materialName }} · {{ source.location }}
-        </view>{{ source.snippet }}
-      </view>
-      <template v-if="!readOnly">
-        <template v-if="draft">
-          <button class="selected" :disabled="busy || !draft.text.trim()" data-testid="record-confirm" @click="decide(true)">
-            采纳并保存
-          </button>
-          <button :disabled="busy" data-testid="record-reject" @click="decide(false)">
-            拒绝建议
+        <view v-else-if="current?.generated" class="whitespace-pre-wrap rounded-3 bg-[#edf7f2] p-3">
+          <view class="font-600">
+            已采纳的 AI 内容
+          </view>{{ current.generated }}
+        </view>
+        <view v-for="(source, index) in citations" :key="index" class="border-l-3 border-[#67a996] pl-3 text-13px text-[#465851]">
+          <view class="font-600">
+            {{ source.materialName }} · {{ source.location }}
+          </view>{{ source.snippet }}
+        </view>
+        <template v-if="!readOnly">
+          <template v-if="draft">
+            <button class="selected" :disabled="busy || !draft.text.trim()" data-testid="record-confirm" @click="decide(true)">
+              采纳并保存
+            </button>
+            <button :disabled="busy" data-testid="record-reject" @click="decide(false)">
+              拒绝建议
+            </button>
+          </template>
+          <template v-else>
+            <text v-if="dirty && current">如已采纳 AI 内容，保存修改后将移除该内容。</text>
+            <button class="selected" :disabled="busy || !dirty" data-testid="record-save" @click="save">
+              保存原文
+            </button>
+            <button v-if="current" :disabled="busy" data-testid="record-delete" @click="remove">
+              删除记录
+            </button>
+          </template>
+          <button v-if="current && auth.user?.permissions?.includes('course:agent:record:generate')" :disabled="busy || dirty" data-testid="record-generate" @click="generate">
+            {{ generating ? '正在生成…' : draft ? '重新生成' : mistake ? 'AI 分析错题' : 'AI 整理笔记' }}
           </button>
         </template>
-        <template v-else>
-          <text v-if="dirty && current?.generated">修改原文后将移除上次采纳的 AI 内容。</text>
-          <button class="selected" :disabled="busy || !dirty" data-testid="record-save" @click="save">
-            保存原文
-          </button>
-          <button v-if="current" :disabled="busy" data-testid="record-delete" @click="remove">
-            删除记录
-          </button>
-        </template>
-        <button v-if="current && auth.user?.permissions?.includes('course:agent:record:generate')" :disabled="busy || dirty" data-testid="record-generate" @click="generate">
-          {{ draft ? '重新生成' : mistake ? 'AI 分析错题' : 'AI 整理笔记' }}
-        </button>
-      </template>
+      </view>
     </view>
   </view>
 </template>
 
 <style scoped>
+.preview-panel > * {
+  flex-shrink: 0;
+}
+.preview-panel {
+  position: fixed;
+  z-index: 20;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 72vh;
+  overflow-y: auto;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  background: white;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -8px 32px #15342b26;
+}
 button {
   margin: 0;
   font-size: 14px;

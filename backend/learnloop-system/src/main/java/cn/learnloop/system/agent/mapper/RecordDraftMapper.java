@@ -34,7 +34,7 @@ public interface RecordDraftMapper {
                @Param("text") String text, @Param("reason") String reason, @Param("now") LocalDateTime now);
 
     @Update("""
-            UPDATE learning_record SET accepted_draft_id=#{draft.id},version=version+1,update_time=#{now} WHERE
+            UPDATE learning_record SET accepted_draft_id=#{draft.id},version=version+1,update_time=#{now},updater=CAST(#{r.actor.userId} AS text) WHERE
             """ + LearningRecordMapper.OWN + " AND id=#{draft.recordId} AND version=#{draft.recordVersion}")
     int attach(@Param("r") RecordRequest r, @Param("draft") RecordDraft draft, @Param("now") LocalDateTime now);
 }

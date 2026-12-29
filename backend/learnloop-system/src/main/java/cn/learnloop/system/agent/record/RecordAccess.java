@@ -58,11 +58,17 @@ public class RecordAccess {
     }
 
     Integer pointVersion(RecordRequest r, Long id) {
+        Integer version = activePointVersion(r, id);
+        if (id != null && version == null) throw new ServiceException(BAD_REQUEST, "请选择有效的本课知识点");
+        return version;
+    }
+
+    Integer activePointVersion(RecordRequest r, Long id) {
         if (id == null) return null;
         var point = points.selectAnyByIdForUpdate(id);
         if (point == null || !r.courseId().equals(point.getCourseId())) throw denied(r, CourseAccessService.REASON_RESOURCE_MISMATCH);
         if (Boolean.TRUE.equals(point.getDeleted()) || !"POINT".equals(point.getNodeType()) || !"ACTIVE".equals(point.getStatus())) {
-            throw new ServiceException(BAD_REQUEST, "请选择有效的本课知识点");
+            return null;
         }
         return point.getVersion();
     }
