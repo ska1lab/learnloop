@@ -33,6 +33,9 @@ public class CreateCourseTaskBO {
 
     private String requirement;
 
+    /** SELF_MARK / SUBMISSION，省略默认 SELF_MARK */
+    private String completionMode;
+
     /** UTC ISO-8601 分钟起点字符串（例如 2026-12-28T15:59:00Z） */
     private String dueAt;
 

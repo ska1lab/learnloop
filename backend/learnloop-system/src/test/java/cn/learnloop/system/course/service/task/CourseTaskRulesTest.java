@@ -114,6 +114,26 @@ class CourseTaskRulesTest {
     }
 
     @Test
+    void normalizesCompletionModeAndKeepsDefaultHashCompatible() {
+        assertEquals("SELF_MARK", CourseTaskRules.normalizeCompletionMode(null));
+        assertEquals("SELF_MARK", CourseTaskRules.normalizeCompletionMode(" self_mark "));
+        assertEquals("SUBMISSION", CourseTaskRules.normalizeCompletionMode("SUBMISSION"));
+        assertThrows(IllegalArgumentException.class, () -> CourseTaskRules.normalizeCompletionMode("other"));
+
+        String legacy = CourseTaskRules.computeCreateRequestHash(
+                "T1", "STUDY", "Do it", null, 30, "NORMAL", "REQUIRED",
+                LocalDateTime.of(2026, 12, 28, 15, 59), List.of(1L, 2L));
+        String defaultMode = CourseTaskRules.computeCreateRequestHash(
+                "T1", "STUDY", "Do it", null, 30, "NORMAL", "REQUIRED",
+                LocalDateTime.of(2026, 12, 28, 15, 59), List.of(1L, 2L), "SELF_MARK");
+        String submissionMode = CourseTaskRules.computeCreateRequestHash(
+                "T1", "STUDY", "Do it", null, 30, "NORMAL", "REQUIRED",
+                LocalDateTime.of(2026, 12, 28, 15, 59), List.of(1L, 2L), "SUBMISSION");
+        assertEquals(legacy, defaultMode);
+        assertNotEquals(defaultMode, submissionMode);
+    }
+
+    @Test
     void classifiesPublishedDeadlineChanges() {
         LocalDateTime oldDue = LocalDateTime.of(2026, 12, 28, 15, 59);
         assertEquals(CourseTaskRules.DeadlineChange.UNCHANGED,

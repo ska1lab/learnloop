@@ -43,6 +43,7 @@ import {
   COURSE_TASK_REQUIREMENT_OPTIONS,
   COURSE_TASK_TYPE_OPTIONS,
   COURSE_TASK_WITHDRAWN_CODE,
+  formatTaskCompletionMode,
   formatTaskPriority,
   formatTaskRequirement,
   formatTaskType,
@@ -681,6 +682,13 @@ onBeforeUnmount(() => {
                       class="h-4 px-1.5 text-[10px]"
                     >
                       {{ formatTaskRequirement(item.requirement) }}
+                    </Badge>
+                    <Badge
+                      :variant="item.completionMode === 'SUBMISSION' ? 'default' : 'outline'"
+                      class="h-4 px-1.5 text-[10px]"
+                      :data-testid="`completion-mode-${item.id}`"
+                    >
+                      {{ formatTaskCompletionMode(item.completionMode) }}
                     </Badge>
                     <span class="text-[10px] text-muted-foreground">
                       {{ formatTaskPriority(item.priority) }}

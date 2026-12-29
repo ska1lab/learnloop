@@ -1,11 +1,17 @@
 import type { CommonResult, PageResult } from '@/types/api'
 import type {
   CourseTaskDetail,
+  CourseTaskEvaluation,
+  CourseTaskEvaluationCorrectPayload,
+  CourseTaskEvaluationPublishPayload,
   CourseTaskListItem,
   CourseTaskListQuery,
   CourseTaskProgress,
   CourseTaskProgressQuery,
   CourseTaskPublishPreview,
+  CourseTaskSubmissionDetail,
+  CourseTaskSubmissionPage,
+  CourseTaskSubmissionQuery,
   CreateCourseTaskPayload,
   UpdateCourseTaskPayload,
   WithdrawCourseTaskPayload,
@@ -156,5 +162,64 @@ export function fetchCourseTaskProgressApi(
     method: 'GET',
     params,
     signal,
+  })
+}
+
+export function fetchTaskSubmissionsApi(
+  courseId: string,
+  taskId: string,
+  query: CourseTaskSubmissionQuery = {},
+  signal?: AbortSignal,
+): Promise<CourseTaskSubmissionPage> {
+  const params: Record<string, string | number> = {
+    pageNo: query.pageNo ?? 1,
+    pageSize: query.pageSize ?? 20,
+  }
+  if (query.status) params.status = query.status
+  return request<CourseTaskSubmissionPage>({
+    url: `${basePath(courseId)}/${encodeURIComponent(taskId)}/submissions`,
+    method: 'GET',
+    params,
+    signal,
+  })
+}
+
+export function fetchTaskSubmissionDetailApi(
+  courseId: string,
+  taskId: string,
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<CourseTaskSubmissionDetail> {
+  return request<CourseTaskSubmissionDetail>({
+    url: `${basePath(courseId)}/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}`,
+    method: 'GET',
+    signal,
+  })
+}
+
+export function publishTaskEvaluationApi(
+  courseId: string,
+  taskId: string,
+  submissionId: string,
+  payload: CourseTaskEvaluationPublishPayload,
+): Promise<CourseTaskEvaluation> {
+  return request<CourseTaskEvaluation>({
+    url: `${basePath(courseId)}/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}/evaluations`,
+    method: 'POST',
+    data: payload,
+  })
+}
+
+export function correctTaskEvaluationApi(
+  courseId: string,
+  taskId: string,
+  submissionId: string,
+  evaluationId: string,
+  payload: CourseTaskEvaluationCorrectPayload,
+): Promise<CourseTaskEvaluation> {
+  return request<CourseTaskEvaluation>({
+    url: `${basePath(courseId)}/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}/evaluations/${encodeURIComponent(evaluationId)}`,
+    method: 'PATCH',
+    data: payload,
   })
 }

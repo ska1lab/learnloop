@@ -1,8 +1,9 @@
 package cn.learnloop.system.agent.domain.enums;
 
 /**
- * M4 助手场景（MVP-01 仅接入教师任务生成）。
+ * M4 助手场景（MVP-01 教师任务生成、MVP-02 单份作业反馈）。
  */
 public enum AgentScene {
-    TASK_GENERATION
+    TASK_GENERATION,
+    SUBMISSION_FEEDBACK
 }

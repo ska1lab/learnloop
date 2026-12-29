@@ -2,6 +2,7 @@ package cn.learnloop.system.course.service.task;
 
 import cn.learnloop.system.course.domain.enums.CourseStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
+import cn.learnloop.system.course.domain.enums.TaskCompletionMode;
 import cn.learnloop.system.course.domain.task.MobileTaskProgressVO;
 import cn.learnloop.system.course.domain.task.MobileTaskRow;
 import cn.learnloop.system.course.domain.task.MobileTaskSummaryVO;
@@ -62,6 +63,10 @@ public final class MobileTaskSummaryAssembler {
         target.setTaskType(row.getTaskType());
         target.setPriority(row.getPriority());
         target.setRequirement(row.getRequirement());
+        String completionMode = row.getCompletionMode() == null
+                ? TaskCompletionMode.SELF_MARK.name()
+                : row.getCompletionMode();
+        target.setCompletionMode(completionMode);
         target.setAssignmentScope(scope.name());
         target.setDueAt(UtcTimeUtils.formatUtc(row.getDueAt()));
         target.setCompleted(completed);
@@ -76,7 +81,12 @@ public final class MobileTaskSummaryAssembler {
         target.setViewed(viewed);
         target.setOverdue(isOverdue(row, nowUtc));
         boolean ongoing = CourseStatus.ONGOING.name().equals(row.getCourseStatus());
-        target.setCanComplete(ongoing);
+        boolean submissionMode = TaskCompletionMode.SUBMISSION.name()
+                .equals(completionMode);
+        boolean submitted = Boolean.TRUE.equals(row.getSubmitted()) || completed;
+        boolean pastDue = CourseTaskRules.isPastDue(row.getDueAt(), nowUtc);
+        target.setCanComplete(ongoing && !submissionMode);
+        target.setCanSubmit(ongoing && submissionMode && !submitted && !pastDue);
         target.setReadOnly(CourseStatus.ARCHIVED.name().equals(row.getCourseStatus()));
     }
 
@@ -88,7 +98,9 @@ public final class MobileTaskSummaryAssembler {
         vo.setOverdue(summary.isOverdue());
         vo.setProgressVersion(summary.getProgressVersion());
         vo.setViewed(summary.isViewed());
+        vo.setCompletionMode(summary.getCompletionMode());
         vo.setCanComplete(summary.isCanComplete());
+        vo.setCanSubmit(summary.isCanSubmit());
         vo.setReadOnly(summary.isReadOnly());
         return vo;
     }

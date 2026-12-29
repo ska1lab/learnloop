@@ -18,6 +18,7 @@ import {
   fetchCourseTaskDetailApi,
   updateCourseTaskDraftApi,
 } from '@/api/courseTasks'
+import TaskGradingSheet from '@/components/courses/TaskGradingSheet.vue'
 import TaskHistoryDrawer from '@/components/courses/TaskHistoryDrawer.vue'
 import TaskKnowledgePointPicker from '@/components/courses/TaskKnowledgePointPicker.vue'
 import TaskPublishPreviewDialog from '@/components/courses/TaskPublishPreviewDialog.vue'
@@ -38,10 +39,12 @@ import {
 } from '@/types/course'
 import { flattenKnowledgeTree, type KnowledgeTreeNode } from '@/types/courseKnowledge'
 import {
+  COURSE_TASK_COMPLETION_MODE_OPTIONS,
   COURSE_TASK_PRIORITY_OPTIONS,
   COURSE_TASK_REQUIREMENT_OPTIONS,
   COURSE_TASK_TYPE_OPTIONS,
   COURSE_TASK_UPDATE_NOT_ALLOWED_CODE,
+  type CourseTaskCompletionMode,
   type CourseTaskDetail,
   type CourseTaskPriority,
   type CourseTaskRequirement,
@@ -68,6 +71,7 @@ const form = reactive({
   estimatedMinutes: '' as string | number,
   priority: 'NORMAL' as CourseTaskPriority,
   requirement: 'REQUIRED' as CourseTaskRequirement,
+  completionMode: 'SELF_MARK' as CourseTaskCompletionMode,
   dueAtBeijing: '',
   pointIds: [] as string[],
 })
@@ -80,6 +84,7 @@ const deleting = ref(false)
 const confirmDelete = ref(false)
 const previewOpen = ref(false)
 const historyOpen = ref(false)
+const gradingOpen = ref(false)
 const loadError = ref('')
 const saveError = ref('')
 const saveMessage = ref('')
@@ -106,6 +111,7 @@ function snapshotForm(): string {
     estimatedMinutes: String(form.estimatedMinutes ?? ''),
     priority: form.priority,
     requirement: form.requirement,
+    completionMode: form.completionMode,
     dueAtBeijing: form.dueAtBeijing,
     pointIds: [...form.pointIds].sort(),
   })
@@ -143,6 +149,14 @@ const canDelete = computed(
     hasPermission('course:task:delete'),
 )
 
+const canGrade = computed(
+  () =>
+    isEditMode.value &&
+    detail.value?.completionMode === 'SUBMISSION' &&
+    (isPublished.value || isWithdrawn.value) &&
+    hasPermission('course:task:grade'),
+)
+
 const canPublish = computed(
   () =>
     course.value?.status !== 'ARCHIVED' &&
@@ -159,6 +173,7 @@ function applyDetail(data: CourseTaskDetail) {
   form.estimatedMinutes = data.estimatedMinutes ?? ''
   form.priority = data.priority ?? 'NORMAL'
   form.requirement = data.requirement ?? 'REQUIRED'
+  form.completionMode = data.completionMode ?? 'SELF_MARK'
   form.dueAtBeijing = utcIsoToBeijingInput(data.dueAt)
   form.pointIds = data.knowledgePoints.map((kp) => kp.id)
   savedSnapshot.value = snapshotForm()
@@ -173,6 +188,7 @@ function resetForCreate() {
   form.estimatedMinutes = ''
   form.priority = 'NORMAL'
   form.requirement = 'REQUIRED'
+  form.completionMode = 'SELF_MARK'
   form.dueAtBeijing = ''
   form.pointIds = []
   idempotencyKey = generateKey()
@@ -194,6 +210,7 @@ async function loadData() {
   saveMessage.value = ''
   versionConflict.value = false
   historyOpen.value = false
+  gradingOpen.value = false
 
   try {
     const treePromise = fetchKnowledgeTreeApi(cid, { includeArchived: true })
@@ -296,6 +313,7 @@ async function saveDraft(): Promise<CourseTaskDetail | null> {
           estimatedMinutes: minutesCheck.value,
           priority: form.priority,
           requirement: form.requirement,
+          completionMode: form.completionMode,
           dueAt: dueAtUtc,
           pointIds: form.pointIds,
         },
@@ -334,6 +352,7 @@ async function saveDraft(): Promise<CourseTaskDetail | null> {
           estimatedMinutes: minutesCheck.value,
           priority: form.priority,
           requirement: form.requirement,
+          completionMode: form.completionMode,
           dueAt: dueAtUtc,
           pointIds: form.pointIds,
         }
@@ -345,7 +364,7 @@ async function saveDraft(): Promise<CourseTaskDetail | null> {
       const dueChanged = updated.dueAt !== originalDueAt
       saveMessage.value = dueChanged
         ? `已保存已发布任务修改并登记延期（当前版本 v${updated.version}）；不会扩大原分配范围，学生历史完成记录保持不变。`
-        : `已保存已发布任务修改（当前版本 v${updated.version}）；任务类型、完成要求与知识点保持不变。`
+        : `已保存已发布任务修改（当前版本 v${updated.version}）；任务类型、完成要求、完成方式与知识点保持不变。`
     } else {
       saveMessage.value = `草稿已保存（当前版本 v${updated.version}）。`
     }
@@ -484,6 +503,17 @@ onBeforeUnmount(() => {
         </Button>
         <div class="flex flex-wrap items-center gap-2">
           <Button
+            v-if="canGrade"
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="editor-grading-btn"
+            @click="gradingOpen = true"
+          >
+            <Send />
+            <span>批改作业</span>
+          </Button>
+          <Button
             v-if="detail && (detail.status === 'PUBLISHED' || detail.status === 'WITHDRAWN')"
             type="button"
             variant="outline"
@@ -583,7 +613,7 @@ onBeforeUnmount(() => {
           <AlertTitle>已发布任务受限修改</AlertTitle>
           <AlertDescription class="flex flex-col gap-1 text-xs">
             <span>
-              仅允许纠错、补充说明、调整预计时长或优先级，以及延后截止时间；任务类型、必做/选做要求与关联知识点已冻结，如需调整请复制为新草稿后重新发布。
+              仅允许纠错、补充说明、调整预计时长或优先级，以及延后截止时间；任务类型、必做/选做要求、完成方式与关联知识点已冻结，如需调整请复制为新草稿后重新发布。
             </span>
             <span>
               延期不会扩大原分配范围，也不会改写学生历史完成/撤销记录；保存后学生端刷新将看到“任务已更新”与最新截止时间。
@@ -646,7 +676,7 @@ onBeforeUnmount(() => {
 
             <div class="flex flex-col gap-1.5">
               <Label for="task-type">
-                活动类型（发布必填，均由学生自主完成）{{
+                活动类型（发布必填，完成方式见下方选择）{{
                   isPublished ? '· 已发布后冻结不可修改' : ''
                 }}
               </Label>
@@ -677,6 +707,27 @@ onBeforeUnmount(() => {
               >
                 <option
                   v-for="opt in COURSE_TASK_REQUIREMENT_OPTIONS"
+                  :key="opt.value"
+                  :value="opt.value"
+                >
+                  {{ opt.label }}
+                </option>
+              </select>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <Label for="task-completion-mode">
+                完成方式（默认自主完成）{{ isPublished ? '· 已发布后冻结不可修改' : '' }}
+              </Label>
+              <select
+                id="task-completion-mode"
+                v-model="form.completionMode"
+                :disabled="!canEdit || isPublished"
+                class="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground disabled:opacity-60"
+                data-testid="task-completion-mode-select"
+              >
+                <option
+                  v-for="opt in COURSE_TASK_COMPLETION_MODE_OPTIONS"
                   :key="opt.value"
                   :value="opt.value"
                 >
@@ -855,6 +906,13 @@ onBeforeUnmount(() => {
           saveError = msg
         }
       "
+    />
+
+    <TaskGradingSheet
+      v-if="detail"
+      v-model:open="gradingOpen"
+      :course-id="courseId"
+      :task-id="detail.id"
     />
 
     <TaskHistoryDrawer

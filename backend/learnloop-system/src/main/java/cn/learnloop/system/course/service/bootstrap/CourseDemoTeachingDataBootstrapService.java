@@ -13,6 +13,7 @@ import cn.learnloop.system.course.domain.enums.KnowledgeDifficulty;
 import cn.learnloop.system.course.domain.enums.KnowledgeNodeType;
 import cn.learnloop.system.course.domain.enums.KnowledgePointStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentSource;
+import cn.learnloop.system.course.domain.enums.TaskCompletionMode;
 import cn.learnloop.system.course.mapper.CourseMapper;
 import cn.learnloop.system.course.mapper.CourseMemberMapper;
 import cn.learnloop.system.course.mapper.CourseTaskAssignmentMapper;
@@ -329,6 +330,7 @@ public class CourseDemoTeachingDataBootstrapService {
         task.setEstimatedMinutes(taskDef.estimatedMinutes());
         task.setPriority(taskDef.priority());
         task.setRequirement(taskDef.requirement());
+        task.setCompletionMode(TaskCompletionMode.SELF_MARK.name());
         task.setDueAt(dueAt);
         task.setStatus("PUBLISHED");
         task.setSource(CourseTaskSource.MANUAL.name());

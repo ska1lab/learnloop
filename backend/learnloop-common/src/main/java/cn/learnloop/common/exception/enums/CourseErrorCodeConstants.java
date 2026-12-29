@@ -50,4 +50,10 @@ public interface CourseErrorCodeConstants {
     // ========== 2009xx 通用并发与幂等 ==========
     ErrorCode COURSE_VERSION_CONFLICT = new ErrorCode(200901, "数据已被其他操作修改，请刷新后核对");
     ErrorCode COURSE_IDEMPOTENCY_CONFLICT = new ErrorCode(200902, "同一请求标识提交了不同参数");
+
+    // ========== 2010xx 作业提交与人工评价（M4 MVP-02 #115） ==========
+    ErrorCode COURSE_TASK_SUBMISSION_ALREADY_EXISTS = new ErrorCode(201001, "该作业已提交，不能重复提交");
+    ErrorCode COURSE_TASK_COMPLETION_MODE_NOT_ALLOWED = new ErrorCode(201002, "当前任务完成方式不支持该操作");
+    ErrorCode COURSE_TASK_SUBMISSION_PAST_DUE = new ErrorCode(201003, "已超过截止时间，不能提交作业");
+    ErrorCode COURSE_TASK_EVALUATION_ALREADY_EXISTS = new ErrorCode(201004, "该作答已发布评价，请使用修正操作");
 }

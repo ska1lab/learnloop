@@ -3,6 +3,7 @@ import type {
   MobileTaskDetail,
   MobileTaskList,
   MobileTaskProgress,
+  MobileTaskSubmissionResult,
   MobileTaskSummary,
   MobileTaskTodo,
 } from '@/api/courseTasks'
@@ -18,6 +19,7 @@ vi.mock('@/api/courseTasks', () => ({
   fetchMobileTaskDetailApi: vi.fn(),
   reportMobileTaskViewApi: vi.fn(),
   updateMobileTaskCompletionApi: vi.fn(),
+  submitMobileTaskSubmissionApi: vi.fn(),
   fetchMobileTaskProgressEventsApi: vi.fn(),
 }))
 
@@ -26,6 +28,7 @@ const mockedList = vi.mocked(taskApi.fetchMobileCourseTasksApi)
 const mockedDetail = vi.mocked(taskApi.fetchMobileTaskDetailApi)
 const mockedReportView = vi.mocked(taskApi.reportMobileTaskViewApi)
 const mockedCompletion = vi.mocked(taskApi.updateMobileTaskCompletionApi)
+const mockedSubmission = vi.mocked(taskApi.submitMobileTaskSubmissionApi)
 const mockedEvents = vi.mocked(taskApi.fetchMobileTaskProgressEventsApi)
 
 function delayView() {
@@ -378,6 +381,98 @@ describe('useMobileTasksStore', () => {
     expect(store.todo?.requiredTasks).toHaveLength(0)
     expect(store.todo?.pendingCount).toBe(0)
     expect(store.todo?.overdueRequiredCount).toBe(0)
+  })
+
+  it('rejects manual completion for submission tasks and submits once with atomic completion sync', async () => {
+    const submissionSummary = makeSummary({
+      completionMode: 'SUBMISSION',
+      canComplete: false,
+      canSubmit: true,
+    })
+    mockedTodo.mockResolvedValueOnce(makeTodo({ requiredTasks: [submissionSummary], pendingCount: 1 }))
+    mockedList.mockResolvedValueOnce(makeList([submissionSummary]))
+    mockedDetail.mockResolvedValueOnce(makeDetail({
+      completionMode: 'SUBMISSION',
+      canComplete: false,
+      canSubmit: true,
+    }))
+    let resolveSubmit!: (value: MobileTaskSubmissionResult) => void
+    mockedSubmission.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveSubmit = resolve
+    }))
+    const store = useMobileTasksStore()
+    await store.loadTodo()
+    await store.loadTaskList('101')
+    await store.openTaskDetail('101', '9')
+
+    const manual = await store.updateTaskCompletion('101', '9', true)
+    expect(manual.ok).toBe(false)
+    expect(manual.error).toContain('作业型任务')
+    expect(mockedCompletion).not.toHaveBeenCalled()
+
+    const first = store.submitTask('101', '9', '  我的唯一作答  ')
+    expect(store.submittingSubmission).toBe(true)
+    const duplicate = await store.submitTask('101', '9', '重复')
+    expect(duplicate.busy).toBe(true)
+    expect(mockedSubmission).toHaveBeenCalledTimes(1)
+    expect(mockedSubmission).toHaveBeenCalledWith('101', '9', '我的唯一作答')
+
+    resolveSubmit({
+      submission: {
+        id: '55',
+        content: '我的唯一作答',
+        submittedAt: '2026-12-28T02:00:00Z',
+      },
+      completed: true,
+      completedAt: '2026-12-28T02:00:00Z',
+      progressState: 'COMPLETED',
+      overdue: false,
+      progressVersion: 2,
+      viewed: false,
+      canComplete: false,
+      canSubmit: false,
+      readOnly: false,
+    })
+    const result = await first
+    expect(result.ok).toBe(true)
+    expect(store.submittingSubmission).toBe(false)
+    expect(store.currentDetail?.completed).toBe(true)
+    expect(store.currentDetail?.canSubmit).toBe(false)
+    expect(store.currentDetail?.submission?.content).toBe('我的唯一作答')
+    expect(store.taskList?.items[0].completed).toBe(true)
+    expect(store.todo?.requiredTasks).toHaveLength(0)
+  })
+
+  it('maps submission past-due and duplicate errors without retrying writes', async () => {
+    const submissionSummary = makeSummary({
+      completionMode: 'SUBMISSION',
+      canComplete: false,
+      canSubmit: true,
+    })
+    mockedDetail
+      .mockResolvedValueOnce(makeDetail({
+        completionMode: 'SUBMISSION',
+        canComplete: false,
+        canSubmit: true,
+      }))
+      .mockResolvedValueOnce(makeDetail({
+        completionMode: 'SUBMISSION',
+        canComplete: false,
+        canSubmit: false,
+      }))
+    mockedSubmission.mockRejectedValueOnce(createHttpError({
+      type: 'business',
+      statusCode: 200,
+      code: 201003,
+      message: '已超过截止时间，不能提交作业',
+    }))
+    const store = useMobileTasksStore()
+    await store.openTaskDetail('101', '9')
+    const expired = await store.submitTask('101', '9', '过期提交')
+    expect(expired.ok).toBe(false)
+    expect(expired.expired).toBe(true)
+    expect(store.currentDetail?.canSubmit).toBe(false)
+    expect(mockedSubmission).toHaveBeenCalledTimes(1)
   })
 
   it('handles 200501 conflict by refreshing latest detail, and never overwrites stale progress', async () => {

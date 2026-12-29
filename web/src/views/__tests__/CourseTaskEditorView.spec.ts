@@ -291,6 +291,30 @@ describe('CourseTaskEditorView', () => {
     expect(container.querySelector('[data-testid="reload-latest-task-btn"]')).not.toBeNull()
   })
 
+  it('shows frozen completion mode and opens grading entry for published submission task', async () => {
+    const auth = useAuthStore()
+    auth.user = {
+      ...auth.user!,
+      permissions: [
+        'course:task:list',
+        'course:task:update',
+        'course:task:create',
+        'course:task:grade',
+      ],
+    }
+    vi.mocked(fetchCourseTaskDetailApi).mockResolvedValue({
+      ...publishedDetail,
+      completionMode: 'SUBMISSION',
+    })
+    await mountEditor()
+    const modeSelect = container.querySelector(
+      '[data-testid="task-completion-mode-select"]',
+    ) as HTMLSelectElement
+    expect(modeSelect.value).toBe('SUBMISSION')
+    expect(modeSelect.disabled).toBe(true)
+    expect(container.querySelector('[data-testid="editor-grading-btn"]')).not.toBeNull()
+  })
+
   it('renders withdrawn task read-only with withdrawn time and no save button', async () => {
     vi.mocked(fetchCourseTaskDetailApi).mockResolvedValue({
       ...publishedDetail,

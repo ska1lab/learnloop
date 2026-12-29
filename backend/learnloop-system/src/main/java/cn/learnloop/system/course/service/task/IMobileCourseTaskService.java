@@ -6,6 +6,8 @@ import cn.learnloop.system.course.domain.task.MobileTaskDetailVO;
 import cn.learnloop.system.course.domain.task.MobileTaskListVO;
 import cn.learnloop.system.course.domain.task.MobileTaskProgressEventListVO;
 import cn.learnloop.system.course.domain.task.MobileTaskProgressVO;
+import cn.learnloop.system.course.domain.task.MobileTaskSubmissionBO;
+import cn.learnloop.system.course.domain.task.MobileTaskSubmissionResultVO;
 import cn.learnloop.system.course.domain.task.MobileTaskTodoVO;
 import cn.learnloop.system.course.domain.task.MobileTaskViewVO;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
@@ -43,6 +45,13 @@ public interface IMobileCourseTaskService {
                                           MobileTaskCompletionBO bo,
                                           HttpRequestMeta meta,
                                           String requestPath);
+
+    MobileTaskSubmissionResultVO submitTask(LoginUser actor,
+                                            Long courseId,
+                                            Long taskId,
+                                            MobileTaskSubmissionBO bo,
+                                            HttpRequestMeta meta,
+                                            String requestPath);
 
     MobileTaskProgressEventListVO listProgressEvents(LoginUser actor,
                                                      Long courseId,

@@ -19,6 +19,7 @@ public class CourseTaskQueryRow {
     private Integer estimatedMinutes;
     private String priority;
     private String requirement;
+    private String completionMode;
     private LocalDateTime dueAt;
     private String status;
     private String source;

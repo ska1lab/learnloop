@@ -36,6 +36,10 @@ public class MobileTaskRow {
 
     private String requirement;
 
+    private String completionMode;
+
+    private Boolean submitted;
+
     private LocalDateTime dueAt;
 
     private Boolean requiredForStudent;

@@ -20,6 +20,9 @@ public class CourseTaskListItemVO {
 
     private String requirement;
 
+    /** SELF_MARK / SUBMISSION */
+    private String completionMode;
+
     /** UTC ISO-8601 minute-start or null */
     private String dueAt;
 

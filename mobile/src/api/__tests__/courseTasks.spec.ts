@@ -5,11 +5,14 @@ import {
   fetchMobileTaskDetailApi,
   fetchMobileTaskProgressEventsApi,
   fetchMobileTaskTodoApi,
+  formatTaskCompletionMode,
+  formatTaskEventType,
   formatTaskProgressState,
   formatTaskScope,
   isCompletedTaskState,
   isOverdueTaskState,
   reportMobileTaskViewApi,
+  submitMobileTaskSubmissionApi,
   taskProgressBadgeClass,
   taskProgressBadgeWithPrefixClass,
   updateMobileTaskCompletionApi,
@@ -84,6 +87,15 @@ describe('mobile course task api', () => {
       method: 'GET',
       hideErrorToast: true,
     })
+
+    await submitMobileTaskSubmissionApi('101', '9', '一次文本作答')
+    expect(mockedHttp).toHaveBeenLastCalledWith({
+      url: '/api/mobile/courses/101/tasks/9/submissions',
+      method: 'POST',
+      data: { content: '一次文本作答' },
+      hideErrorToast: true,
+      idempotentRetry: false,
+    })
   })
 
   it('maps task labels and states', () => {
@@ -100,6 +112,10 @@ describe('mobile course task api', () => {
     expect(isOverdueTaskState('COMPLETED')).toBe(false)
     expect(isCompletedTaskState('OVERDUE_COMPLETED')).toBe(true)
     expect(isCompletedTaskState('INCOMPLETE')).toBe(false)
+    expect(formatTaskCompletionMode('SUBMISSION')).toBe('提交作业')
+    expect(formatTaskCompletionMode('SELF_MARK')).toBe('自主完成')
+    expect(formatTaskEventType('COMPLETED', 'SUBMISSION')).toBe('提交作业')
+    expect(formatTaskEventType('COMPLETED')).toBe('标记完成')
   })
 
   it('maps progress state badge classes with shared fallbacks', () => {

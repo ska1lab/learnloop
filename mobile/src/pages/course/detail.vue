@@ -430,7 +430,7 @@ function clearCourseView() {
                 </view>
               </view>
               <text class="shrink-0 text-12px text-[#1f5e5b]">
-                去完成 →
+                {{ task.completionMode === 'SUBMISSION' ? '去提交' : '去完成' }} →
               </text>
             </view>
           </view>

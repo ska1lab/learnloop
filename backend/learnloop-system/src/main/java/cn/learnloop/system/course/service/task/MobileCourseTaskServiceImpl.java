@@ -8,8 +8,10 @@ import cn.learnloop.system.course.domain.entity.Course;
 import cn.learnloop.system.course.domain.entity.CourseTask;
 import cn.learnloop.system.course.domain.entity.CourseTaskAssignment;
 import cn.learnloop.system.course.domain.entity.CourseTaskKnowledgePoint;
+import cn.learnloop.system.course.domain.entity.CourseTaskEvaluation;
 import cn.learnloop.system.course.domain.entity.CourseTaskProgress;
 import cn.learnloop.system.course.domain.entity.CourseTaskProgressEvent;
+import cn.learnloop.system.course.domain.entity.CourseTaskSubmission;
 import cn.learnloop.system.course.domain.entity.KnowledgePoint;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
@@ -17,8 +19,10 @@ import cn.learnloop.system.course.domain.enums.CourseTaskStatus;
 import cn.learnloop.system.course.domain.enums.KnowledgeNodeType;
 import cn.learnloop.system.course.domain.enums.KnowledgePointStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
+import cn.learnloop.system.course.domain.enums.TaskCompletionMode;
 import cn.learnloop.system.course.domain.task.MobileTaskCompletionBO;
 import cn.learnloop.system.course.domain.task.MobileTaskDetailVO;
+import cn.learnloop.system.course.domain.task.MobileTaskEvaluationVO;
 import cn.learnloop.system.course.domain.task.MobileTaskKnowledgeRefVO;
 import cn.learnloop.system.course.domain.task.MobileTaskListCountsVO;
 import cn.learnloop.system.course.domain.task.MobileTaskListVO;
@@ -26,14 +30,19 @@ import cn.learnloop.system.course.domain.task.MobileTaskProgressEventListVO;
 import cn.learnloop.system.course.domain.task.MobileTaskProgressEventVO;
 import cn.learnloop.system.course.domain.task.MobileTaskProgressVO;
 import cn.learnloop.system.course.domain.task.MobileTaskRow;
+import cn.learnloop.system.course.domain.task.MobileTaskSubmissionBO;
+import cn.learnloop.system.course.domain.task.MobileTaskSubmissionResultVO;
+import cn.learnloop.system.course.domain.task.MobileTaskSubmissionVO;
 import cn.learnloop.system.course.domain.task.MobileTaskSummaryVO;
 import cn.learnloop.system.course.domain.task.MobileTaskTodoVO;
 import cn.learnloop.system.course.domain.task.MobileTaskViewVO;
 import cn.learnloop.system.course.mapper.CourseTaskAssignmentMapper;
+import cn.learnloop.system.course.mapper.CourseTaskEvaluationMapper;
 import cn.learnloop.system.course.mapper.CourseTaskKnowledgePointMapper;
 import cn.learnloop.system.course.mapper.CourseTaskMapper;
 import cn.learnloop.system.course.mapper.CourseTaskProgressEventMapper;
 import cn.learnloop.system.course.mapper.CourseTaskProgressMapper;
+import cn.learnloop.system.course.mapper.CourseTaskSubmissionMapper;
 import cn.learnloop.system.course.mapper.KnowledgePointMapper;
 import cn.learnloop.system.course.mapper.MobileCourseTaskMapper;
 import cn.learnloop.system.course.service.access.CourseAccessContext;
@@ -53,6 +62,7 @@ import cn.learnloop.system.system.service.auth.HttpRequestMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -91,6 +101,8 @@ public class MobileCourseTaskServiceImpl implements IMobileCourseTaskService {
     private final CourseTaskAssignmentMapper assignmentMapper;
     private final CourseTaskProgressMapper progressMapper;
     private final CourseTaskProgressEventMapper progressEventMapper;
+    private final CourseTaskSubmissionMapper submissionMapper;
+    private final CourseTaskEvaluationMapper evaluationMapper;
     private final CourseTaskKnowledgePointMapper taskKpMapper;
     private final KnowledgePointMapper knowledgePointMapper;
     private final MobileCourseTaskMapper mobileCourseTaskMapper;
@@ -254,6 +266,24 @@ public class MobileCourseTaskServiceImpl implements IMobileCourseTaskService {
             vo.setLearningObjective(row.getLearningObjective());
             vo.setEstimatedMinutes(row.getEstimatedMinutes());
             vo.setKnowledgePoints(loadActiveKnowledgeRefs(courseId, taskId));
+            CourseTaskSubmission submission = submissionMapper.selectByKey(courseId, taskId, studentId);
+            if (submission != null) {
+                MobileTaskSubmissionVO submissionVO = new MobileTaskSubmissionVO();
+                submissionVO.setId(String.valueOf(submission.getId()));
+                submissionVO.setContent(submission.getContent());
+                submissionVO.setSubmittedAt(UtcTimeUtils.formatUtc(submission.getSubmittedAt()));
+                vo.setSubmission(submissionVO);
+                CourseTaskEvaluation evaluation = evaluationMapper.selectByKey(courseId, taskId, studentId);
+                if (evaluation != null) {
+                    MobileTaskEvaluationVO evaluationVO = new MobileTaskEvaluationVO();
+                    evaluationVO.setId(String.valueOf(evaluation.getId()));
+                    evaluationVO.setScore(evaluation.getScore());
+                    evaluationVO.setFeedback(evaluation.getFeedback());
+                    evaluationVO.setPublishedAt(UtcTimeUtils.formatUtc(evaluation.getPublishedAt()));
+                    evaluationVO.setUpdatedAt(UtcTimeUtils.formatUtc(evaluation.getUpdatedAt()));
+                    vo.setEvaluation(evaluationVO);
+                }
+            }
             return vo;
         } catch (ServiceException ex) {
             throw ex;
@@ -370,7 +400,11 @@ public class MobileCourseTaskServiceImpl implements IMobileCourseTaskService {
         if (CourseStatus.ARCHIVED.name().equals(course.getStatus())) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED, "已归档课程只读，不能更改任务进度");
         }
-        requireStudentTaskForWriteInTx(actor, course, courseId, taskId, "COMPLETE_MY_TASK", meta, requestPath);
+        CourseTask task = requireStudentTaskForWriteInTx(
+                actor, course, courseId, taskId, "COMPLETE_MY_TASK", meta, requestPath);
+        if (TaskCompletionMode.SUBMISSION.name().equals(task.getCompletionMode())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_COMPLETION_MODE_NOT_ALLOWED);
+        }
 
         Long studentId = actor.getUserId();
         CourseTaskProgress progress = progressMapper.selectForUpdate(courseId, taskId, studentId);
@@ -418,6 +452,129 @@ public class MobileCourseTaskServiceImpl implements IMobileCourseTaskService {
     }
 
     @Override
+    public MobileTaskSubmissionResultVO submitTask(LoginUser actor,
+                                                   Long courseId,
+                                                   Long taskId,
+                                                   MobileTaskSubmissionBO bo,
+                                                   HttpRequestMeta meta,
+                                                   String requestPath) {
+        if (bo == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求体不能为空");
+        }
+        if (bo.hasUnknownFields()) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求包含不支持的字段");
+        }
+        String content = CourseTaskEvaluationRules.normalizeSubmissionContent(bo.getContent());
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            return tx.execute(status -> submitTaskInTx(actor, courseId, taskId, content, meta, requestPath));
+        } catch (CourseAccessDeniedInTxException ex) {
+            courseAccessService.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (DuplicateKeyException ex) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_SUBMISSION_ALREADY_EXISTS);
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[mobile-task][db error submitting task courseId={} taskId={} err={}]",
+                    courseId, taskId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    private MobileTaskSubmissionResultVO submitTaskInTx(LoginUser actor,
+                                                         Long courseId,
+                                                         Long taskId,
+                                                         String content,
+                                                         HttpRequestMeta meta,
+                                                         String requestPath) {
+        CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.STUDENT, false, null, "SUBMIT_MY_TASK"),
+                "course:task:submit",
+                meta,
+                requestPath
+        );
+        Course course = ctx.course();
+        if (CourseStatus.PREPARING.name().equals(course.getStatus())) {
+            throw deniedInTx(actor, course, "SUBMIT_MY_TASK",
+                    CourseAccessService.REASON_COURSE_NOT_ACCESSIBLE, meta, requestPath);
+        }
+        if (CourseStatus.ARCHIVED.name().equals(course.getStatus())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED,
+                    "已归档课程只读，不能提交作业");
+        }
+        CourseTask task = requireStudentTaskForWriteInTx(
+                actor, course, courseId, taskId, "SUBMIT_MY_TASK", meta, requestPath);
+        if (!TaskCompletionMode.SUBMISSION.name().equals(task.getCompletionMode())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_COMPLETION_MODE_NOT_ALLOWED);
+        }
+        Long studentId = actor.getUserId();
+        LocalDateTime nowUtc = nowUtcMicros();
+        if (CourseTaskRules.isPastDue(task.getDueAt(), nowUtc)) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_SUBMISSION_PAST_DUE);
+        }
+        if (submissionMapper.selectByKeyForUpdate(courseId, taskId, studentId) != null) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_SUBMISSION_ALREADY_EXISTS);
+        }
+        CourseTaskProgress progress = progressMapper.selectForUpdate(courseId, taskId, studentId);
+        if (progress != null && Boolean.TRUE.equals(progress.getCompleted())) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_SUBMISSION_ALREADY_EXISTS);
+        }
+        CourseTaskSubmission submission = new CourseTaskSubmission();
+        submission.setCourseId(courseId);
+        submission.setTaskId(taskId);
+        submission.setStudentId(studentId);
+        submission.setContent(content);
+        submission.setSubmittedAt(nowUtc);
+        submissionMapper.insertSubmission(submission);
+
+        int currentVersion = progress != null && progress.getVersion() != null ? progress.getVersion() : 1;
+        int newVersion = currentVersion + 1;
+        int changed;
+        if (progress == null) {
+            changed = progressMapper.insertCompleted(courseId, taskId, studentId, nowUtc, newVersion);
+        } else {
+            changed = progressMapper.completeIfVersion(
+                    courseId, taskId, studentId, currentVersion, nowUtc);
+        }
+        if (changed != 1) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_SUBMISSION_ALREADY_EXISTS);
+        }
+        CourseTaskProgressEvent event = new CourseTaskProgressEvent();
+        event.setCourseId(courseId);
+        event.setTaskId(taskId);
+        event.setStudentId(studentId);
+        event.setEventType(EVENT_COMPLETED);
+        event.setProgressVersion(newVersion);
+        event.setOccurredAt(nowUtc);
+        progressEventMapper.insertEvent(event);
+
+        MobileTaskRow row = mobileCourseTaskMapper.selectStudentCourseTaskRow(courseId, taskId, studentId);
+        if (row == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+        MobileTaskSummaryVO summary = MobileTaskSummaryAssembler.toSummary(row, nowUtc);
+        MobileTaskSubmissionResultVO result = new MobileTaskSubmissionResultVO();
+        MobileTaskSubmissionVO submissionVO = new MobileTaskSubmissionVO();
+        submissionVO.setId(String.valueOf(submission.getId()));
+        submissionVO.setContent(submission.getContent());
+        submissionVO.setSubmittedAt(UtcTimeUtils.formatUtc(submission.getSubmittedAt()));
+        result.setSubmission(submissionVO);
+        result.setCompleted(summary.isCompleted());
+        result.setCompletedAt(summary.getCompletedAt());
+        result.setProgressState(summary.getProgressState());
+        result.setOverdue(summary.isOverdue());
+        result.setProgressVersion(summary.getProgressVersion());
+        result.setViewed(summary.isViewed());
+        result.setCanComplete(false);
+        result.setCanSubmit(false);
+        result.setReadOnly(summary.isReadOnly());
+        return result;
+    }
+
+    @Override
     public MobileTaskProgressEventListVO listProgressEvents(LoginUser actor,
                                                            Long courseId,
                                                            Long taskId,
@@ -425,7 +582,8 @@ public class MobileCourseTaskServiceImpl implements IMobileCourseTaskService {
                                                            String requestPath) {
         try {
             requireStudentVisibleCourse(actor, courseId, "QUERY_MY_TASK_PROGRESS", meta, requestPath);
-            requireVisibleTaskForRead(actor, courseId, taskId, "QUERY_MY_TASK_PROGRESS", meta, requestPath);
+            CourseTask task = requireVisibleTaskForRead(
+                    actor, courseId, taskId, "QUERY_MY_TASK_PROGRESS", meta, requestPath);
             Long studentId = actor.getUserId();
             List<CourseTaskProgressEvent> rows = progressEventMapper.selectByStudentTask(courseId, taskId, studentId);
             List<MobileTaskProgressEventVO> events = new ArrayList<>();
@@ -441,6 +599,7 @@ public class MobileCourseTaskServiceImpl implements IMobileCourseTaskService {
             }
             MobileTaskProgressEventListVO vo = new MobileTaskProgressEventListVO();
             vo.setTaskId(String.valueOf(taskId));
+            vo.setCompletionMode(task.getCompletionMode());
             vo.setEvents(events);
             return vo;
         } catch (ServiceException ex) {
@@ -508,13 +667,13 @@ public class MobileCourseTaskServiceImpl implements IMobileCourseTaskService {
      * 写事务内加锁复核任务与本人分配：锁序 {@code course_task -> course_task_assignment}。
      * 失败抛出 {@link CourseAccessDeniedInTxException} 由外层事务释放后记录审计。
      */
-    private void requireStudentTaskForWriteInTx(LoginUser actor,
-                                                Course course,
-                                                Long courseId,
-                                                Long taskId,
-                                                String action,
-                                                HttpRequestMeta meta,
-                                                String requestPath) {
+    private CourseTask requireStudentTaskForWriteInTx(LoginUser actor,
+                                                      Course course,
+                                                      Long courseId,
+                                                      Long taskId,
+                                                      String action,
+                                                      HttpRequestMeta meta,
+                                                      String requestPath) {
         CourseTask task = taskMapper.selectActiveByIdForUpdate(courseId, taskId);
         if (task == null) {
             throw deniedInTx(actor, course, action, CourseAccessService.REASON_RESOURCE_MISMATCH, meta, requestPath);
@@ -529,6 +688,7 @@ public class MobileCourseTaskServiceImpl implements IMobileCourseTaskService {
         if (assignment == null) {
             throw deniedInTx(actor, course, action, CourseAccessService.REASON_RESOURCE_MISMATCH, meta, requestPath);
         }
+        return task;
     }
 
     private CourseAccessDeniedInTxException deniedInTx(LoginUser actor,

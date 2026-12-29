@@ -21,6 +21,7 @@ import cn.learnloop.system.course.domain.enums.CourseTaskType;
 import cn.learnloop.system.course.domain.enums.KnowledgeNodeType;
 import cn.learnloop.system.course.domain.enums.KnowledgePointStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
+import cn.learnloop.system.course.domain.enums.TaskCompletionMode;
 import cn.learnloop.system.course.domain.task.CourseTaskActorVO;
 import cn.learnloop.system.course.domain.task.CourseTaskAllowedActionsVO;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
@@ -198,7 +199,8 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         NormalizedDraft req = normalizeCreate(bo);
         String requestHash = CourseTaskRules.computeCreateRequestHash(
                 req.title, req.taskType, req.instructions, req.learningObjective,
-                req.estimatedMinutes, req.priority, req.requirement, req.dueAtUtc, req.pointIds);
+                req.estimatedMinutes, req.priority, req.requirement, req.dueAtUtc, req.pointIds,
+                req.completionMode);
 
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         try {
@@ -262,6 +264,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         entity.setEstimatedMinutes(req.estimatedMinutes);
         entity.setPriority(req.priority);
         entity.setRequirement(req.requirement);
+        entity.setCompletionMode(req.completionMode);
         entity.setDueAt(req.dueAtUtc);
         entity.setStatus(CourseTaskStatus.DRAFT.name());
         entity.setSource(CourseTaskSource.MANUAL.name());
@@ -348,6 +351,8 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                 entity.setEstimatedMinutes(null);
                 entity.setPriority(CourseTaskPriority.NORMAL.name());
                 entity.setRequirement(CourseTaskRequirement.REQUIRED.name());
+                entity.setCompletionMode(
+                        TaskCompletionMode.SELF_MARK.name());
                 entity.setDueAt(null);
                 entity.setStatus(CourseTaskStatus.DRAFT.name());
                 entity.setSource(CourseTaskSource.AGENT_DRAFT.name());
@@ -449,6 +454,18 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         } else {
             requirement = current.getRequirement();
         }
+        String completionMode;
+        if (bo.isCompletionModePresent()) {
+            if (bo.getCompletionMode() == null
+                    || CourseTaskRules.trimToNull(bo.getCompletionMode()) == null) {
+                throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "完成方式不能为空");
+            }
+            completionMode = normalizeCompletionModeOrBadRequest(bo.getCompletionMode());
+        } else {
+            completionMode = current.getCompletionMode() == null
+                    ? TaskCompletionMode.SELF_MARK.name()
+                    : current.getCompletionMode();
+        }
         LocalDateTime dueAt = bo.isDueAtPresent() ? parseDueAtOrBadRequest(bo.getDueAt()) : current.getDueAt();
 
         List<CourseTaskKnowledgePoint> existingLinks = taskKpMapper.selectByTask(courseId, taskId);
@@ -475,6 +492,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                 || !Objects.equals(estimatedMinutes, current.getEstimatedMinutes())
                 || !Objects.equals(priority, current.getPriority())
                 || !Objects.equals(requirement, current.getRequirement())
+                || !Objects.equals(completionMode, current.getCompletionMode())
                 || !Objects.equals(dueAt, current.getDueAt());
 
         if (!fieldsChanged && !pointsChanged) {
@@ -486,7 +504,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         int updated = taskMapper.updateDraftTask(
                 courseId, taskId, bo.getVersion(),
                 title, taskType, instructions, learningObjective,
-                estimatedMinutes, priority, requirement, dueAt,
+                estimatedMinutes, priority, requirement, completionMode, dueAt,
                 actorId, String.valueOf(actorId), nowUtc
         );
         if (updated != 1) {
@@ -508,7 +526,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                                                         UpdateCourseTaskBO bo) {
         if (bo.hasFrozenFieldForPublished()) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED,
-                    "已发布任务不可修改活动类型、必做/选做要求或关联知识点，请复制为新草稿");
+                    "已发布任务不可修改活动类型、必做/选做要求、完成方式或关联知识点，请复制为新草稿");
         }
         if (!CourseStatus.ONGOING.name().equals(ctx.course().getStatus())) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED,
@@ -867,6 +885,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         copy.setEstimatedMinutes(source.getEstimatedMinutes());
         copy.setPriority(source.getPriority());
         copy.setRequirement(source.getRequirement());
+        copy.setCompletionMode(source.getCompletionMode());
         copy.setDueAt(source.getDueAt());
         copy.setStatus(CourseTaskStatus.DRAFT.name());
         copy.setSource(CourseTaskSource.MANUAL.name());
@@ -939,6 +958,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
             vo.setTaskType(task.getTaskType());
             vo.setPriority(task.getPriority());
             vo.setRequirement(task.getRequirement());
+            vo.setCompletionMode(task.getCompletionMode());
             vo.setStatus(task.getStatus());
             vo.setDueAt(UtcTimeUtils.formatUtc(task.getDueAt()));
             vo.setWithdrawnAt(UtcTimeUtils.formatUtc(task.getWithdrawnAt()));
@@ -1095,6 +1115,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
             preview.setEstimatedMinutes(task.getEstimatedMinutes());
             preview.setPriority(task.getPriority());
             preview.setRequirement(task.getRequirement());
+            preview.setCompletionMode(task.getCompletionMode());
             preview.setDueAt(UtcTimeUtils.formatUtc(task.getDueAt()));
             preview.setEligibleStudentCount(eligibleCount);
             preview.setKnowledgePoints(kpRefs);
@@ -1216,6 +1237,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         Map<String, Object> afterData = new LinkedHashMap<>();
         afterData.put("status", CourseTaskStatus.PUBLISHED.name());
         afterData.put("requirement", current.getRequirement());
+        afterData.put("completionMode", current.getCompletionMode());
         afterData.put("priority", current.getPriority());
         afterData.put("dueAt", UtcTimeUtils.formatUtc(current.getDueAt()));
         afterData.put("knowledgePointCount", linkedPoints.size());
@@ -1544,6 +1566,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         target.setTaskType(row.getTaskType());
         target.setPriority(row.getPriority());
         target.setRequirement(row.getRequirement());
+        target.setCompletionMode(row.getCompletionMode());
         target.setDueAt(UtcTimeUtils.formatUtc(row.getDueAt()));
         target.setStatus(row.getStatus());
         target.setSource(row.getSource());
@@ -1586,10 +1609,11 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         Integer estimatedMinutes = validateOptionalMinutes(bo.getEstimatedMinutes());
         String priority = normalizePriorityOrBadRequest(bo.getPriority());
         String requirement = normalizeRequirementOrBadRequest(bo.getRequirement());
+        String completionMode = normalizeCompletionModeOrBadRequest(bo.getCompletionMode());
         LocalDateTime dueAtUtc = parseDueAtOrBadRequest(bo.getDueAt());
         Set<Long> pointIds = parsePointIds(bo.getPointIds());
         return new NormalizedDraft(title, taskType, instructions, learningObjective,
-                estimatedMinutes, priority, requirement, dueAtUtc, pointIds);
+                estimatedMinutes, priority, requirement, completionMode, dueAtUtc, pointIds);
     }
 
     private void validateUpdateBO(UpdateCourseTaskBO bo) {
@@ -1671,6 +1695,14 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
         }
     }
 
+    private static String normalizeCompletionModeOrBadRequest(String raw) {
+        try {
+            return CourseTaskRules.normalizeCompletionMode(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, ex.getMessage());
+        }
+    }
+
     private static Integer validateOptionalMinutes(Integer minutes) {
         if (minutes == null) {
             return null;
@@ -1738,6 +1770,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
             Integer estimatedMinutes,
             String priority,
             String requirement,
+            String completionMode,
             LocalDateTime dueAtUtc,
             Set<Long> pointIds
     ) {

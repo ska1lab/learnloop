@@ -38,6 +38,23 @@ public class AgentChatGateway {
     private static final String TASK_REF = "agent-task-generation";
     private static final int DEFAULT_TIMEOUT_MS = 60_000;
 
+    public AiCallResult<String> generate(AgentPromptBuilder.PromptSpec spec,
+                                         AiCallPurpose purpose,
+                                         String runRef,
+                                         AiCallControl control,
+                                         String callRef) {
+        List<Message> messages = List.of(new SystemMessage(spec.system()), new UserMessage(spec.user()));
+        return callExecutor.execute(
+                AiModelType.CHAT,
+                purpose,
+                callRef == null || callRef.isBlank() ? TASK_REF : callRef,
+                runRef,
+                () -> modelRegistry.acquire(AiModelType.CHAT),
+                lease -> invoke(lease, messages, control),
+                control
+        );
+    }
+
     private final DynamicAiModelRegistry modelRegistry;
     private final AiCallExecutor callExecutor;
     private final AgentProperties properties;
@@ -46,16 +63,7 @@ public class AgentChatGateway {
                                          AiCallPurpose purpose,
                                          String runRef,
                                          AiCallControl control) {
-        List<Message> messages = List.of(new SystemMessage(spec.system()), new UserMessage(spec.user()));
-        return callExecutor.execute(
-                AiModelType.CHAT,
-                purpose,
-                TASK_REF,
-                runRef,
-                () -> modelRegistry.acquire(AiModelType.CHAT),
-                lease -> invoke(lease, messages, control),
-                control
-        );
+        return generate(spec, purpose, runRef, control, TASK_REF);
     }
 
     private AiCallOutput<String> invoke(ModelLease lease, List<Message> messages, AiCallControl control) {

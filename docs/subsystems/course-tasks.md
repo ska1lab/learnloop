@@ -14,7 +14,7 @@
 | 截止时间 | 选填。发布时如有截止时间，须晚于当前时间。 |
 | 系统维护信息 | 所属课程、创建教师、最后修改者、实际发布教师、任务状态、创建时间、发布时间、更新时间和任务来源。 |
 
-任务类型描述学习活动，完成方式决定如何认定完成。M2 的五种活动均采用本人自主标记。M4 [作业型任务](agent-assignments.md)以唯一一次正式提交认定完成。
+任务类型描述学习活动，完成方式决定如何认定完成。`course_task.completion_mode` 默认 `SELF_MARK`（本人自主标记/撤销），M4 [作业型任务](agent-assignments.md)选择 `SUBMISSION` 后以唯一一次正式文本提交认定完成；草稿可修改完成方式，已发布任务冻结（PATCH 传入返回 `200403`），复制保留，Agent 生成草稿默认 `SELF_MARK`。创建/编辑/列表/详情/发布预览/Mobile 摘要与任务进度均返回 `completionMode`；创建幂等哈希对默认 `SELF_MARK` 保持旧值兼容、对 `SUBMISSION` 追加区分。状态流转与流水记录口径见 [agent-assignments.md](agent-assignments.md) 与 [agent-engineering.md](agent-engineering.md)。
 
 ## 教师协作与任务状态
 
@@ -97,3 +97,4 @@
 - 教师只读任务进度 `GET /api/web/courses/{courseId}/tasks/{taskId}/progress` 限 `ONGOING`/`ARCHIVED` 课程的 `PUBLISHED` 或 `WITHDRAWN` 任务（草稿返回 `200403`）；已撤回或归档课程设置 `readOnly=true`、不派生当前逾期状态。按 `pageNo/pageSize` 分页，支持 `completion=COMPLETED|INCOMPLETE`、`scope=REQUIRED|OPTIONAL|HISTORICAL` 筛选，全部查询条件（含 `course_id`、`task_id`）在总数与分页前生效。返回任务汇总（状态、截止、撤回时间、版本、分配/完成/未完成/已查看人数）与学生行（最小身份信息、当前成员状态、分配来源/时间/要求/原截止快照、`assignmentScope`、完成与查看事实、`progressVersion`，仅进行中已发布任务派生 `progressState`/`overdue`）。不返回私人笔记、问答、完整查看日志或其他课程数据，不提供修改/代标接口，成功查看不写安全审计。
 - 教师工作台 `GET /api/web/teaching-overview` 仅聚合当前登录教师有效协作身份的可写/可读课程：`pendingDraftTaskCount` 为 `PREPARING`/`ONGOING` 课程的未删除草稿数；`upcomingDueTaskCount` 为 `ONGOING` 课程中 `PUBLISHED` 且截止时间落在当前 UTC 时间所属分钟起点之后（含当前分钟）、未来 7 天内（含边界）的任务数；`upcomingArrangements` 合并窗口内任务到期（`TASK_DUE`，附课程/任务 ID、标题、优先级、要求、截止时间）与进行中课程结课日/筹备中课程开课日安排（`COURSE_END`/`COURSE_START`，按北京时间自然日判断），统一按时间升序、最多 20 条。归档、撤回与草稿不进入近期截止；查询失败返回 `503`，不以全零冒充；`capabilities.tasksReady=true`、`analyticsReady=true`（M2.4 已实现）。
 - Mobile H5 任务摘要补充 `taskVersion`、`updatedAfterPublish`（存在发布后 `UPDATED`/`DUE_EXTENDED` 事件）与 `latestUpdateAt`，用于展示“任务已更新”与最新更新时间；不新增学生端确认或写入接口。
+- M4 MVP-02（#115）补充：任务详情与摘要增加 `completionMode`；作业型任务 `canComplete=false`、未提交且未过截止时 `canSubmit=true`。学生 `POST /api/mobile/courses/{courseId}/tasks/{taskId}/submissions` 严格 `{content}` 一次提交，成功返回提交与完成时间并写 `COMPLETED` 事件（历史事件 UI 按完成方式标注“提交作业”）；`PUT .../completion` 对作业型任务不进入手动完成/撤销状态机并返回 `201002`（仍先做基础校验）。教师逐份批改与评价发布/修正接口见 [agent-engineering.md](agent-engineering.md)，旧版 `GET M/tasks/{taskId}` 返回本人 `submission` 与 `evaluation`，评价发布前为空；源码 [MobileCourseTaskServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/MobileCourseTaskServiceImpl.java)、[CourseTaskEvaluationServiceImpl](../../backend/learnloop-system/src/main/java/cn/learnloop/system/course/service/task/CourseTaskEvaluationServiceImpl.java)。

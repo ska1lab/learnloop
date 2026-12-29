@@ -2,6 +2,7 @@
 import type { MobileTaskKnowledgeRef } from '@/api/courseTasks'
 import { computed, ref } from 'vue'
 import {
+  formatTaskCompletionMode,
   formatTaskEventType,
   formatTaskPriority,
   formatTaskProgressState,
@@ -24,12 +25,14 @@ const tasksStore = useMobileTasksStore()
 const courseId = ref('')
 const taskId = ref('')
 const eventsOpen = ref(false)
+const submissionText = ref('')
 let loadToken = 0
 
 const isVisible = useCoursePage('taskId', (course, task) => {
   courseId.value = course
   taskId.value = task
   eventsOpen.value = false
+  submissionText.value = ''
 }, refreshDetail, () => {
   tasksStore.clearTaskDetail(courseId.value, taskId.value)
 })
@@ -41,7 +44,8 @@ const detail = computed(() => {
   return cur
 })
 
-const busy = computed(() => tasksStore.submittingCompletion)
+const busy = computed(() => tasksStore.submittingCompletion || tasksStore.submittingSubmission)
+const isSubmissionMode = computed(() => detail.value?.completionMode === 'SUBMISSION')
 
 async function refreshDetail() {
   const token = ++loadToken
@@ -142,6 +146,72 @@ async function handleRevoke() {
   if (eventsOpen.value && result.conflict) {
     void tasksStore.loadProgressEvents(courseId.value, taskId.value)
   }
+}
+
+function confirmSubmit() {
+  const current = detail.value
+  if (
+    busy.value
+    || !current
+    || !isSubmissionMode.value
+    || current.submission
+    || current.completed
+    || !current.canSubmit
+    || current.readOnly
+  ) {
+    return
+  }
+  const text = submissionText.value.trim()
+  if (!text) {
+    uni.showToast({ icon: 'none', title: '请先填写作答内容' })
+    return
+  }
+  if (text.length > 5000) {
+    uni.showToast({ icon: 'none', title: '作答内容不能超过 5000 个字符' })
+    return
+  }
+  const { id, courseId: course, progressVersion } = current
+  uni.showModal({
+    title: '确认提交作业',
+    content: '仅有一次机会，提交后不可修改、撤销或重新提交。确认提交当前作答吗？',
+    confirmText: '确认提交',
+    success(res) {
+      if (!res.confirm || !isVisible() || detail.value?.id !== id || detail.value.courseId !== course)
+        return
+      if (detail.value.progressVersion !== progressVersion) {
+        uni.showToast({ icon: 'none', title: '任务状态已更新，请重新确认' })
+        return
+      }
+      if (
+        detail.value.canSubmit
+        && !detail.value.readOnly
+        && !detail.value.submission
+        && !detail.value.completed
+      ) {
+        void submitAssignment()
+      }
+    },
+  })
+}
+
+async function submitAssignment() {
+  if (busy.value)
+    return
+  const token = loadToken
+  const result = await tasksStore.submitTask(courseId.value, taskId.value, submissionText.value)
+  if (!isVisible() || token !== loadToken)
+    return
+  if (result.ok) {
+    submissionText.value = ''
+    uni.showToast({ icon: 'success', title: '作业已提交' })
+    if (eventsOpen.value) {
+      void tasksStore.loadProgressEvents(courseId.value, taskId.value)
+    }
+    return
+  }
+  if (result.busy || result.forbidden || result.withdrawn)
+    return
+  uni.showToast({ icon: 'none', title: result.error || '提交作业失败，请重试' })
 }
 
 async function toggleEvents() {
@@ -271,6 +341,12 @@ function loadEvents() {
             {{ formatTaskType(detail.taskType) }}
           </view>
           <view
+            v-if="isSubmissionMode"
+            class="rounded-full bg-[#e4eeeb] px-2.5 py-0.5 text-11px text-[#1f5e5b]"
+          >
+            {{ formatTaskCompletionMode(detail.completionMode) }}
+          </view>
+          <view
             v-if="detail.updatedAfterPublish"
             class="rounded-full bg-[#e4eeeb] px-2.5 py-0.5 text-11px text-[#1f5e5b] font-500"
           >
@@ -331,6 +407,75 @@ function loadEvents() {
         <view v-if="detail.estimatedMinutes" class="mt-3 text-12px text-[#5a6663]">
           预计用时：{{ detail.estimatedMinutes }} 分钟
         </view>
+      </view>
+
+      <!-- 作业作答与教师评价 -->
+      <view v-if="isSubmissionMode" class="ll-card mb-3 p-4" data-testid="task-submission-card">
+        <view class="mb-2 text-14px text-[#17211f] font-600">
+          我的作业作答
+        </view>
+        <template v-if="detail.submission">
+          <view class="rounded-10px bg-[#e4eeeb] px-3 py-2 text-12px text-[#1f5e5b]">
+            已提交，提交后不可修改、撤销或重新提交。
+          </view>
+          <view
+            class="mt-2 whitespace-pre-wrap border border-[#eef2f0] rounded-10px p-3 text-13px text-[#17211f] leading-relaxed"
+            data-testid="task-submission-content"
+          >
+            {{ detail.submission.content }}
+          </view>
+          <view class="mt-2 text-11px text-[#5a6663]">
+            提交时间：{{ formatBeijingDateTimeSeconds(detail.submission.submittedAt) }}（北京时间）
+          </view>
+        </template>
+        <template v-else>
+          <view class="text-12px text-[#9a5b13] leading-relaxed">
+            仅一次机会：提交后不可修改、撤销或重新提交；截止后不能提交。
+          </view>
+          <textarea
+            v-model="submissionText"
+            class="mt-2 box-border min-h-120px w-full border border-[#cfd8d4] rounded-10px bg-white p-3 text-13px text-[#17211f] leading-relaxed"
+            :maxlength="5000"
+            :disabled="!detail.canSubmit || detail.readOnly || busy"
+            placeholder="请输入你的纯文本作答..."
+            data-testid="task-submission-input"
+          />
+          <view class="mt-2 text-11px text-[#5a6663]">
+            {{ detail.canSubmit ? '提交后将立即记为完成，并显示提交完成时间。' : '已超过截止时间或当前不可提交。' }}
+          </view>
+        </template>
+      </view>
+
+      <view
+        v-if="isSubmissionMode && detail.evaluation"
+        class="ll-card mb-3 p-4"
+        data-testid="task-evaluation-card"
+      >
+        <view class="mb-2 flex items-center justify-between gap-2">
+          <view class="text-14px text-[#17211f] font-600">
+            教师评价
+          </view>
+          <view class="rounded-full bg-[#e4eeeb] px-2.5 py-0.5 text-12px text-[#1f5e5b] font-600">
+            {{ detail.evaluation.score }} 分
+          </view>
+        </view>
+        <view class="whitespace-pre-wrap text-13px text-[#17211f] leading-relaxed">
+          {{ detail.evaluation.feedback }}
+        </view>
+        <view class="mt-2 text-11px text-[#5a6663]">
+          发布时间：{{ formatBeijingDateTime(detail.evaluation.publishedAt) }}
+          <template v-if="detail.evaluation.updatedAt && detail.evaluation.updatedAt !== detail.evaluation.publishedAt">
+            · 修正时间：{{ formatBeijingDateTime(detail.evaluation.updatedAt) }}
+          </template>
+        </view>
+      </view>
+
+      <view
+        v-else-if="isSubmissionMode && detail.submission"
+        class="ll-card mb-3 p-4 text-12px text-[#5a6663]"
+        data-testid="task-evaluation-pending"
+      >
+        教师尚未发布评价，发布后仅本人可见。
       </view>
 
       <!-- 关联知识点 -->
@@ -419,7 +564,7 @@ function loadEvents() {
                     ? 'bg-[#e4eeeb] text-[#1f5e5b]'
                     : 'bg-[#fdf2f0] text-[#b43e32]'"
                 >
-                  {{ formatTaskEventType(event.eventType) }}
+                  {{ formatTaskEventType(event.eventType, detail.completionMode) }}
                 </view>
                 <text class="text-11px text-[#5a6663]">
                   版本 {{ event.progressVersion }}
@@ -441,6 +586,31 @@ function loadEvents() {
         <view v-if="detail.readOnly" class="h-42px center rounded-12px bg-[#eef2f0] text-13px text-[#5a6663] font-500">
           课程已归档，仅只读查看
         </view>
+        <template v-else-if="isSubmissionMode">
+          <view
+            v-if="detail.submission || detail.completed"
+            class="h-42px center rounded-12px bg-[#e4eeeb] text-13px text-[#1f5e5b] font-500"
+            data-testid="task-submitted-locked"
+          >
+            已提交作业（不可修改或撤销）
+          </view>
+          <view
+            v-else-if="!detail.canSubmit"
+            class="h-42px center rounded-12px bg-[#eef2f0] text-13px text-[#5a6663] font-500"
+            data-testid="task-submit-unavailable"
+          >
+            已超过截止时间或当前不可提交
+          </view>
+          <button
+            v-else
+            class="m-0 h-42px w-full center rounded-12px border-none bg-[#1f5e5b] text-13px text-white font-500 leading-42px"
+            :disabled="busy"
+            data-testid="task-submit-btn"
+            @click="confirmSubmit"
+          >
+            {{ busy ? '提交中…' : '提交作业' }}
+          </button>
+        </template>
         <button
           v-else-if="!detail.canComplete"
           class="m-0 h-42px w-full center rounded-12px border-none bg-[#eef2f0] text-13px text-[#5a6663] font-500 leading-42px"

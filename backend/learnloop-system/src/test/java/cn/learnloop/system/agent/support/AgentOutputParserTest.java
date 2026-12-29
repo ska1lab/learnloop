@@ -70,6 +70,52 @@ class AgentOutputParserTest {
     }
 
     @Test
+    void parsesFeedbackStrictlyAndRejectsScoreSuggestions() {
+        AgentOutputParser.ParsedAction ok = parser.parseFeedback("""
+                {"action":"final","feedback":"先说明需求范围，再补充异常流程。","citations":[1,1]}
+                """, 2);
+        assertEquals(AgentOutputParser.ActionType.FINAL, ok.type());
+        assertTrue(ok.valid());
+        assertEquals("先说明需求范围，再补充异常流程。", ok.feedbackAction().feedback());
+        assertEquals(List.of(1), ok.feedbackAction().citations());
+
+        AgentOutputParser.ParsedAction tool = parser.parseFeedback("""
+                {"action":"tool","tool":"course_evidence_search","arguments":{"query":"需求分析"}}
+                """, 1);
+        assertEquals(AgentOutputParser.ActionType.TOOL, tool.type());
+        assertTrue(tool.tool().validArguments());
+
+        assertEquals(AgentOutputParser.ActionType.INSUFFICIENT_EVIDENCE,
+                parser.parseFeedback("{\"action\":\"insufficient_evidence\"}", 1).type());
+
+        assertEquals(AgentOutputParser.ERROR_FIELD_INVALID,
+                parser.parseFeedback("{\"action\":\"final\",\"feedback\":\"建议改进\",\"citations\":[1],\"score\":90}", 1).errorCode());
+        assertEquals(AgentOutputParser.ERROR_FEEDBACK_INVALID,
+                parser.parseFeedback("{\"action\":\"final\",\"feedback\":\"建议给 85 分\",\"citations\":[1]}", 1).errorCode());
+        assertEquals(AgentOutputParser.ERROR_FEEDBACK_INVALID,
+                parser.parseFeedback("{\"action\":\"final\",\"feedback\":\"得分：90\",\"citations\":[1]}", 1).errorCode());
+        assertEquals(AgentOutputParser.ERROR_FEEDBACK_INVALID,
+                parser.parseFeedback("{\"action\":\"final\",\"feedback\":\"  \",\"citations\":[1]}", 1).errorCode());
+        assertEquals(AgentOutputParser.ERROR_CITATIONS_INVALID,
+                parser.parseFeedback("{\"action\":\"final\",\"feedback\":\"建议改进\",\"citations\":[]}", 1).errorCode());
+
+        for (String banned : new String[]{
+                "建议评为 90/100，完成较好",
+                "Your score is 90",
+                "建议给 A 等级",
+                "grade: A",
+                "满分 100，继续保持",
+                "建议给85分"}) {
+            AgentOutputParser.ParsedAction rejected = parser.parseFeedback(
+                    "{\"action\":\"final\",\"feedback\":\"" + banned + "\",\"citations\":[1]}", 1);
+            assertEquals(AgentOutputParser.ERROR_FEEDBACK_INVALID, rejected.errorCode(), banned);
+        }
+        AgentOutputParser.ParsedAction safe = parser.parseFeedback(
+                "{\"action\":\"final\",\"feedback\":\"建议在 5 分钟内完成补充说明，并检查边界条件。\",\"citations\":[1]}", 1);
+        assertEquals(AgentOutputParser.ActionType.FINAL, safe.type());
+    }
+
+    @Test
     void parsesInsufficientAndRejectsMalformedOutput() {
         assertEquals(AgentOutputParser.ActionType.INSUFFICIENT_EVIDENCE,
                 parser.parse("{\"action\":\"insufficient_evidence\"}", 1).type());

@@ -14,6 +14,7 @@ import {
 } from '@/types/course'
 import {
   COURSE_TASK_PUBLISH_NOT_READY_CODE,
+  formatTaskCompletionMode,
   formatTaskPriority,
   formatTaskRequirement,
   formatTaskType,
@@ -192,6 +193,7 @@ watch(
               </p>
               <p class="text-xs text-muted-foreground">
                 {{ formatTaskRequirement(preview.requirement) }} ·
+                {{ formatTaskCompletionMode(preview.completionMode) }} ·
                 {{ formatTaskType(preview.taskType) }} ·
                 {{ formatTaskPriority(preview.priority) }}
               </p>

@@ -112,7 +112,7 @@ JSON 接口统一返回 `CommonResult<T>`（包名 `cn.learnloop.common.pojo`）
 | 权限 | `102xxx` | 角色与授权 |
 | 课程 | `200xxx` | [课程教学分段与接口](course-api.md#课程业务错误码)（M2.1 T01 `CourseErrorCodeConstants` 已落地） |
 | 资料 | `300xxx` | 教学资料与 RAG |
-| 智能体 | `400xxx` | Agent 工作流（M4 MVP-01 已实现 `400401`–`400416` 中的实际码，见 [agent-engineering.md](agent-engineering.md)） |
+| 智能体 | `400xxx` | Agent 工作流（M4 MVP-01/02 已实现 `400401`–`400416` 中的实际码，见 [agent-engineering.md](agent-engineering.md)） |
 
 六位业务码沿用通用码之外的独立范围，已在 [ErrorCode.java](../../backend/learnloop-common/src/main/java/cn/learnloop/common/exception/ErrorCode.java) 注释、`AuthErrorCodeConstants`（含 `101001` `USERNAME_EXISTS`、`101002` `OLD_PASSWORD_WRONG`）与 `SystemErrorCodeConstants`（含 `101003` `USER_NOT_FOUND`）中落地。
 

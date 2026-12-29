@@ -22,7 +22,7 @@ public interface CourseTaskMapper extends BaseMapper<CourseTask> {
 
     @Select("""
             SELECT id, course_id, title, task_type, instructions, learning_objective,
-                   estimated_minutes, priority, requirement, due_at, status, source,
+                   estimated_minutes, priority, requirement, completion_mode, due_at, status, source,
                    created_by, updated_by, published_by, published_at, withdrawn_at,
                    version, create_idempotency_key, create_request_hash,
                    creator, create_time, updater, update_time, deleted
@@ -34,7 +34,7 @@ public interface CourseTaskMapper extends BaseMapper<CourseTask> {
 
     @Select("""
             SELECT id, course_id, title, task_type, instructions, learning_objective,
-                   estimated_minutes, priority, requirement, due_at, status, source,
+                   estimated_minutes, priority, requirement, completion_mode, due_at, status, source,
                    created_by, updated_by, published_by, published_at, withdrawn_at,
                    version, create_idempotency_key, create_request_hash,
                    creator, create_time, updater, update_time, deleted
@@ -47,7 +47,7 @@ public interface CourseTaskMapper extends BaseMapper<CourseTask> {
 
     @Select("""
             SELECT id, course_id, title, task_type, instructions, learning_objective,
-                   estimated_minutes, priority, requirement, due_at, status, source,
+                   estimated_minutes, priority, requirement, completion_mode, due_at, status, source,
                    created_by, updated_by, published_by, published_at, withdrawn_at,
                    version, create_idempotency_key, create_request_hash,
                    creator, create_time, updater, update_time, deleted
@@ -89,6 +89,7 @@ public interface CourseTaskMapper extends BaseMapper<CourseTask> {
                         @Param("estimatedMinutes") Integer estimatedMinutes,
                         @Param("priority") String priority,
                         @Param("requirement") String requirement,
+                        @Param("completionMode") String completionMode,
                         @Param("dueAt") LocalDateTime dueAt,
                         @Param("updatedBy") Long updatedBy,
                         @Param("updater") String updater,

@@ -1,6 +1,8 @@
 # M4 执行、工具与运行保护
 
 > **MVP-01 已实现**：TeacherAgent 只读检索工具白名单、最多 3 轮/4 次调用、限流/并发/超时/模型停用保护与脱敏运行记录，详见 [agent-engineering.md](agent-engineering.md)。
+>
+> **MVP-02 已实现**：`SUBMISSION_FEEDBACK` 场景复用同一执行与保护链路，仅读取选中单份作答与 `STUDENT` 受众全课资料；模型输出严格禁止 `score` 字段和任何分数建议；`agent_run.point_id` 在反馈场景为空。
 
 ## 一次请求
 

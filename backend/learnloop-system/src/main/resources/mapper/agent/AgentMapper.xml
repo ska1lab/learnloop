@@ -7,7 +7,8 @@
             course_id, user_id, member_role, auth_session_id, scene, status, point_id,
             model_calls, tool_calls, tool_rounds, started_at
         ) VALUES (
-            #{courseId}, #{userId}, #{memberRole}, #{authSessionId}, #{scene}, #{status}, #{pointId},
+            #{courseId}, #{userId}, #{memberRole}, #{authSessionId}, #{scene}, #{status},
+            #{pointId,jdbcType=BIGINT},
             #{modelCalls}, #{toolCalls}, #{toolRounds}, #{startedAt}
         )
     </insert>
