@@ -8,6 +8,8 @@ import cn.learnloop.system.course.domain.task.MobileTaskDetailVO;
 import cn.learnloop.system.course.domain.task.MobileTaskListVO;
 import cn.learnloop.system.course.domain.task.MobileTaskProgressEventListVO;
 import cn.learnloop.system.course.domain.task.MobileTaskProgressVO;
+import cn.learnloop.system.course.domain.task.MobileTaskSubmissionBO;
+import cn.learnloop.system.course.domain.task.MobileTaskSubmissionResultVO;
 import cn.learnloop.system.course.domain.task.MobileTaskViewVO;
 import cn.learnloop.system.course.service.task.IMobileCourseTaskService;
 import cn.learnloop.web.controller.common.AuthControllerSupport;
@@ -104,6 +106,25 @@ public class MobileCourseTaskController {
         AuthControllerSupport.setNoStoreHeaders(response);
         LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
         return CommonResult.success(mobileCourseTaskService.updateCompletion(
+                actor,
+                courseId,
+                taskId,
+                bo,
+                AuthControllerSupport.extractMeta(request),
+                request.getRequestURI()
+        ));
+    }
+
+    @PostMapping("/{taskId}/submissions")
+    @PreAuthorize("@ss.hasPermission('course:task:submit')")
+    public CommonResult<MobileTaskSubmissionResultVO> submitTask(@PathVariable("courseId") Long courseId,
+                                                                 @PathVariable("taskId") Long taskId,
+                                                                 @Valid @RequestBody MobileTaskSubmissionBO bo,
+                                                                 HttpServletRequest request,
+                                                                 HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(mobileCourseTaskService.submitTask(
                 actor,
                 courseId,
                 taskId,

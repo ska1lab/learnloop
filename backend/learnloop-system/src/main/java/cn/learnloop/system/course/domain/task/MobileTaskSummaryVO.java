@@ -27,6 +27,9 @@ public class MobileTaskSummaryVO {
     /** REQUIRED / OPTIONAL */
     private String requirement;
 
+    /** SELF_MARK / SUBMISSION */
+    private String completionMode;
+
     /** REQUIRED / OPTIONAL / HISTORICAL */
     private String assignmentScope;
 
@@ -59,6 +62,8 @@ public class MobileTaskSummaryVO {
     private boolean overdue;
 
     private boolean canComplete;
+
+    private boolean canSubmit;
 
     private boolean readOnly;
 }

@@ -166,6 +166,97 @@ it('rejects a stale confirmation after another completion replaced the original'
   expect(update).toHaveBeenCalledWith('101', '7', false)
 })
 
+it('confirms one-time submission, shows completed time and never revokes submission', async () => {
+  const tasks = useMobileTasksStore()
+  vi.spyOn(taskApi, 'fetchMobileTaskDetailApi').mockResolvedValue({
+    id: '7',
+    courseId: '101',
+    courseName: '数据库原理',
+    className: '软件1班',
+    title: '需求分析作业',
+    taskType: 'STUDY',
+    priority: 'NORMAL',
+    requirement: 'REQUIRED',
+    completionMode: 'SUBMISSION',
+    assignmentScope: 'REQUIRED',
+    dueAt: '2026-12-30T15:59:00Z',
+    completed: false,
+    completedAt: null,
+    firstViewedAt: null,
+    lastViewedAt: null,
+    progressVersion: 1,
+    taskVersion: 1,
+    updatedAfterPublish: false,
+    latestUpdateAt: null,
+    progressState: 'PENDING',
+    viewed: true,
+    overdue: false,
+    canComplete: false,
+    canSubmit: true,
+    readOnly: false,
+    instructions: '说明需求分析边界',
+    learningObjective: null,
+    estimatedMinutes: 20,
+    knowledgePoints: [],
+    submission: null,
+    evaluation: null,
+  } as MobileTaskDetail)
+  vi.spyOn(taskApi, 'reportMobileTaskViewApi').mockResolvedValue({
+    firstViewedAt: '2026-12-28T10:00:00Z',
+    lastViewedAt: '2026-12-28T10:00:00Z',
+    progressVersion: 1,
+  })
+  const submitSpy = vi.spyOn(taskApi, 'submitMobileTaskSubmissionApi').mockResolvedValue({
+    submission: {
+      id: '55',
+      content: '确认提交内容',
+      submittedAt: '2026-12-28T02:00:00Z',
+    },
+    completed: true,
+    completedAt: '2026-12-28T02:00:00Z',
+    progressState: 'COMPLETED',
+    overdue: false,
+    progressVersion: 2,
+    viewed: true,
+    canComplete: false,
+    canSubmit: false,
+    readOnly: false,
+  })
+  const modal = vi.fn()
+  const toast = vi.fn()
+  vi.stubGlobal('uni', { ...uni, showModal: modal, showToast: toast })
+  const page = setupPage(TaskDetail, { courseId: '101', taskId: '7' }) as {
+    confirmSubmit: () => void
+    submissionText?: unknown
+  }
+  await vi.waitFor(() => expect(tasks.currentDetail?.completionMode).toBe('SUBMISSION'))
+  const binding = page.submissionText
+  if (binding && typeof binding === 'object' && 'value' in binding) {
+    ;(binding as { value: string }).value = ' 确认提交内容 '
+  }
+  else {
+    page.submissionText = ' 确认提交内容 '
+  }
+  await nextTick()
+  page.confirmSubmit()
+  expect(modal).toHaveBeenCalledTimes(1)
+  expect(modal.mock.calls[0][0].title).toBe('确认提交作业')
+  expect(String(modal.mock.calls[0][0].content)).toContain('仅有一次机会')
+  expect(String(modal.mock.calls[0][0].content)).toContain('不可修改、撤销或重新提交')
+  modal.mock.calls[0][0].success({ confirm: true })
+  await vi.waitFor(() => expect(submitSpy).toHaveBeenCalledWith('101', '7', '确认提交内容'))
+  expect(tasks.currentDetail?.submission?.content).toBe('确认提交内容')
+  expect(tasks.currentDetail?.completedAt).toBe('2026-12-28T02:00:00Z')
+  expect(tasks.currentDetail?.canSubmit).toBe(false)
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: '作业已提交' })),
+  )
+  const completionSpy = vi.spyOn(taskApi, 'updateMobileTaskCompletionApi')
+  const manual = await tasks.updateTaskCompletion('101', '7', false)
+  expect(manual.ok).toBe(false)
+  expect(completionSpy).not.toHaveBeenCalled()
+})
+
 it('clears personal analytics cache and returns to forbidden state when progress reports 403', async () => {
   vi.spyOn(courseApi, 'fetchMobileCourseDetailApi').mockResolvedValue({ id: '101' } as MobileCourseDetail)
   vi.spyOn(useMobileTasksStore(), 'loadRecentTasks').mockResolvedValue([])

@@ -339,7 +339,7 @@ useCoursePage('pointId', (course, point) => {
               </view>
             </view>
             <text class="shrink-0 text-12px text-[#1f5e5b]">
-              {{ task.readOnly ? '查看' : task.completed ? '查看' : '去完成' }} →
+              {{ task.readOnly ? '查看' : task.completed ? '查看' : task.completionMode === 'SUBMISSION' ? '去提交' : '去完成' }} →
             </text>
           </view>
         </view>

@@ -15,5 +15,7 @@ public class MobileTaskProgressEventListVO {
 
     private String taskId;
 
+    private String completionMode;
+
     private List<MobileTaskProgressEventVO> events = new ArrayList<>();
 }

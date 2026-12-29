@@ -39,6 +39,9 @@ public class CourseTask extends BaseEntity {
     /** REQUIRED / OPTIONAL */
     private String requirement;
 
+    /** SELF_MARK / SUBMISSION */
+    private String completionMode;
+
     /** UTC minute-start timestamp without time zone */
     private LocalDateTime dueAt;
 

@@ -53,6 +53,10 @@ public class UpdateCourseTaskBO {
     @Getter(onMethod_ = @JsonIgnore)
     private boolean requirementPresent;
 
+    private String completionMode;
+    @Getter(onMethod_ = @JsonIgnore)
+    private boolean completionModePresent;
+
     private String dueAt;
     @Getter(onMethod_ = @JsonIgnore)
     private boolean dueAtPresent;
@@ -111,6 +115,12 @@ public class UpdateCourseTaskBO {
         this.requirementPresent = true;
     }
 
+    @JsonSetter("completionMode")
+    public void setCompletionMode(String completionMode) {
+        this.completionMode = completionMode;
+        this.completionModePresent = true;
+    }
+
     @JsonSetter("dueAt")
     public void setDueAt(String dueAt) {
         this.dueAt = dueAt;
@@ -142,14 +152,15 @@ public class UpdateCourseTaskBO {
                 || estimatedMinutesPresent
                 || priorityPresent
                 || requirementPresent
+                || completionModePresent
                 || dueAtPresent
                 || pointIdsPresent;
     }
 
     /**
-     * 已发布任务冻结字段：活动类型、必做/选做要求与关联知识点，即使传入相同值也拒绝。
+     * 已发布任务冻结字段：活动类型、必做/选做要求、完成方式与关联知识点，即使传入相同值也拒绝。
      */
     public boolean hasFrozenFieldForPublished() {
-        return taskTypePresent || requirementPresent || pointIdsPresent;
+        return taskTypePresent || requirementPresent || completionModePresent || pointIdsPresent;
     }
 }

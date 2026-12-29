@@ -329,6 +329,7 @@ public class CourseDemoTeachingDataBootstrapService {
         task.setEstimatedMinutes(taskDef.estimatedMinutes());
         task.setPriority(taskDef.priority());
         task.setRequirement(taskDef.requirement());
+        task.setCompletionMode(cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name());
         task.setDueAt(dueAt);
         task.setStatus("PUBLISHED");
         task.setSource(CourseTaskSource.MANUAL.name());

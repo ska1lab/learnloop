@@ -283,7 +283,7 @@ onPullDownRefresh(async () => {
                   </view>
                 </view>
                 <text class="mt-0.5 shrink-0 text-11px" :class="isOverdueTaskState(task.progressState) ? 'text-[#b43e32]' : 'text-[#1f5e5b]'">
-                  去完成 →
+                  {{ task.completionMode === 'SUBMISSION' ? '去提交' : '去完成' }} →
                 </text>
               </view>
             </view>
@@ -337,7 +337,7 @@ onPullDownRefresh(async () => {
                   </view>
                 </view>
                 <text class="mt-0.5 shrink-0 text-11px text-[#1f5e5b]">
-                  去完成 →
+                  {{ task.completionMode === 'SUBMISSION' ? '去提交' : '去完成' }} →
                 </text>
               </view>
             </view>

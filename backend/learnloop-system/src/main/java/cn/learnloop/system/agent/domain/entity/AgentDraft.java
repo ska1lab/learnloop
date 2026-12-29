@@ -52,6 +52,20 @@ public class AgentDraft {
 
     private Long taskId;
 
+    private Long targetTaskId;
+
+    private Integer targetTaskVersion;
+
+    private Long studentId;
+
+    private Long submissionId;
+
+    private String originalFeedback;
+
+    private String finalFeedback;
+
+    private Long evaluationId;
+
     private Integer version;
 
     private LocalDateTime createTime;

@@ -24,6 +24,11 @@ public class AgentOutputParser {
     public static final String ERROR_INSTRUCTIONS_INVALID = "INSTRUCTIONS_INVALID";
     public static final String ERROR_CITATIONS_INVALID = "CITATIONS_INVALID";
     public static final String ERROR_TOOL_INVALID = "TOOL_ARGUMENTS_INVALID";
+    public static final String ERROR_FEEDBACK_INVALID = "FEEDBACK_INVALID";
+
+    private static final java.util.regex.Pattern SCORE_SUGGESTION_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)(\\d+\\s*分(?!钟)|得\\s*分|分\\s*数|评\\s*分|打\\s*分|给\\s*分|"
+                    + "score\\s*[:：=]?\\s*\\d+|建议.{0,6}\\d+\\s*分)");
 
     public enum ActionType {
         TOOL,
@@ -38,9 +43,13 @@ public class AgentOutputParser {
     public record FinalAction(String title, String instructions, List<Integer> citations) {
     }
 
+    public record FeedbackFinalAction(String feedback, List<Integer> citations) {
+    }
+
     public record ParsedAction(ActionType type,
                                ToolAction tool,
                                FinalAction finalAction,
+                               FeedbackFinalAction feedbackAction,
                                String errorCode) {
         public boolean valid() {
             return type != ActionType.INVALID;
@@ -79,6 +88,32 @@ public class AgentOutputParser {
         };
     }
 
+    public ParsedAction parseFeedback(String raw, int evidenceCount) {
+        if (raw == null || raw.isBlank()) {
+            return invalid(ERROR_UNPARSEABLE);
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(raw.strip());
+        } catch (RuntimeException ex) {
+            return invalid(ERROR_UNPARSEABLE);
+        }
+        if (root == null || !root.isObject()) {
+            return invalid(ERROR_UNPARSEABLE);
+        }
+        JsonNode actionNode = root.get("action");
+        if (actionNode == null || !actionNode.isString()) {
+            return invalid(ERROR_ACTION_INVALID);
+        }
+        String action = actionNode.asString().strip().toLowerCase(Locale.ROOT);
+        return switch (action) {
+            case "tool" -> parseTool(root);
+            case "final" -> parseFeedbackFinal(root, evidenceCount);
+            case "insufficient_evidence" -> parseInsufficient(root);
+            default -> invalid(ERROR_ACTION_INVALID);
+        };
+    }
+
     private ParsedAction parseTool(JsonNode root) {
         if (!onlyKeys(root, Set.of("action", "tool", "arguments"))) {
             return invalidTool(null, null);
@@ -97,12 +132,12 @@ public class AgentOutputParser {
         if (query.isEmpty() || query.length() > 500) {
             return invalidTool(toolName, query);
         }
-        return new ParsedAction(ActionType.TOOL, new ToolAction(toolName, query, true, null), null, null);
+        return new ParsedAction(ActionType.TOOL, new ToolAction(toolName, query, true, null), null, null, null);
     }
 
     private static ParsedAction invalidTool(String toolName, String query) {
         return new ParsedAction(ActionType.TOOL,
-                new ToolAction(toolName, query, false, ERROR_TOOL_INVALID), null, ERROR_TOOL_INVALID);
+                new ToolAction(toolName, query, false, ERROR_TOOL_INVALID), null, null, ERROR_TOOL_INVALID);
     }
 
     private ParsedAction parseFinal(JsonNode root, int evidenceCount) {
@@ -125,33 +160,63 @@ public class AgentOutputParser {
         if (instructions.isEmpty() || instructions.length() > AgentDraftPolicy.MAX_INSTRUCTIONS_LENGTH) {
             return invalid(ERROR_INSTRUCTIONS_INVALID);
         }
-        JsonNode citationsNode = root.get("citations");
-        if (citationsNode == null || !citationsNode.isArray() || citationsNode.isEmpty()) {
+        List<Integer> citations = parseCitationNumbers(root.get("citations"), evidenceCount);
+        if (citations == null) {
             return invalid(ERROR_CITATIONS_INVALID);
+        }
+        return new ParsedAction(ActionType.FINAL, null,
+                new FinalAction(title, instructions, citations), null, null);
+    }
+
+    private ParsedAction parseFeedbackFinal(JsonNode root, int evidenceCount) {
+        if (!onlyKeys(root, Set.of("action", "feedback", "citations"))) {
+            return invalid(ERROR_FIELD_INVALID);
+        }
+        JsonNode feedbackNode = root.get("feedback");
+        if (feedbackNode == null || !feedbackNode.isString()) {
+            return invalid(ERROR_FEEDBACK_INVALID);
+        }
+        String feedback = feedbackNode.asString().strip();
+        if (feedback.isEmpty() || feedback.length() > AgentDraftPolicy.MAX_INSTRUCTIONS_LENGTH) {
+            return invalid(ERROR_FEEDBACK_INVALID);
+        }
+        if (SCORE_SUGGESTION_PATTERN.matcher(feedback).find()) {
+            return invalid(ERROR_FEEDBACK_INVALID);
+        }
+        List<Integer> citations = parseCitationNumbers(root.get("citations"), evidenceCount);
+        if (citations == null) {
+            return invalid(ERROR_CITATIONS_INVALID);
+        }
+        return new ParsedAction(ActionType.FINAL, null, null,
+                new FeedbackFinalAction(feedback, citations), null);
+    }
+
+    private static List<Integer> parseCitationNumbers(JsonNode citationsNode, int evidenceCount) {
+        if (citationsNode == null || !citationsNode.isArray() || citationsNode.isEmpty()) {
+            return null;
         }
         Set<Integer> citations = new LinkedHashSet<>();
         for (JsonNode item : citationsNode) {
             if (item == null || !item.isIntegralNumber() || !item.canConvertToInt()) {
-                return invalid(ERROR_CITATIONS_INVALID);
+                return null;
             }
             int number = item.asInt();
             if (number < 1 || number > evidenceCount) {
-                return invalid(ERROR_CITATIONS_INVALID);
+                return null;
             }
             citations.add(number);
         }
         if (citations.isEmpty()) {
-            return invalid(ERROR_CITATIONS_INVALID);
+            return null;
         }
-        return new ParsedAction(ActionType.FINAL, null,
-                new FinalAction(title, instructions, new ArrayList<>(citations)), null);
+        return new ArrayList<>(citations);
     }
 
     private ParsedAction parseInsufficient(JsonNode root) {
         if (!onlyKeys(root, Set.of("action"))) {
             return invalid(ERROR_FIELD_INVALID);
         }
-        return new ParsedAction(ActionType.INSUFFICIENT_EVIDENCE, null, null, null);
+        return new ParsedAction(ActionType.INSUFFICIENT_EVIDENCE, null, null, null, null);
     }
 
     private static boolean onlyKeys(JsonNode node, Set<String> allowed) {
@@ -165,6 +230,6 @@ public class AgentOutputParser {
     }
 
     private static ParsedAction invalid(String errorCode) {
-        return new ParsedAction(ActionType.INVALID, null, null, errorCode);
+        return new ParsedAction(ActionType.INVALID, null, null, null, errorCode);
     }
 }

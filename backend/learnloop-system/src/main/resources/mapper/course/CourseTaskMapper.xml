@@ -5,13 +5,13 @@
     <insert id="insertTask" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO course_task (
             course_id, title, task_type, instructions, learning_objective,
-            estimated_minutes, priority, requirement, due_at, status, source,
+            estimated_minutes, priority, requirement, completion_mode, due_at, status, source,
             created_by, updated_by, published_by, published_at, withdrawn_at,
             version, create_idempotency_key, create_request_hash,
             creator, create_time, updater, update_time, deleted
         ) VALUES (
             #{courseId}, #{title}, #{taskType}, #{instructions}, #{learningObjective},
-            #{estimatedMinutes}, #{priority}, #{requirement}, #{dueAt}, #{status}, #{source},
+            #{estimatedMinutes}, #{priority}, #{requirement}, #{completionMode}, #{dueAt}, #{status}, #{source},
             #{createdBy}, #{updatedBy}, #{publishedBy}, #{publishedAt}, #{withdrawnAt},
             #{version}, #{createIdempotencyKey}, #{createRequestHash},
             #{creator}, #{createTime}, #{updater}, #{updateTime}, FALSE
@@ -65,6 +65,7 @@
                t.estimated_minutes,
                t.priority,
                t.requirement,
+               t.completion_mode,
                t.due_at,
                t.status,
                t.source,
@@ -107,6 +108,7 @@
                t.estimated_minutes,
                t.priority,
                t.requirement,
+               t.completion_mode,
                t.due_at,
                t.status,
                t.source,
@@ -144,6 +146,7 @@
             estimated_minutes = #{estimatedMinutes},
             priority = #{priority},
             requirement = #{requirement},
+            completion_mode = #{completionMode},
             due_at = #{dueAt},
             updated_by = #{updatedBy},
             updater = #{updater},

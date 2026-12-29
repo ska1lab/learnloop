@@ -275,7 +275,7 @@ onMounted(() => {
           </view>
         </view>
         <text class="shrink-0 text-12px text-[#1f5e5b]">
-          {{ isArchivedReadOnly ? '查看' : task.completed ? '查看' : '去完成' }} →
+          {{ isArchivedReadOnly ? '查看' : task.completed ? '查看' : task.completionMode === 'SUBMISSION' ? '去提交' : '去完成' }} →
         </text>
       </view>
     </view>

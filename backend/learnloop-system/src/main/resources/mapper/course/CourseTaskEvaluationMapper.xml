@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.course.mapper.CourseTaskEvaluationMapper">
+
+    <sql id="submissionJoins">
+        FROM course_task_assignment a
+        INNER JOIN sys_user u ON u.id = a.student_id AND u.deleted = FALSE
+        LEFT JOIN course_member cm ON cm.course_id = a.course_id AND cm.user_id = a.student_id
+        LEFT JOIN course_task_submission s ON s.course_id = a.course_id
+            AND s.task_id = a.task_id AND s.student_id = a.student_id
+        LEFT JOIN course_task_evaluation e ON e.course_id = a.course_id
+            AND e.task_id = a.task_id AND e.student_id = a.student_id
+        LEFT JOIN course_task_progress p ON p.course_id = a.course_id
+            AND p.task_id = a.task_id AND p.student_id = a.student_id
+    </sql>
+
+    <sql id="submissionFrom">
+        <include refid="submissionJoins"/>
+        WHERE a.course_id = #{courseId}
+          AND a.task_id = #{taskId}
+        <if test="status == 'UNSUBMITTED'">
+            AND s.id IS NULL
+        </if>
+        <if test="status == 'SUBMITTED'">
+            AND s.id IS NOT NULL AND e.id IS NULL
+        </if>
+        <if test="status == 'EVALUATED'">
+            AND e.id IS NOT NULL
+        </if>
+    </sql>
+
+    <select id="selectSubmissionCounts"
+            resultType="cn.learnloop.system.course.domain.task.CourseTaskSubmissionCounts"
+            flushCache="true">
+        SELECT COUNT(*) AS assigned_count,
+               COALESCE(SUM(CASE WHEN s.id IS NULL THEN 1 ELSE 0 END), 0) AS unsubmitted_count,
+               COALESCE(SUM(CASE WHEN s.id IS NOT NULL AND e.id IS NULL THEN 1 ELSE 0 END), 0) AS submitted_count,
+               COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS evaluated_count
+        <include refid="submissionJoins"/>
+        WHERE a.course_id = #{courseId}
+          AND a.task_id = #{taskId}
+    </select>
+
+    <select id="countSubmissionRows" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        <include refid="submissionFrom"/>
+    </select>
+
+    <select id="selectSubmissionRows"
+            resultType="cn.learnloop.system.course.domain.task.CourseTaskSubmissionRow"
+            flushCache="true">
+        SELECT a.student_id,
+               u.username,
+               u.real_name,
+               cm.member_status,
+               a.source AS assignment_source,
+               a.assigned_at,
+               a.required_for_student,
+               a.due_at_assignment,
+               s.id AS submission_id,
+               s.submitted_at,
+               COALESCE(p.completed, FALSE) AS completed,
+               p.completed_at,
+               e.id AS evaluation_id,
+               e.score,
+               e.version AS evaluation_version,
+               e.updated_at AS evaluation_updated_at
+        <include refid="submissionFrom"/>
+        ORDER BY a.student_id ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>

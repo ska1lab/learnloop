@@ -25,7 +25,8 @@ public class AgentProfileRegistry {
     }
 
     public AgentProfile resolve(String memberRole, AgentScene scene) {
-        if ("TEACHER".equals(memberRole) && scene == AgentScene.TASK_GENERATION) {
+        if ("TEACHER".equals(memberRole)
+                && (scene == AgentScene.TASK_GENERATION || scene == AgentScene.SUBMISSION_FEEDBACK)) {
             return new AgentProfile("TeacherAgent", AgentRole.TEACHER, scene,
                     EnumSet.of(AgentToolName.COURSE_EVIDENCE_SEARCH));
         }

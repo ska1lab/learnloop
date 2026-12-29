@@ -54,4 +54,30 @@ public interface AgentDraftMapper {
                                @Param("decidedBy") Long decidedBy,
                                @Param("decidedAt") LocalDateTime decidedAt,
                                @Param("updatedAt") LocalDateTime updatedAt);
+
+    int invalidateOtherPendingFeedback(@Param("courseId") Long courseId,
+                                       @Param("createdBy") Long createdBy,
+                                       @Param("targetTaskId") Long targetTaskId,
+                                       @Param("submissionId") Long submissionId,
+                                       @Param("excludeId") Long excludeId,
+                                       @Param("reason") String reason,
+                                       @Param("decidedBy") Long decidedBy,
+                                       @Param("decidedAt") LocalDateTime decidedAt,
+                                       @Param("updatedAt") LocalDateTime updatedAt);
+
+    int updateAcceptedFeedback(@Param("courseId") Long courseId,
+                               @Param("id") Long id,
+                               @Param("finalFeedback") String finalFeedback,
+                               @Param("modified") boolean modified,
+                               @Param("evaluationId") Long evaluationId,
+                               @Param("decidedBy") Long decidedBy,
+                               @Param("decidedAt") LocalDateTime decidedAt,
+                               @Param("updatedAt") LocalDateTime updatedAt);
+
+    int updateRejectedFeedback(@Param("courseId") Long courseId,
+                               @Param("id") Long id,
+                               @Param("finalFeedback") String finalFeedback,
+                               @Param("decidedBy") Long decidedBy,
+                               @Param("decidedAt") LocalDateTime decidedAt,
+                               @Param("updatedAt") LocalDateTime updatedAt);
 }

@@ -67,8 +67,8 @@ function resetAll() {
 
 function applyDraft(next: AgentDraft) {
   draft.value = next
-  editTitle.value = next.originalTitle
-  editInstructions.value = next.originalInstructions
+  editTitle.value = next.originalTitle ?? ''
+  editInstructions.value = next.originalInstructions ?? ''
 }
 
 function errorText(err: unknown, fallback: string): string {

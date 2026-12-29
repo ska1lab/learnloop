@@ -260,6 +260,10 @@ class AgentTaskPostgresTest {
             } else if ("TOOL_ONCE".equals(mode) && CHAT_HITS.get() == 1) {
                 content = "{\"action\":\"tool\",\"tool\":\"course_evidence_search\","
                         + "\"arguments\":{\"query\":\"补充检索\"}}";
+            } else if ("FEEDBACK_NORMAL".equals(mode)) {
+                content = "{\"action\":\"final\",\"feedback\":\"请补充需求边界与异常流程说明。\",\"citations\":[1]}";
+            } else if ("FEEDBACK_SCORE".equals(mode)) {
+                content = "{\"action\":\"final\",\"feedback\":\"建议给 85 分，结构清晰。\",\"citations\":[1]}";
             } else {
                 content = "{\"action\":\"final\",\"title\":\"需求分析预习任务\","
                         + "\"instructions\":\"阅读本课资料并总结需求分析步骤\",\"citations\":[1]}";
@@ -520,6 +524,212 @@ class AgentTaskPostgresTest {
                 "/api/mobile/courses/" + courseId + "/tasks", null, Map.of()));
         assertEquals(1, mobileAfter.path("items").size());
         assertEquals(taskId, mobileAfter.path("items").get(0).path("id").asText());
+    }
+
+    @Test
+    void submissionFeedbackDraftConfirmPublishAndIsolation() throws Exception {
+        seedUser("fb_admin", "Admin", "admin", "admin");
+        long teacherId = seedUser("fb_teacher", "Teacher", "teacher", "teacher");
+        long collabTeacherId = seedUser("fb_collab", "Collab", "teacher", "teacher");
+        long studentA = seedUser("fb_student_a", "StudentA", "student", "student");
+        long studentB = seedUser("fb_student_b", "StudentB", "student", "student");
+        String adminToken = login(WEB_ORIGIN, "fb_admin", "/api/web/auth/login");
+        String teacherToken = login(WEB_ORIGIN, "fb_teacher", "/api/web/auth/login");
+        String studentAToken = login(MOBILE_ORIGIN, "fb_student_a", "/api/mobile/auth/login");
+        String studentBToken = login(MOBILE_ORIGIN, "fb_student_b", "/api/mobile/auth/login");
+        configureEmbeddingModel(adminToken, "fb-embed", "embed-fb");
+        configureChatModel(adminToken, "fb-chat", "chat-fb");
+
+        long courseId = createOpenCourse(teacherToken, "Feedback Course", "Class 1", studentA);
+        insertStudentMember(courseId, studentB);
+        insertTeacherMember(courseId, collabTeacherId);
+        long otherCourse = createOpenCourse(teacherToken, "Other Feedback Course", "Class 2", studentA);
+        long pointId = createPoint(teacherToken, courseId, "需求分析");
+        long materialId = Long.parseLong(uploadMaterial(teacherToken, courseId, "公开讲义", "public.txt",
+                "PUBLIC_FEEDBACK_EVIDENCE 需求分析需说明业务边界、功能需求与异常流程。", "fb-up-public"));
+        linkKnowledgePoint(teacherToken, courseId, materialId, pointId);
+        grantVisibility(teacherToken, courseId, materialId, "ALL_COURSE");
+        long teacherOnly = Long.parseLong(uploadMaterial(teacherToken, courseId, "教师专用", "secret.txt",
+                "FEEDBACK_TEACHER_SECRET 仅教师可见。", "fb-up-secret"));
+        linkKnowledgePoint(teacherToken, courseId, teacherOnly, pointId);
+        long otherMaterial = Long.parseLong(uploadMaterial(teacherToken, otherCourse, "他课资料", "other.txt",
+                "FEEDBACK_OTHER_COURSE_SECRET 他课资料。", "fb-up-other"));
+        grantVisibility(teacherToken, otherCourse, otherMaterial, "ALL_COURSE");
+        indexNextJob();
+        indexNextJob();
+        indexNextJob();
+
+        // Create and publish a submission-mode task.
+        HttpResponse<byte[]> createdTask = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/tasks",
+                "{\"title\":\"作业一\",\"taskType\":\"STUDY\",\"instructions\":\"说明需求分析边界\","
+                        + "\"requirement\":\"REQUIRED\",\"priority\":\"NORMAL\",\"completionMode\":\"SUBMISSION\","
+                        + "\"pointIds\":[\"" + pointId + "\"]}", Map.of());
+        assertOk(createdTask);
+        long taskId = json(createdTask).path("data").path("id").asLong();
+        assertOk(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/tasks/" + taskId + "/publish",
+                "{\"version\":1}", Map.of()));
+
+        HttpResponse<byte[]> submitA = send(studentAToken, MOBILE_ORIGIN, "POST",
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskId + "/submissions",
+                "{\"content\":\"ANSWER_ALPHA 只属于学生甲的作答\"}", Map.of());
+        assertOk(submitA);
+        String submissionAId = json(submitA).path("data").path("submission").path("id").asText();
+        HttpResponse<byte[]> submitB = send(studentBToken, MOBILE_ORIGIN, "POST",
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskId + "/submissions",
+                "{\"content\":\"ANSWER_BETA 只属于学生乙的作答\"}", Map.of());
+        assertOk(submitB);
+        String submissionBId = json(submitB).path("data").path("submission").path("id").asText();
+
+        // V12: AI feedback only sees target submission and student-visible course evidence; no cross answers.
+        CHAT_MODE.set("FEEDBACK_NORMAL");
+        CHAT_REQUESTS.clear();
+        HttpResponse<byte[]> generated = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionAId + "\"}", Map.of());
+        assertOk(generated);
+        JsonNode draft = json(generated).path("data");
+        String draftId = draft.path("id").asText();
+        assertEquals("SUBMISSION_FEEDBACK", draft.path("scene").asText());
+        assertEquals("PENDING", draft.path("status").asText());
+        assertEquals(submissionAId, draft.path("submissionId").asText());
+        assertEquals("请补充需求边界与异常流程说明。", draft.path("originalFeedback").asText());
+        assertTrue(draft.path("finalFeedback").isNull());
+        assertTrue(draft.path("evidence").size() >= 1);
+        assertEquals(1, CHAT_REQUESTS.size());
+        String prompt = CHAT_REQUESTS.get(0);
+        assertTrue(prompt.contains("ANSWER_ALPHA"));
+        assertFalse(prompt.contains("ANSWER_BETA"));
+        assertTrue(prompt.contains("PUBLIC_FEEDBACK_EVIDENCE"));
+        assertFalse(prompt.contains("FEEDBACK_TEACHER_SECRET"));
+        assertFalse(prompt.contains("FEEDBACK_OTHER_COURSE_SECRET"));
+        assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+        assertEquals("SUCCEEDED", queryString("SELECT status FROM agent_run WHERE scene = 'SUBMISSION_FEEDBACK' "
+                + "ORDER BY id DESC LIMIT 1"));
+        assertEquals("SUBMISSION_FEEDBACK", queryString("SELECT scene FROM agent_run WHERE id = "
+                + queryLong("SELECT MAX(id) FROM agent_run")));
+
+        // Reject draft: no evaluation, no visibility to student; rejected confirm refused.
+        assertOk(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + draftId + "/reject", null, Map.of()));
+        assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+        HttpResponse<byte[]> confirmRejected = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + draftId + "/confirm",
+                "{\"score\":88,\"feedback\":\"确认已拒绝草案\"}", Map.of());
+        assertEquals(400405, json(confirmRejected).path("code").asInt());
+
+        // Model score suggestion or score field is rejected without draft.
+        CHAT_MODE.set("FEEDBACK_SCORE");
+        long draftCountBefore = queryLong("SELECT COUNT(*) FROM agent_draft WHERE scene = 'SUBMISSION_FEEDBACK'");
+        HttpResponse<byte[]> scoreSuggestion = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionAId + "\"}", Map.of());
+        assertEquals(400410, json(scoreSuggestion).path("code").asInt());
+        assertEquals(draftCountBefore, queryLong("SELECT COUNT(*) FROM agent_draft WHERE scene = 'SUBMISSION_FEEDBACK'"));
+
+        // Regenerate flow invalidates old draft and creates a fresh one for same target.
+        CHAT_MODE.set("FEEDBACK_NORMAL");
+        HttpResponse<byte[]> regenSeed = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionAId + "\"}", Map.of());
+        assertOk(regenSeed);
+        String seedDraftId = json(regenSeed).path("data").path("id").asText();
+        HttpResponse<byte[]> regenerated = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + seedDraftId + "/regenerate",
+                null, Map.of());
+        assertOk(regenerated);
+        String activeDraftId = json(regenerated).path("data").path("id").asText();
+        assertFalse(activeDraftId.equals(seedDraftId));
+        assertEquals("INVALIDATED", queryString("SELECT status FROM agent_draft WHERE id = " + seedDraftId));
+        assertEquals("REGENERATED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + seedDraftId));
+
+        // Confirm requires manual score; bounds rejected; publish writes evaluation + audits atomically.
+        HttpResponse<byte[]> badScore = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + activeDraftId + "/confirm",
+                "{\"score\":101,\"feedback\":\"越界\"}", Map.of());
+        assertEquals(400, json(badScore).path("code").asInt());
+        assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+        HttpResponse<byte[]> confirmed = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + activeDraftId + "/confirm",
+                "{\"score\":87,\"feedback\":\"查漏补缺：请补充需求边界与异常流程。\"}", Map.of());
+        assertOk(confirmed);
+        JsonNode decision = json(confirmed).path("data");
+        assertEquals("ACCEPTED", decision.path("status").asText());
+        assertTrue(decision.path("modified").asBoolean());
+        assertEquals(87, decision.path("evaluation").path("score").asInt());
+        assertEquals(1, decision.path("evaluation").path("version").asInt());
+        String evaluationId = decision.path("evaluationId").asText();
+        assertEquals(1, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+        assertEquals("ACCEPTED", queryString("SELECT status FROM agent_draft WHERE id = " + activeDraftId));
+        assertEquals(1, queryLong("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_TASK_EVALUATION_PUBLISHED' "
+                + "AND detail->>'evaluationId' = '" + evaluationId + "'"));
+        assertEquals(1, queryLong("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'AGENT_DRAFT_CONFIRMED' "
+                + "AND detail->>'draftId' = '" + activeDraftId + "' AND detail->>'modified' = 'true'"));
+
+        // Same-content retry returns same evaluation; different content conflict.
+        HttpResponse<byte[]> replay = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + activeDraftId + "/confirm",
+                "{\"score\":87,\"feedback\":\"查漏补缺：请补充需求边界与异常流程。\"}", Map.of());
+        assertOk(replay);
+        assertEquals(evaluationId, json(replay).path("data").path("evaluationId").asText());
+        HttpResponse<byte[]> conflict = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + activeDraftId + "/confirm",
+                "{\"score\":88,\"feedback\":\"不同内容\"}", Map.of());
+        assertEquals(400405, json(conflict).path("code").asInt());
+        assertEquals(1, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+
+        // V13: only owner student sees published evaluation; other student remains null.
+        JsonNode detailA = okData(send(studentAToken, MOBILE_ORIGIN, "GET",
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskId, null, Map.of()));
+        assertEquals(87, detailA.path("evaluation").path("score").asInt());
+        assertEquals("查漏补缺：请补充需求边界与异常流程。", detailA.path("evaluation").path("feedback").asText());
+        JsonNode detailB = okData(send(studentBToken, MOBILE_ORIGIN, "GET",
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskId, null, Map.of()));
+        assertTrue(detailB.path("evaluation").isNull());
+
+        // Revoked source before confirm invalidates draft and writes no evaluation.
+        HttpResponse<byte[]> draftBResp = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionBId + "\"}", Map.of());
+        assertOk(draftBResp);
+        String draftBId = json(draftBResp).path("data").path("id").asText();
+        grantVisibility(teacherToken, courseId, materialId, "TEACHER_ONLY");
+        HttpResponse<byte[]> revokedConfirm = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + draftBId + "/confirm",
+                "{\"score\":80,\"feedback\":\"来源已撤权\"}", Map.of());
+        assertEquals(400402, json(revokedConfirm).path("code").asInt());
+        assertEquals("SOURCE_CHANGED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + draftBId));
+        assertEquals(1, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+        assertEquals(2, queryLong("SELECT COUNT(*) FROM course_task_submission WHERE task_id = " + taskId));
+
+        // Cross-course / non-owner / missing permission are rejected.
+        assertEquals(403, send(login(WEB_ORIGIN, "fb_collab", "/api/web/auth/login"), WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + activeDraftId + "/confirm",
+                "{\"score\":87,\"feedback\":\"他人草案\"}", Map.of()).statusCode());
+        assertEquals(403, send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + otherCourse + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionAId + "\"}", Map.of()).statusCode());
+        try {
+            exec("DELETE FROM sys_role_permission rp USING sys_role r, sys_permission p "
+                    + "WHERE rp.role_id = r.id AND rp.permission_id = p.id "
+                    + "AND r.role_code = 'teacher' AND p.permission_code = 'course:agent:feedback:generate'");
+            assertEquals(403, send(teacherToken, WEB_ORIGIN, "POST",
+                    "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                    "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionBId + "\"}", Map.of()).statusCode());
+        } finally {
+            exec("INSERT INTO sys_role_permission (role_id, permission_id) "
+                    + "SELECT r.id, p.id FROM sys_role r, sys_permission p "
+                    + "WHERE r.role_code = 'teacher' AND p.permission_code = 'course:agent:feedback:generate' "
+                    + "ON CONFLICT DO NOTHING");
+        }
+        // Manual grading path remains available even if AI source revoked.
+        HttpResponse<byte[]> manualPublish = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/tasks/" + taskId + "/submissions/" + submissionBId + "/evaluations",
+                "{\"score\":76,\"feedback\":\"教师手写反馈\"}", Map.of());
+        assertOk(manualPublish);
+        assertEquals(2, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+        assertTrue(teacherId > 0);
     }
 
     @Test

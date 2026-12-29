@@ -62,6 +62,10 @@ public final class MobileTaskSummaryAssembler {
         target.setTaskType(row.getTaskType());
         target.setPriority(row.getPriority());
         target.setRequirement(row.getRequirement());
+        String completionMode = row.getCompletionMode() == null
+                ? cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name()
+                : row.getCompletionMode();
+        target.setCompletionMode(completionMode);
         target.setAssignmentScope(scope.name());
         target.setDueAt(UtcTimeUtils.formatUtc(row.getDueAt()));
         target.setCompleted(completed);
@@ -76,7 +80,12 @@ public final class MobileTaskSummaryAssembler {
         target.setViewed(viewed);
         target.setOverdue(isOverdue(row, nowUtc));
         boolean ongoing = CourseStatus.ONGOING.name().equals(row.getCourseStatus());
-        target.setCanComplete(ongoing);
+        boolean submissionMode = cn.learnloop.system.course.domain.enums.TaskCompletionMode.SUBMISSION.name()
+                .equals(completionMode);
+        boolean submitted = Boolean.TRUE.equals(row.getSubmitted()) || completed;
+        boolean pastDue = CourseTaskRules.isPastDue(row.getDueAt(), nowUtc);
+        target.setCanComplete(ongoing && !submissionMode);
+        target.setCanSubmit(ongoing && submissionMode && !submitted && !pastDue);
         target.setReadOnly(CourseStatus.ARCHIVED.name().equals(row.getCourseStatus()));
     }
 

@@ -8,6 +8,7 @@ import type {
   MobileTaskProgressEvent,
   MobileTaskProgressEventList,
   MobileTaskScope,
+  MobileTaskSubmissionResult,
   MobileTaskSummary,
   MobileTaskTodo,
   MobileTaskViewResult,
@@ -20,6 +21,7 @@ import {
   fetchMobileTaskProgressEventsApi,
   fetchMobileTaskTodoApi,
   reportMobileTaskViewApi,
+  submitMobileTaskSubmissionApi,
   updateMobileTaskCompletionApi,
 } from '@/api/courseTasks'
 import { isMobileApiError } from '@/http/tools/enum'
@@ -58,6 +60,19 @@ export interface MobileTaskMutationResult {
   serviceUnavailable?: boolean
   error?: string
   progress?: MobileTaskProgress
+}
+
+export interface MobileTaskSubmitResult {
+  ok: boolean
+  busy?: boolean
+  conflict?: boolean
+  expired?: boolean
+  archived?: boolean
+  withdrawn?: boolean
+  forbidden?: boolean
+  serviceUnavailable?: boolean
+  error?: string
+  result?: MobileTaskSubmissionResult
 }
 
 const PRIORITY_RANK: Record<string, number> = {
@@ -107,6 +122,7 @@ function summaryFromDetail(detail: MobileTaskDetail): MobileTaskSummary {
     taskType: detail.taskType,
     priority: detail.priority,
     requirement: detail.requirement,
+    completionMode: detail.completionMode,
     assignmentScope: detail.assignmentScope,
     dueAt: detail.dueAt,
     completed: detail.completed,
@@ -121,6 +137,7 @@ function summaryFromDetail(detail: MobileTaskDetail): MobileTaskSummary {
     viewed: detail.viewed,
     overdue: detail.overdue,
     canComplete: detail.canComplete,
+    canSubmit: detail.canSubmit,
     readOnly: detail.readOnly,
   }
 }
@@ -176,6 +193,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
   const detailError = ref('')
   const detailErrorType = ref<MobileTaskErrorType>(null)
   const submittingCompletion = ref(false)
+  const submittingSubmission = ref(false)
   const completionError = ref('')
   let detailSeq = 0
   const viewReports = new Map<string, { seq: number, request: Promise<MobileTaskViewResult> }>()
@@ -835,6 +853,9 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     ) {
       return { ok: false, error: '请先加载任务详情后再操作' }
     }
+    if (detail.completionMode === 'SUBMISSION') {
+      return { ok: false, error: '作业型任务需提交作答，不能手动完成或撤销' }
+    }
     if (detail.completed === completed) {
       return { ok: true }
     }
@@ -894,6 +915,152 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     }
     finally {
       submittingCompletion.value = false
+    }
+  }
+
+  function applySubmissionToCaches(courseId: string, taskId: string, result: MobileTaskSubmissionResult) {
+    const existingTodo = todo.value
+      ? [...todo.value.requiredTasks, ...todo.value.optionalTasks]
+          .find(item => item.id === taskId && item.courseId === courseId)
+      : undefined
+    const previousDetail = currentDetail.value
+    if (previousDetail && previousDetail.courseId === courseId && previousDetail.id === taskId) {
+      currentDetail.value = {
+        ...previousDetail,
+        completed: result.completed,
+        completedAt: result.completedAt,
+        progressState: result.progressState,
+        overdue: result.overdue,
+        progressVersion: result.progressVersion,
+        viewed: result.viewed,
+        canComplete: false,
+        canSubmit: false,
+        readOnly: result.readOnly,
+        submission: result.submission,
+      }
+    }
+    patchSummaryInCaches(courseId, taskId, {
+      completed: result.completed,
+      completedAt: result.completedAt,
+      progressState: result.progressState,
+      overdue: result.overdue,
+      progressVersion: result.progressVersion,
+      viewed: result.viewed,
+      canComplete: false,
+      canSubmit: false,
+      readOnly: result.readOnly,
+    })
+    if (result.completed) {
+      if (existingTodo) {
+        removeTaskFromTodoLists(courseId, taskId, existingTodo.assignmentScope === 'REQUIRED' && existingTodo.overdue)
+      }
+      if (recentCourseId.value === courseId) {
+        recentTasks.value = recentTasks.value.filter(item => item.id !== taskId)
+      }
+    }
+  }
+
+  async function submitTask(courseId: string, taskId: string, content: string): Promise<MobileTaskSubmitResult> {
+    const normalizedCourse = courseId.trim()
+    const normalizedTask = taskId.trim()
+    if (submittingSubmission.value) {
+      return { ok: false, busy: true, error: '正在提交，请稍候' }
+    }
+    const detail = currentDetail.value
+    if (
+      !detail
+      || detailCourseId.value !== normalizedCourse
+      || detailTaskId.value !== normalizedTask
+      || detail.id !== normalizedTask
+    ) {
+      return { ok: false, error: '请先加载任务详情后再操作' }
+    }
+    if (detail.submission || detail.completed) {
+      return { ok: false, conflict: true, error: '该作业已提交，不能重复提交' }
+    }
+    if (detail.completionMode !== 'SUBMISSION') {
+      return { ok: false, error: '当前任务不是作业型任务' }
+    }
+    const text = content.trim()
+    if (!text) {
+      return { ok: false, error: '作答内容不能为空' }
+    }
+    if (text.length > 5000) {
+      return { ok: false, error: '作答内容不能超过 5000 个字符' }
+    }
+    if (!detail.canSubmit || detail.readOnly) {
+      return { ok: false, archived: detail.readOnly, error: detail.readOnly ? '课程已归档，当前为只读状态' : '已超过截止时间或当前不可提交' }
+    }
+    const seq = detailSeq
+    submittingSubmission.value = true
+    completionError.value = ''
+    try {
+      const result = await submitMobileTaskSubmissionApi(normalizedCourse, normalizedTask, text)
+      if (isCurrentDetail(seq, normalizedCourse, normalizedTask)) {
+        applySubmissionToCaches(normalizedCourse, normalizedTask, result)
+      }
+      return { ok: true, result }
+    }
+    catch (err) {
+      if (discardStaleError(seq, normalizedCourse, normalizedTask, err))
+        return { ok: false }
+      if (errorCode(err) === 201001) {
+        const message = errorMessage(err, '该作业已提交，不能重复提交')
+        await reloadDetailSilently(normalizedCourse, normalizedTask)
+        if (isCurrentDetail(seq, normalizedCourse, normalizedTask))
+          completionError.value = message
+        return { ok: false, conflict: true, error: message }
+      }
+      if (errorCode(err) === 201003) {
+        const message = errorMessage(err, '已超过截止时间，不能提交作业')
+        await reloadDetailSilently(normalizedCourse, normalizedTask)
+        if (isCurrentDetail(seq, normalizedCourse, normalizedTask)) {
+          completionError.value = message
+          if (currentDetail.value) {
+            currentDetail.value = { ...currentDetail.value, canSubmit: false }
+          }
+        }
+        return { ok: false, expired: true, error: message }
+      }
+      if (errorCode(err) === 200501) {
+        const message = errorMessage(err, '当前学习进度已更新，请核对后再操作')
+        await reloadDetailSilently(normalizedCourse, normalizedTask)
+        if (isCurrentDetail(seq, normalizedCourse, normalizedTask))
+          completionError.value = message
+        return { ok: false, conflict: true, error: message }
+      }
+      if (errorCode(err) === 200002) {
+        const message = errorMessage(err, '已归档课程只读，不能提交作业')
+        if (currentDetail.value && currentDetail.value.id === normalizedTask) {
+          currentDetail.value = { ...currentDetail.value, readOnly: true, canComplete: false, canSubmit: false }
+          patchSummaryInCaches(normalizedCourse, normalizedTask, summaryFromDetail(currentDetail.value))
+        }
+        completionError.value = message
+        return { ok: false, archived: true, error: message }
+      }
+      if (errorCode(err) === 200402) {
+        const message = errorMessage(err, '该任务已撤回，无法操作')
+        removeTaskInCaches(normalizedCourse, normalizedTask)
+        resetDetailState('withdrawn', message)
+        return { ok: false, withdrawn: true, error: message }
+      }
+      if (isForbiddenError(err)) {
+        const message = errorMessage(err, '无权操作该任务或您已不再是该课程成员，登录会话保持有效')
+        removeTaskInCaches(normalizedCourse, normalizedTask)
+        resetDetailState('forbidden', message)
+        return { ok: false, forbidden: true, error: message }
+      }
+      if (isServiceUnavailableError(err)) {
+        const message = errorMessage(err, '服务暂不可用，请稍后重试')
+        completionError.value = message
+        return { ok: false, serviceUnavailable: true, error: message }
+      }
+      const message = errorMessage(err, '提交作业失败，请重试')
+      completionError.value = message
+      return { ok: false, error: message }
+    }
+    finally {
+      submittingSubmission.value = false
     }
   }
 
@@ -1005,6 +1172,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     detailTaskId.value = ''
     resetDetailState(null, '')
     submittingCompletion.value = false
+    submittingSubmission.value = false
     viewReports.clear()
   }
 
@@ -1032,6 +1200,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     detailError,
     detailErrorType,
     submittingCompletion,
+    submittingSubmission,
     completionError,
     eventsTaskKey,
     progressEvents,
@@ -1051,6 +1220,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
     reportTaskView,
     openTaskDetail,
     updateTaskCompletion,
+    submitTask,
     loadProgressEvents,
     clearCourseCache,
     clearTaskDetail,

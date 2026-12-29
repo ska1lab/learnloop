@@ -56,6 +56,44 @@
 - 后端全量：`.\backend\mvnw.cmd -f backend/pom.xml -B test package`（learnloop-admin 272 项通过）；Web：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（63 文件 508 项通过）、`pnpm build`（详见验收矩阵）。
 - 真实模型供应商调用与真实浏览器/H5 联调未运行：当前会话未获真实模型费用/目标授权，真实模型语义与浏览器证据需在具备批准目标与凭据的环境补录，不得以替身结果替代。
 
+## MVP-02 已实现范围（#115）
+
+已落地任务完成方式、单次文本提交、教师逐份批改、人工评价发布/修正、单份反馈助手草案与 Mobile H5 提交/评价查看；真实模型供应商与真实浏览器/H5 联调证据待补录。范围与页面见[作业与评价](agent-assignments.md)、[工作流](agent-workflow.md)。其余 MVP 单元（学习记录、计划、摘要、课程开关设置页）仍未实现。
+
+### 迁移、表与权限
+
+- `sql/migrations/V035__extend_course_task_for_submission_evaluation.sql`：`course_task.completion_mode`（默认 `SELF_MARK`）、`course_task_submission`（同任务/学生唯一并外键绑定分配）、`course_task_evaluation`（同任务/学生唯一，分数 0–100 CHECK）。
+- `sql/migrations/V036__extend_agent_for_submission_feedback.sql`：`agent_run.point_id` 可空、场景 CHECK 扩展 `SUBMISSION_FEEDBACK` 并约束反馈运行 `point_id IS NULL`；`agent_draft` 增加目标任务/版本、学生、提交、原始/最终反馈、评价外键与按场景重建的形态/终态 CHECK；新增反馈目标索引。
+- `sql/migrations/V037__seed_assignment_feedback_permissions.sql`：仅向 `student` 授予 `course:task:submit`，仅向 `teacher` 授予 `course:task:grade`、`course:agent:feedback:generate`；`admin` 不获得课程权限。
+
+### 公开接口（Web/Mobile，全部 `no-store`、严格未知字段拒绝）
+
+| 方法与路径 | 权限 | 输入与结果 |
+| --- | --- | --- |
+| `POST/PATCH /api/web/courses/{courseId}/tasks[/{taskId}]` | `course:task:create`/`course:task:update` | 新增 `completionMode`；草稿可改，已发布传入即 `200403`，复制保留、Agent 草稿默认 `SELF_MARK` |
+| `GET /api/web/courses/{courseId}/tasks/{taskId}/submissions` | `course:task:grade` | 分页与 `status=UNSUBMITTED\|SUBMITTED\|EVALUATED` 筛选，返回计数与不含作答正文的学生行 |
+| `GET /api/web/courses/{courseId}/tasks/{taskId}/submissions/{submissionId}` | `course:task:grade` | 单份作答正文、提交/完成时间、最小学生信息与当前评价或 `null` |
+| `POST /api/web/courses/{courseId}/tasks/{taskId}/submissions/{submissionId}/evaluations` | `course:task:grade` | 严格 `{score, feedback}` 首次发布；重复返回 `201004` |
+| `PATCH /api/web/courses/{courseId}/tasks/{taskId}/submissions/{submissionId}/evaluations/{evaluationId}` | `course:task:grade` | 严格 `{version, score, feedback}` 修正；旧版本 `200901`，写修正审计且不改提交/完成时间 |
+| `POST /api/web/courses/{courseId}/agent/feedback-generations` | `course:agent:feedback:generate` 且 `course:task:grade` | 严格 `{taskId, submissionId}`；仅返回该份作答生成的 `PENDING` 反馈草案与证据，不返回分数 |
+| `POST /api/web/courses/{courseId}/agent/feedback-drafts/{draftId}/confirm` | `course:agent:feedback:generate` 且 `course:task:grade` | 严格 `{score, feedback}`；同事务确认草案、首次发布评价与两类审计，返回评价 |
+| `POST /api/web/courses/{courseId}/agent/feedback-drafts/{draftId}/reject` | `course:agent:feedback:generate` | 仅本人草案，幂等拒绝，不改正式评价 |
+| `POST /api/web/courses/{courseId}/agent/feedback-drafts/{draftId}/regenerate` | `course:agent:feedback:generate` 且 `course:task:grade` | 先使旧待确认反馈草案失效再针对原目标重新生成 |
+| `POST /api/mobile/courses/{courseId}/tasks/{taskId}/submissions` | `course:task:submit` | 严格 `{content}` 非空且 ≤5000 字符；同事务写提交、完成进度与事件，返回提交与完成信息 |
+| `PUT /api/mobile/courses/{courseId}/tasks/{taskId}/completion` | `course:task:complete` | 自主任务保持原行为；作业型任务在任何状态判断前返回 `201002` |
+| `GET /api/mobile/courses/{courseId}/tasks/{taskId}` | `course:task:query` | 返回 `completionMode`、`canSubmit`、本人 `submission{id,content,submittedAt}` 与已发布 `evaluation{id,score,feedback,publishedAt,updatedAt}`；发布前评价为 `null` |
+
+### 业务错误码与审计
+
+- `CourseErrorCodeConstants` 新增 `201001` 提交已存在、`201002` 完成方式不允许该操作、`201003` 超过截止时间、`201004` 评价已发布；分数越界/反馈为空/内容非法为 HTTP 200 + 业务码 `400`；版本冲突复用 `200901`；撤回复用 `200402`；归档 `200002`；越权/跨课 `403` 并写 `COURSE_ACCESS_DENIED`。
+- `AuditEventType` 新增 `COURSE_TASK_EVALUATION_PUBLISHED`、`COURSE_TASK_EVALUATION_CORRECTED`；审计白名单新增 `evaluationId`、`submissionId`、`studentId`、`score`、`previousScore`、`feedbackChanged`、`evaluationVersion`。反馈草案继续使用 `AGENT_DRAFT_CONFIRMED`/`AGENT_DRAFT_REJECTED`/`AGENT_DRAFT_INVALIDATED`。
+
+### 执行与隔离
+
+- `AgentFeedbackServiceImpl` 复用 `TeacherAgent` 配置（白名单仍仅 `COURSE_EVIDENCE_SEARCH`）、`AgentAccessGuard`、`AgentRuntimeGuard`、`AgentCourseSwitchService`、`RetrievalService`（`RetrievalScope.allCourse()` + `audienceRole=STUDENT`）、`AgentChatGateway`（`task_ref=agent-submission-feedback`）与 `AgentOutputParser.parseFeedback`；输入只含当前任务要求、选中单份作答与学生可见课程证据，不读取其他学生作答或教师专用/跨课资料。
+- 反馈草案确认在课程行锁内复核成员加入时点、任务版本、提交、尚无评价、证据资料版本/可见性/隐藏内容/切片；生成时同一目标新草案使该教师同一课程/任务/提交的旧待确认草案 `INVALIDATED/REGENERATED`。模型输出 `score` 字段或分数/得分/打分等表述按 `400410` 拒绝且不保存草案；模型不可用、超时、证据不足、输出无效或草案失效时保留手写反馈与人工评分路径。
+- 评价发布/修正与反馈确认复用课程全局锁序 `sys_user -> course -> course_member -> sys_session -> course_task -> course_task_assignment -> course_task_progress`；提交与完成同事务、同时间戳，并发提交由课程行锁与唯一约束保证只成功一次；审计失败整单回滚且不在持锁事务内开独立审计事务。
+
 ## 验证入口
 
 从真实身份的页面和 API 判断能否完成业务及拒绝后的可见状态。沿用 CourseTaskDraftPostgresTest、CourseTaskPublishPostgresTest、MobileCourseTaskPostgresTest、CourseAnalyticsPostgresTest 同类测试的真实数据库边界，验证跨角色访问、唯一性、事务失败及重试。对真实模型验证授权工具和来源，对故障采用可控输入验证超时及畸形输出。测试允许等价路径，不断言内部方法调用顺序。按[验收矩阵](agent-acceptance.md)归档。

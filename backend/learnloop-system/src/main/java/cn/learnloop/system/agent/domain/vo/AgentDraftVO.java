@@ -49,6 +49,20 @@ public class AgentDraftVO {
 
     private String taskId;
 
+    private String targetTaskId;
+
+    private Integer targetTaskVersion;
+
+    private String studentId;
+
+    private String submissionId;
+
+    private String originalFeedback;
+
+    private String finalFeedback;
+
+    private String evaluationId;
+
     private String audience;
 
     private String impact;

@@ -1,4 +1,4 @@
-import type { AgentDraft, AgentDraftDecision } from '@/types/agent'
+import type { AgentDraft, AgentDraftDecision, AgentFeedbackDecision } from '@/types/agent'
 import { request } from '@/utils/request'
 
 function basePath(courseId: string): string {
@@ -44,6 +44,49 @@ export function regenerateAgentTaskDraftApi(
 ): Promise<AgentDraft> {
   return request<AgentDraft>({
     url: `${basePath(courseId)}/drafts/${encodeURIComponent(draftId)}/regenerate`,
+    method: 'POST',
+  })
+}
+
+export function generateAgentFeedbackDraftApi(
+  courseId: string,
+  payload: { taskId: string; submissionId: string },
+): Promise<AgentDraft> {
+  return request<AgentDraft>({
+    url: `${basePath(courseId)}/feedback-generations`,
+    method: 'POST',
+    data: payload,
+  })
+}
+
+export function confirmAgentFeedbackDraftApi(
+  courseId: string,
+  draftId: string,
+  payload: { score: number; feedback: string },
+): Promise<AgentFeedbackDecision> {
+  return request<AgentFeedbackDecision>({
+    url: `${basePath(courseId)}/feedback-drafts/${encodeURIComponent(draftId)}/confirm`,
+    method: 'POST',
+    data: payload,
+  })
+}
+
+export function rejectAgentFeedbackDraftApi(
+  courseId: string,
+  draftId: string,
+): Promise<AgentFeedbackDecision> {
+  return request<AgentFeedbackDecision>({
+    url: `${basePath(courseId)}/feedback-drafts/${encodeURIComponent(draftId)}/reject`,
+    method: 'POST',
+  })
+}
+
+export function regenerateAgentFeedbackDraftApi(
+  courseId: string,
+  draftId: string,
+): Promise<AgentDraft> {
+  return request<AgentDraft>({
+    url: `${basePath(courseId)}/feedback-drafts/${encodeURIComponent(draftId)}/regenerate`,
     method: 'POST',
   })
 }

@@ -29,6 +29,8 @@ public class CourseTaskProgressVO {
 
     private String requirement;
 
+    private String completionMode;
+
     private String status;
 
     /** 当前任务截止时间（UTC ISO-8601）；延期后为最新值 */

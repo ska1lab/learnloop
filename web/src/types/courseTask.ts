@@ -6,7 +6,11 @@ export type CourseTaskPriority = 'NORMAL' | 'IMPORTANT' | 'URGENT'
 
 export type CourseTaskRequirement = 'REQUIRED' | 'OPTIONAL'
 
+export type CourseTaskCompletionMode = 'SELF_MARK' | 'SUBMISSION'
+
 export type CourseTaskStatus = 'DRAFT' | 'PUBLISHED' | 'WITHDRAWN'
+
+export type CourseTaskSubmissionStatus = 'UNSUBMITTED' | 'SUBMITTED' | 'EVALUATED'
 
 export interface CourseTaskKnowledgeRef {
   id: string
@@ -48,6 +52,7 @@ export interface CourseTaskListItem {
   taskType: CourseTaskType | null
   priority: CourseTaskPriority
   requirement: CourseTaskRequirement
+  completionMode?: CourseTaskCompletionMode
   dueAt: string | null
   status: CourseTaskStatus
   source: string
@@ -95,6 +100,7 @@ export interface CourseTaskPublishPreview {
   estimatedMinutes: number | null
   priority: CourseTaskPriority
   requirement: CourseTaskRequirement
+  completionMode?: CourseTaskCompletionMode
   dueAt: string | null
   eligibleStudentCount: number
   knowledgePoints: CourseTaskKnowledgeRef[]
@@ -123,6 +129,7 @@ export interface CreateCourseTaskPayload {
   estimatedMinutes?: number | null
   priority?: CourseTaskPriority
   requirement?: CourseTaskRequirement
+  completionMode?: CourseTaskCompletionMode
   dueAt?: string | null
   pointIds?: string[]
 }
@@ -136,6 +143,7 @@ export interface UpdateCourseTaskPayload {
   estimatedMinutes?: number | null
   priority?: CourseTaskPriority
   requirement?: CourseTaskRequirement
+  completionMode?: CourseTaskCompletionMode
   dueAt?: string | null
   pointIds?: string[]
 }
@@ -202,9 +210,96 @@ export interface CourseTaskProgress {
   items: CourseTaskProgressItem[]
 }
 
+export interface CourseTaskSubmissionListItem {
+  studentId: string
+  username: string | null
+  realName: string | null
+  memberStatus: string | null
+  assignedAt: string | null
+  assignmentScope: 'REQUIRED' | 'OPTIONAL' | 'HISTORICAL'
+  status: CourseTaskSubmissionStatus
+  submissionId: string | null
+  submittedAt: string | null
+  completedAt: string | null
+  evaluationId: string | null
+  score: number | null
+  evaluationVersion: number | null
+  evaluationUpdatedAt: string | null
+  overdue: boolean
+}
+
+export interface CourseTaskSubmissionPage {
+  courseId: string
+  taskId: string
+  title: string | null
+  completionMode: CourseTaskCompletionMode
+  taskStatus: CourseTaskStatus
+  readOnly: boolean
+  assignedCount: number
+  unsubmittedCount: number
+  submittedCount: number
+  evaluatedCount: number
+  total: number
+  pageNo: number
+  pageSize: number
+  items: CourseTaskSubmissionListItem[]
+}
+
+export interface CourseTaskEvaluation {
+  id: string
+  taskId: string
+  studentId: string
+  score: number
+  feedback: string
+  version: number
+  publishedAt: string
+  updatedAt: string
+}
+
+export interface CourseTaskSubmissionDetail {
+  courseId: string
+  taskId: string
+  taskTitle: string | null
+  taskInstructions: string | null
+  taskLearningObjective: string | null
+  taskDueAt: string | null
+  completionMode: CourseTaskCompletionMode
+  taskStatus: CourseTaskStatus
+  readOnly: boolean
+  submissionId: string
+  studentId: string
+  username: string | null
+  realName: string | null
+  content: string
+  submittedAt: string | null
+  completedAt: string | null
+  evaluation: CourseTaskEvaluation | null
+}
+
+export interface CourseTaskSubmissionQuery {
+  pageNo?: number
+  pageSize?: number
+  status?: '' | CourseTaskSubmissionStatus
+}
+
+export interface CourseTaskEvaluationPublishPayload {
+  score: number
+  feedback: string
+}
+
+export interface CourseTaskEvaluationCorrectPayload {
+  version: number
+  score: number
+  feedback: string
+}
+
 export const COURSE_TASK_PUBLISH_NOT_READY_CODE = 200401
 export const COURSE_TASK_WITHDRAWN_CODE = 200402
 export const COURSE_TASK_UPDATE_NOT_ALLOWED_CODE = 200403
+export const COURSE_TASK_SUBMISSION_ALREADY_EXISTS_CODE = 201001
+export const COURSE_TASK_COMPLETION_MODE_NOT_ALLOWED_CODE = 201002
+export const COURSE_TASK_SUBMISSION_PAST_DUE_CODE = 201003
+export const COURSE_TASK_EVALUATION_ALREADY_EXISTS_CODE = 201004
 
 export const COURSE_TASK_TYPE_OPTIONS: Array<{ value: CourseTaskType; label: string }> = [
   { value: 'PREVIEW', label: '预习' },
@@ -226,6 +321,14 @@ export const COURSE_TASK_REQUIREMENT_OPTIONS: Array<{
 }> = [
   { value: 'REQUIRED', label: '必做' },
   { value: 'OPTIONAL', label: '选做' },
+]
+
+export const COURSE_TASK_COMPLETION_MODE_OPTIONS: Array<{
+  value: CourseTaskCompletionMode
+  label: string
+}> = [
+  { value: 'SELF_MARK', label: '自主完成（学生自行标记完成/撤销）' },
+  { value: 'SUBMISSION', label: '提交作业（学生仅一次文本提交，教师人工评价）' },
 ]
 
 const TASK_TYPE_LABELS: Record<CourseTaskType, string> = {
@@ -260,6 +363,12 @@ export function formatTaskPriority(priority: CourseTaskPriority | null | undefin
 
 export function formatTaskRequirement(req: CourseTaskRequirement | null | undefined): string {
   return req === 'OPTIONAL' ? '选做' : '必做'
+}
+
+export function formatTaskCompletionMode(
+  mode: CourseTaskCompletionMode | null | undefined,
+): string {
+  return mode === 'SUBMISSION' ? '提交作业' : '自主完成'
 }
 
 export function formatTaskStatus(status: CourseTaskStatus): string {

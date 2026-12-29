@@ -213,6 +213,19 @@ public final class CourseTaskRules {
         return parsed.name();
     }
 
+    public static String normalizeCompletionMode(String raw) {
+        String trimmed = trimToNull(raw);
+        if (trimmed == null) {
+            return cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name();
+        }
+        cn.learnloop.system.course.domain.enums.TaskCompletionMode parsed =
+                cn.learnloop.system.course.domain.enums.TaskCompletionMode.fromCode(trimmed);
+        if (parsed == null) {
+            throw new IllegalArgumentException("任务完成方式参数不正确");
+        }
+        return parsed.name();
+    }
+
     public static String computeCreateRequestHash(String title,
                                                   String taskType,
                                                   String instructions,
@@ -222,6 +235,21 @@ public final class CourseTaskRules {
                                                   String requirement,
                                                   LocalDateTime dueAtUtc,
                                                   Collection<Long> pointIds) {
+        return computeCreateRequestHash(title, taskType, instructions, learningObjective,
+                estimatedMinutes, priority, requirement, dueAtUtc, pointIds,
+                cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name());
+    }
+
+    public static String computeCreateRequestHash(String title,
+                                                  String taskType,
+                                                  String instructions,
+                                                  String learningObjective,
+                                                  Integer estimatedMinutes,
+                                                  String priority,
+                                                  String requirement,
+                                                  LocalDateTime dueAtUtc,
+                                                  Collection<Long> pointIds,
+                                                  String completionMode) {
         TreeSet<Long> sortedPoints = new TreeSet<>();
         if (pointIds != null) {
             for (Long id : pointIds) {
@@ -240,6 +268,11 @@ public final class CourseTaskRules {
                 nullToEmpty(requirement),
                 dueAtUtc == null ? "" : dueAtUtc.toString(),
                 sortedPoints.toString());
+        if (completionMode != null
+                && !cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name()
+                .equals(completionMode)) {
+            canonical = canonical + "\u001f" + completionMode;
+        }
         return sha256Hex(canonical);
     }
 

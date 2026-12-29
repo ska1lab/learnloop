@@ -2,7 +2,7 @@
 
 [正式规格](agent-delivery.md) · [测试入口](agent-engineering.md) · [实验](agent-evaluation.md) · [三端检查](../code-standards.md)
 
-**V01–V08 已登记 MVP-01 受控自动化验证结果（见下文「MVP-01 实施证据」），但真实模型与真实浏览器/H5 联调尚未运行；V09–V32 均未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
+**V01–V08 已登记 MVP-01 受控自动化验证结果（见下文「MVP-01 实施证据」），V09–V13 已登记 MVP-02 受控自动化结果（见「MVP-02 实施证据」）；真实模型与真实浏览器/H5 联调尚未运行；V14–V32 未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
 
 | 场景 | 单元 | 可观察的通过条件 | 证据 |
 | --- | --- | --- | --- |
@@ -55,3 +55,17 @@
 | V06 | 通过（API/PG 自动化） | 拒绝后确认被 `400405` 拦截；重新生成使旧草案 `INVALIDATED/REGENERATED`，同一教师/课程/场景新生成自动淘汰旧 `PENDING` 草案；过期确认/拒绝/重新生成置失效（`EXPIRED`）；退课后 403，重入 `joined_at` 变化置失效（`MEMBER_CHANGED`）；知识点版本变化置 `POINT_CHANGED`；资料撤权即使恢复、换版或解绑知识点置 `SOURCE_CHANGED`，旧草案均不能生效。 | `AgentTaskPostgresTest#confirmationInvalidationSecurityRetryAndRollback`；`agent_draft` 状态/原因与 `sys_audit_log`。 |
 | V07 | 通过（PG 并发/故障注入自动化） | 重复同内容确认返回原任务，异内容 `400405`；两线程并发同内容确认仅 1 条任务；并发确认/拒绝仅一个终态；审计触发器故障时确认返回 503、`updateAccepted=0` 防御路径返回 `400403`，两种情况草案保持 `PENDING` 且无任务/审计残留。 | `AgentTaskPostgresTest#confirmationInvalidationSecurityRetryAndRollback`（`create_idempotency_key=agent-draft-{id}`、行锁与事务回滚）。 |
 | V08 | 部分通过（API/PG/Web 组件自动化；真实模型故障与真实浏览器提示未运行） | 每用户 2 次/分钟限流第 3 次 HTTP 429 且运行记录 `RATE_LIMITED`；同用户并发 HTTP 429 记录 `CONCURRENT`；400ms 超时返回 `400413` 记录 `TIMEOUT`；全局模型停用返回 `400408` 记录 `MODEL_UNAVAILABLE`；课程开关关闭阻止生成/确认/运行中迟到结果且不影响手动创建任务；`agent_run`/`agent_tool_call` 无提示词、要求正文、证据片段或密钥列；Web 组件展示 429 等错误并保留外部手动创建入口，权限不足隐藏 AI 入口。 | `AgentTaskPostgresTest#toolSecurityOutputValidationRuntimeProtectionAndManualPath`；`TaskGenerationSheet.spec.ts`、`CourseTasksView.spec.ts`；未运行原因：真实供应商超时/停用与真实浏览器提示需批准配置。 |
+
+## MVP-02 实施证据（#115）
+
+- **代码版本与基线**：分支 `issue-115`，基于 `main` 的 `1869bb1f2de299016d64e1a4936afa61f5560c7c`（起始 HEAD，含前序 PR #143）；迁移 `V035`、`V036`、`V037`。
+- **环境**：Windows 11 + JDK 21.0.12 + Maven Wrapper；PostgreSQL 17.12（pgvector，隔离临时库）；Redis 本地；受控本地 HTTP Embedding/Chat 替身（非真实供应商）；Web Vitest + Vue TSC；Mobile H5 Vitest + `build:h5`。真实模型供应商调用与真实浏览器/H5 端到端联调未运行（无已批准模型目标/费用授权与浏览器环境），不得以替身结果替代。
+- **自动化命令**：后端定向 `.\backend\mvnw.cmd -f backend/pom.xml -q test "-Dtest=TaskSubmissionEvaluationPostgresTest,AgentTaskPostgresTest,WebCourseTaskEvaluationControllerTest,WebCourseFeedbackAgentControllerTest,FlywayMigrationPostgresTest,MigrationResourcesTest,MobileCourseTaskPostgresTest,CourseTaskDraftPostgresTest,CourseTaskPublishPostgresTest" "-Dsurefire.failIfNoSpecifiedTests=false"`（仅注入 `DB_PASSWORD`）；后端全量 `.\backend\mvnw.cmd -f backend/pom.xml -B test package`（`learnloop-admin` 280 项全部通过并打包）；Web `TaskGradingSheet.spec.ts`、`CourseTaskEditorView.spec.ts`、`agent.spec.ts` 及 `pnpm lint`/`format:check`/`type-check`/`test:unit`（64 文件 512 项）/`build` 通过；Mobile `courseTasks.spec.ts`、`mobileTasks.spec.ts`、`courseDetail.spec.ts` 及 `pnpm build:h5`/`type-check`/`lint`/`test:run`（34 文件 352 项）通过。
+
+| 场景 | 结论 | 操作、预期与实测 | 脱敏证据 / 位置 |
+| --- | --- | --- | --- |
+| V09 | 通过（API/PG + 双端组件自动化；真实 H5 浏览器未运行） | 默认/既有任务 `SELF_MARK` 完成/撤销行为回归不变；`SUBMISSION` 任务创建默认与编辑后发布，已发布 `PATCH completionMode` 返回 `200403`；学生 H5 展示作业模式与 `canComplete=false/canSubmit=true`，`PUT completion` 的 true/false 均在状态机前返回 `201002` 且无进度/事件/提交残留。 | `TaskSubmissionEvaluationPostgresTest#selfMarkUnchangedAndSubmissionModeRejectsManualCompletion`；Web `CourseTaskEditorView.spec.ts`、`TaskGradingSheet.spec.ts`；Mobile `mobileTasks.spec.ts`、`courseDetail.spec.ts`。 |
+| V10 | 通过（API/PG/并发/故障注入自动化；真实 H5 浏览器未运行） | 非空文本一次提交后提交时间与完成时间一致且同事务写进度与 `COMPLETED` 事件；重复/并发（两线程）仅 1 次 `201001` 成功一条记录；事件写入注入失败回滚提交/进度/事件三表零残留；空白与未知 `studentId` 返回 `400`；客户端提交不使用自动重试。 | `TaskSubmissionEvaluationPostgresTest#oneTimeSubmissionAtomicConcurrentAndBoundaries`；Mobile `courseTasks.spec.ts`、`mobileTasks.spec.ts`、`courseDetail.spec.ts`。 |
+| V11 | 通过（API/PG 自动化） | 截止分钟后提交 `201003`、撤回后 `200402`、无分配/教师冒用/跨课返回 `403` 且写 `COURSE_ACCESS_DENIED` 零提交，未设截止可正常提交，截止分钟边界前仍可提交。 | `TaskSubmissionEvaluationPostgresTest#oneTimeSubmissionAtomicConcurrentAndBoundaries`。 |
+| V12 | 部分通过（受控替身+API/PG/Web 组件；真实模型与真实浏览器未运行） | 教师列表按学生区分未提交/已提交/已评价且不返回作答正文；单份详情只含目标作答；AI 只生成文字反馈草案，提示词仅含选中作答与学生可见证据，不含他人作答/教师专用/跨课资料；模型输出分数或 `score` 字段被 `400410` 拒绝且不落草案；人工评分越界/缺失/非整数/反馈为空/未知字段均 `400` 且零评价；手写路径在 AI 故障/撤权后仍可用。 | `AgentTaskPostgresTest#submissionFeedbackDraftConfirmPublishAndIsolation`；`TaskSubmissionEvaluationPostgresTest#teacherGradingAuditAndStudentVisibility`；`AgentOutputParserTest`；Web `TaskGradingSheet.spec.ts`；未运行原因：无已批准真实模型与真实浏览器环境。 |
+| V13 | 通过（API/PG + 双端组件自动化；真实双端浏览器未运行） | 评价发布前学生 `evaluation=null`、发布后仅本人可见且另一学生仍为 `null`；首次重复发布 `201004`；旧版本修正 `200901` 不覆盖，成功修正递增版本并写 `COURSE_TASK_EVALUATION_CORRECTED`（含前值/分数/是否改反馈，不含正文），提交/完成时间与进度版本保持不变；发布审计不含正文；AI 确认同事务写评价、草案与两类审计，来源撤权后草案失效 `400402` 且不写评价；归档课程读取只读、写入 `200002`。 | `TaskSubmissionEvaluationPostgresTest#teacherGradingAuditAndStudentVisibility`；`AgentTaskPostgresTest#submissionFeedbackDraftConfirmPublishAndIsolation`；Web `TaskGradingSheet.spec.ts`；Mobile `mobileTasks.spec.ts`、`courseDetail.spec.ts`。 |

@@ -45,6 +45,8 @@ public class CourseTaskPublishPreviewVO {
 
     private String requirement;
 
+    private String completionMode;
+
     /** UTC ISO-8601 minute-start or null */
     private String dueAt;
 

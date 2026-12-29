@@ -1,6 +1,6 @@
 # M2 课程数据模型与迁移
 
-> **M2.1（4 张表）、M2.2（2 张知识点表）、M2.3（6 张任务表）与 M2.4（2 张学情快照表，含 T11 P1 趋势、待关注与受控导出）均已实现**。V007–V022 的迁移与权限见下文（V019 补充教师撤回/进度查询权限，V020 仅补充学情统计/本人概览权限种子，V021 创建快照两表与不可变触发器且不改变权限，V022 仅新增并授予教师 `course:analytics:export` 权限）。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
+> **M2.1（4 张表）、M2.2（2 张知识点表）、M2.3（6 张任务表）与 M2.4（2 张学情快照表，含 T11 P1 趋势、待关注与受控导出）均已实现**。V007–V022 的迁移与权限见下文（V019 补充教师撤回/进度查询权限，V020 仅补充学情统计/本人概览权限种子，V021 创建快照两表与不可变触发器且不改变权限，V022 仅新增并授予教师 `course:analytics:export` 权限）。M4 MVP-01/02 追加 V033–V037（Agent 表/权限、任务完成方式与提交/评价两表、Agent 反馈扩展及权限）；全量断言当前为 `V001–V037` 37 次迁移，`admin=26`、`teacher=65`、`student=25`（详见 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java)）。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
 
 ## 关系与存储约定
 
@@ -80,6 +80,17 @@ erDiagram
 
 两张表均挂 `BEFORE UPDATE OR DELETE` 触发器拒绝修改和删除，历史快照不可变且不参与会话/审计留存清理。`summary` 冻结课程标签、概览、到期四项、状态分布与低完成率任务；明细按维度保存当时的学生标签/状态/分配与进度事实（含 `joinedAt`/`assignedAt`/查看时间）、任务标签与指标、知识点完整路径与状态。空课程保留快照头、零计数与 `null` 比例，不写明细行。写入只由带口径版本 `M2.4-v1` 的强类型载荷序列化。升级补建器扫描仍为 `ARCHIVED` 且无任何快照的课程，每课独立事务并在课程行锁内重查后写 `UPGRADE_BASELINE` 序号 1；失败仅记脱敏日志并回滚该课，多次启动/并发由课程锁与唯一索引兜底。按[学情快照决策](../adr/0006-course-archive-snapshot.md)保存当时的必要展示标签、计数和计算依据，历史读取和导出的当前资格复核与可见范围见[学情统计](course-analytics.md#归档与恢复)。
 
+## M4 作业与评价扩展（MVP-02 #115 已实现）
+
+[V035](../../sql/migrations/V035__extend_course_task_for_submission_evaluation.sql) 为 `course_task` 增加 `completion_mode`（`SELF_MARK`/`SUBMISSION`，默认 `SELF_MARK`）并创建 `course_task_submission`、`course_task_evaluation`；[V036](../../sql/migrations/V036__extend_agent_for_submission_feedback.sql) 扩展 `agent_run` 与 `agent_draft` 支持 `SUBMISSION_FEEDBACK` 反馈草案（`point_id` 可空、目标/证据/评价关联与按场景 CHECK）；[V037](../../sql/migrations/V037__seed_assignment_feedback_permissions.sql) 仅向 `student` 授予 `course:task:submit`、仅向 `teacher` 授予 `course:task:grade` 与 `course:agent:feedback:generate`。
+
+| 表 | 主要列 | 关键约束与访问路径 |
+| --- | --- | --- |
+| `course_task_submission` | `id, course_id, task_id, student_id, content, submitted_at` | `(course_id, task_id, student_id)` 唯一且复合外键指向 `course_task_assignment`，`(course_id, id)` 唯一供评价/草案引用；`content` 去空白非空 ≤5000；`submitted_at` UTC 微秒时间戳。 |
+| `course_task_evaluation` | `id, course_id, task_id, student_id, score, feedback, version, published_by, published_at, updated_by, updated_at` | `(course_id, task_id, student_id)` 唯一且外键指向正式提交，`(course_id, id)` 唯一供草案引用；`score` 0–100 整数 CHECK、`feedback` 非空 ≤5000、`version>=1`；首次发布与修正均保留原发布时间。 |
+| `agent_draft`（扩展） | 增加 `target_task_id, target_task_version, student_id, submission_id, original_feedback, final_feedback, evaluation_id` | 旧任务生成字段按场景可空；反馈场景必须绑定任务/版本/学生/提交与原始反馈，`task_id/final_title/final_instructions` 为空；终态约束保证 `ACCEPTED` 反馈绑定 `evaluation_id` 与 `final_feedback`、`REJECTED`/`INVALIDATED` 形态独立；新增同教师/课程/任务/提交失效查询索引。 |
+| `agent_run`（扩展） | `point_id` 可空、`scene` 加入 `SUBMISSION_FEEDBACK` | 检查约束保证任务生成场景 `point_id IS NOT NULL`、反馈场景 `point_id IS NULL`；运行记录仍只含脱敏统计，不存提示词/作答/反馈正文。 |
+
 ## 教学时间
 
 - 开课、结课日期用 `DATE`。时间点用 UTC 语义的无时区 `TIMESTAMP` 与 `LocalDateTime`，接口用 UTC ISO 8601。显式转换，不依赖数据库会话或 JVM 的本地时区。
@@ -102,7 +113,10 @@ erDiagram
 - `#80`（M2.4 T10）已落地 [V020__seed_course_analytics_permissions.sql](../../sql/migrations/V020__seed_course_analytics_permissions.sql)（仅向 `teacher` 幂等授予 `course:analytics:query`、向 `student` 幂等授予 `course:analytics:me`；不授予 `admin`，不添加通配符或 `course:analytics:export`，不新增/修改表结构、列或索引，不创建快照表）。实时统计只读复用 M2.1–M2.3 现有表，`REPEATABLE READ` 只读事务保证单一 `asOf` 下总量与明细一致。
 - `#81`（M2.4 T11 P0）已落地 [V021__create_course_analytics_snapshot_tables.sql](../../sql/migrations/V021__create_course_analytics_snapshot_tables.sql)（创建 `course_analytics_snapshot`、`course_analytics_snapshot_detail`、同课序号/复合归属唯一键、基线部分唯一索引与拒绝更新的触发器；不修改权限，不含 `course:analytics:export`）。正常归档钩子、升级补建启动器与快照读取已接入。
 - `#81`（M2.4 T11 P1）已落地 [V022__seed_course_analytics_export_permission.sql](../../sql/migrations/V022__seed_course_analytics_export_permission.sql)（仅新增 `course:analytics:export` 并授予 `teacher`，`ON CONFLICT DO NOTHING` 幂等；不新增表/列/索引，不授 `admin`/`student`；导出同时校验 `course:analytics:export` 与 `course:analytics:query`）。趋势/待关注只读复用现有表与快照 JSONB，导出不落库文件；`COURSE_ANALYTICS_EXPORTED` 安全审计使用现有审计表与白名单。
+- M3 E02–E10 已落地 V023–V032（AI 模型/资料/索引/问答与治理权限，详见 [rag-engineering.md](rag-engineering.md)）。
+- M4 MVP-01 `#114` 已落地 [V033__create_agent_tables.sql](../../sql/migrations/V033__create_agent_tables.sql) 与 [V034__seed_agent_permissions.sql](../../sql/migrations/V034__seed_agent_permissions.sql)（课程开关、运行、工具、统一草案/证据与教师任务生成权限，详见 [agent-engineering.md](agent-engineering.md)）。
+- M4 MVP-02 `#115` 已落地 V035–V037（任务完成方式与提交/评价两表、Agent 反馈场景扩展、提交/批改/反馈生成权限，详见上文与 [agent-assignments.md](agent-assignments.md)）；不改动已发布 V001–V034。
 
 1. 空库执行扩展初始化及全部迁移，重复启动应无新增迁移。使用 V006 及 V012 存量库验证升级，保留 M1 与 M2.1 数据。检查 JAR 内迁移资源。
 2. M2.4 对升级时仍已归档且缺少当前批次快照的课程，按可得数据幂等生成 `UPGRADE_BASELINE`。展示及导出标明“升级时补建”与采集时间，无法还原的历史事实不能推算成原始归档结果。正常归档使用 `ARCHIVE`。
-3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（当前为 22 次迁移、`V001 → V022` 21 次迁移、`V006 → V022` 16 次迁移、`V012 → V022` 10 次迁移、`V015 → V022` 7 次迁移、`V017 → V022` 5 次迁移；`admin`=14、`teacher`=40、`student`=14 且教师含 `course:analytics:export`、管理员无 `course:` 权限、无通配符；快照两表存在且带不可变触发器）。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 核对类路径打包资源完整包含 `V001–V022`。演示数据单独初始化，见[验收方案](course-acceptance.md)。
+3. 更新 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java) 中固定的迁移次数和权限总数断言，分别验证 M1 基线和新增结构、精确授权与重复执行结果（M2 阶段为 22 次迁移；当前含 V023–V037 后全量为 37 次迁移、`V001 → V037` 36 次迁移、`V006 → V037` 31 次迁移、`V012 → V037` 25 次迁移、`V015 → V037` 22 次迁移、`V017 → V037` 20 次迁移、`V022 → V037` 15 次迁移；`admin`=26、`teacher`=65、`student`=25，管理员无 `course:` 权限、无通配符；快照两表存在且带不可变触发器）。[MigrationResourcesTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/MigrationResourcesTest.java) 核对类路径打包资源完整包含 `V001–V037`。演示数据单独初始化，见[验收方案](course-acceptance.md)。

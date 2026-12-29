@@ -22,4 +22,8 @@ public class MobileTaskDetailVO extends MobileTaskSummaryVO {
     private Integer estimatedMinutes;
 
     private List<MobileTaskKnowledgeRefVO> knowledgePoints = new ArrayList<>();
+
+    private MobileTaskSubmissionVO submission;
+
+    private MobileTaskEvaluationVO evaluation;
 }

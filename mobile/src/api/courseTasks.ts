@@ -4,6 +4,8 @@ export type MobileTaskScope = 'REQUIRED' | 'OPTIONAL' | 'HISTORICAL'
 
 export type MobileTaskRequirement = 'REQUIRED' | 'OPTIONAL'
 
+export type MobileTaskCompletionMode = 'SELF_MARK' | 'SUBMISSION'
+
 export type MobileTaskPriority = 'URGENT' | 'IMPORTANT' | 'NORMAL'
 
 export type MobileTaskType = 'PREVIEW' | 'STUDY' | 'REVIEW' | 'PRACTICE' | 'OTHER'
@@ -29,6 +31,7 @@ export interface MobileTaskSummary {
   taskType: MobileTaskType | string
   priority: MobileTaskPriority | string
   requirement: MobileTaskRequirement | string
+  completionMode?: MobileTaskCompletionMode | string
   assignmentScope: MobileTaskScope
   dueAt: string | null
   completed: boolean
@@ -43,7 +46,22 @@ export interface MobileTaskSummary {
   viewed: boolean
   overdue: boolean
   canComplete: boolean
+  canSubmit?: boolean
   readOnly: boolean
+}
+
+export interface MobileTaskSubmission {
+  id: string
+  content: string
+  submittedAt: string | null
+}
+
+export interface MobileTaskEvaluation {
+  id: string
+  score: number
+  feedback: string
+  publishedAt: string | null
+  updatedAt: string | null
 }
 
 export interface MobileTaskKnowledgeRef {
@@ -57,6 +75,8 @@ export interface MobileTaskDetail extends MobileTaskSummary {
   learningObjective: string | null
   estimatedMinutes: number | null
   knowledgePoints: MobileTaskKnowledgeRef[]
+  submission?: MobileTaskSubmission | null
+  evaluation?: MobileTaskEvaluation | null
 }
 
 export interface MobileTaskListCounts {
@@ -117,7 +137,21 @@ export interface MobileTaskProgressEvent {
 
 export interface MobileTaskProgressEventList {
   taskId: string
+  completionMode?: MobileTaskCompletionMode | string
   events: MobileTaskProgressEvent[]
+}
+
+export interface MobileTaskSubmissionResult {
+  submission: MobileTaskSubmission
+  completed: boolean
+  completedAt: string | null
+  progressState: MobileTaskProgressState
+  overdue: boolean
+  progressVersion: number
+  viewed: boolean
+  canComplete: boolean
+  canSubmit: boolean
+  readOnly: boolean
 }
 
 export interface MobileTaskListFilters {
@@ -184,10 +218,19 @@ export function formatTaskProgressState(state?: string | null): string {
   return PROGRESS_STATE_LABELS[state as MobileTaskProgressState] ?? state
 }
 
-export function formatTaskEventType(eventType?: string | null): string {
+export function formatTaskEventType(
+  eventType?: string | null,
+  completionMode?: string | null,
+): string {
   if (!eventType)
     return ''
+  if (completionMode === 'SUBMISSION' && eventType === 'COMPLETED')
+    return '提交作业'
   return EVENT_TYPE_LABELS[eventType] ?? eventType
+}
+
+export function formatTaskCompletionMode(completionMode?: string | null): string {
+  return completionMode === 'SUBMISSION' ? '提交作业' : '自主完成'
 }
 
 export function isOverdueTaskState(state?: string | null): boolean {
@@ -292,5 +335,19 @@ export function fetchMobileTaskProgressEventsApi(
     url: `/api/mobile/courses/${encodeURIComponent(courseId)}/tasks/${encodeURIComponent(taskId)}/progress-events`,
     method: 'GET',
     hideErrorToast: true,
+  })
+}
+
+export function submitMobileTaskSubmissionApi(
+  courseId: string,
+  taskId: string,
+  content: string,
+): Promise<MobileTaskSubmissionResult> {
+  return http<MobileTaskSubmissionResult>({
+    url: `/api/mobile/courses/${encodeURIComponent(courseId)}/tasks/${encodeURIComponent(taskId)}/submissions`,
+    method: 'POST',
+    data: { content },
+    hideErrorToast: true,
+    idempotentRetry: false,
   })
 }
