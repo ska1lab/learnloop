@@ -26,6 +26,7 @@ public class AgentOutputParser {
     public static final String ERROR_CITATIONS_INVALID = "CITATIONS_INVALID";
     public static final String ERROR_TOOL_INVALID = "TOOL_ARGUMENTS_INVALID";
     public static final String ERROR_FEEDBACK_INVALID = "FEEDBACK_INVALID";
+    public static final String ERROR_PLAN_INVALID = "PLAN_INVALID";
 
     private static final Pattern SCORE_SUGGESTION_PATTERN = Pattern.compile(
             "(?i)("
@@ -63,6 +64,17 @@ public class AgentOutputParser {
                                String errorCode) {
         public boolean valid() {
             return type != ActionType.INVALID;
+        }
+    }
+
+    public record PlanItemAction(Long id, java.time.LocalDate date, String content, int estimatedMinutes,
+                                 String type, Long taskId, Long pointId) {
+    }
+
+    public record PlanResult(String action, ToolAction tool, String reason, boolean noAdjustment,
+                             List<PlanItemAction> items, String errorCode) {
+        public boolean valid() {
+            return !"invalid".equals(action);
         }
     }
 
@@ -122,6 +134,149 @@ public class AgentOutputParser {
             case "insufficient_evidence" -> parseInsufficient(root);
             default -> invalid(ERROR_ACTION_INVALID);
         };
+    }
+
+    public PlanResult parsePlan(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return invalidPlan(ERROR_UNPARSEABLE);
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(raw.strip());
+        } catch (RuntimeException ex) {
+            return invalidPlan(ERROR_UNPARSEABLE);
+        }
+        if (root == null || !root.isObject()) {
+            return invalidPlan(ERROR_UNPARSEABLE);
+        }
+        JsonNode actionNode = root.get("action");
+        if (actionNode == null || !actionNode.isString()) {
+            return invalidPlan(ERROR_ACTION_INVALID);
+        }
+        String action = actionNode.asString().strip().toLowerCase(Locale.ROOT);
+        return switch (action) {
+            case "tool" -> {
+                ParsedAction parsed = parseTool(root);
+                yield new PlanResult("tool", parsed.tool(), null, false, List.of(), parsed.errorCode());
+            }
+            case "plan" -> parsePlanFinal(root);
+            case "insufficient_evidence" -> onlyKeys(root, Set.of("action"))
+                    ? new PlanResult("insufficient", null, null, false, List.of(), null)
+                    : invalidPlan(ERROR_FIELD_INVALID);
+            default -> invalidPlan(ERROR_ACTION_INVALID);
+        };
+    }
+
+    private PlanResult parsePlanFinal(JsonNode root) {
+        if (!onlyKeys(root, Set.of("action", "reason", "noAdjustment", "items"))) {
+            return invalidPlan(ERROR_FIELD_INVALID);
+        }
+        JsonNode reasonNode = root.get("reason");
+        if (reasonNode == null || !reasonNode.isString()) {
+            return invalidPlan(ERROR_PLAN_INVALID);
+        }
+        String reason = reasonNode.asString().strip();
+        if (reason.isEmpty() || reason.length() > 1000) {
+            return invalidPlan(ERROR_PLAN_INVALID);
+        }
+        boolean noAdjustment = false;
+        JsonNode noAdjustmentNode = root.get("noAdjustment");
+        if (noAdjustmentNode != null) {
+            if (!noAdjustmentNode.isBoolean()) {
+                return invalidPlan(ERROR_PLAN_INVALID);
+            }
+            noAdjustment = noAdjustmentNode.asBoolean();
+        }
+        JsonNode itemsNode = root.get("items");
+        if (noAdjustment) {
+            if (itemsNode != null && (!itemsNode.isArray() || !itemsNode.isEmpty())) {
+                return invalidPlan(ERROR_PLAN_INVALID);
+            }
+            return new PlanResult("plan", null, reason, true, List.of(), null);
+        }
+        if (itemsNode == null || !itemsNode.isArray() || itemsNode.isEmpty() || itemsNode.size() > 50) {
+            return invalidPlan(ERROR_PLAN_INVALID);
+        }
+        List<PlanItemAction> items = new ArrayList<>();
+        for (JsonNode node : itemsNode) {
+            PlanItemAction item = parsePlanItem(node);
+            if (item == null) {
+                return invalidPlan(ERROR_PLAN_INVALID);
+            }
+            items.add(item);
+        }
+        return new PlanResult("plan", null, reason, false, items, null);
+    }
+
+    private PlanItemAction parsePlanItem(JsonNode node) {
+        if (node == null || !node.isObject()
+                || !onlyKeys(node, Set.of("id", "date", "content", "estimatedMinutes", "type", "taskId", "pointId"))) {
+            return null;
+        }
+        Long id = optionalPositiveLong(node.get("id"));
+        if (node.has("id") && id == null) {
+            return null;
+        }
+        JsonNode dateNode = node.get("date");
+        JsonNode contentNode = node.get("content");
+        JsonNode minutesNode = node.get("estimatedMinutes");
+        JsonNode typeNode = node.get("type");
+        if (dateNode == null || !dateNode.isString()
+                || contentNode == null || !contentNode.isString()
+                || minutesNode == null || !minutesNode.isIntegralNumber() || !minutesNode.canConvertToInt()
+                || typeNode == null || !typeNode.isString()) {
+            return null;
+        }
+        String content = contentNode.asString().strip();
+        if (content.isEmpty() || content.length() > 500) {
+            return null;
+        }
+        int minutes = minutesNode.asInt();
+        if (minutes < 1 || minutes > 1440) {
+            return null;
+        }
+        java.time.LocalDate date;
+        try {
+            date = java.time.LocalDate.parse(dateNode.asString().strip());
+        } catch (RuntimeException ex) {
+            return null;
+        }
+        String type = typeNode.asString().strip();
+        Long taskId = optionalPositiveLong(node.get("taskId"));
+        Long pointId = optionalPositiveLong(node.get("pointId"));
+        if (node.has("taskId") && taskId == null) {
+            return null;
+        }
+        if (node.has("pointId") && pointId == null) {
+            return null;
+        }
+        if ("TASK".equals(type)) {
+            if (taskId == null || pointId != null) {
+                return null;
+            }
+        } else if ("POINT".equals(type)) {
+            if (pointId == null || taskId != null) {
+                return null;
+            }
+        } else {
+            return null;
+        }
+        return new PlanItemAction(id, date, content, minutes, type, taskId, pointId);
+    }
+
+    private static Long optionalPositiveLong(JsonNode node) {
+        if (node == null) {
+            return null;
+        }
+        if (!node.isIntegralNumber() || !node.canConvertToLong()) {
+            return null;
+        }
+        long value = node.asLong();
+        return value > 0 ? value : null;
+    }
+
+    private static PlanResult invalidPlan(String errorCode) {
+        return new PlanResult("invalid", null, null, false, List.of(), errorCode);
     }
 
     private ParsedAction parseTool(JsonNode root) {

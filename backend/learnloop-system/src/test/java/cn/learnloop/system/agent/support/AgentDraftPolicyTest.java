@@ -51,5 +51,22 @@ class AgentDraftPolicyTest {
 
         assertNull(profiles.resolve("STUDENT", AgentScene.TASK_GENERATION));
         assertFalse(profiles.isToolAllowed(null, AgentToolName.COURSE_EVIDENCE_SEARCH));
+
+        AgentProfile planGen = profiles.resolve("STUDENT", AgentScene.PLAN_GENERATION);
+        assertNotNull(planGen);
+        assertEquals("StudentAgent", planGen.agentName());
+        assertTrue(profiles.isToolAllowed(planGen, AgentToolName.COURSE_TASK_QUERY));
+        assertTrue(profiles.isToolAllowed(planGen, AgentToolName.KNOWLEDGE_POINT_QUERY));
+        assertFalse(profiles.isToolAllowed(planGen, AgentToolName.MY_EVALUATION_QUERY));
+        assertFalse(profiles.isToolAllowed(planGen, AgentToolName.COURSE_EVIDENCE_SEARCH));
+
+        AgentProfile planAdjust = profiles.resolve("STUDENT", AgentScene.PLAN_ADJUSTMENT);
+        assertNotNull(planAdjust);
+        for (AgentToolName tool : java.util.List.of(AgentToolName.COURSE_TASK_QUERY,
+                AgentToolName.KNOWLEDGE_POINT_QUERY, AgentToolName.MY_EVALUATION_QUERY,
+                AgentToolName.AUTHORIZED_MISTAKE_READ, AgentToolName.STUDY_PLAN_QUERY)) {
+            assertTrue(profiles.isToolAllowed(planAdjust, tool), tool.name());
+        }
+        assertNull(profiles.resolve("TEACHER", AgentScene.PLAN_GENERATION));
     }
 }

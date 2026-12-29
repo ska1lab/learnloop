@@ -116,6 +116,47 @@ class AgentOutputParserTest {
     }
 
     @Test
+    void parsesStudyPlanActionsStrictly() {
+        var plan = parser.parsePlan("""
+                {"action":"plan","reason":"按截止安排","noAdjustment":false,
+                 "items":[{"id":7,"date":"2026-12-30","content":"复习","estimatedMinutes":30,
+                           "type":"TASK","taskId":12},{"date":"2026-12-31","content":"整理",
+                           "estimatedMinutes":20,"type":"POINT","pointId":5}]}
+                """);
+        assertTrue(plan.valid());
+        assertEquals("plan", plan.action());
+        assertFalse(plan.noAdjustment());
+        assertEquals(2, plan.items().size());
+        assertEquals(7L, plan.items().getFirst().id());
+        assertEquals(java.time.LocalDate.of(2026, 12, 30), plan.items().getFirst().date());
+        assertEquals(12L, plan.items().getFirst().taskId());
+        assertEquals(5L, plan.items().get(1).pointId());
+
+        var noAdjustment = parser.parsePlan("{\"action\":\"plan\",\"reason\":\"无需调整\",\"noAdjustment\":true}");
+        assertTrue(noAdjustment.valid());
+        assertTrue(noAdjustment.noAdjustment());
+        assertTrue(noAdjustment.items().isEmpty());
+
+        var tool = parser.parsePlan("""
+                {"action":"tool","tool":"course_task_query","arguments":{"query":"*"}}
+                """);
+        assertEquals("tool", tool.action());
+        assertTrue(tool.tool().validArguments());
+
+        for (String invalid : List.of(
+                "not-json",
+                "{\"action\":\"plan\",\"reason\":\"\",\"items\":[]}",
+                "{\"action\":\"plan\",\"reason\":\"r\",\"noAdjustment\":true,\"items\":[{\"date\":\"2026-12-30\",\"content\":\"c\",\"estimatedMinutes\":1,\"type\":\"POINT\",\"pointId\":1}]}",
+                "{\"action\":\"plan\",\"reason\":\"r\",\"items\":[]}",
+                "{\"action\":\"plan\",\"reason\":\"r\",\"items\":[{\"date\":\"2026-12-30\",\"content\":\"c\",\"estimatedMinutes\":1,\"type\":\"TASK\",\"pointId\":1}]}",
+                "{\"action\":\"plan\",\"reason\":\"r\",\"items\":[{\"date\":\"bad\",\"content\":\"c\",\"estimatedMinutes\":1,\"type\":\"POINT\",\"pointId\":1}]}",
+                "{\"action\":\"plan\",\"reason\":\"r\",\"items\":[{\"date\":\"2026-12-30\",\"content\":\"c\",\"estimatedMinutes\":0,\"type\":\"POINT\",\"pointId\":1}]}",
+                "{\"action\":\"plan\",\"reason\":\"r\",\"items\":[{\"date\":\"2026-12-30\",\"content\":\"c\",\"estimatedMinutes\":1,\"type\":\"POINT\",\"pointId\":1}],\"extra\":1}")) {
+            assertFalse(parser.parsePlan(invalid).valid(), invalid);
+        }
+    }
+
+    @Test
     void parsesInsufficientAndRejectsMalformedOutput() {
         assertEquals(AgentOutputParser.ActionType.INSUFFICIENT_EVIDENCE,
                 parser.parse("{\"action\":\"insufficient_evidence\"}", 1).type());

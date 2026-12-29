@@ -357,6 +357,14 @@ function clearCourseView() {
           <text class="text-15px font-600">学习记录</text>
           <text class="text-13px text-[#176956]">私人笔记与错题 ›</text>
         </navigator>
+        <navigator
+          v-if="authStore.user?.permissions?.includes('course:plan:manage')"
+          :url="`/pages/course/study-plan?courseId=${encodeURIComponent(courseId)}`"
+          class="ll-card mb-3 flex items-center justify-between p-4" data-testid="course-study-plan"
+        >
+          <text class="text-15px font-600">学习计划</text>
+          <text class="text-13px text-[#176956]">七天计划与 AI 调整 ›</text>
+        </navigator>
         <view class="ll-card mb-3 p-4">
           <view class="mb-2 text-14px text-[#17211f] font-600">
             课程简介与目标

@@ -33,6 +33,16 @@ public class AgentProfileRegistry {
         if ("STUDENT".equals(memberRole) && (scene == AgentScene.NOTE_ORGANIZE || scene == AgentScene.MISTAKE_ANALYZE)) {
             return new AgentProfile("StudentAgent", AgentRole.STUDENT, scene, Set.of());
         }
+        if ("STUDENT".equals(memberRole) && scene == AgentScene.PLAN_GENERATION) {
+            return new AgentProfile("StudentAgent", AgentRole.STUDENT, scene,
+                    EnumSet.of(AgentToolName.COURSE_TASK_QUERY, AgentToolName.KNOWLEDGE_POINT_QUERY));
+        }
+        if ("STUDENT".equals(memberRole) && scene == AgentScene.PLAN_ADJUSTMENT) {
+            return new AgentProfile("StudentAgent", AgentRole.STUDENT, scene,
+                    EnumSet.of(AgentToolName.COURSE_TASK_QUERY, AgentToolName.KNOWLEDGE_POINT_QUERY,
+                            AgentToolName.MY_EVALUATION_QUERY, AgentToolName.AUTHORIZED_MISTAKE_READ,
+                            AgentToolName.STUDY_PLAN_QUERY));
+        }
         return null;
     }
 
