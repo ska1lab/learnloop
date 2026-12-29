@@ -5,13 +5,56 @@
 | 已认证操作 | 应用边界 | 写入与约束 |
 | --- | --- | --- |
 | 发起七种助手请求之一 | 课程、操作、目标、必要输入和本次授权。返回可编辑草案、影响及依据或明确失败原因 | [运行记录](agent-execution.md)与[统一草案](agent-confirmation.md)分离。角色从当前身份取得，模型不可写业务 |
-| 确认或拒绝 | 草案标识、决定、允许修改的字段和预期目标版本。返回决定与成果标识 | 一个终态，按当前权限防重。确认时写入业务及必要审计 |
+| 确认或拒绝 | 草案标识、决定、允许修改的字段和预期目标版本。返回决定与成果标识 | 一个终态，按当前权限防重。确认时写入业务及必要审计；确认与重新生成在同一事务重验有效期、成员加入时点、知识点版本、资料版本/可见性/隐藏内容/活动切片/知识点关联 |
 | 提交作答、发布或修正评价 | 扩展 M2 任务完成方式，沿用任务分配及课程范围 | [提交与评价](agent-assignments.md)独立存储，提交与完成原子写入 |
 | 维护学习记录 | 同一套本人列表、详情和增删改接口，按类型校验 | [统一记录](agent-learning-records.md)按所属学生和课程隔离 |
 | 制定、调整与完成 | 当前计划、计划项、调整依据及差异 | [七天计划](agent-study-plan.md)保证单一生效和已完成保护，调整证据可复用确认记录 |
 | 共享、查询进度与配置 | 本人选择当前计划，教师端只读必要汇总。课程负责人维护开关 | [授权](agent-security.md)在读取时核对，避免写入历史快照。教师最近摘要可关联已采纳成果 |
 
 遵循[统一 API](api-contract.md)及[权限模型](auth-permission.md)。Web、H5 沿用各自请求封装。校验失败、无权限、限流、停用或超时均返回可理解原因，不暴露私人内容。禁止未接入的工具通过模拟数据对外开放。
+
+## MVP-01 已实现范围（#114）
+
+已落地教师任务生成至 M2 草稿确认的后端、Web、迁移与测试；其余六个场景、课程开关设置页/API（MVP-05）、作业/记录/计划/摘要及 Mobile 生产改动未实现。
+
+### 迁移、表与权限
+
+- `sql/migrations/V033__create_agent_tables.sql`：`course_ai_setting`（无行默认开启）、`agent_run`、`agent_tool_call`、`agent_draft`、`agent_draft_evidence`；重建 `ai_invocation_log.purpose` CHECK 加入 `AGENT_GENERATION`、`AGENT_TOOL_RETRIEVAL`。后续场景扩大 `scene` CHECK 时追加迁移。
+- `sql/migrations/V034__seed_agent_permissions.sql`：仅向 `teacher` 授予 `course:agent:task:generate`；确认接口同时要求 `course:task:create`。
+- 运行记录只保存用户、课程、角色、场景、时间、模型/工具次数、工具名与状态（工具名仅按白名单归一化为 `COURSE_EVIDENCE_SEARCH`/`UNKNOWN`）、耗时、终态和脱敏失败码/分类；不保存提示词、教师要求、草案正文、证据片段或密钥。`AGENT_TOOL_RETRIEVAL` 同时记录初始检索与模型请求的工具检索（`task_ref=agent-task-generation`）；`tool_calls`/`tool_rounds` 统计模型发起的只读工具调用。
+
+### 公开接口（Web 教师端，全部 `no-store`、严格未知字段拒绝）
+
+| 方法与路径 | 权限 | 输入与结果 |
+| --- | --- | --- |
+| `POST /api/web/courses/{courseId}/agent/task-generations` | `course:agent:task:generate` | `{pointId, requirement}`；按同课启用知识点与学生可见资料执行受控检索与最多 3 轮只读工具调用，仅保存 `PENDING` 草案与证据快照 |
+| `POST /api/web/courses/{courseId}/agent/drafts/{draftId}/confirm` | `course:agent:task:generate` 且 `course:task:create` | `{title, instructions}`；重验权限、开关、有效期、成员加入时点、知识点版本、资料版本/可见性/隐藏内容/活动切片及资料-知识点关联，同事务写入 `ACCEPTED`、M2 `DRAFT` 任务（`source=AGENT_DRAFT`）与 `AGENT_DRAFT_CONFIRMED` 审计；`updateAccepted` 未命中也抛出冲突回滚任务 |
+| `POST /api/web/courses/{courseId}/agent/drafts/{draftId}/reject` | `course:agent:task:generate` | 仅本人草案；有效 `PENDING -> REJECTED`，幂等重放，写 `AGENT_DRAFT_REJECTED` 审计，不改正式任务；已过期/来源失效则置 `INVALIDATED` 并返回失效错误 |
+| `POST /api/web/courses/{courseId}/agent/drafts/{draftId}/regenerate` | `course:agent:task:generate` | 先事务内使旧 `PENDING` 草案失效（有效来源记 `REGENERATED`，已过期/来源失效记实际原因如 `EXPIRED`/`SOURCE_CHANGED`）并记审计，再复用原知识点与要求生成新草案 |
+
+草案状态仅 `PENDING`、`ACCEPTED`、`REJECTED`、`INVALIDATED`：`ACCEPTED` 同内容重试返回原任务 ID，异内容冲突；`REJECTED`/`INVALIDATED` 不能确认；过期、退课重入（`joined_at` 变化）、知识点版本变化、资料撤权/恢复、换版、隐藏内容变化、切片失效或资料解绑均使旧草案失效并保持失效。同一教师/课程/场景成功生成新草案时自动将其他旧 `PENDING` 草案置 `INVALIDATED/REGENERATED`。课程开关关闭与模型不可用仅阻止确认/生成，不永久失效草案。确认前不写 `course_task`，确认后仅创建草稿，M2 另行发布后学生可见。
+
+### 执行与隔离
+
+- `cn.learnloop.system.agent`：`TeacherAgent`/`StudentAgent` 配置注册表按角色和场景维护只读工具白名单（MVP-01 仅 `TeacherAgent` 的 `COURSE_EVIDENCE_SEARCH`）；应用控制 JSON 动作协议（`tool`/`final`/`insufficient_evidence`），每轮单个只读查询，最多 3 轮工具请求/4 次工具调用，不启用底层自动工具循环。实现类 `AgentTaskServiceImpl`、执行网关 `AgentChatGateway`。
+- 检索复用 `RetrievalService` 与 M3 评测/索引/引用数据，`RetrievalRequest` 新增受众角色参数，Agent 以真实教师成员身份校验、以 `STUDENT` 受众过滤资料（仅 `ALL_COURSE` 且隐藏内容已确认）；旧 M3 问答默认受众=真实成员角色，行为不变。Agent 不创建 `rag_conversation`/`rag_qa_turn`。
+- `AgentAccessGuard` 在受理、每次模型/工具步骤和保存草案/确认前复核 RBAC、会话、成员、课程状态；`AgentRuntimeGuard` 使用 Redis 固定窗口限流（默认每用户每分钟 6 次）与每用户 1/平台 4 并发租约；`AgentChatGateway` 复用 `DynamicAiModelRegistry`/`AiCallExecutor`，总超时 60 秒（`learnloop.agent.*` 可配）。限流/并发返回 HTTP 429，超时/模型停用/课程停用/输出无效返回明确业务错误并落脱敏运行记录；Redis 依赖故障返回 HTTP 503 并记录 `DEPENDENCY_UNAVAILABLE`（不伪装为限流/并发）。
+- 任务草稿写入经 `CourseTaskService.createAgentDraft` 在确认事务内调用，复用课程全局锁序 `sys_user -> course -> course_member -> sys_session -> course_task`。
+
+### 业务错误码（`AgentErrorCodeConstants`，400xxx）
+
+`400401` 草案不存在或不可访问、`400402` 草案已失效、`400403` 状态冲突、`400404` 已过期、`400405` 已作出不同决定、`400407` 课程助手停用、`400408` 模型不可用、`400409` 依据不足拒答、`400410` 模型输出无效、`400411` 工具未授权/参数越权、`400412` 工具轮数上限、`400413` 超时、`400416` 运行失败。输入参数校验沿用 HTTP 200 + 业务码 400；HTTP 429/403/503 分别由限流并发、双重权限/资源越界、依赖故障返回。
+
+### Web 接入
+
+- `web/src/api/agent.ts`、`web/src/types/agent.ts`、`web/src/components/courses/TaskGenerationSheet.vue` 与 `CourseTasksView.vue` 的「AI 生成任务」入口：选择启用知识点、输入要求、预览并编辑标题/说明、查看资料受众/可见范围与原文出处、确认/拒绝/重新生成；确认后跳转现有 M2 任务编辑器补齐字段并另行发布。确认/拒绝/重新生成遇到失效类业务错误时本地草案切换为失效并禁用按钮；切换课程重置本地草案；手动新建/编辑/发布路径保持不变，入口需同时具备 `course:agent:task:generate` 与 `course:task:create`。
+- `SystemAiMonitoringView.vue` 增加两种新调用用途的中文标签。
+
+### 验证记录
+
+- 后端定向：`.\backend\mvnw.cmd -f backend/pom.xml -q test "-Dtest=AgentOutputParserTest,AgentDraftPolicyTest,WebCourseAgentControllerTest,FlywayMigrationPostgresTest,MigrationResourcesTest,AgentTaskPostgresTest,RagGovernancePostgresTest" "-Dsurefire.failIfNoSpecifiedTests=false"`（环境：PostgreSQL 17 + pgvector、Redis 本地，受控 HTTP 模型替身；`DB_PASSWORD` 由本地 `.env.local` 注入，勿导出演示数据环境变量污染测试）。
+- 后端全量：`.\backend\mvnw.cmd -f backend/pom.xml -B test package`（learnloop-admin 272 项通过）；Web：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（63 文件 508 项通过）、`pnpm build`（详见验收矩阵）。
+- 真实模型供应商调用与真实浏览器/H5 联调未运行：当前会话未获真实模型费用/目标授权，真实模型语义与浏览器证据需在具备批准目标与凭据的环境补录，不得以替身结果替代。
 
 ## 验证入口
 

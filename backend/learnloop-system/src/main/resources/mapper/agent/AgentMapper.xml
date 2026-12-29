@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.agent.mapper.AgentRunMapper">
+
+    <insert id="insertRun" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO agent_run (
+            course_id, user_id, member_role, auth_session_id, scene, status, point_id,
+            model_calls, tool_calls, tool_rounds, started_at
+        ) VALUES (
+            #{courseId}, #{userId}, #{memberRole}, #{authSessionId}, #{scene}, #{status}, #{pointId},
+            #{modelCalls}, #{toolCalls}, #{toolRounds}, #{startedAt}
+        )
+    </insert>
+
+    <update id="updateRunFinal">
+        UPDATE agent_run
+        SET status = #{status},
+            failure_code = #{failureCode},
+            failure_category = #{failureCategory},
+            model_config_id = #{modelConfigId},
+            model_version_id = #{modelVersionId},
+            model_calls = #{modelCalls},
+            tool_calls = #{toolCalls},
+            tool_rounds = #{toolRounds},
+            duration_ms = #{durationMs},
+            finished_at = #{finishedAt}
+        WHERE id = #{id}
+          AND status = 'RUNNING'
+    </update>
+</mapper>

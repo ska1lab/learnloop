@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.agent.mapper.AgentToolCallMapper">
+
+    <insert id="insertToolCall" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO agent_tool_call (
+            run_id, course_id, tool_name, round_no, call_no, status, failure_code,
+            query_length, result_count, duration_ms, occurred_at
+        ) VALUES (
+            #{runId}, #{courseId}, #{toolName}, #{roundNo}, #{callNo}, #{status}, #{failureCode},
+            #{queryLength}, #{resultCount}, #{durationMs}, #{occurredAt}
+        )
+    </insert>
+</mapper>

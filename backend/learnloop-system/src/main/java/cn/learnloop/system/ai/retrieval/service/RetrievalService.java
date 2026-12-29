@@ -73,6 +73,13 @@ public class RetrievalService {
     public RetrievalOutcome retrieve(RetrievalRequest request,
                                      AiCallPurpose purpose,
                                      AiCallControl control) {
+        return retrieve(request, purpose, control, "qa-retrieval");
+    }
+
+    public RetrievalOutcome retrieve(RetrievalRequest request,
+                                     AiCallPurpose purpose,
+                                     AiCallControl control,
+                                     String taskRef) {
         long startNanos = System.nanoTime();
         RetrievalPrincipal principal = request.principal();
         RetrievalScope scope = request.scope();
@@ -108,14 +115,16 @@ public class RetrievalService {
                 || !Objects.equals(space.getInputProcessingVersion(), embedding.getInputProcessingVersion())) {
             return RetrievalOutcome.of(RetrievalOutcome.Status.MODEL_UNAVAILABLE, threshold, elapsedMs(startNanos), queryText);
         }
+        String audienceRole = request.audienceRole() == null
+                ? principal.memberRole() : request.audienceRole();
         long accessibleMaterials = retrievalMapper.countAccessibleScopeMaterials(
-                principal.courseId(), principal.userId(), principal.memberRole(),
+                principal.courseId(), principal.userId(), principal.memberRole(), audienceRole,
                 scopeType, materialIds, knowledgePointId);
         if (accessibleMaterials <= 0) {
             return RetrievalOutcome.of(RetrievalOutcome.Status.NO_AVAILABLE_MATERIAL, threshold, elapsedMs(startNanos), queryText);
         }
         long readyChunks = retrievalMapper.countReadyChunks(
-                principal.courseId(), principal.userId(), principal.memberRole(),
+                principal.courseId(), principal.userId(), principal.memberRole(), audienceRole,
                 scopeType, materialIds, knowledgePointId, space.getId(), embedding.getDimensions());
         if (readyChunks <= 0) {
             return RetrievalOutcome.of(RetrievalOutcome.Status.INDEX_NOT_READY, threshold, elapsedMs(startNanos), queryText);
@@ -131,7 +140,7 @@ public class RetrievalService {
         AiCallResult<float[]> result = callExecutor.execute(
                 AiModelType.EMBEDDING,
                 purpose,
-                "qa-retrieval",
+                taskRef,
                 request.turnRef(),
                 () -> modelRegistry.acquire(AiModelType.EMBEDDING),
                 lease -> embed(lease, embeddingText, expectedSpaceId, expectedDimensions, expectedVersionId, control),
@@ -187,7 +196,7 @@ public class RetrievalService {
             return RetrievalOutcome.of(status, threshold, elapsedMs(startNanos), retrievalText);
         }
         List<RetrievedChunk> candidates = retrievalMapper.searchTopK(
-                principal.courseId(), principal.userId(), principal.memberRole(),
+                principal.courseId(), principal.userId(), principal.memberRole(), audienceRole,
                 scopeType, materialIds, knowledgePointId, space.getId(), expectedDimensions,
                 vectorLiteral, Math.max(1, properties.getRetrievalTopK()));
         Double topSimilarity = candidates.stream()
@@ -205,11 +214,22 @@ public class RetrievalService {
                                          Long spaceId,
                                          Integer dimensions,
                                          List<Long> chunkIds) {
+        return authorizedChunkIds(principal, scope, spaceId, dimensions, chunkIds, principal.memberRole());
+    }
+
+    public List<Long> authorizedChunkIds(RetrievalPrincipal principal,
+                                         RetrievalScope scope,
+                                         Long spaceId,
+                                         Integer dimensions,
+                                         List<Long> chunkIds,
+                                         String audienceRole) {
         if (chunkIds == null || chunkIds.isEmpty()) {
             return List.of();
         }
+        String effectiveAudience = audienceRole == null || audienceRole.isBlank()
+                ? principal.memberRole() : audienceRole;
         return retrievalMapper.selectAuthorizedChunkIds(
-                principal.courseId(), principal.userId(), principal.memberRole(),
+                principal.courseId(), principal.userId(), principal.memberRole(), effectiveAudience,
                 scope.type().name(), scope.materialIds(), scope.knowledgePointId(),
                 spaceId, dimensions, chunkIds);
     }

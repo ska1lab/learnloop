@@ -2,7 +2,7 @@
 
 [正式规格](agent-delivery.md) · [测试入口](agent-engineering.md) · [实验](agent-evaluation.md) · [三端检查](../code-standards.md)
 
-**以下 32 项均未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
+**V01–V08 已登记 MVP-01 受控自动化验证结果（见下文「MVP-01 实施证据」），但真实模型与真实浏览器/H5 联调尚未运行；V09–V32 均未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
 
 | 场景 | 单元 | 可观察的通过条件 | 证据 |
 | --- | --- | --- | --- |
@@ -38,3 +38,20 @@
 | V30 | MVP-06 | 真实模型走通任务、提交、反馈、记录、调整、共享与撤销，用另一门课验证隔离 | 双端联调 |
 | V31 | MVP-06 | 后端、Web、H5 完整检查，回归认证、任务、学情、问答引用与拒答 | 命令输出 |
 | V32 | MVP-06 | 逐项登记结果、证据位置、缺陷及复测，核对 M3 收尾结论与答辩材料 | 验收清单 |
+
+## MVP-01 实施证据（#114）
+
+- **代码版本与基线**：分支 `issue-114`，基于 `main` 的 `1debdecd381ba853fc963a23328ab0686831366e`（提交 `2dc1431` 及审查修复追加提交）；迁移 `V033`、`V034`。
+- **环境**：Windows 11 + JDK 21.0.12 + Maven Wrapper；PostgreSQL 17.12（pgvector，隔离临时库）；Redis 本地；受控本地 HTTP Embedding/Chat 替身（非真实供应商）；Web Vitest + Vue TSC。
+- **自动化命令**：`AgentTaskPostgresTest`（3 项集成场景）、`AgentOutputParserTest`、`AgentDraftPolicyTest`、`WebCourseAgentControllerTest`、`FlywayMigrationPostgresTest`、`MigrationResourcesTest`、`RagGovernancePostgresTest`；后端全量 `.\backend\mvnw.cmd -f backend/pom.xml -B test package`（learnloop-admin 272 项全部通过并打包，须仅注入 `DB_PASSWORD`，勿导出 `.env.local` 的 `LEARNLOOP_DEMO_ENABLED`）；Web `TaskGenerationSheet.spec.ts`（含错误/失效态）、`agent.spec.ts`、`CourseTasksView.spec.ts`（权限与手动入口）及全量 `pnpm test:unit`（63 文件 508 项通过）、`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm build` 通过。复测：审查修复后定向复跑 `AgentTaskPostgresTest`/`RagGovernancePostgresTest`/`FlywayMigrationPostgresTest`/`MigrationResourcesTest` 与 Web 全量单测通过，最后全量复跑见交接记录。
+
+| 场景 | 结论 | 操作、预期与实测 | 脱敏证据 / 位置 |
+| --- | --- | --- | --- |
+| V01 | 部分通过（受控替身+API/Web 组件；真实模型与真实浏览器未运行） | 教师选择启用知识点并输入要求生成草案，返回标题/说明与可定位原文出处；`course_task` 确认前为 0，确认编辑后仅生成 `DRAFT`/`AGENT_DRAFT` 任务且无分配，M2 另行发布后 Mobile 任务列表可见。 | `AgentTaskPostgresTest#directGenerationConfirmPublishAudienceFilterAndNoQaTurns`；`TaskGenerationSheet.spec.ts`；`AgentDraftVO.evidence` 含资料名、版本、位置、片段；未运行原因：无已批准真实模型/费用授权与真实浏览器环境。 |
+| V02 | 部分通过（受控替身+真实 PG 检索） | 教师专用与跨课资料不进入模型提示词、草案证据或学生内容；仅教师专用资料时返回 `400409` 拒答，`rag_conversation`/`rag_qa_turn`/`rag_qa_evidence` 计数保持 0，不新增 M3 问答轮次。 | `AgentTaskPostgresTest#directGenerationConfirmPublishAudienceFilterAndNoQaTurns`、`#toolSecurityOutputValidationRuntimeProtectionAndManualPath`；`RetrievalMapper.xml` 受众过滤；真实模型提示注入鲁棒性未运行。 |
+| V03 | 通过（API/审计自动化） | 缺 `course:agent:task:generate`、非成员、学生、管理员、伪造跨课知识点/跨课草案路径、他人草案确认/拒绝/重新生成、缺 `course:task:create`、会话撤销均被拒绝且不产生越权写入；跨课知识点与归属不匹配写 `COURSE_ACCESS_DENIED` 审计（草案审计含 `courseId`）；工具请求写操作/越权参数被拒绝并记录 `agent_tool_call` DENIED（未知工具名归一化 `UNKNOWN`）；运行中停用课程开关拦截迟到结果且不落草案。 | `AgentTaskPostgresTest#confirmationInvalidationSecurityRetryAndRollback`、`#toolSecurityOutputValidationRuntimeProtectionAndManualPath`；`WebCourseAgentControllerTest` 注解与权限断言。 |
+| V04 | 通过（工具记录自动化，受控替身） | `TeacherAgent` 白名单仅 `COURSE_EVIDENCE_SEARCH`；`publish_task` 写操作被拒、多余参数 `courseId` 被拒；达到 3 轮工具上限后第 4 次工具请求停止并记录 `TOOL_LIMIT`；`StudentAgent` 无教师场景入口。 | `AgentTaskPostgresTest#toolSecurityOutputValidationRuntimeProtectionAndManualPath`；`AgentDraftPolicyTest#separatesTeacherAndStudentAgentProfiles`；`agent_tool_call` 行含工具名/状态/失败码/查询长度/结果数/耗时。 |
+| V05 | 通过（API/策略自动化，受控替身） | 直接生成与 1 次工具多步生成均只落合法 `PENDING` 草案；空/未知字段输入 400；畸形 JSON、越界引用、模型拒答均不创建草案或 `course_task`。 | `AgentTaskPostgresTest#toolSecurityOutputValidationRuntimeProtectionAndManualPath`；`AgentOutputParserTest`；`AgentDraftPolicyTest`。 |
+| V06 | 通过（API/PG 自动化） | 拒绝后确认被 `400405` 拦截；重新生成使旧草案 `INVALIDATED/REGENERATED`，同一教师/课程/场景新生成自动淘汰旧 `PENDING` 草案；过期确认/拒绝/重新生成置失效（`EXPIRED`）；退课后 403，重入 `joined_at` 变化置失效（`MEMBER_CHANGED`）；知识点版本变化置 `POINT_CHANGED`；资料撤权即使恢复、换版或解绑知识点置 `SOURCE_CHANGED`，旧草案均不能生效。 | `AgentTaskPostgresTest#confirmationInvalidationSecurityRetryAndRollback`；`agent_draft` 状态/原因与 `sys_audit_log`。 |
+| V07 | 通过（PG 并发/故障注入自动化） | 重复同内容确认返回原任务，异内容 `400405`；两线程并发同内容确认仅 1 条任务；并发确认/拒绝仅一个终态；审计触发器故障时确认返回 503、`updateAccepted=0` 防御路径返回 `400403`，两种情况草案保持 `PENDING` 且无任务/审计残留。 | `AgentTaskPostgresTest#confirmationInvalidationSecurityRetryAndRollback`（`create_idempotency_key=agent-draft-{id}`、行锁与事务回滚）。 |
+| V08 | 部分通过（API/PG/Web 组件自动化；真实模型故障与真实浏览器提示未运行） | 每用户 2 次/分钟限流第 3 次 HTTP 429 且运行记录 `RATE_LIMITED`；同用户并发 HTTP 429 记录 `CONCURRENT`；400ms 超时返回 `400413` 记录 `TIMEOUT`；全局模型停用返回 `400408` 记录 `MODEL_UNAVAILABLE`；课程开关关闭阻止生成/确认/运行中迟到结果且不影响手动创建任务；`agent_run`/`agent_tool_call` 无提示词、要求正文、证据片段或密钥列；Web 组件展示 429 等错误并保留外部手动创建入口，权限不足隐藏 AI 入口。 | `AgentTaskPostgresTest#toolSecurityOutputValidationRuntimeProtectionAndManualPath`；`TaskGenerationSheet.spec.ts`、`CourseTasksView.spec.ts`；未运行原因：真实供应商超时/停用与真实浏览器提示需批准配置。 |

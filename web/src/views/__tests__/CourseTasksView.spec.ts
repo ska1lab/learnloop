@@ -567,4 +567,60 @@ describe('CourseTasksView', () => {
     )
     expect(container.querySelector('[data-testid="tasks-action-success"]')).toBeNull()
   })
+
+  it('shows AI generation entry only with required permissions and keeps manual create entry', async () => {
+    vi.mocked(fetchKnowledgeTreeApi).mockResolvedValue({
+      courseId: '10',
+      courseStatus: 'ONGOING',
+      writable: true,
+      totalCount: 0,
+      chapterCount: 0,
+      pointCount: 0,
+      archivedCount: 0,
+      matchedCount: 0,
+      nodes: [],
+    })
+    vi.mocked(fetchCourseTasksApi).mockResolvedValue({ list: [], total: 0 })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/courses/:courseId/tasks', name: 'course-tasks', component: CourseTasksView },
+        {
+          path: '/courses/:courseId/tasks/new',
+          name: 'course-task-new',
+          component: { template: '<div>New</div>' },
+        },
+        {
+          path: '/courses/:courseId/tasks/:taskId',
+          name: 'course-task-edit',
+          component: { template: '<div>Edit</div>' },
+        },
+      ],
+    })
+    await router.push('/courses/10/tasks')
+    await router.isReady()
+    app = createApp(CourseTasksView)
+    app.use(pinia)
+    app.use(router)
+    app.mount(container)
+    await flushAsync()
+
+    expect(container.querySelector('[data-testid="task-ai-generate-btn"]')).toBeNull()
+    expect(container.querySelector('[data-testid="create-task-btn"]')).not.toBeNull()
+
+    const auth = useAuthStore()
+    auth.user = auth.user
+      ? {
+          ...auth.user,
+          permissions: [...(auth.user.permissions ?? []), 'course:agent:task:generate'],
+        }
+      : null
+    await flushAsync()
+    expect(container.querySelector('[data-testid="task-ai-generate-btn"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="create-task-btn"]')).not.toBeNull()
+
+    ;(container.querySelector('[data-testid="task-ai-generate-btn"]') as HTMLButtonElement).click()
+    await flushAsync()
+    expect(document.body.querySelector('[data-testid="task-gen-point-select"]')).not.toBeNull()
+  })
 })

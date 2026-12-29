@@ -361,3 +361,9 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 - Web：`web/src/{types/qa.ts,api/qa.ts,components/qa/QaTurnCard.vue,components/qa/CourseQaQualityPanel.vue,views/courses/CourseQaView.vue,types/aiMonitoring.ts,api/aiMonitoring.ts,views/SystemAiMonitoringView.vue,types/audit.ts,config/pages.ts,config/navigation.ts,router/index.ts,components/materials/MaterialDetailSheet.vue,views/courses/CourseMaterialsView.vue}`（`MaterialDetailSheet` 为未清理的 `HISTORY` 版本补齐恢复为新候选版本按钮）。
 - Mobile H5：`mobile/src/{api/qa.ts,store/mobileQa.ts,components/QaTurnCard.vue,pages/qa/chat.vue}`。
 - 测试：`QaFeedbackRulesTest`、`QaQualityCalculatorTest`、`WebSystemAiMonitoringControllerTest`、`WebCourseQaControllerTest`、`MobileCourseQaControllerTest`、`FlywayMigrationPostgresTest`、`MigrationResourcesTest`、`RagGovernancePostgresTest`；Web `CourseQaQualityPanel.spec.ts`、`SystemAiMonitoringView.spec.ts`、`MaterialDetailSheet.spec.ts`、`CourseQaView.spec.ts`、`navigation.spec.ts`；Mobile `api/__tests__/qa.spec.ts`、`store/__tests__/mobileQa.spec.ts`。
+
+---
+
+### M4 检索受众扩展（#114）
+
+- `RetrievalRequest` 新增可选 `audienceRole`（默认等于 `principal.memberRole()`），`RetrievalMapper.xml` 的资料可见性过滤改为按受众角色判断，成员/账号/课程索引校验仍用真实成员角色。M4 教师任务生成以教师身份校验、以 `STUDENT` 受众过滤为全课可见且隐藏内容已确认的资料；M3 课程问答不传该参数，行为不变。

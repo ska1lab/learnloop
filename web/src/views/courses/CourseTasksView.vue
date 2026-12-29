@@ -14,11 +14,13 @@ import {
   RefreshCw,
   Search,
   Send,
+  Sparkles,
   Trash2,
   Undo2,
 } from 'lucide-vue-next'
 import { fetchKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { copyCourseTaskApi, deleteCourseTaskDraftApi, fetchCourseTasksApi } from '@/api/courseTasks'
+import TaskGenerationSheet from '@/components/courses/TaskGenerationSheet.vue'
 import TaskHistoryDrawer from '@/components/courses/TaskHistoryDrawer.vue'
 import TaskPublishPreviewDialog from '@/components/courses/TaskPublishPreviewDialog.vue'
 import TaskStatusBadge from '@/components/courses/TaskStatusBadge.vue'
@@ -62,6 +64,13 @@ const courseId = computed(() => String(route.params.courseId ?? ''))
 const course = computed(() => courseContext.currentCourse)
 const isCourseWritable = computed(() => course.value?.status !== 'ARCHIVED')
 const canCreate = computed(() => isCourseWritable.value && hasPermission('course:task:create'))
+const canGenerateWithAgent = computed(
+  () =>
+    isCourseWritable.value &&
+    hasPermission('course:agent:task:generate') &&
+    hasPermission('course:task:create'),
+)
+const generationOpen = ref(false)
 
 const statusTab = ref<CourseTaskStatus | ''>('')
 const taskTypeFilter = ref<CourseTaskType | ''>('')
@@ -233,6 +242,13 @@ function goEdit(taskId: string) {
   })
 }
 
+function handleAgentCreated(task: CourseTaskDetail) {
+  if (!task?.id) return
+  actionError.value = ''
+  actionMessage.value = `已确认创建任务草稿「${task.title || '未命名草稿'}」（来源 ${task.source}）；请补齐字段后另行发布。`
+  goEdit(task.id)
+}
+
 function goProgress(taskId: string) {
   router.push({
     name: ROUTE_NAMES.courseTaskProgress,
@@ -381,6 +397,17 @@ onBeforeUnmount(() => {
           <Button type="button" variant="outline" size="sm" :disabled="loading" @click="loadTasks">
             <RefreshCw :class="loading ? 'animate-spin' : ''" />
             <span>刷新</span>
+          </Button>
+          <Button
+            v-if="canGenerateWithAgent"
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="task-ai-generate-btn"
+            @click="generationOpen = true"
+          >
+            <Sparkles />
+            <span>AI 生成任务</span>
           </Button>
           <Button
             v-if="canCreate"
@@ -852,6 +879,13 @@ onBeforeUnmount(() => {
       :task="withdrawTarget"
       @withdrawn="handleWithdrawn"
       @conflict="handleWithdrawConflict"
+    />
+
+    <TaskGenerationSheet
+      v-model:open="generationOpen"
+      :course-id="courseId"
+      :point-options="knowledgeOptions"
+      @created="handleAgentCreated"
     />
 
     <TaskHistoryDrawer

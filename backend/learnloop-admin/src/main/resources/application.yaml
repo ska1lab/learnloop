@@ -214,6 +214,17 @@ learnloop:
       password: ${LEARNLOOP_BOOTSTRAP_ADMIN_PASSWORD:}
       real-name: ${LEARNLOOP_BOOTSTRAP_ADMIN_REAL_NAME:平台管理员}
       must-change-password: ${LEARNLOOP_BOOTSTRAP_ADMIN_MUST_CHANGE_PASSWORD:false}
+  agent:
+    enabled: ${LEARNLOOP_AGENT_ENABLED:true}
+    per-user-per-minute: ${LEARNLOOP_AGENT_PER_USER_PER_MINUTE:6}
+    per-user-concurrency: ${LEARNLOOP_AGENT_PER_USER_CONCURRENCY:1}
+    global-concurrency: ${LEARNLOOP_AGENT_GLOBAL_CONCURRENCY:4}
+    run-timeout: ${LEARNLOOP_AGENT_RUN_TIMEOUT:PT60S}
+    max-tool-rounds: ${LEARNLOOP_AGENT_MAX_TOOL_ROUNDS:3}
+    max-tool-calls: ${LEARNLOOP_AGENT_MAX_TOOL_CALLS:4}
+    max-evidence: ${LEARNLOOP_AGENT_MAX_EVIDENCE:8}
+    draft-ttl: ${LEARNLOOP_AGENT_DRAFT_TTL:PT24H}
+    max-requirement-length: ${LEARNLOOP_AGENT_MAX_REQUIREMENT_LENGTH:2000}
   demo:
     enabled: ${LEARNLOOP_DEMO_ENABLED:false}
     password: ${LEARNLOOP_DEMO_PASSWORD:}

@@ -1,5 +1,7 @@
 # M4 师生助手与业务交互
 
+> **MVP-01 已实现**：教师 Web 任务管理「AI 生成任务」入口、预览编辑、原文出处、确认/拒绝/重新生成，详见 [agent-engineering.md](agent-engineering.md)。
+
 [交付规格](agent-delivery.md)规定范围。七个入口均由用户主动触发，先确定课程、身份和操作，再走[受控执行](agent-execution.md)与[人工确认](agent-confirmation.md)。AI 不可用时业务表单仍能独立保存。页面展示生成中、可编辑预览、依据、可见对象、拒绝、重新生成和明确的确认动作。
 
 ## 教师 Web

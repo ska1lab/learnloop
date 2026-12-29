@@ -44,7 +44,9 @@ class MigrationResourcesTest {
             "V029__create_rag_qa_tables.sql",
             "V030__seed_rag_qa_permissions.sql",
             "V031__create_rag_qa_feedback_and_retention_indexes.sql",
-            "V032__seed_rag_governance_permissions.sql"
+            "V032__seed_rag_governance_permissions.sql",
+            "V033__create_agent_tables.sql",
+            "V034__seed_agent_permissions.sql"
     );
 
     @Test

@@ -38,6 +38,15 @@ public interface ICourseTaskService {
                                    HttpRequestMeta meta,
                                    String requestPath);
 
+    CourseTaskDetailVO createAgentDraft(LoginUser actor,
+                                        Long courseId,
+                                        String title,
+                                        String instructions,
+                                        Long pointId,
+                                        String idempotencyKey,
+                                        HttpRequestMeta meta,
+                                        String requestPath);
+
     CourseTaskDetailVO updateDraft(LoginUser actor,
                                    Long courseId,
                                    Long taskId,
