@@ -287,6 +287,97 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
     }
 
     @Override
+    public CourseTaskDetailVO createAgentDraft(LoginUser actor,
+                                               Long courseId,
+                                               String title,
+                                               String instructions,
+                                               Long pointId,
+                                               String idempotencyKey,
+                                               HttpRequestMeta meta,
+                                               String requestPath) {
+        String normalizedTitle = CourseTaskRules.trimToNull(title);
+        String normalizedInstructions = CourseTaskRules.trimToNull(instructions);
+        if (normalizedTitle == null || normalizedTitle.length() > CourseTaskRules.MAX_TITLE_LENGTH) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "任务标题不合法");
+        }
+        if (normalizedInstructions == null
+                || normalizedInstructions.length() > CourseTaskRules.MAX_INSTRUCTIONS_LENGTH) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "任务说明不合法");
+        }
+        if (pointId == null || pointId <= 0) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "知识点无效");
+        }
+        if (idempotencyKey == null || !CourseRules.isValidIdempotencyKey(idempotencyKey)) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "Idempotency-Key 格式不正确");
+        }
+        String requestHash = CourseTaskRules.computeCreateRequestHash(
+                normalizedTitle, null, normalizedInstructions, null,
+                null, CourseTaskPriority.NORMAL.name(), CourseTaskRequirement.REQUIRED.name(),
+                null, List.of(pointId));
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            return tx.execute(status -> {
+                CourseAccessContext ctx = courseAccessService.lockAndRequireAccessInTx(
+                        actor,
+                        courseId,
+                        new CourseAccessRequirement(CourseMemberRole.TEACHER, false, WRITABLE_COURSE_STATUSES, "CONFIRM_AGENT_DRAFT"),
+                        "course:task:create",
+                        meta,
+                        requestPath
+                );
+                Long actorId = actor.getUserId();
+                CourseTask existing = taskMapper.selectByCourseCreatorAndIdempotencyKey(
+                        courseId, actorId, idempotencyKey);
+                if (existing != null) {
+                    if (!Objects.equals(existing.getCreateRequestHash(), requestHash)
+                            || Boolean.TRUE.equals(existing.getDeleted())) {
+                        throw new ServiceException(CourseErrorCodeConstants.COURSE_IDEMPOTENCY_CONFLICT);
+                    }
+                    return loadDetailVO(ctx, existing.getId());
+                }
+                validateAndVerifyPointsInTx(actor, courseId, Set.of(pointId), Set.of(),
+                        "CONFIRM_AGENT_DRAFT", meta, requestPath);
+                LocalDateTime nowUtc = nowUtcMicros();
+                String actorKey = String.valueOf(actorId);
+                CourseTask entity = new CourseTask();
+                entity.setCourseId(courseId);
+                entity.setTitle(normalizedTitle);
+                entity.setTaskType(null);
+                entity.setInstructions(normalizedInstructions);
+                entity.setLearningObjective(null);
+                entity.setEstimatedMinutes(null);
+                entity.setPriority(CourseTaskPriority.NORMAL.name());
+                entity.setRequirement(CourseTaskRequirement.REQUIRED.name());
+                entity.setDueAt(null);
+                entity.setStatus(CourseTaskStatus.DRAFT.name());
+                entity.setSource(CourseTaskSource.AGENT_DRAFT.name());
+                entity.setCreatedBy(actorId);
+                entity.setUpdatedBy(actorId);
+                entity.setVersion(1);
+                entity.setCreateIdempotencyKey(idempotencyKey);
+                entity.setCreateRequestHash(requestHash);
+                entity.setCreator(actorKey);
+                entity.setCreateTime(nowUtc);
+                entity.setUpdater(actorKey);
+                entity.setUpdateTime(nowUtc);
+                entity.setDeleted(false);
+                taskMapper.insertTask(entity);
+                taskKpMapper.batchInsert(courseId, entity.getId(), List.of(pointId));
+                return loadDetailVO(ctx, entity.getId());
+            });
+        } catch (CourseAccessDeniedInTxException ex) {
+            courseAccessService.recordAccessDenied(ex);
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (DataAccessException ex) {
+            log.error("[task][db error creating agent draft courseId={} err={}]",
+                    courseId, ex.getClass().getSimpleName());
+            throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    @Override
     public CourseTaskDetailVO updateDraft(LoginUser actor,
                                           Long courseId,
                                           Long taskId,

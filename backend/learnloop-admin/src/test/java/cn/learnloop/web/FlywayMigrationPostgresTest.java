@@ -60,7 +60,8 @@ class FlywayMigrationPostgresTest {
             "course:rag:test",
             "course:qa:ask", "course:qa:list", "course:qa:query",
             "course:qa:update", "course:qa:delete", "course:qa:cancel",
-            "course:qa:feedback", "course:qa:quality"
+            "course:qa:feedback", "course:qa:quality",
+            "course:agent:task:generate"
     );
 
     private static final Set<String> EXPECTED_M3_AI_ADMIN_PERMISSIONS = Set.of(
@@ -108,7 +109,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(32, first.migrationsExecuted);
+            assertEquals(34, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -560,7 +561,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(26, upgrade.migrationsExecuted);
+            assertEquals(28, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -625,7 +626,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(31, upgrade.migrationsExecuted);
+            assertEquals(33, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -685,7 +686,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(20, upgrade.migrationsExecuted);
+            assertEquals(22, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -787,7 +788,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(17, upgrade.migrationsExecuted);
+            assertEquals(19, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -863,7 +864,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(15, upgrade.migrationsExecuted);
+            assertEquals(17, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -930,7 +931,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(10, upgrade.migrationsExecuted);
+            assertEquals(12, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)

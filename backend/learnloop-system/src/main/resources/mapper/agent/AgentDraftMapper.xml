@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.agent.mapper.AgentDraftMapper">
+
+    <sql id="draftColumns">
+        id, course_id, created_by, member_role, member_joined_at, scene, run_id, point_id,
+        point_version, input_requirement, original_title, original_instructions,
+        final_title, final_instructions, modified, status, expires_at, decided_by,
+        decided_at, invalidated_reason, task_id, version, create_time, update_time
+    </sql>
+
+    <insert id="insertDraft" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO agent_draft (
+            course_id, created_by, member_role, member_joined_at, scene, run_id, point_id,
+            point_version, input_requirement, original_title, original_instructions,
+            modified, status, expires_at, version, create_time, update_time
+        ) VALUES (
+            #{courseId}, #{createdBy}, #{memberRole}, #{memberJoinedAt}, #{scene}, #{runId}, #{pointId},
+            #{pointVersion}, #{inputRequirement}, #{originalTitle}, #{originalInstructions},
+            FALSE, #{status}, #{expiresAt}, #{version}, #{createTime}, #{updateTime}
+        )
+    </insert>
+
+    <select id="selectAnyById" resultType="cn.learnloop.system.agent.domain.entity.AgentDraft" flushCache="true">
+        SELECT <include refid="draftColumns"/>
+        FROM agent_draft
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultType="cn.learnloop.system.agent.domain.entity.AgentDraft" flushCache="true">
+        SELECT <include refid="draftColumns"/>
+        FROM agent_draft
+        WHERE id = #{id}
+          AND course_id = #{courseId}
+        FOR UPDATE
+    </select>
+
+    <update id="updateAccepted">
+        UPDATE agent_draft
+        SET final_title = #{finalTitle},
+            final_instructions = #{finalInstructions},
+            modified = #{modified},
+            status = 'ACCEPTED',
+            decided_by = #{decidedBy},
+            decided_at = #{decidedAt},
+            task_id = #{taskId},
+            version = version + 1,
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND course_id = #{courseId}
+          AND status = 'PENDING'
+    </update>
+
+    <update id="updateRejected">
+        UPDATE agent_draft
+        SET final_title = #{finalTitle},
+            final_instructions = #{finalInstructions},
+            modified = FALSE,
+            status = 'REJECTED',
+            decided_by = #{decidedBy},
+            decided_at = #{decidedAt},
+            version = version + 1,
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND course_id = #{courseId}
+          AND status = 'PENDING'
+    </update>
+
+    <update id="updateInvalidated">
+        UPDATE agent_draft
+        SET status = 'INVALIDATED',
+            invalidated_reason = #{reason},
+            decided_by = #{decidedBy},
+            decided_at = #{decidedAt},
+            version = version + 1,
+            update_time = #{updatedAt}
+        WHERE id = #{id}
+          AND course_id = #{courseId}
+          AND status = 'PENDING'
+    </update>
+</mapper>

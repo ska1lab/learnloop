@@ -327,7 +327,7 @@ class RagGovernancePostgresTest {
             for (JsonNode p : overviewData.path("purposeStats")) {
                 byPurpose.put(p.path("purpose").asString(), p);
             }
-            assertEquals(5, byPurpose.size());
+            assertEquals(7, byPurpose.size());
             assertEquals(1, byPurpose.get("EMBEDDING").path("totalCalls").asInt());
             assertEquals(0, byPurpose.get("EMBEDDING").path("totalRetries").asInt());
             assertEquals(1, byPurpose.get("ANSWER_GENERATION").path("totalCalls").asInt());
@@ -338,6 +338,8 @@ class RagGovernancePostgresTest {
             assertEquals(0, byPurpose.get("RETRIEVAL_DIAGNOSTIC").path("totalRetries").asInt());
             assertEquals(1, byPurpose.get("ADMIN_CONNECTIVITY_TEST").path("totalCalls").asInt());
             assertEquals(0, byPurpose.get("ADMIN_CONNECTIVITY_TEST").path("totalRetries").asInt());
+            assertEquals(0, byPurpose.get("AGENT_GENERATION").path("totalCalls").asInt());
+            assertEquals(0, byPurpose.get("AGENT_TOOL_RETRIEVAL").path("totalCalls").asInt());
         } finally {
             exec("UPDATE ai_model_config SET active_version_id = NULL WHERE id = ?", activeChatRefs[0]);
             exec("DELETE FROM ai_model_config_version WHERE config_id = ?", activeChatRefs[0]);

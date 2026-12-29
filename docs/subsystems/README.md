@@ -23,17 +23,17 @@
 | 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | E02–E10 已合入 `main`（含 V023–V032 与离线评测资产）；E11（#105）真实对照实验、三端回归及双端联调证据已归档，65 项汇总含 24 项部分/2 项待人工核验/1 项未达标 |
 | M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | E02–E09（V023–V032）及 E10 评测资产已合入 `main`；365 天独立匿名统计留存表与 >50 门待重建课程分页接口仍未实现；E11 证据已归档 |
 | M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | E02–E11 证据与 65 项最终验收总表已登记（`evidence/issue-105.json`：38 通过、24 部分、2 待人工核验 J01/J02、1 未达标 J03；安全 H01–H30：23 通过、7 部分） |
-| M4 正式规格与交付顺序 | [agent-delivery.md](agent-delivery.md) | [父规格 #113](https://github.com/ska1lab/learnloop/issues/113) 采用精简 Q1～Q14。[六张实施票与依赖](agent-delivery.md#实施票与依赖)已重排，业务待实现，从 [MVP-01 #114](https://github.com/ska1lab/learnloop/issues/114) 开始 |
-| M4 师生工作流与交互 | [agent-workflow.md](agent-workflow.md) | 教师 3 项、学生 4 项，Web 复用页面，H5 新增两个主要页面 |
-| M4 工程契约 | [agent-engineering.md](agent-engineering.md) | 操作边界与测试入口，未分配 M4 迁移号 |
-| M4 执行、工具与治理 | [agent-execution.md](agent-execution.md) | 单次上下文、有限工具调用与运行保护 |
-| M4 权限、检索与共享 | [agent-security.md](agent-security.md) | 受众隔离、当前计划自愿共享、课程总开关 |
-| M4 人工确认 | [agent-confirmation.md](agent-confirmation.md) | 统一四态草案、权限复核与事务防重 |
+| M4 正式规格与交付顺序 | [agent-delivery.md](agent-delivery.md) | [父规格 #113](https://github.com/ska1lab/learnloop/issues/113) 采用精简 Q1～Q14。[六张实施票与依赖](agent-delivery.md#实施票与依赖)已重排；MVP-01 [#114](https://github.com/ska1lab/learnloop/issues/114) 已实现后端/Web/受控测试（真实模型与浏览器证据待补），MVP-02–06 待实现 |
+| M4 师生工作流与交互 | [agent-workflow.md](agent-workflow.md) | 教师 3 项、学生 4 项，Web 复用页面，H5 新增两个主要页面；MVP-01 任务生成 Web 面板已接入 |
+| M4 工程契约 | [agent-engineering.md](agent-engineering.md) | 操作边界与测试入口；MVP-01 已分配 V033–V034 迁移、`/agent` 接口与 `400xxx` 错误码 |
+| M4 执行、工具与治理 | [agent-execution.md](agent-execution.md) | 单次上下文、有限工具调用与运行保护；MVP-01 TeacherAgent 只读工具、三轮上限、限流/并发/超时与脱敏运行记录已实现 |
+| M4 权限、检索与共享 | [agent-security.md](agent-security.md) | 受众隔离、当前计划自愿共享、课程总开关；MVP-01 学生受众检索过滤与课程开关后端检查已实现 |
+| M4 人工确认 | [agent-confirmation.md](agent-confirmation.md) | 统一四态草案、权限复核与事务防重；MVP-01 任务草案确认/拒绝/失效/重试及 M2 草稿联动已实现 |
 | M4 作业与评价 | [agent-assignments.md](agent-assignments.md) | 一次文本提交、人工评分、单份反馈 |
 | M4 学习记录 | [agent-learning-records.md](agent-learning-records.md) | 笔记与错题统一管理 |
 | M4 动态学习计划 | [agent-study-plan.md](agent-study-plan.md) | 单课程固定七天，学生主动调整 |
 | M4 论文实验 | [agent-evaluation.md](agent-evaluation.md) | 48 个基础样本、两组对照，未运行 |
-| M4 验收矩阵 | [agent-acceptance.md](agent-acceptance.md) | 32 项场景，未运行 |
+| M4 验收矩阵 | [agent-acceptance.md](agent-acceptance.md) | 32 项场景；V01–V08 已登记 MVP-01 受控自动化结果（真实模型/浏览器保留未运行），V09–V32 未运行 |
 | 统一 API 契约与错误码 | [api-contract.md](api-contract.md) | 底座、M1.1 认证、M1.2 全部接口（#39–#46）与 `101001`/`101002`/`101003` 错误码已实现 |
 
 ## 维护规则

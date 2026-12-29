@@ -31,6 +31,18 @@ public interface KnowledgePointMapper extends BaseMapper<KnowledgePoint> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     KnowledgePoint selectAnyById(@Param("id") Long id);
 
+    @Select("""
+            SELECT id, course_id, parent_id, node_type, name, description, learning_objective,
+                   difficulty, estimated_minutes, is_key_point, sort_order, status, version,
+                   create_idempotency_key, create_request_hash,
+                   creator, create_time, updater, update_time, deleted
+            FROM knowledge_point
+            WHERE id = #{id}
+            FOR UPDATE
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    KnowledgePoint selectAnyByIdForUpdate(@Param("id") Long id);
+
     List<KnowledgePoint> selectAnyByIds(@Param("ids") Collection<Long> ids);
 
     @Select("""

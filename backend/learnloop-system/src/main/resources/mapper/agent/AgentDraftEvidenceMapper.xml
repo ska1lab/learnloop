@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.agent.mapper.AgentDraftEvidenceMapper">
+
+    <insert id="insertEvidence" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO agent_draft_evidence (
+            draft_id, course_id, evidence_rank, material_id, version_id, material_version_no,
+            material_name, version_no, chunk_set_id, chunk_id, display_location, location,
+            snippet, similarity, cited, create_time
+        ) VALUES (
+            #{draftId}, #{courseId}, #{evidenceRank}, #{materialId}, #{versionId}, #{materialVersionNo},
+            #{materialName}, #{versionNo}, #{chunkSetId}, #{chunkId}, #{displayLocation},
+            CAST(#{location} AS jsonb), #{snippet}, #{similarity}, #{cited}, #{createTime}
+        )
+    </insert>
+
+    <select id="selectByDraftId" resultType="cn.learnloop.system.agent.domain.entity.AgentDraftEvidence" flushCache="true">
+        SELECT id, draft_id, course_id, evidence_rank, material_id, version_id, material_version_no,
+               material_name, version_no, chunk_set_id, chunk_id, display_location,
+               location::text AS location, snippet, similarity, cited, create_time
+        FROM agent_draft_evidence
+        WHERE course_id = #{courseId}
+          AND draft_id = #{draftId}
+        ORDER BY evidence_rank ASC, id ASC
+    </select>
+
+    <select id="countActiveEvidenceChunk" resultType="int" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_document_chunk c
+        JOIN rag_chunk_set cs
+          ON cs.id = c.chunk_set_id
+         AND cs.course_id = c.course_id
+         AND cs.material_id = c.material_id
+         AND cs.version_id = c.version_id
+         AND cs.active = TRUE
+        WHERE c.course_id = #{courseId}
+          AND c.material_id = #{materialId}
+          AND c.version_id = #{versionId}
+          AND c.chunk_set_id = #{chunkSetId}
+          AND c.id = #{chunkId}
+    </select>
+</mapper>

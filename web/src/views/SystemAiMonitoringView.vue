@@ -29,6 +29,8 @@ const PURPOSE_LABELS: Record<string, string> = {
   CITATION_REPAIR: '引用修正',
   RETRIEVAL_DIAGNOSTIC: '检索诊断',
   ADMIN_CONNECTIVITY_TEST: '连通性测试',
+  AGENT_GENERATION: '助手生成',
+  AGENT_TOOL_RETRIEVAL: '助手工具检索',
 }
 
 const authStore = useAuthStore()

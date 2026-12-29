@@ -13,6 +13,49 @@
 
 遵循[统一 API](api-contract.md)及[权限模型](auth-permission.md)。Web、H5 沿用各自请求封装。校验失败、无权限、限流、停用或超时均返回可理解原因，不暴露私人内容。禁止未接入的工具通过模拟数据对外开放。
 
+## MVP-01 已实现范围（#114）
+
+已落地教师任务生成至 M2 草稿确认的后端、Web、迁移与测试；其余六个场景、课程开关设置页/API（MVP-05）、作业/记录/计划/摘要及 Mobile 生产改动未实现。
+
+### 迁移、表与权限
+
+- `sql/migrations/V033__create_agent_tables.sql`：`course_ai_setting`（无行默认开启）、`agent_run`、`agent_tool_call`、`agent_draft`、`agent_draft_evidence`；重建 `ai_invocation_log.purpose` CHECK 加入 `AGENT_GENERATION`、`AGENT_TOOL_RETRIEVAL`。
+- `sql/migrations/V034__seed_agent_permissions.sql`：仅向 `teacher` 授予 `course:agent:task:generate`；确认接口同时要求 `course:task:create`。
+- 运行记录只保存用户、课程、角色、场景、时间、模型/工具次数、工具名与状态、耗时、终态和脱敏失败码/分类；不保存提示词、教师要求、草案正文、证据片段或密钥。
+
+### 公开接口（Web 教师端，全部 `no-store`、严格未知字段拒绝）
+
+| 方法与路径 | 权限 | 输入与结果 |
+| --- | --- | --- |
+| `POST /api/web/courses/{courseId}/agent/task-generations` | `course:agent:task:generate` | `{pointId, requirement}`；按同课启用知识点与学生可见资料执行受控检索与最多 3 轮只读工具调用，仅保存 `PENDING` 草案与证据快照 |
+| `POST /api/web/courses/{courseId}/agent/drafts/{draftId}/confirm` | `course:agent:task:generate` 且 `course:task:create` | `{title, instructions}`；重验权限、开关、有效期、成员加入时点、知识点版本与全部证据资料版本/可见性/活动切片，同事务写入 `ACCEPTED`、M2 `DRAFT` 任务（`source=AGENT_DRAFT`）与 `AGENT_DRAFT_CONFIRMED` 审计 |
+| `POST /api/web/courses/{courseId}/agent/drafts/{draftId}/reject` | `course:agent:task:generate` | 仅本人草案；`PENDING -> REJECTED`，幂等重放，写 `AGENT_DRAFT_REJECTED` 审计，不改正式任务 |
+| `POST /api/web/courses/{courseId}/agent/drafts/{draftId}/regenerate` | `course:agent:task:generate` | 先事务内使旧 `PENDING` 草案失效（`REGENERATED`）并记审计，再复用原知识点与要求生成新草案 |
+
+草案状态仅 `PENDING`、`ACCEPTED`、`REJECTED`、`INVALIDATED`：`ACCEPTED` 同内容重试返回原任务 ID，异内容冲突；`REJECTED`/`INVALIDATED` 不能确认；过期、退课重入（`joined_at` 变化）、知识点版本变化、资料撤权/恢复或换版均使旧草案失效并保持失效。课程开关关闭与模型不可用仅阻止确认/生成，不永久失效草案。确认前不写 `course_task`，确认后仅创建草稿，M2 另行发布后学生可见。
+
+### 执行与隔离
+
+- `cn.learnloop.system.agent`：`TeacherAgent`/`StudentAgent` 配置注册表按角色和场景维护只读工具白名单（MVP-01 仅 `TeacherAgent` 的 `COURSE_EVIDENCE_SEARCH`）；应用控制 JSON 动作协议（`tool`/`final`/`insufficient_evidence`），不启用底层自动工具循环。
+- 检索复用 `RetrievalService` 与 M3 评测/索引/引用数据，`RetrievalRequest` 新增受众角色参数，Agent 以真实教师成员身份校验、以 `STUDENT` 受众过滤资料（仅 `ALL_COURSE` 且隐藏内容已确认）；旧 M3 问答默认受众=真实成员角色，行为不变。Agent 不创建 `rag_conversation`/`rag_qa_turn`。
+- `AgentAccessGuard` 在受理、每次模型/工具步骤和保存草案/确认前复核 RBAC、会话、成员、课程状态；`AgentRuntimeGuard` 使用 Redis 固定窗口限流（默认每用户每分钟 6 次）与每用户 1/平台 4 并发租约；`AgentChatGateway` 复用 `DynamicAiModelRegistry`/`AiCallExecutor`，总超时 60 秒（`learnloop.agent.*` 可配）。限流/并发返回 HTTP 429，超时/模型停用/课程停用/输出无效返回明确业务错误并落脱敏运行记录。
+- 任务草稿写入经 `CourseTaskService.createAgentDraft` 在确认事务内调用，复用课程全局锁序 `sys_user -> course -> course_member -> sys_session -> course_task`。
+
+### 业务错误码（`AgentErrorCodeConstants`，400xxx）
+
+`400401` 草案不存在或不可访问、`400402` 草案已失效、`400403` 状态冲突、`400404` 已过期、`400405` 已作出不同决定、`400406` 输入不合法、`400407` 课程助手停用、`400408` 模型不可用、`400409` 依据不足拒答、`400410` 模型输出无效、`400411` 工具未授权/参数越权、`400412` 工具轮数上限、`400413` 超时、`400414` 并发冲突保留码、`400415` 限流保留码、`400416` 运行失败。HTTP 429/403/503 分别由限流并发、双重权限/资源越界、依赖故障返回。
+
+### Web 接入
+
+- `web/src/api/agent.ts`、`web/src/types/agent.ts`、`web/src/components/courses/TaskGenerationSheet.vue` 与 `CourseTasksView.vue` 的「AI 生成任务」入口：选择启用知识点、输入要求、预览并编辑标题/说明、查看原文出处、确认/拒绝/重新生成；确认后跳转现有 M2 任务编辑器补齐字段并另行发布。手动新建/编辑/发布路径保持不变。
+- `SystemAiMonitoringView.vue` 增加两种新调用用途的中文标签。
+
+### 验证记录
+
+- 后端定向：`.\backend\mvnw.cmd -f backend/pom.xml -q test "-Dtest=AgentOutputParserTest,AgentDraftPolicyTest,WebCourseAgentControllerTest,FlywayMigrationPostgresTest,MigrationResourcesTest,AgentTaskPostgresTest" "-Dsurefire.failIfNoSpecifiedTests=false"`（环境：PostgreSQL 17 + pgvector、Redis 本地，受控 HTTP 模型替身；`DB_PASSWORD` 由本地 `.env.local` 注入）。
+- Web：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`、`pnpm build`（详见验收矩阵）。
+- 真实模型供应商调用与真实浏览器/H5 联调未运行：当前会话未获真实模型费用/目标授权，真实模型语义与浏览器证据需在具备批准目标与凭据的环境补录，不得以替身结果替代。
+
 ## 验证入口
 
 从真实身份的页面和 API 判断能否完成业务及拒绝后的可见状态。沿用 CourseTaskDraftPostgresTest、CourseTaskPublishPostgresTest、MobileCourseTaskPostgresTest、CourseAnalyticsPostgresTest 同类测试的真实数据库边界，验证跨角色访问、唯一性、事务失败及重试。对真实模型验证授权工具和来源，对故障采用可控输入验证超时及畸形输出。测试允许等价路径，不断言内部方法调用顺序。按[验收矩阵](agent-acceptance.md)归档。

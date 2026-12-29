@@ -4,7 +4,7 @@
 
     <sql id="visibilityFilter">
         (
-            #{memberRole} = 'TEACHER'
+            #{audienceRole} = 'TEACHER'
             OR (
                 m.visibility = 'ALL_COURSE'
                 AND (
