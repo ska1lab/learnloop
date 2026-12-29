@@ -1,6 +1,6 @@
 # M3 课程资料、模型与问答工程契约
 
-> 设计基线。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）、独立文档解析组件（M3-E04，#98）、三端页面（M3-E05，#99：管理员模型配置 Web、教师资料 Web、学生资料 H5）、索引执行（M3-E06，#100，`indexing` 非 parser 子包、`/api/web/courses/{courseId}/rag-index`、`V027–V028`）、课程问答后端（M3-E07，#101，`retrieval` / `qa` 子包、Web/Mobile `/api/{web,mobile}/courses/{courseId}/...`、`V029–V030`）、M3-E08 教师 Web/学生 H5 问答闭环（#102，问答页、范围/追问、引用定位、检索诊断、索引进度与结构化预览接线）及 M3-E09 反馈、问答质量汇总与平台运行治理（#103，`V031–V032`，含 365 天独立匿名统计留存仍未实现说明）已实现。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
+> 状态：**E02–E10 已合入 `main`，E11（#105）证据已归档**（365 天独立匿名统计留存表与 >50 门待重建课程分页接口仍未实现；见 [rag-acceptance.md](rag-acceptance.md#m3-e11-真实对照实验三端回归与最终验收105)）。模型接入模块（M3-E02，`model` / `monitoring` 子包、`/api/web/system/ai-models`、`V023–V024`）、课程资料管理（M3-E03，#97，`material` 子包、`V025–V026`）、独立文档解析组件（M3-E04，#98）、三端页面（M3-E05，#99：管理员模型配置 Web、教师资料 Web、学生资料 H5）、索引执行（M3-E06，#100，`indexing` 非 parser 子包、`/api/web/courses/{courseId}/rag-index`、`V027–V028`）、课程问答后端（M3-E07，#101，`retrieval` / `qa` 子包、Web/Mobile `/api/{web,mobile}/courses/{courseId}/...`、`V029–V030`）、M3-E08 教师 Web/学生 H5 问答闭环（#102，问答页、范围/追问、引用定位、检索诊断、索引进度与结构化预览接线）及 M3-E09 反馈、问答质量汇总与平台运行治理（#103，`V031–V032`，含 365 天独立匿名统计留存仍未实现说明）已实现。业务流程与三端行为见[课程级 RAG 问答与引用追溯](rag-pipeline.md)，已发布迁移以[子系统索引](README.md)为准。
 
 ## 模块与数据模型
 

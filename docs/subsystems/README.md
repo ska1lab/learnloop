@@ -19,10 +19,10 @@
 | M2 课程 API 与权限清单 | [course-api.md](course-api.md) | M2.1、M2.2、M2.3 T07–T09 及 M2.4 T10/T11 全部已实现：Web 学情 9 项（含快照列表、趋势、待关注、导出）、Mobile 个人概览与本人趋势 2 项 |
 | M2 课程访问、安全与事务 | [course-security.md](course-security.md) | M2.1–M2.3 T09 双重权限、并发锁、跨课隔离、导入绑定预览、进度事务与归档互斥及审计，M2.4 T10 只读学情与隐私边界、T11 P0 归档快照事务一致性/不可变约束/升级补建隔离及 P1 受控导出先审计后交付/文本安全已实现 |
 | M2 交付与验收 | [course-acceptance.md](course-acceptance.md) | M2.1–M2.4（#71–#81）与最终全量验收 T12（#82，57 项矩阵、M1 回归、真实浏览器 H01–H06）均已完成并关闭 #70 / #82，准备进入 M3（课程级 RAG） |
-| M3 交付计划与范围 | [rag-delivery.md](rag-delivery.md) | 159 项决策已冻结，按[方案 E](../agents/sprint-e.md)重排为 11 个交付单元（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)），E02（#96）、E03（#97）、E04（#98）、E05（#99）、E06（#100）、E07（#101，PR #137 / `88a97c7`）、E08（#102，PR #138 / `3995311`）已合入；E09（#103）反馈、问答质量与平台运行治理已实现待独立审查/合入，E10–E11 待完成 |
-| 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | E03 课程资料后端（V025/V026）、E04 独立文档解析组件、E05 三端页面、E06 索引执行/版本切换/重建（V027/V028）、E07 授权检索/异步问答/拒答/引用保护（V029/V030）、E08 教师 Web/学生 H5 问答闭环及 E09 本人反馈/课程质量汇总/独立管理员运行概览与留存治理（V031/V032）已实现；真实模型/浏览器正式验收待 E11 |
-| M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | 模型接入 E02（#96：V023–V024）、资料管理 E03（#97：V025–V026）、解析组件 E04（#98）、前端页面 E05（#99）、索引执行 E06（#100：V027–V028）、课程问答 E07（#101：V029–V030）、问答闭环 E08（#102）与治理 E09（#103：V031–V032、`rag_qa_feedback`、双隐私阈值汇总、独立管理员运行概览/维护性重建、90 天留存治理、三端反馈与历史版本恢复入口）已实现；真实模型/浏览器正式验收待 E11 |
-| M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | E02–E08 证据与 E09（#103）自动化及真实 PostgreSQL 治理证据（B01–B05、D02、G01–G03、H09、H19、H26、H28–H29、I01–I03 登记）已补充，正式离线评测与真实浏览器联调待 E11 |
+| M3 交付计划与范围 | [rag-delivery.md](rag-delivery.md) | 159 项决策已冻结，按[方案 E](../agents/sprint-e.md)重排为 11 个交付单元（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)），E02–E10（#96–#104，含 PR #130/#137/#138/#139）已合入 `main`；E11（#105）真实对照实验、三端全量回归、双端联调及 65 项验收矩阵已归档，待用户最终裁定与关闭 `#94` |
+| 课程级 RAG 问答与引用追溯 | [rag-pipeline.md](rag-pipeline.md) | E02–E10 已合入 `main`（含 V023–V032 与离线评测资产）；E11（#105）真实对照实验、三端回归及双端联调证据已归档，65 项汇总含 24 项部分/2 项待人工核验/1 项未达标 |
+| M3 数据模型、接口与安全治理 | [rag-engineering.md](rag-engineering.md) | E02–E09（V023–V032）及 E10 评测资产已合入 `main`；365 天独立匿名统计留存表与 >50 门待重建课程分页接口仍未实现；E11 证据已归档 |
+| M3 质量评测与交付验收 | [rag-acceptance.md](rag-acceptance.md) | E02–E11 证据与 65 项最终验收总表已登记（`evidence/issue-105.json`：38 通过、24 部分、2 待人工核验 J01/J02、1 未达标 J03；安全 H01–H30：23 通过、7 部分） |
 | M4 师生智能体、人工确认与动态学习闭环 | [agent-delivery.md](agent-delivery.md) | 324 项决策已冻结，[父规格 #113](https://github.com/ska1lab/learnloop/issues/113) 与 15 个子 Issue 已登记，业务待实现 |
 | M4 Web 与学生 H5 交互 | [agent-interaction.md](agent-interaction.md) | 页面与跨端交互已冻结，待实现 |
 | M4 运行额度与管理 | [agent-governance.md](agent-governance.md) | 计量、批量反馈与管理端已冻结，待实现及实测 |
