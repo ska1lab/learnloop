@@ -74,7 +74,7 @@ Web 学情追踪提供课程选择器，默认进入课程概览。
 | `LOW_DUE_COMPLETION` | 已截止必做任务完成率偏低 | 本人应完成且已截止的必做任务分母 ≥ 5，且“按时 + 逾期完成”人次 / 分母严格小于 60%；用原始整数交叉相乘比较，恰为 60% 不触发，不使用一位小数显示值判断；未到期、无截止、选做、历史补学不进分母 |
 | `LONG_UNVIEWED_REQUIRED` | 长期未查看待完成必做任务 | 存在待完成必做任务，学生当前 `joinedAt` 不晚于 `asOf - 7 天`、该分配 `assignedAt` 不晚于 `asOf - 7 天`，且 `lastViewedAt` 为空或不晚于 `asOf - 7 天`；边界时刻算“已满 7 天”，最近 7 天看过该任务或已完成不触发 |
 
-每行仅返回最小身份（`userId/username/realName/className`）与命中的规则列表；规则含可核对依据字段（逾期数、`dueRequiredDenominator/dueCompletedCount/dueCompletion`、`joinedAt/sevenDaysBeforeAsOf`）及 `relatedTasks`（任务 ID、标题、类型、优先级、截止、`overdue`、`assignedAt`、`lastViewedAt`），按固定顺序列出。同一学生可同时命中多条规则；未命中者不进入名单；行按学号、`userId` 稳定排序，仅作关注线索，不合并为风险分、不排序为能力等级、不预测能力或评价学习态度，不自动发送警告。后续 TeacherAgent 使用同一授权范围，发布学情摘要仍须[教师确认](agent-workflow.md)。
+每行仅返回最小身份（`userId/username/realName/className`）与命中的规则列表；规则含可核对依据字段（逾期数、`dueRequiredDenominator/dueCompletedCount/dueCompletion`、`joinedAt/sevenDaysBeforeAsOf`）及 `relatedTasks`（任务 ID、标题、类型、优先级、截止、`overdue`、`assignedAt`、`lastViewedAt`），按固定顺序列出。同一学生可同时命中多条规则；未命中者不进入名单；行按学号、`userId` 稳定排序，仅作关注线索，不合并为风险分、不排序为能力等级、不预测能力或评价学习态度，不自动发送警告。M4 [教师摘要](agent-workflow.md)仅取班级聚合统计，不读取个人线索或计划共享数据。
 
 ## 学生端与数据可见范围
 
@@ -92,7 +92,7 @@ Mobile H5 仅展示本人在所选课程的学习概览，包括必做完成率�
 | 每次查看的完整行为日志 | 默认不展示 | 不可见 |
 | 后续作业提交与教师评价 | 可见 | 授权范围内可见 |
 | 私人笔记、错题内容、完整 AI 问答、完整个人学习计划 | 仅本人可见 | 不可见 |
-| 后续学习计划执行进展 | 可见 | 仅经授权的必要进展 |
+| 后续学习计划执行进展 | 可见 | 仅按[当前计划授权](agent-security.md)展示必要进度 |
 | 课程学情四表导出（不含笔记、错题、问答或完整行为日志） | 不可导出 | 需同时具备 `course:analytics:query` 与 `course:analytics:export` |
 
 ## 归档与恢复
