@@ -14,4 +14,11 @@ public class QaQualityAggregateRow {
     private long feedbackCount;
     private long helpfulCount;
     private long unhelpfulCount;
+    private long reasonInaccurateCount;
+    private long reasonIncompleteCount;
+    private long reasonCitationMismatchCount;
+    private long reasonLocationInaccurateCount;
+    private long reasonMisunderstoodCount;
+    private long reasonFalseRefusalCount;
+    private long reasonOtherCount;
 }

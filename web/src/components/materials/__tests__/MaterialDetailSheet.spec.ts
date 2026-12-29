@@ -395,4 +395,73 @@ describe('MaterialDetailSheet', () => {
     expect(byTestId('material-detail-name').textContent).toContain('新资料')
     expect(onChanged).not.toHaveBeenCalled()
   })
+
+  it('allows confirming hidden content on a restored CANDIDATE PPTX version while blocking INDETERMINATE', async () => {
+    const current = makeVersion({
+      id: 'v1',
+      versionNo: 1,
+      state: 'CURRENT',
+      hiddenContentStatus: 'CLEAR',
+      hiddenConfirmed: false,
+    })
+    const candidate = makeVersion({
+      id: 'v2',
+      versionNo: 2,
+      state: 'CANDIDATE',
+      indexStatus: 'PENDING',
+      hiddenContentStatus: 'HIDDEN_DETECTED',
+      hiddenConfirmed: false,
+    })
+    const confirmedCandidate = {
+      ...candidate,
+      hiddenConfirmed: true,
+      hiddenConfirmedAt: '2026-12-29T03:00:00Z',
+    }
+    vi.mocked(fetchMaterialDetailApi).mockResolvedValueOnce(
+      makeDetail({ currentVersionId: 'v1', versions: [candidate, current] }),
+    )
+    vi.mocked(confirmHiddenContentApi).mockResolvedValueOnce(
+      makeDetail({ currentVersionId: 'v1', versions: [confirmedCandidate, current] }),
+    )
+    const { onChanged } = mountSheet()
+    await flushAsync()
+
+    expect(byTestId('material-candidate-hidden-detected-v2').textContent).toContain(
+      '未继承历史版本确认',
+    )
+    byTestId<HTMLButtonElement>('material-candidate-confirm-hidden-btn-v2').click()
+    await flushAsync()
+    byTestId<HTMLButtonElement>('material-candidate-confirm-hidden-submit-v2').click()
+    await flushAsync()
+
+    expect(confirmHiddenContentApi).toHaveBeenCalledWith('42', 'm1', 'v2')
+    expect(onChanged).toHaveBeenCalledTimes(1)
+    expect(maybeTestId('material-candidate-hidden-detected-v2')).toBeNull()
+
+    app?.unmount()
+    app = null
+    document.body.innerHTML = ''
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    vi.mocked(fetchMaterialDetailApi).mockResolvedValueOnce(
+      makeDetail({
+        currentVersionId: 'v1',
+        versions: [
+          makeVersion({
+            id: 'v3',
+            versionNo: 3,
+            state: 'CANDIDATE',
+            hiddenContentStatus: 'INDETERMINATE',
+          }),
+          current,
+        ],
+      }),
+    )
+    mountSheet()
+    await flushAsync()
+    expect(byTestId('material-candidate-hidden-indeterminate-v3').textContent).toContain(
+      '不能确认放行',
+    )
+    expect(maybeTestId('material-candidate-confirm-hidden-btn-v3')).toBeNull()
+  })
 })

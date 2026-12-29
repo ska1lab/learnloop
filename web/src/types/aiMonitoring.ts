@@ -110,6 +110,8 @@ export interface AiRuntimeOverview {
   purposeStats: AiPurposeStats[]
   failureCounts: AiFailureCount[]
   indexQueue: AiIndexQueueStats
+  rebuildCourseTotalCount: number
+  rebuildCoursesTruncated: boolean
   rebuildCourses: AiCourseRebuildOverview[]
   recentFailures: AiRecentFailure[]
   recentConfigChanges: AiConfigChange[]

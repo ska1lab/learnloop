@@ -31,9 +31,16 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -165,9 +172,10 @@ class RagGovernancePostgresTest {
             stuTurns[i] = insertTurn(courseId, stuConvs[i], students[i], "学生敏感问题-" + i,
                     "COMPLETED", results[i], now.minusHours(2));
         }
-        // Excluded turns: technical failure, cancelled, non-effective business result
+        // Excluded turns: technical failure, cancelled, timed out, non-effective business result
         long failedTurn = insertTurn(courseId, stuConvs[0], students[0], "失败问题", "FAILED", null, now.minusHours(1));
         insertTurn(courseId, stuConvs[0], students[0], "取消问题", "CANCELLED", null, now.minusHours(1));
+        insertTurn(courseId, stuConvs[0], students[0], "超时问题", "TIMED_OUT", null, now.minusHours(1));
         insertTurn(courseId, stuConvs[0], students[0], "无资料", "COMPLETED", "NO_AVAILABLE_MATERIAL", now.minusHours(1));
 
         // 4 students in range initially? Check 5 vs 4 by moving 5th student outside LAST_7_DAYS
@@ -229,12 +237,20 @@ class RagGovernancePostgresTest {
         assertTrue(fourFbQuality.path("helpfulRate").isNull());
         assertTrue(fourFbQuality.path("unhelpfulReasons").isNull());
 
-        // 5th student submits feedback => visible, zero PII/free text
+        // Repeat PUT on student 4's turn verifies edit (HELPFUL -> UNHELPFUL increments version)
         String stu4Token = login("gov_stu_4_" + TEST_ID, "MOBILE");
-        assertEquals(0, sendJson(stu4Token, MOBILE_ORIGIN, "PUT",
+        JsonNode initialEdit = sendJson(stu4Token, MOBILE_ORIGIN, "PUT",
                 "/api/mobile/courses/" + courseId + "/conversations/" + stuConvs[4] + "/turns/" + stuTurns[4] + "/feedback",
-                "{\"rating\":\"UNHELPFUL\",\"reasonCode\":\"INACCURATE\",\"comment\":\"绝对不能泄露\"}", Map.of())
-                .path("code").asInt());
+                "{\"rating\":\"HELPFUL\"}", Map.of());
+        assertEquals(0, initialEdit.path("code").asInt());
+        assertEquals(1, initialEdit.path("data").path("version").asInt());
+        JsonNode updatedEdit = sendJson(stu4Token, MOBILE_ORIGIN, "PUT",
+                "/api/mobile/courses/" + courseId + "/conversations/" + stuConvs[4] + "/turns/" + stuTurns[4] + "/feedback",
+                "{\"rating\":\"UNHELPFUL\",\"reasonCode\":\"INACCURATE\",\"comment\":\"绝对不能泄露\"}", Map.of());
+        assertEquals(0, updatedEdit.path("code").asInt());
+        assertEquals(2, updatedEdit.path("data").path("version").asInt());
+        assertEquals("UNHELPFUL", updatedEdit.path("data").path("rating").asString());
+        assertEquals("INACCURATE", updatedEdit.path("data").path("reasonCode").asString());
 
         HttpResponse<byte[]> fiveFbResp = send(teacherToken, WEB_ORIGIN, "GET",
                 "/api/web/courses/" + courseId + "/qa-quality?preset=LAST_7_DAYS", null, Map.of());
@@ -282,17 +298,51 @@ class RagGovernancePostgresTest {
         insertInvocation(modelConfigId, modelVersionId, "CITATION_REPAIR", "CHAT", now, 200, true, null, 1, 200, 120, 40);
         insertInvocation(modelConfigId, modelVersionId, "RETRIEVAL_DIAGNOSTIC", "EMBEDDING", now, 80, true, null, 0, 200, 10, 0);
         insertInvocation(modelConfigId, modelVersionId, "ADMIN_CONNECTIVITY_TEST", "CHAT", now, 90, true, null, 0, 200, 5, 5);
-        HttpResponse<byte[]> overviewResp = send(adminToken, WEB_ORIGIN, "GET",
-                "/api/web/system/ai-monitoring/overview", null, Map.of());
-        String overviewRaw = new String(overviewResp.body(), StandardCharsets.UTF_8);
-        assertFalse(overviewRaw.contains("学生敏感问题"));
-        assertFalse(overviewRaw.contains("隐私自由文本说明"));
-        JsonNode overviewData = JSON.readTree(overviewRaw).path("data");
-        assertEquals(5, overviewData.path("todayTotalCalls").asInt());
-        assertEquals(3, overviewData.path("todayTotalRetries").asInt());
-        assertTrue(overviewData.path("tokenUsage").path("usageProvided").asBoolean());
-        assertEquals(180, overviewData.path("tokenUsage").path("totalTokens").asInt());
-        assertEquals(5, overviewData.path("purposeStats").size());
+        // Seed an active encrypted CHAT model to verify H26 masking (no ciphertext/nonce/plaintext leak)
+        long[] activeChatRefs = insertActiveEncryptedChatModel("encrypted-cipher-sentinel", "nonce-sentinel", "****9999");
+        assertTrue(activeChatRefs[0] > 0 && activeChatRefs[1] > 0);
+        try {
+            HttpResponse<byte[]> overviewResp = send(adminToken, WEB_ORIGIN, "GET",
+                    "/api/web/system/ai-monitoring/overview", null, Map.of());
+            String overviewRaw = new String(overviewResp.body(), StandardCharsets.UTF_8);
+            assertFalse(overviewRaw.contains("学生敏感问题"));
+            assertFalse(overviewRaw.contains("隐私自由文本说明"));
+            assertFalse(overviewRaw.contains("encrypted-cipher-sentinel"));
+            assertFalse(overviewRaw.contains("nonce-sentinel"));
+            assertFalse(overviewRaw.contains("credentialCiphertext"));
+            JsonNode overviewData = JSON.readTree(overviewRaw).path("data");
+            assertTrue(overviewData.path("activeChatModel").path("credentialPresent").asBoolean());
+            assertEquals("****9999", overviewData.path("activeChatModel").path("credentialMask").asString());
+            assertEquals(5, overviewData.path("todayTotalCalls").asInt());
+            assertEquals(3, overviewData.path("todayTotalRetries").asInt());
+            assertEquals(154.0, overviewData.path("todayAvgDurationMs").asDouble(), 1e-6);
+            assertEquals(280.0, overviewData.path("todayP95DurationMs").asDouble(), 1e-6);
+            assertTrue(overviewData.path("tokenUsage").path("usageProvided").asBoolean());
+            assertEquals(180, overviewData.path("tokenUsage").path("totalTokens").asInt());
+            assertEquals(1, overviewData.path("failureCounts").size());
+            assertEquals("TIMEOUT", overviewData.path("failureCounts").get(0).path("failureCategory").asString());
+            assertEquals(1, overviewData.path("failureCounts").get(0).path("count").asInt());
+
+            Map<String, JsonNode> byPurpose = new HashMap<>();
+            for (JsonNode p : overviewData.path("purposeStats")) {
+                byPurpose.put(p.path("purpose").asString(), p);
+            }
+            assertEquals(5, byPurpose.size());
+            assertEquals(1, byPurpose.get("EMBEDDING").path("totalCalls").asInt());
+            assertEquals(0, byPurpose.get("EMBEDDING").path("totalRetries").asInt());
+            assertEquals(1, byPurpose.get("ANSWER_GENERATION").path("totalCalls").asInt());
+            assertEquals(2, byPurpose.get("ANSWER_GENERATION").path("totalRetries").asInt());
+            assertEquals(1, byPurpose.get("CITATION_REPAIR").path("totalCalls").asInt());
+            assertEquals(1, byPurpose.get("CITATION_REPAIR").path("totalRetries").asInt());
+            assertEquals(1, byPurpose.get("RETRIEVAL_DIAGNOSTIC").path("totalCalls").asInt());
+            assertEquals(0, byPurpose.get("RETRIEVAL_DIAGNOSTIC").path("totalRetries").asInt());
+            assertEquals(1, byPurpose.get("ADMIN_CONNECTIVITY_TEST").path("totalCalls").asInt());
+            assertEquals(0, byPurpose.get("ADMIN_CONNECTIVITY_TEST").path("totalRetries").asInt());
+        } finally {
+            exec("UPDATE ai_model_config SET active_version_id = NULL WHERE id = ?", activeChatRefs[0]);
+            exec("DELETE FROM ai_model_config_version WHERE config_id = ?", activeChatRefs[0]);
+            exec("DELETE FROM ai_model_config WHERE id = ?", activeChatRefs[0]);
+        }
 
         // D02 + H29: admin maintenance rebuild on archived course + idempotency + audit failure rollback
         long archivedCourse = insertCourse(teacherId, "GOV-ARCH-" + TEST_ID, "ARCHIVED");
@@ -337,7 +387,7 @@ class RagGovernancePostgresTest {
         assertEquals(0, rebuildReplay.path("code").asInt());
         assertEquals(1, rebuildReplay.path("data").path("enqueuedCount").asInt());
         assertEquals(1L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE course_id = " + archivedCourse));
-        assertEquals(1L, queryLong("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'AI_MAINTENANCE_REBUILD_REQUESTED'"));
+        assertEquals(1L, queryLong("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'AI_MAINTENANCE_REBUILD_REQUESTED' AND detail->>'courseId' = '" + archivedCourse + "'"));
 
         // G03: retention cleanup is reentrant and preserves active jobs & outbox
         LocalDateTime expired = now.minusDays(95);
@@ -390,6 +440,391 @@ class RagGovernancePostgresTest {
         assertEquals(0L, queryLong("SELECT COUNT(*) FROM rag_qa_turn WHERE conversation_id = " + delConv));
         assertNotNull(queryString("SELECT purged_at::text FROM rag_conversation WHERE id = " + delConv));
         assertEquals(1L, queryLong("SELECT COUNT(*) FROM rag_qa_turn WHERE conversation_id = " + delActiveConv));
+    }
+
+    @Test
+    void withdrawFeedbackRejectsProtectedTurnsAndKeepsFeedbackIntact() throws Exception {
+        String id = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        long teacherId = insertUser("p101_t_" + id, "教师", "teacher", "teacher");
+        long studentId = insertUser("p101_s_" + id, "学生", "student", "student");
+        long courseId = insertCourse(teacherId, "P101-" + id, "ONGOING");
+        addMember(courseId, studentId, "STUDENT");
+        long[] modelRefs = insertDummyModelConfig();
+        long spaceId = insertEmbeddingSpace(modelRefs[1]);
+
+        long matDirect = insertMaterial(courseId, "直接引用资料");
+        long verDirect = insertMaterialVersion(courseId, matDirect, 1, "CURRENT", "READY");
+        exec("UPDATE course_material SET current_version_id = ? WHERE id = ?", verDirect, matDirect);
+
+        long matIndirect = insertMaterial(courseId, "间接依赖资料");
+        long verIndirect = insertMaterialVersion(courseId, matIndirect, 1, "CURRENT", "READY");
+        exec("UPDATE course_material SET current_version_id = ? WHERE id = ?", verIndirect, matIndirect);
+
+        long convId = insertConversation(courseId, studentId, "保护撤回会话");
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+        String[] results = {"ANSWERED", "PARTIALLY_ANSWERED", "INSUFFICIENT_EVIDENCE"};
+        long[] directTurns = new long[3];
+        for (int i = 0; i < 3; i++) {
+            directTurns[i] = insertTurn(courseId, convId, studentId, "问题-" + i, "COMPLETED", results[i], now.minusMinutes(10 - i));
+            insertEvidence(directTurns[i], courseId, convId, matDirect, verDirect, spaceId, i + 1);
+        }
+        long indirectTurn = insertTurn(courseId, convId, studentId, "追问", "COMPLETED", "ANSWERED", now.minusMinutes(2));
+        exec("INSERT INTO rag_qa_turn_history (course_id, conversation_id, turn_id, history_turn_id, position) VALUES (?, ?, ?, ?, 1)",
+                courseId, convId, indirectTurn, directTurns[0]);
+        insertEvidence(indirectTurn, courseId, convId, matIndirect, verIndirect, spaceId, 1);
+
+        String stuToken = login("p101_s_" + id, "MOBILE");
+        for (long turnId : new long[]{directTurns[0], directTurns[1], directTurns[2], indirectTurn}) {
+            assertEquals(0, sendJson(stuToken, MOBILE_ORIGIN, "PUT",
+                    "/api/mobile/courses/" + courseId + "/conversations/" + convId + "/turns/" + turnId + "/feedback",
+                    "{\"rating\":\"HELPFUL\"}", Map.of()).path("code").asInt());
+        }
+
+        // Restrict direct material => all 3 direct turns + indirect dependent turn must return 300501 on DELETE
+        exec("UPDATE course_material SET visibility = 'TEACHER_ONLY' WHERE id = ?", matDirect);
+        for (long turnId : new long[]{directTurns[0], directTurns[1], directTurns[2], indirectTurn}) {
+            JsonNode delRes = sendJson(stuToken, MOBILE_ORIGIN, "DELETE",
+                    "/api/mobile/courses/" + courseId + "/conversations/" + convId + "/turns/" + turnId + "/feedback",
+                    null, Map.of());
+            assertEquals(300501, delRes.path("code").asInt(), "Expected 300501 for turnId=" + turnId);
+            assertEquals("false", queryString("SELECT withdrawn::text FROM rag_qa_feedback WHERE turn_id = " + turnId));
+        }
+
+        // Permanently purge material => still returns 300501 and feedback unchanged
+        exec("UPDATE course_material SET deleted = TRUE, deleted_at = ?, purged_at = ? WHERE id = ?",
+                Timestamp.valueOf(now), Timestamp.valueOf(now), matDirect);
+        JsonNode purgedRes = sendJson(stuToken, MOBILE_ORIGIN, "DELETE",
+                "/api/mobile/courses/" + courseId + "/conversations/" + convId + "/turns/" + directTurns[0] + "/feedback",
+                null, Map.of());
+        assertEquals(300501, purgedRes.path("code").asInt());
+        assertEquals("false", queryString("SELECT withdrawn::text FROM rag_qa_feedback WHERE turn_id = " + directTurns[0]));
+    }
+
+    @Test
+    void qualitySummaryUsesSingleSnapshotAndReturnsExactReasonCounts() throws Exception {
+        String id = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        long teacherId = insertUser("p102_t_" + id, "教师", "teacher", "teacher");
+        long courseId = insertCourse(teacherId, "P102-" + id, "ONGOING");
+        long[] students = new long[5];
+        long[] turns = new long[5];
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+        for (int i = 0; i < 5; i++) {
+            students[i] = insertUser("p102_s" + i + "_" + id, "生" + i, "student", "student");
+            addMember(courseId, students[i], "STUDENT");
+            long conv = insertConversation(courseId, students[i], "s" + i);
+            turns[i] = insertTurn(courseId, conv, students[i], "q" + i, "COMPLETED", "ANSWERED", now.minusMinutes(10));
+            String rating = i < 3 ? "HELPFUL" : "UNHELPFUL";
+            String reason = i == 3 ? "INACCURATE" : (i == 4 ? "FALSE_REFUSAL" : null);
+            exec("INSERT INTO rag_qa_feedback (course_id, conversation_id, turn_id, user_id, rating, reason_code) VALUES (?, ?, ?, ?, ?, ?)",
+                    courseId, conv, turns[i], students[i], rating, reason);
+        }
+
+        String teacherToken = login("p102_t_" + id, "WEB");
+        JsonNode initial = getJson(teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/qa-quality?preset=LAST_7_DAYS").path("data");
+        assertEquals(5, initial.path("feedbackStudentCount").asInt());
+        assertTrue(initial.path("feedbackBreakdownVisible").asBoolean());
+        assertEquals(3, initial.path("helpfulCount").asInt());
+        assertEquals(2, initial.path("unhelpfulCount").asInt());
+        Map<String, Integer> reasonMap = new HashMap<>();
+        for (JsonNode r : initial.path("unhelpfulReasons")) {
+            reasonMap.put(r.path("reasonCode").asString(), r.path("count").asInt());
+        }
+        assertEquals(1, reasonMap.get("INACCURATE"));
+        assertEquals(1, reasonMap.get("FALSE_REFUSAL"));
+        assertEquals(0, reasonMap.get("OTHER"));
+
+        // Concurrent withdraw on a second DB connection while querying quality summary:
+        // every observed response must come from one consistent snapshot (5 visible OR 4 suppressed)
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Void> withdrawFuture = pool.submit(() -> {
+                start.await();
+                try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                     PreparedStatement ps = conn.prepareStatement(
+                             "UPDATE rag_qa_feedback SET withdrawn = TRUE, withdrawn_at = ? WHERE turn_id = ?")) {
+                    ps.setTimestamp(1, Timestamp.valueOf(now));
+                    ps.setLong(2, turns[4]);
+                    ps.executeUpdate();
+                }
+                return null;
+            });
+            Future<JsonNode> queryFuture = pool.submit(() -> {
+                start.await();
+                return getJson(teacherToken, WEB_ORIGIN,
+                        "/api/web/courses/" + courseId + "/qa-quality?preset=LAST_7_DAYS").path("data");
+            });
+            start.countDown();
+            withdrawFuture.get();
+            JsonNode snapshot = queryFuture.get();
+            int fbStudents = snapshot.path("feedbackStudentCount").asInt();
+            if (fbStudents == 5) {
+                assertTrue(snapshot.path("feedbackBreakdownVisible").asBoolean());
+                int sumReasons = 0;
+                for (JsonNode r : snapshot.path("unhelpfulReasons")) {
+                    sumReasons += r.path("count").asInt();
+                }
+                assertEquals(snapshot.path("unhelpfulCount").asInt(), sumReasons);
+            } else {
+                assertEquals(4, fbStudents);
+                assertFalse(snapshot.path("feedbackBreakdownVisible").asBoolean());
+                assertTrue(snapshot.path("unhelpfulReasons").isNull());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void expiredCompletedIdempotencyKeyIsReclaimedCleanlyAndSafelyUnderConcurrency() throws Exception {
+        String id = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        long teacherId = insertUser("p103_t_" + id, "教师", "teacher", "teacher");
+        long adminId = insertUser("p103_a_" + id, "管理员", "admin", "admin");
+        long courseId = insertCourse(teacherId, "P103-" + id, "ARCHIVED");
+        long matId = insertMaterial(courseId, "重建资料");
+        long verId = insertMaterialVersion(courseId, matId, 1, "CURRENT", "READY");
+        exec("UPDATE course_material SET current_version_id = ? WHERE id = ?", verId, matId);
+        long[] modelRefs = insertDummyModelConfig();
+        long spaceId = insertEmbeddingSpace(modelRefs[1]);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+        exec("INSERT INTO rag_course_index_state (course_id, state, required_space_id, required_at, required_by) VALUES (?, 'REBUILD_REQUIRED', ?, ?, ?)",
+                courseId, spaceId, Timestamp.valueOf(now), adminId);
+        exec("INSERT INTO rag_course_rebuild_target (course_id, space_id, material_id, version_id, state) VALUES (?, ?, ?, ?, 'PENDING')",
+                courseId, spaceId, matId, verId);
+
+        String adminToken = login("p103_a_" + id, "WEB");
+        String key = "expired-reuse-" + id;
+        JsonNode first = sendJson(adminToken, WEB_ORIGIN, "POST",
+                "/api/web/system/ai-monitoring/courses/" + courseId + "/rebuild",
+                null, Map.of("Idempotency-Key", key));
+        assertEquals(0, first.path("code").asInt());
+        assertEquals(1, first.path("data").path("enqueuedCount").asInt());
+
+        // Complete original job and expire the COMPLETED idempotency record
+        exec("UPDATE rag_index_job SET status = 'SUCCEEDED', finished_at = ? WHERE course_id = ?",
+                Timestamp.valueOf(now), courseId);
+        exec("UPDATE ai_idempotency_record SET created_at = ?, updated_at = ?, expires_at = ? WHERE idem_key = ?",
+                Timestamp.valueOf(now.minusHours(25)), Timestamp.valueOf(now.minusHours(25)), Timestamp.valueOf(now.minusHours(1)), key);
+
+        // Concurrent reuse of expired COMPLETED key must NOT violate CHECK constraint and must create at most 1 new job/audit
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<JsonNode> r1 = pool.submit(() -> {
+                start.await();
+                return sendJson(adminToken, WEB_ORIGIN, "POST",
+                        "/api/web/system/ai-monitoring/courses/" + courseId + "/rebuild",
+                        null, Map.of("Idempotency-Key", key));
+            });
+            Future<JsonNode> r2 = pool.submit(() -> {
+                start.await();
+                return sendJson(adminToken, WEB_ORIGIN, "POST",
+                        "/api/web/system/ai-monitoring/courses/" + courseId + "/rebuild",
+                        null, Map.of("Idempotency-Key", key));
+            });
+            start.countDown();
+            JsonNode j1 = r1.get();
+            JsonNode j2 = r2.get();
+            int okCount = (j1.path("code").asInt() == 0 ? 1 : 0) + (j2.path("code").asInt() == 0 ? 1 : 0);
+            assertTrue(okCount >= 1, "At least one expired reclaim must succeed: " + j1 + " / " + j2);
+            assertEquals(2L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE course_id = " + courseId));
+            assertEquals(2L, queryLong("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'AI_MAINTENANCE_REBUILD_REQUESTED' AND detail->>'courseId' = '" + courseId + "'"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void retentionProtectsCandidateRetryJobsAndDropsRetiredSpaceFailedTargets() throws Exception {
+        String id = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        long teacherId = insertUser("p104_t_" + id, "教师", "teacher", "teacher");
+        long adminId = insertUser("p104_a_" + id, "管理员", "admin", "admin");
+        long courseId = insertCourse(teacherId, "P104-" + id, "ONGOING");
+        long[] modelRefs = insertDummyModelConfig();
+        long space1 = insertEmbeddingSpace(modelRefs[1]);
+        long space2 = insertEmbeddingSpace(modelRefs[1]);
+        LocalDateTime expired = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS).minusDays(95);
+
+        // Candidate 1: superseded FAILED job (should purge) + latest FAILED job (must keep)
+        long mat1 = insertMaterial(courseId, "候选失败资料");
+        long cur1 = insertMaterialVersion(courseId, mat1, 1, "CURRENT", "READY");
+        long cand1 = insertMaterialVersion(courseId, mat1, 2, "CANDIDATE", "FAILED");
+        exec("UPDATE course_material SET current_version_id = ? WHERE id = ?", cur1, mat1);
+        long oldCandJob = insertIndexJob(courseId, mat1, cand1, "FAILED", null, space1, expired);
+        long latestCandJob = insertIndexJob(courseId, mat1, cand1, "FAILED", null, space1, expired);
+
+        // Candidate 2: latest VECTOR_SPACE_SWITCHED CANCELLED job (must keep)
+        long mat2 = insertMaterial(courseId, "切换取消候选资料");
+        long cur2 = insertMaterialVersion(courseId, mat2, 1, "CURRENT", "READY");
+        long cand2 = insertMaterialVersion(courseId, mat2, 2, "CANDIDATE", "PENDING");
+        exec("UPDATE course_material SET current_version_id = ? WHERE id = ?", cur2, mat2);
+        long switchCancelledJob = insertIndexJob(courseId, mat2, cand2, "CANCELLED", "VECTOR_SPACE_SWITCHED", space1, expired);
+
+        // Retired space S1 FAILED target vs active required space S2 FAILED target
+        long mat3 = insertMaterial(courseId, "空间切换资料");
+        long ver3 = insertMaterialVersion(courseId, mat3, 1, "CURRENT", "FAILED");
+        exec("UPDATE course_material SET current_version_id = ? WHERE id = ?", ver3, mat3);
+        exec("INSERT INTO rag_course_index_state (course_id, state, required_space_id, required_at, required_by) VALUES (?, 'REBUILD_REQUIRED', ?, ?, ?)",
+                courseId, space2, Timestamp.valueOf(expired), adminId);
+        exec("INSERT INTO rag_course_rebuild_target (course_id, space_id, material_id, version_id, state) VALUES (?, ?, ?, ?, 'FAILED')",
+                courseId, space1, mat3, ver3);
+        exec("INSERT INTO rag_course_rebuild_target (course_id, space_id, material_id, version_id, state) VALUES (?, ?, ?, ?, 'FAILED')",
+                courseId, space2, mat3, ver3);
+        long retiredSpaceJob = insertIndexJob(courseId, mat3, ver3, "FAILED", null, space1, expired);
+        long activeSpaceJob = insertIndexJob(courseId, mat3, ver3, "FAILED", null, space2, expired);
+
+        governanceMaintenanceService.runOnce();
+        governanceMaintenanceService.runOnce();
+
+        assertEquals(0L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE id = " + oldCandJob));
+        assertEquals(1L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE id = " + latestCandJob));
+        assertEquals(1L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE id = " + switchCancelledJob));
+        assertEquals(0L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE id = " + retiredSpaceJob));
+        assertEquals(1L, queryLong("SELECT COUNT(*) FROM rag_index_job WHERE id = " + activeSpaceJob));
+    }
+
+    @Test
+    void overviewCountsAllRebuildCoursesControlsMissingRuntimeAndIsTimezoneInvariant() throws Exception {
+        String id = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        long teacherId = insertUser("p205_t_" + id, "教师", "teacher", "teacher");
+        long adminId = insertUser("p205_a_" + id, "管理员", "admin", "admin");
+        long[] modelRefs = insertDummyModelConfig();
+        long spaceId = insertEmbeddingSpace(modelRefs[1]);
+        LocalDateTime fixedTime = LocalDateTime.of(2026, 6, 15, 1, 2, 3);
+        insertInvocation(modelRefs[0], modelRefs[1], "ANSWER_GENERATION", "CHAT", fixedTime, 120, false, "CONNECTION", 0, 502, null, null);
+
+        // P2-06: UTC and Asia/Shanghai session time zones must produce identical ISO Z strings
+        String utcFormatted = queryStringWithTimeZone("UTC",
+                "SELECT to_char(started_at, 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ai_invocation_log WHERE started_at = TIMESTAMP '2026-06-15 01:02:03' LIMIT 1");
+        String shanghaiFormatted = queryStringWithTimeZone("Asia/Shanghai",
+                "SELECT to_char(started_at, 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ai_invocation_log WHERE started_at = TIMESTAMP '2026-06-15 01:02:03' LIMIT 1");
+        assertEquals("2026-06-15T01:02:03Z", utcFormatted);
+        assertEquals(utcFormatted, shanghaiFormatted);
+
+        // P2-05: 51 REBUILD_REQUIRED courses report total=51, truncated=true, list=50
+        List<Long> createdCourseIds = new ArrayList<>();
+        for (int i = 0; i < 51; i++) {
+            long cid = insertCourse(teacherId, "P205-" + id + "-" + i, "ONGOING");
+            createdCourseIds.add(cid);
+            exec("INSERT INTO rag_course_index_state (course_id, state, required_space_id, required_at, required_by) VALUES (?, 'REBUILD_REQUIRED', ?, ?, ?)",
+                    cid, spaceId, Timestamp.valueOf(fixedTime.plusSeconds(i)), adminId);
+        }
+        String adminToken = login("p205_a_" + id, "WEB");
+        try {
+            JsonNode overview = getJson(adminToken, WEB_ORIGIN,
+                    "/api/web/system/ai-monitoring/overview").path("data");
+            assertEquals(50, overview.path("rebuildCourses").size());
+            assertTrue(overview.path("rebuildCourseTotalCount").asLong() >= 51L);
+            assertTrue(overview.path("rebuildCoursesTruncated").asBoolean());
+            String alertMsg = "";
+            for (JsonNode alert : overview.path("alerts")) {
+                if ("COURSES_REBUILD_REQUIRED".equals(alert.path("code").asString())) {
+                    alertMsg = alert.path("message").asString();
+                }
+            }
+            assertTrue(alertMsg.contains(overview.path("rebuildCourseTotalCount").asLong() + " 门课程待重建索引"),
+                    "Unexpected alert message: " + alertMsg);
+
+            // P2-07: missing ai_runtime_control row must fail closed with HTTP 503
+            exec("DELETE FROM ai_runtime_control WHERE id = 1");
+            try {
+                HttpResponse<byte[]> missingResp = send(adminToken, WEB_ORIGIN, "GET",
+                        "/api/web/system/ai-monitoring/overview", null, Map.of());
+                assertEquals(503, missingResp.statusCode());
+            } finally {
+                exec("INSERT INTO ai_runtime_control (id, global_disabled, version) VALUES (1, FALSE, 1)");
+            }
+            JsonNode restored = getJson(adminToken, WEB_ORIGIN,
+                    "/api/web/system/ai-monitoring/overview").path("data");
+            assertFalse(restored.path("globalDisabled").asBoolean());
+        } finally {
+            for (Long cid : createdCourseIds) {
+                exec("DELETE FROM rag_course_index_state WHERE course_id = ?", cid);
+            }
+        }
+    }
+
+    private long[] insertActiveEncryptedChatModel(String ciphertext, String nonce, String mask) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword)) {
+            long configId;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO ai_model_config (model_type, name, remark)
+                    VALUES ('CHAT', '测试活动对话模型', 'test') RETURNING id
+                    """); ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                configId = rs.getLong(1);
+            }
+            long versionId;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO ai_model_config_version (
+                        config_id, model_type, version_no, status, provider, base_url, model_name,
+                        credential_present, credential_ciphertext, credential_nonce, credential_key_version, credential_mask,
+                        timeout_ms, max_retries, temperature, max_output_tokens, context_window,
+                        stream_enabled, reasoning_compat, test_status, tested_at, test_duration_ms, observed_model
+                    ) VALUES (?, 'CHAT', 1, 'ACTIVE', 'OPENAI_COMPATIBLE', 'https://example.com/v1', 'gpt-test',
+                        TRUE, ?, ?, 'v1', ?,
+                        30000, 1, 0.2, 1024, 8192, TRUE, 'NONE', 'PASSED', ?, 50, 'gpt-test') RETURNING id
+                    """)) {
+                ps.setLong(1, configId);
+                ps.setString(2, ciphertext);
+                ps.setString(3, nonce);
+                ps.setString(4, mask);
+                ps.setTimestamp(5, Timestamp.valueOf(LocalDateTime.now(ZoneOffset.UTC)));
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    versionId = rs.getLong(1);
+                }
+            }
+            exec("UPDATE ai_model_config SET active_version_id = ? WHERE id = ?", versionId, configId);
+            return new long[]{configId, versionId};
+        }
+    }
+
+    private void insertEvidence(long turnId, long courseId, long convId, long materialId,
+                                long versionId, long spaceId, int rank) throws Exception {
+        exec("""
+                INSERT INTO rag_qa_evidence (
+                    turn_id, course_id, conversation_id, material_id, version_id,
+                    chunk_set_id, chunk_id, space_id, material_name, version_no,
+                    chunk_index, unit_index, display_location, location, snippet, similarity, evidence_rank
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, '测试资料', 1, 0, 0, '第 1 页', '{}'::jsonb, '摘录', 0.9, ?)
+                """, turnId, courseId, convId, materialId, versionId, rank, spaceId, rank);
+    }
+
+    private long insertIndexJob(long courseId, long materialId, long versionId, String status,
+                                String lastFailureCode, Long spaceId, LocalDateTime finishedAt) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO rag_index_job (
+                         course_id, material_id, version_id, job_kind, status,
+                         last_failure_code, vector_space_id, finished_at, create_time, update_time
+                     ) VALUES (?, ?, ?, 'REPLACE_INDEX', ?, ?, ?, ?, ?, ?) RETURNING id
+                     """)) {
+            ps.setLong(1, courseId);
+            ps.setLong(2, materialId);
+            ps.setLong(3, versionId);
+            ps.setString(4, status);
+            if (lastFailureCode == null) ps.setNull(5, java.sql.Types.VARCHAR); else ps.setString(5, lastFailureCode);
+            if (spaceId == null) ps.setNull(6, java.sql.Types.BIGINT); else ps.setLong(6, spaceId);
+            ps.setTimestamp(7, Timestamp.valueOf(finishedAt));
+            ps.setTimestamp(8, Timestamp.valueOf(finishedAt));
+            ps.setTimestamp(9, Timestamp.valueOf(finishedAt));
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    private String queryStringWithTimeZone(String timeZone, String sql) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("SET TIME ZONE '" + timeZone + "'");
+            try (ResultSet rs = stmt.executeQuery(sql)) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
     }
 
     private long insertUser(String username, String realName, String userType, String... roles) throws Exception {

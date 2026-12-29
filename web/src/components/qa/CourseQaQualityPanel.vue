@@ -21,11 +21,18 @@ const emit = defineEmits<{
 }>()
 
 const authStore = useAuthStore()
+const canViewQuality = computed(
+  () =>
+    authStore.user?.userType === 'teacher' &&
+    (authStore.user?.permissions ?? []).includes('course:qa:quality'),
+)
 const authScopeKey = computed(() =>
   [
     authStore.user?.id ?? '',
     authStore.loginEpoch,
-    (authStore.user?.permissions ?? []).includes('course:qa:quality') ? '1' : '0',
+    authStore.user?.userType ?? '',
+    [...(authStore.user?.roles ?? [])].sort().join(','),
+    canViewQuality.value ? '1' : '0',
   ].join('|'),
 )
 let unmounted = false
@@ -64,7 +71,8 @@ function abortInFlight() {
 async function loadQuality() {
   filterError.value = ''
   error.value = ''
-  if (!props.courseId) {
+  if (!props.courseId || !canViewQuality.value) {
+    abortInFlight()
     quality.value = null
     return
   }
@@ -134,7 +142,7 @@ watch(
     quality.value = null
     error.value = ''
     filterError.value = ''
-    if (!props.courseId || !authScopeKey.value.endsWith('|1')) return
+    if (!props.courseId || !canViewQuality.value) return
     void loadQuality()
   },
   { immediate: true },

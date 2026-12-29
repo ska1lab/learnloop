@@ -118,6 +118,8 @@ describe('SystemAiMonitoringView', () => {
         failedCount: 0,
         todaySucceededCount: 5,
       },
+      rebuildCourseTotalCount: 1,
+      rebuildCoursesTruncated: false,
       rebuildCourses: [
         {
           courseId: '42',
@@ -167,5 +169,89 @@ describe('SystemAiMonitoringView', () => {
     await settle()
     expect(container.querySelector('[data-testid="ai-monitoring-forbidden"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="ai-monitoring-chat-model"]')).toBeNull()
+  })
+
+  it('shows truncation warning and supports manual courseId rebuild when over 50 courses', async () => {
+    const auth = useAuthStore()
+    auth.user = {
+      id: '1',
+      username: 'admin',
+      realName: '管理员',
+      displayName: '管理员',
+      role: 'admin',
+      userType: 'admin',
+      roles: ['admin'],
+      permissions: ['system:ai-monitoring:query', 'system:ai-monitoring:rebuild'],
+    }
+    mockedOverview.mockResolvedValue({
+      date: '2026-12-29',
+      timezone: 'Asia/Shanghai',
+      globalDisabled: false,
+      globalDisabledAt: null,
+      globalVersion: 1,
+      activeChatModel: null,
+      activeEmbeddingModel: null,
+      todayTotalCalls: 0,
+      todaySuccessCalls: 0,
+      todayFailureCalls: 0,
+      todayTotalRetries: 0,
+      todayAvgDurationMs: null,
+      todayP95DurationMs: null,
+      tokenUsage: {
+        usageProvided: false,
+        totalCalls: 0,
+        reportedCalls: 0,
+        missingCalls: 0,
+        inputTokens: null,
+        outputTokens: null,
+        totalTokens: null,
+      },
+      purposeStats: [],
+      failureCounts: [],
+      indexQueue: {
+        pendingCount: 0,
+        blockedCount: 0,
+        runningCount: 0,
+        retryWaitCount: 0,
+        failedCount: 0,
+        todaySucceededCount: 0,
+      },
+      rebuildCourseTotalCount: 51,
+      rebuildCoursesTruncated: true,
+      rebuildCourses: [],
+      recentFailures: [],
+      recentConfigChanges: [],
+      alerts: [],
+    })
+    mockedRebuild.mockResolvedValue({
+      courseId: '999',
+      indexState: 'REBUILD_REQUIRED',
+      enqueuedCount: 2,
+    })
+
+    app = createApp(SystemAiMonitoringView)
+    app.use(pinia)
+    app.mount(container)
+    await settle()
+
+    expect(
+      container.querySelector('[data-testid="ai-rebuild-truncated-alert"]')?.textContent,
+    ).toContain('51')
+    const input = container.querySelector(
+      '[data-testid="ai-rebuild-manual-input"]',
+    ) as HTMLInputElement
+    input.value = '999'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    ;(container.querySelector('[data-testid="ai-rebuild-manual-btn"]') as HTMLButtonElement).click()
+    await nextTick()
+    ;(
+      container.querySelector('[data-testid="ai-rebuild-manual-confirm"]') as HTMLButtonElement
+    ).click()
+    await settle()
+    expect(mockedRebuild).toHaveBeenCalledWith('999', expect.any(String))
+    expect(container.querySelector('[data-testid="ai-monitoring-notice"]')?.textContent).toContain(
+      '999',
+    )
   })
 })

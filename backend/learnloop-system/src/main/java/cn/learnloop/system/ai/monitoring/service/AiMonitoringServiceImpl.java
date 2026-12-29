@@ -116,7 +116,11 @@ public class AiMonitoringServiceImpl implements IAiMonitoringService {
             LocalDate beijingDate = nowUtc.plusHours(8).toLocalDate();
 
             AiRuntimeControl control = runtimeControlMapper.selectControl();
-            boolean globalDisabled = control != null && Boolean.TRUE.equals(control.getGlobalDisabled());
+            if (control == null) {
+                log.error("[ai-monitoring][overview missing ai_runtime_control singleton]");
+                throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE, "运行控制状态缺失，服务暂不可用");
+            }
+            boolean globalDisabled = Boolean.TRUE.equals(control.getGlobalDisabled());
             AiActiveModelVO activeChat = monitoringMapper.selectActiveModel(AiModelType.CHAT.name());
             AiActiveModelVO activeEmbedding = monitoringMapper.selectActiveModel(AiModelType.EMBEDDING.name());
             AiPurposeStatsVO summary = monitoringMapper.selectDailySummary(dayStartUtc, dayEndUtc);
@@ -124,6 +128,7 @@ public class AiMonitoringServiceImpl implements IAiMonitoringService {
             List<AiPurposeStatsVO> purposeRows = monitoringMapper.selectDailyPurposeStats(dayStartUtc, dayEndUtc);
             List<AiFailureCountVO> failureCounts = monitoringMapper.selectDailyFailureCounts(dayStartUtc, dayEndUtc);
             AiIndexQueueStatsVO indexQueue = monitoringMapper.selectIndexQueueStats(dayStartUtc, dayEndUtc);
+            long rebuildCourseTotalCount = monitoringMapper.countRebuildCourses();
             List<AiCourseRebuildOverviewVO> rebuildCourses = monitoringMapper.selectRebuildCourses(REBUILD_COURSES_LIMIT);
             List<AiRecentFailureVO> recentFailures = monitoringMapper.selectRecentFailures(RECENT_LIMIT);
             List<AiConfigChangeVO> configChanges = monitoringMapper.selectRecentConfigChanges(RECENT_LIMIT);
@@ -132,8 +137,8 @@ public class AiMonitoringServiceImpl implements IAiMonitoringService {
             vo.setDate(beijingDate.toString());
             vo.setTimezone(TIMEZONE_LABEL);
             vo.setGlobalDisabled(globalDisabled);
-            vo.setGlobalDisabledAt(control == null ? null : UtcTimeUtils.formatUtc(control.getDisabledAt()));
-            vo.setGlobalVersion(control == null ? null : control.getVersion());
+            vo.setGlobalDisabledAt(UtcTimeUtils.formatUtc(control.getDisabledAt()));
+            vo.setGlobalVersion(control.getVersion());
             vo.setActiveChatModel(activeChat);
             vo.setActiveEmbeddingModel(activeEmbedding);
 
@@ -152,11 +157,14 @@ public class AiMonitoringServiceImpl implements IAiMonitoringService {
             vo.setPurposeStats(mergeAllPurposes(purposeRows));
             vo.setFailureCounts(failureCounts == null ? List.of() : failureCounts);
             vo.setIndexQueue(indexQueue == null ? new AiIndexQueueStatsVO() : indexQueue);
-            vo.setRebuildCourses(rebuildCourses == null ? List.of() : rebuildCourses);
+            List<AiCourseRebuildOverviewVO> safeRebuildCourses = rebuildCourses == null ? List.of() : rebuildCourses;
+            vo.setRebuildCourseTotalCount(Math.max(rebuildCourseTotalCount, safeRebuildCourses.size()));
+            vo.setRebuildCoursesTruncated(vo.getRebuildCourseTotalCount() > safeRebuildCourses.size());
+            vo.setRebuildCourses(safeRebuildCourses);
             vo.setRecentFailures(recentFailures == null ? List.of() : recentFailures);
             vo.setRecentConfigChanges(configChanges == null ? List.of() : configChanges);
             vo.setAlerts(buildAlerts(globalDisabled, activeChat, activeEmbedding, vo.getTodayFailureCalls(),
-                    vo.getIndexQueue(), vo.getRebuildCourses()));
+                    vo.getIndexQueue(), vo.getRebuildCourseTotalCount(), vo.isRebuildCoursesTruncated()));
             return vo;
         } catch (ServiceException ex) {
             throw ex;
@@ -430,7 +438,8 @@ public class AiMonitoringServiceImpl implements IAiMonitoringService {
                                                AiActiveModelVO activeEmbedding,
                                                long todayFailureCalls,
                                                AiIndexQueueStatsVO indexQueue,
-                                               List<AiCourseRebuildOverviewVO> rebuildCourses) {
+                                               long rebuildCourseTotalCount,
+                                               boolean rebuildCoursesTruncated) {
         List<AiRuntimeAlertVO> alerts = new ArrayList<>();
         if (globalDisabled) {
             alerts.add(new AiRuntimeAlertVO(
@@ -453,12 +462,15 @@ public class AiMonitoringServiceImpl implements IAiMonitoringService {
                     "尚未启用向量化（Embedding）模型",
                     "请在「模型配置」页面完成 Embedding 模型草稿测试并确认启用。"));
         }
-        if (rebuildCourses != null && !rebuildCourses.isEmpty()) {
+        if (rebuildCourseTotalCount > 0) {
+            String recommendation = rebuildCoursesTruncated
+                    ? "当前列表仅展示前 " + REBUILD_COURSES_LIMIT + " 门课程；请处理完当前批次或按课程 ID 手动触发维护性重建，全部成功或排除后课程恢复问答。"
+                    : "向量空间已切换，可由本页或课程教师触发重建；全部成功或排除后课程恢复问答。";
             alerts.add(new AiRuntimeAlertVO(
                     "WARNING",
                     "COURSES_REBUILD_REQUIRED",
-                    "当前有 " + rebuildCourses.size() + " 门课程待重建索引",
-                    "向量空间已切换，可由本页或课程教师触发重建；全部成功或排除后课程恢复问答。"));
+                    "当前有 " + rebuildCourseTotalCount + " 门课程待重建索引",
+                    recommendation));
         }
         if (indexQueue != null && indexQueue.getFailedCount() > 0) {
             alerts.add(new AiRuntimeAlertVO(

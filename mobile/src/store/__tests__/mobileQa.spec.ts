@@ -19,6 +19,8 @@ vi.mock('@/api/qa', async (importOriginal) => {
     cancelMobileQaTurnApi: vi.fn(),
     deleteMobileQaConversationApi: vi.fn(),
     renameMobileQaConversationApi: vi.fn(),
+    submitMobileQaFeedbackApi: vi.fn(),
+    withdrawMobileQaFeedbackApi: vi.fn(),
   }
 })
 
@@ -30,6 +32,8 @@ const mockedRefresh = vi.mocked(qaApi.fetchMobileQaTurnApi)
 const mockedStop = vi.mocked(qaApi.cancelMobileQaTurnApi)
 const mockedDelete = vi.mocked(qaApi.deleteMobileQaConversationApi)
 const mockedRename = vi.mocked(qaApi.renameMobileQaConversationApi)
+const mockedSubmitFeedback = vi.mocked(qaApi.submitMobileQaFeedbackApi)
+const mockedWithdrawFeedback = vi.mocked(qaApi.withdrawMobileQaFeedbackApi)
 
 function makeConversation(overrides: Partial<MobileQaConversationSummary> = {}): MobileQaConversationSummary {
   return {
@@ -1102,5 +1106,110 @@ describe('useMobileQaStore', () => {
     expect(store.conversations).toHaveLength(0)
     expect(store.turns).toHaveLength(0)
     expect(store.activeConversation).toBeNull()
+  })
+
+  it('guards feedback submit/withdraw against 300501, late responses, and stale refresh after withdraw', async () => {
+    const store = useMobileQaStore()
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [makeTurn({ id: 't1', feedback: null })],
+    })
+    await store.openConversation('10', 'c1')
+
+    // 1. Late PUT response after turn gets masked must NOT restore feedback
+    const latePut = deferred<{
+      rating: 'HELPFUL'
+      reasonCode: null
+      comment: null
+      updatedAt: string
+      version: number
+    }>()
+    mockedSubmitFeedback.mockReturnValueOnce(latePut.promise)
+    const putPromise = store.submitFeedback('10', 'c1', 't1', { rating: 'HELPFUL' })
+    store.turns = [
+      makeTurn({ id: 't1', protectedContent: true, protectionReason: 'RESTRICTED', answerText: null, feedback: null }),
+    ]
+    latePut.resolve({
+      rating: 'HELPFUL',
+      reasonCode: null,
+      comment: null,
+      updatedAt: '2026-12-29T00:00:00Z',
+      version: 1,
+    })
+    expect(await putPromise).toBe(false)
+    expect(store.turns[0]?.feedback).toBeNull()
+    expect(store.turns[0]?.protectedContent).toBe(true)
+
+    // 2. DELETE returns 300501 -> immediately masks turn & triggers revalidation
+    mockedFetchConversation
+      .mockResolvedValueOnce({
+        conversation: makeConversation(),
+        turns: [
+          makeTurn({
+            id: 't1',
+            feedback: { rating: 'HELPFUL', reasonCode: null, comment: null, updatedAt: '2026-12-29T00:00:00Z', version: 1 },
+          }),
+        ],
+      })
+      .mockResolvedValueOnce({
+        conversation: makeConversation(),
+        turns: [makeTurn({ id: 't1', protectedContent: true, protectionReason: 'RESTRICTED', answerText: null, feedback: null })],
+      })
+    await store.openConversation('10', 'c1')
+    mockedWithdrawFeedback.mockRejectedValueOnce(
+      createHttpError({ type: HttpErrorType.Business, code: 300501, statusCode: 200, message: '轮次受限' }),
+    )
+    expect(await store.withdrawFeedback('10', 'c1', 't1')).toBe(false)
+    await flushPromises()
+    expect(store.turns[0]?.protectedContent).toBe(true)
+    expect(store.turns[0]?.feedback).toBeNull()
+
+    // 3. Withdraw bumps turnEpoch so a stale turn refresh started before withdraw cannot restore feedback
+    mockedFetchConversation.mockResolvedValueOnce({
+      conversation: makeConversation(),
+      turns: [
+        makeTurn({
+          id: 't1',
+          feedback: { rating: 'HELPFUL', reasonCode: null, comment: null, updatedAt: '2026-12-29T00:00:00Z', version: 1 },
+        }),
+      ],
+    })
+    await store.openConversation('10', 'c1')
+    const staleRefresh = deferred<MobileQaTurn>()
+    mockedRefresh.mockReturnValueOnce(staleRefresh.promise)
+    mockedWithdrawFeedback.mockResolvedValueOnce(undefined)
+    const refreshPromise = store.refreshTurn('10', 'c1', 't1')
+    expect(await store.withdrawFeedback('10', 'c1', 't1')).toBe(true)
+    expect(store.turns[0]?.feedback).toBeNull()
+    staleRefresh.resolve(
+      makeTurn({
+        id: 't1',
+        feedback: { rating: 'HELPFUL', reasonCode: null, comment: null, updatedAt: '2026-12-29T00:00:00Z', version: 1 },
+      }),
+    )
+    await refreshPromise
+    expect(store.turns[0]?.feedback).toBeNull()
+
+    // 4. Lifecycle isActive=false prevents stale feedback request from mutating new state or clearing newer busyTurnId
+    let active = true
+    const oldLifePut = deferred<{
+      rating: 'HELPFUL'
+      reasonCode: null
+      comment: null
+      updatedAt: string
+      version: number
+    }>()
+    mockedSubmitFeedback.mockReturnValueOnce(oldLifePut.promise)
+    const oldLifePromise = store.submitFeedback('10', 'c1', 't1', { rating: 'HELPFUL' }, () => active)
+    active = false
+    oldLifePut.resolve({
+      rating: 'HELPFUL',
+      reasonCode: null,
+      comment: null,
+      updatedAt: '2026-12-29T00:00:00Z',
+      version: 1,
+    })
+    expect(await oldLifePromise).toBe(false)
+    expect(store.turns[0]?.feedback).toBeNull()
   })
 })

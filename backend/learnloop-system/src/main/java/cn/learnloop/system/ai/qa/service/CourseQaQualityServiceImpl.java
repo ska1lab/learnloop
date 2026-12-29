@@ -5,9 +5,9 @@ import cn.learnloop.common.exception.enums.AiGovernanceErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 import cn.learnloop.framework.security.LoginUser;
 import cn.learnloop.system.ai.qa.domain.bo.CourseQaQualityQueryBO;
+import cn.learnloop.system.ai.qa.domain.enums.QaFeedbackReason;
 import cn.learnloop.system.ai.qa.domain.vo.CourseQaQualityVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaQualityAggregateRow;
-import cn.learnloop.system.ai.qa.domain.vo.QaReasonAggregateRow;
 import cn.learnloop.system.ai.qa.mapper.QaQualityMapper;
 import cn.learnloop.system.ai.qa.support.QaQualityCalculator;
 import cn.learnloop.system.ai.qa.support.QaQuotaRules;
@@ -26,7 +26,6 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -78,15 +77,13 @@ public class CourseQaQualityServiceImpl implements ICourseQaQualityService {
             }
             Map<String, Long> reasonMap = new LinkedHashMap<>();
             if (row.getFeedbackCount() > 0 && row.getFeedbackStudentCount() >= QaQualityCalculator.PRIVACY_MIN_STUDENTS) {
-                List<QaReasonAggregateRow> reasons = qualityMapper.aggregateUnhelpfulReasons(
-                        courseId, fromUtc, toUtcExclusive);
-                if (reasons != null) {
-                    for (QaReasonAggregateRow item : reasons) {
-                        if (item != null && item.getReasonCode() != null) {
-                            reasonMap.put(item.getReasonCode(), item.getCount());
-                        }
-                    }
-                }
+                reasonMap.put(QaFeedbackReason.INACCURATE.name(), row.getReasonInaccurateCount());
+                reasonMap.put(QaFeedbackReason.INCOMPLETE.name(), row.getReasonIncompleteCount());
+                reasonMap.put(QaFeedbackReason.CITATION_MISMATCH.name(), row.getReasonCitationMismatchCount());
+                reasonMap.put(QaFeedbackReason.LOCATION_INACCURATE.name(), row.getReasonLocationInaccurateCount());
+                reasonMap.put(QaFeedbackReason.MISUNDERSTOOD.name(), row.getReasonMisunderstoodCount());
+                reasonMap.put(QaFeedbackReason.FALSE_REFUSAL.name(), row.getReasonFalseRefusalCount());
+                reasonMap.put(QaFeedbackReason.OTHER.name(), row.getReasonOtherCount());
             }
             return QaQualityCalculator.build(
                     window.preset(),

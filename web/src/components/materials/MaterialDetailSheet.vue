@@ -68,8 +68,8 @@ const error = ref('')
 const actionError = ref('')
 const notice = ref('')
 const downloading = ref(false)
-const confirmingHidden = ref(false)
-const showHiddenConfirm = ref(false)
+const confirmingHiddenVersionId = ref('')
+const confirmHiddenVersionId = ref('')
 const previewVersionId = ref('')
 const confirmRestoreVersionId = ref('')
 const restoringVersionId = ref('')
@@ -84,13 +84,14 @@ const currentVersion = computed<MaterialVersion | null>(() => {
   return detail.value.versions.find((v) => v.id === detail.value?.currentVersionId) ?? null
 })
 
-const canConfirmHidden = computed(() => {
-  const version = currentVersion.value
+function canConfirmHiddenForVersion(version: MaterialVersion | null | undefined): boolean {
   if (!version || !detail.value) return false
   if (detail.value.deleted) return false
   if (!props.canUpdate || props.readOnlyCourse) return false
   return version.hiddenContentStatus === 'HIDDEN_DETECTED' && !version.hiddenConfirmed
-})
+}
+
+const canConfirmHidden = computed(() => canConfirmHiddenForVersion(currentVersion.value))
 
 const hiddenIndeterminate = computed(
   () => currentVersion.value?.hiddenContentStatus === 'INDETERMINATE',
@@ -118,7 +119,8 @@ async function loadDetail() {
   abortDownload()
   actionError.value = ''
   notice.value = ''
-  showHiddenConfirm.value = false
+  confirmHiddenVersionId.value = ''
+  confirmRestoreVersionId.value = ''
   previewVersionId.value = ''
   if (!props.open || !props.materialId) {
     detail.value = null
@@ -252,16 +254,15 @@ async function submitRestoreVersion(version: MaterialVersion) {
   }
 }
 
-async function submitConfirmHidden() {
-  if (!detail.value || !currentVersion.value || confirmingHidden.value) return
+async function submitConfirmHidden(versionId: string) {
+  if (!detail.value || !versionId || confirmingHiddenVersionId.value) return
   const targetCourseId = props.courseId
   const targetMaterialId = detail.value.id
-  const targetVersionId = currentVersion.value.id
   actionError.value = ''
   notice.value = ''
-  confirmingHidden.value = true
+  confirmingHiddenVersionId.value = versionId
   try {
-    const updated = await confirmHiddenContentApi(targetCourseId, targetMaterialId, targetVersionId)
+    const updated = await confirmHiddenContentApi(targetCourseId, targetMaterialId, versionId)
     if (
       unmounted ||
       !props.open ||
@@ -271,8 +272,11 @@ async function submitConfirmHidden() {
       return
     }
     detail.value = updated
-    showHiddenConfirm.value = false
-    notice.value = '已确认隐藏内容，当前版本满足对全课开放条件'
+    confirmHiddenVersionId.value = ''
+    notice.value =
+      versionId === currentVersion.value?.id
+        ? '已确认隐藏内容，当前版本满足对全课开放条件'
+        : '已确认候选版本隐藏内容，索引流程将在校验后继续发布'
     emit('changed')
   } catch (err) {
     if (
@@ -304,7 +308,9 @@ async function submitConfirmHidden() {
       }
     }
   } finally {
-    if (!unmounted) confirmingHidden.value = false
+    if (!unmounted && confirmingHiddenVersionId.value === versionId) {
+      confirmingHiddenVersionId.value = ''
+    }
   }
 }
 
@@ -320,7 +326,8 @@ function handleOpenChange(open: boolean) {
   if (!open) {
     abortInFlight()
     abortDownload()
-    showHiddenConfirm.value = false
+    confirmHiddenVersionId.value = ''
+    confirmRestoreVersionId.value = ''
   }
   emit('update:open', open)
 }
@@ -561,12 +568,12 @@ watch(
                 </p>
                 <div v-if="canConfirmHidden" class="flex flex-wrap items-center gap-2">
                   <Button
-                    v-if="!showHiddenConfirm"
+                    v-if="confirmHiddenVersionId !== currentVersion.id"
                     type="button"
                     variant="outline"
                     size="sm"
                     data-testid="material-confirm-hidden-btn"
-                    @click="showHiddenConfirm = true"
+                    @click="confirmHiddenVersionId = currentVersion.id"
                   >
                     确认隐藏内容
                   </Button>
@@ -574,20 +581,27 @@ watch(
                     <Button
                       type="button"
                       size="sm"
-                      :disabled="confirmingHidden"
+                      :disabled="confirmingHiddenVersionId === currentVersion.id"
                       data-testid="material-confirm-hidden-submit"
-                      @click="submitConfirmHidden"
+                      @click="submitConfirmHidden(currentVersion.id)"
                     >
-                      <Loader2 v-if="confirmingHidden" class="animate-spin" />
-                      <span>{{ confirmingHidden ? '提交中...' : '确认已知晓并提交' }}</span>
+                      <Loader2
+                        v-if="confirmingHiddenVersionId === currentVersion.id"
+                        class="animate-spin"
+                      />
+                      <span>{{
+                        confirmingHiddenVersionId === currentVersion.id
+                          ? '提交中...'
+                          : '确认已知晓并提交'
+                      }}</span>
                     </Button>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      :disabled="confirmingHidden"
+                      :disabled="confirmingHiddenVersionId === currentVersion.id"
                       data-testid="material-confirm-hidden-cancel"
-                      @click="showHiddenConfirm = false"
+                      @click="confirmHiddenVersionId = ''"
                     >
                       取消
                     </Button>
@@ -664,6 +678,82 @@ watch(
                 >
                   失败信息：{{ version.failureCode || '' }} {{ version.failureReason || '' }}
                 </p>
+                <div
+                  v-if="
+                    version.state === 'CANDIDATE' && version.hiddenContentStatus === 'INDETERMINATE'
+                  "
+                  class="mt-1.5 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[11px] text-destructive"
+                  :data-testid="`material-candidate-hidden-indeterminate-${version.id}`"
+                >
+                  该候选版本隐藏内容检测不可靠，不能确认放行对学生开放；请替换为可检测的新版本或放弃该候选版本。
+                </div>
+                <div
+                  v-else-if="
+                    version.state === 'CANDIDATE' &&
+                    version.hiddenContentStatus === 'HIDDEN_DETECTED' &&
+                    !version.hiddenConfirmed
+                  "
+                  class="mt-1.5 flex flex-col gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]"
+                  :data-testid="`material-candidate-hidden-detected-${version.id}`"
+                >
+                  <p class="text-amber-900 dark:text-amber-200">
+                    该候选版本检测到隐藏页或演讲者备注（未继承历史版本确认），确认后方可对全课发布。
+                  </p>
+                  <div
+                    v-if="canConfirmHiddenForVersion(version)"
+                    class="flex flex-wrap items-center gap-2"
+                  >
+                    <Button
+                      v-if="confirmHiddenVersionId !== version.id"
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      class="h-7"
+                      :disabled="confirmingHiddenVersionId !== ''"
+                      :data-testid="`material-candidate-confirm-hidden-btn-${version.id}`"
+                      @click="confirmHiddenVersionId = version.id"
+                    >
+                      确认候选版本隐藏内容
+                    </Button>
+                    <template v-else>
+                      <Button
+                        type="button"
+                        size="sm"
+                        class="h-7"
+                        :disabled="confirmingHiddenVersionId === version.id"
+                        :data-testid="`material-candidate-confirm-hidden-submit-${version.id}`"
+                        @click="submitConfirmHidden(version.id)"
+                      >
+                        <Loader2
+                          v-if="confirmingHiddenVersionId === version.id"
+                          class="animate-spin"
+                        />
+                        <span>{{
+                          confirmingHiddenVersionId === version.id
+                            ? '提交中...'
+                            : '确认已知晓并提交'
+                        }}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        class="h-7"
+                        :disabled="confirmingHiddenVersionId === version.id"
+                        :data-testid="`material-candidate-confirm-hidden-cancel-${version.id}`"
+                        @click="confirmHiddenVersionId = ''"
+                      >
+                        取消
+                      </Button>
+                    </template>
+                  </div>
+                  <p v-else class="text-muted-foreground">
+                    <template v-if="readOnlyCourse"
+                      >课程已归档，仅可查看，不能确认隐藏内容。</template
+                    >
+                    <template v-else>当前账号没有确认隐藏内容的权限。</template>
+                  </p>
+                </div>
                 <div class="mt-1.5 flex flex-wrap items-center gap-2">
                   <Button
                     v-if="props.canViewIndex && version.id !== currentVersion?.id"

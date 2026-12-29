@@ -15,6 +15,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { usePermission } from '@/composables/usePermission'
 import { useAuthStore } from '@/stores/auth'
 import type { AiRuntimeOverview } from '@/types/aiMonitoring'
@@ -48,6 +49,8 @@ const notice = ref('')
 const overview = ref<AiRuntimeOverview | null>(null)
 const rebuildingCourseId = ref('')
 const confirmCourseId = ref('')
+const manualCourseId = ref('')
+const manualConfirmCourseId = ref('')
 
 let seq = 0
 let abortController: AbortController | null = null
@@ -121,6 +124,25 @@ async function loadOverview() {
   }
 }
 
+function resetActionState() {
+  confirmCourseId.value = ''
+  manualConfirmCourseId.value = ''
+  rebuildingCourseId.value = ''
+  actionError.value = ''
+  notice.value = ''
+}
+
+function requestManualRebuild() {
+  actionError.value = ''
+  notice.value = ''
+  const trimmed = manualCourseId.value.trim()
+  if (!/^[1-9]\d*$/.test(trimmed)) {
+    actionError.value = '请输入有效的课程 ID（正整数）。'
+    return
+  }
+  manualConfirmCourseId.value = trimmed
+}
+
 async function confirmRebuild(courseId: string) {
   if (!canRebuild.value || rebuildingCourseId.value) return
   const stamp = authIdentityKey.value
@@ -131,6 +153,8 @@ async function confirmRebuild(courseId: string) {
     const result = await triggerAdminCourseRebuildApi(courseId, createQaIdempotencyKey())
     if (unmounted || stamp !== authIdentityKey.value) return
     confirmCourseId.value = ''
+    manualConfirmCourseId.value = ''
+    if (manualCourseId.value.trim() === courseId) manualCourseId.value = ''
     notice.value = `已为课程 ${courseId} 提交 ${result.enqueuedCount} 个维护性重建任务。`
     await loadOverview()
   } catch (err) {
@@ -139,9 +163,7 @@ async function confirmRebuild(courseId: string) {
       abortInFlight()
       forbidden.value = true
       overview.value = null
-      confirmCourseId.value = ''
-      actionError.value = ''
-      notice.value = ''
+      resetActionState()
       error.value = err.message || '无权触发维护性重建'
       return
     }
@@ -157,10 +179,7 @@ watch(authIdentityKey, () => {
   abortInFlight()
   overview.value = null
   error.value = ''
-  confirmCourseId.value = ''
-  rebuildingCourseId.value = ''
-  actionError.value = ''
-  notice.value = ''
+  resetActionState()
   void loadOverview()
 })
 
@@ -473,12 +492,71 @@ onBeforeUnmount(() => {
 
         <Card data-testid="ai-monitoring-rebuild-courses">
           <CardHeader>
-            <CardTitle class="text-sm">待重建课程（最小标识）</CardTitle>
+            <CardTitle class="text-sm">
+              待重建课程（共
+              {{ overview.rebuildCourseTotalCount ?? overview.rebuildCourses.length }}
+              门，最小标识）
+            </CardTitle>
             <CardDescription
               >仅展示课程编号、状态与目标计数，不包含资料名称或教学内容。</CardDescription
             >
           </CardHeader>
-          <CardContent class="text-xs">
+          <CardContent class="flex flex-col gap-3 text-xs">
+            <Alert v-if="overview.rebuildCoursesTruncated" data-testid="ai-rebuild-truncated-alert">
+              <AlertTriangle class="size-4" />
+              <AlertTitle>待重建课程列表已截断</AlertTitle>
+              <AlertDescription>
+                当前共 {{ overview.rebuildCourseTotalCount }} 门课程待重建，列表仅展示前
+                {{ overview.rebuildCourses.length }}
+                门。处理完当前批次后将自动显示后续课程，也可在下方输入课程 ID 手动触发维护性重建。
+              </AlertDescription>
+            </Alert>
+            <div
+              v-if="canRebuild"
+              class="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border p-3"
+              data-testid="ai-rebuild-manual-panel"
+            >
+              <Input
+                v-model="manualCourseId"
+                class="h-8 w-44 text-xs"
+                placeholder="输入课程 ID 手动重建"
+                data-testid="ai-rebuild-manual-input"
+              />
+              <template v-if="manualConfirmCourseId">
+                <span class="text-muted-foreground">
+                  确认重建课程 {{ manualConfirmCourseId }}？
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  :disabled="rebuildingCourseId === manualConfirmCourseId"
+                  data-testid="ai-rebuild-manual-confirm"
+                  @click="confirmRebuild(manualConfirmCourseId)"
+                >
+                  {{ rebuildingCourseId === manualConfirmCourseId ? '提交中…' : '确认重建' }}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="ai-rebuild-manual-cancel"
+                  @click="manualConfirmCourseId = ''"
+                >
+                  取消
+                </Button>
+              </template>
+              <Button
+                v-else
+                type="button"
+                size="sm"
+                variant="outline"
+                :disabled="rebuildingCourseId !== ''"
+                data-testid="ai-rebuild-manual-btn"
+                @click="requestManualRebuild"
+              >
+                按 ID 触发维护性重建
+              </Button>
+            </div>
             <p v-if="overview.rebuildCourses.length === 0" class="text-muted-foreground">
               当前无待重建课程。
             </p>

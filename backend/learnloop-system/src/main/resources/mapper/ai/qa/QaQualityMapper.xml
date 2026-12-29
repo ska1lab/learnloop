@@ -15,7 +15,7 @@
               AND t.accepted_at &lt; #{toUtcExclusive}
         ),
         active_feedback AS (
-            SELECT f.turn_id, f.user_id, f.rating
+            SELECT f.turn_id, f.user_id, f.rating, f.reason_code
             FROM rag_qa_feedback f
             JOIN eligible_turns et ON et.id = f.turn_id
             WHERE f.withdrawn = FALSE
@@ -30,25 +30,13 @@
             (SELECT COUNT(DISTINCT user_id) FROM active_feedback) AS feedback_student_count,
             (SELECT COUNT(*) FROM active_feedback) AS feedback_count,
             (SELECT COUNT(*) FROM active_feedback WHERE rating = 'HELPFUL') AS helpful_count,
-            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL') AS unhelpful_count
-    </select>
-
-    <select id="aggregateUnhelpfulReasons" resultType="cn.learnloop.system.ai.qa.domain.vo.QaReasonAggregateRow" flushCache="true">
-        SELECT f.reason_code AS reason_code,
-               COUNT(*) AS count
-        FROM rag_qa_feedback f
-        JOIN rag_qa_turn t ON t.id = f.turn_id
-        JOIN sys_user u ON u.id = t.user_id
-        WHERE t.course_id = #{courseId}
-          AND u.user_type = 'student'
-          AND t.execution_status = 'COMPLETED'
-          AND t.business_result IN ('ANSWERED', 'PARTIALLY_ANSWERED', 'INSUFFICIENT_EVIDENCE')
-          AND t.accepted_at &gt;= #{fromUtc}
-          AND t.accepted_at &lt; #{toUtcExclusive}
-          AND f.withdrawn = FALSE
-          AND f.user_id = t.user_id
-          AND f.rating = 'UNHELPFUL'
-          AND f.reason_code IS NOT NULL
-        GROUP BY f.reason_code
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL') AS unhelpful_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL' AND reason_code = 'INACCURATE') AS reason_inaccurate_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL' AND reason_code = 'INCOMPLETE') AS reason_incomplete_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL' AND reason_code = 'CITATION_MISMATCH') AS reason_citation_mismatch_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL' AND reason_code = 'LOCATION_INACCURATE') AS reason_location_inaccurate_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL' AND reason_code = 'MISUNDERSTOOD') AS reason_misunderstood_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL' AND reason_code = 'FALSE_REFUSAL') AS reason_false_refusal_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL' AND reason_code = 'OTHER') AS reason_other_count
     </select>
 </mapper>

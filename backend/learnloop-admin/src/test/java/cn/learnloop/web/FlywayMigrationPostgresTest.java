@@ -7,6 +7,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -142,6 +143,9 @@ class FlywayMigrationPostgresTest {
                 )));
                 assertEquals(1, queryInt(stmt,
                         "SELECT COUNT(*) FROM ai_runtime_control WHERE id = 1 AND global_disabled = FALSE AND version = 1"));
+
+                // P3-01: verify chk_rag_qa_feedback_reason strictly rejects UNHELPFUL + NULL
+                verifyFeedbackReasonConstraints(tempUrl, user, password);
 
                 assertEquals(3, queryInt(stmt, "SELECT COUNT(*) FROM sys_role"));
                 assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE '%*%'"));
@@ -999,6 +1003,121 @@ class FlywayMigrationPostgresTest {
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
+        }
+    }
+
+    private static void verifyFeedbackReasonConstraints(String tempUrl, String user, String password) throws SQLException {
+        try (Connection conn = DriverManager.getConnection(tempUrl, user, password)) {
+            long uid;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO sys_user (username, password_hash, real_name, user_type, status, must_change_password)
+                    VALUES ('chk_fb_stu', 'x', '约束测试学生', 'student', 'ENABLED', FALSE) RETURNING id
+                    """); ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                uid = rs.getLong(1);
+            }
+            conn.setAutoCommit(false);
+            try (Statement s = conn.createStatement()) {
+                s.execute("SET CONSTRAINTS fk_course_owner_member DEFERRED");
+            }
+            long cid;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO course (course_no, name, class_name, academic_year, term, start_date, end_date, owner_user_id, status, lifecycle_history)
+                    VALUES ('CHK-FB', '约束测试课', '一班', 2026, 'FIRST', CURRENT_DATE, CURRENT_DATE + 30, ?, 'ONGOING', '[]'::jsonb) RETURNING id
+                    """)) {
+                ps.setLong(1, uid);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    cid = rs.getLong(1);
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                    VALUES (?, ?, 'TEACHER', 'ACTIVE', 'COURSE_CREATE')
+                    """)) {
+                ps.setLong(1, cid);
+                ps.setLong(2, uid);
+                ps.executeUpdate();
+            }
+            conn.commit();
+            conn.setAutoCommit(true);
+
+            long convId;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO rag_conversation (course_id, user_id, title, scope_type)
+                    VALUES (?, ?, '约束会话', 'ALL_COURSE') RETURNING id
+                    """)) {
+                ps.setLong(1, cid);
+                ps.setLong(2, uid);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    convId = rs.getLong(1);
+                }
+            }
+            long t1 = insertFeedbackConstraintTurn(conn, cid, convId, uid, "k1");
+            long t2 = insertFeedbackConstraintTurn(conn, cid, convId, uid, "k2");
+
+            assertCheckViolation(conn, cid, convId, t1, uid, "UNHELPFUL", null);
+            assertCheckViolation(conn, cid, convId, t1, uid, "UNHELPFUL", "BOGUS");
+            assertCheckViolation(conn, cid, convId, t1, uid, "HELPFUL", "INACCURATE");
+
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO rag_qa_feedback (course_id, conversation_id, turn_id, user_id, rating, reason_code)
+                    VALUES (?, ?, ?, ?, 'HELPFUL', NULL), (?, ?, ?, ?, 'UNHELPFUL', 'INACCURATE')
+                    """)) {
+                ps.setLong(1, cid);
+                ps.setLong(2, convId);
+                ps.setLong(3, t1);
+                ps.setLong(4, uid);
+                ps.setLong(5, cid);
+                ps.setLong(6, convId);
+                ps.setLong(7, t2);
+                ps.setLong(8, uid);
+                assertEquals(2, ps.executeUpdate());
+            }
+        }
+    }
+
+    private static long insertFeedbackConstraintTurn(Connection conn, long cid, long convId, long uid, String key) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO rag_qa_turn (
+                    course_id, conversation_id, user_id, request_key, request_hash, question,
+                    execution_status, business_result, accepted_at, deadline_at, auth_session_id
+                ) VALUES (?, ?, ?, ?, ?, 'q', 'COMPLETED', 'ANSWERED', CURRENT_TIMESTAMP AT TIME ZONE 'UTC',
+                          (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '3 minutes', 1) RETURNING id
+                """)) {
+            ps.setLong(1, cid);
+            ps.setLong(2, convId);
+            ps.setLong(3, uid);
+            ps.setString(4, key);
+            ps.setString(5, "a".repeat(64));
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    private static void assertCheckViolation(Connection conn, long cid, long convId, long turnId,
+                                             long uid, String rating, String reasonCode) {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO rag_qa_feedback (course_id, conversation_id, turn_id, user_id, rating, reason_code)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """)) {
+            ps.setLong(1, cid);
+            ps.setLong(2, convId);
+            ps.setLong(3, turnId);
+            ps.setLong(4, uid);
+            ps.setString(5, rating);
+            if (reasonCode == null) {
+                ps.setNull(6, java.sql.Types.VARCHAR);
+            } else {
+                ps.setString(6, reasonCode);
+            }
+            ps.executeUpdate();
+            throw new AssertionError("Expected CHECK violation for " + rating + " / " + reasonCode);
+        } catch (SQLException ex) {
+            assertEquals("23514", ex.getSQLState(), "Unexpected SQLState for " + rating + "/" + reasonCode);
         }
     }
 

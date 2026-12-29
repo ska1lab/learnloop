@@ -974,17 +974,7 @@ public class QaServiceImpl implements IQaService {
                 if (turn == null) {
                     throw new ServiceException(QaErrorCodeConstants.QA_TURN_NOT_FOUND);
                 }
-                QaProtectionState protection = QaProtectionState.NONE;
-                if (QaExecutionStatus.COMPLETED.name().equals(turn.getExecutionStatus())
-                        && (QaBusinessResult.ANSWERED.name().equals(turn.getBusinessResult())
-                        || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult())
-                        || QaBusinessResult.INSUFFICIENT_EVIDENCE.name().equals(turn.getBusinessResult()))) {
-                    protection = evidenceAuthorizer.evaluateTurnProtection(turn, context.member().getMemberRole());
-                }
-                if (!QaFeedbackRules.isEligibleTurn(
-                        turn.getExecutionStatus(), turn.getBusinessResult(), protection != QaProtectionState.NONE)) {
-                    throw new ServiceException(AiGovernanceErrorCodeConstants.QA_FEEDBACK_NOT_ELIGIBLE);
-                }
+                requireFeedbackEligibleTurn(turn, context.member().getMemberRole());
                 LocalDateTime now = nowUtc();
                 RagQaFeedback feedback = new RagQaFeedback();
                 feedback.setCourseId(courseId);
@@ -1029,7 +1019,8 @@ public class QaServiceImpl implements IQaService {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         try {
             tx.executeWithoutResult(status -> {
-                accessGuard.lock(actor, courseId, "WITHDRAW_QA_FEEDBACK", "course:qa:feedback", meta, requestPath);
+                CourseAccessContext context = accessGuard.lock(
+                        actor, courseId, "WITHDRAW_QA_FEEDBACK", "course:qa:feedback", meta, requestPath);
                 RagConversation conversation = conversationMapper.selectOwnedActiveForUpdate(
                         courseId, conversationId, principal.userId());
                 if (conversation == null) {
@@ -1040,6 +1031,7 @@ public class QaServiceImpl implements IQaService {
                 if (turn == null) {
                     throw new ServiceException(QaErrorCodeConstants.QA_TURN_NOT_FOUND);
                 }
+                requireFeedbackEligibleTurn(turn, context.member().getMemberRole());
                 LocalDateTime now = nowUtc();
                 int updated = feedbackMapper.withdrawFeedback(
                         courseId, conversationId, turnId, principal.userId(),
@@ -1056,6 +1048,20 @@ public class QaServiceImpl implements IQaService {
         } catch (DataAccessException ex) {
             log.error("[qa][withdraw feedback db error turnId={} err={}]", turnId, ex.getClass().getSimpleName());
             throw new ServiceException(GlobalErrorCodeConstants.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    private void requireFeedbackEligibleTurn(RagQaTurn turn, String memberRole) {
+        QaProtectionState protection = QaProtectionState.NONE;
+        if (QaExecutionStatus.COMPLETED.name().equals(turn.getExecutionStatus())
+                && (QaBusinessResult.ANSWERED.name().equals(turn.getBusinessResult())
+                || QaBusinessResult.PARTIALLY_ANSWERED.name().equals(turn.getBusinessResult())
+                || QaBusinessResult.INSUFFICIENT_EVIDENCE.name().equals(turn.getBusinessResult()))) {
+            protection = evidenceAuthorizer.evaluateTurnProtection(turn, memberRole);
+        }
+        if (!QaFeedbackRules.isEligibleTurn(
+                turn.getExecutionStatus(), turn.getBusinessResult(), protection != QaProtectionState.NONE)) {
+            throw new ServiceException(AiGovernanceErrorCodeConstants.QA_FEEDBACK_NOT_ELIGIBLE);
         }
     }
 

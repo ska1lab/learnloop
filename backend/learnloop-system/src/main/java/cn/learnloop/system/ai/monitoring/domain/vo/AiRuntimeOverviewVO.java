@@ -32,6 +32,8 @@ public class AiRuntimeOverviewVO {
     private List<AiFailureCountVO> failureCounts = new ArrayList<>();
 
     private AiIndexQueueStatsVO indexQueue;
+    private long rebuildCourseTotalCount;
+    private boolean rebuildCoursesTruncated;
     private List<AiCourseRebuildOverviewVO> rebuildCourses = new ArrayList<>();
 
     private List<AiRecentFailureVO> recentFailures = new ArrayList<>();

@@ -90,6 +90,7 @@ const defaultQaTab = (): 'chat' | 'quality' =>
   canQuality.value && !canList.value && !canAsk.value && !canDiagnose.value ? 'quality' : 'chat'
 const activeTab = ref<'chat' | 'quality'>(defaultQaTab())
 const feedbackBusyTurnId = ref('')
+let feedbackOpSeq = 0
 
 const conversations = ref<QaConversationSummary[]>([])
 const listLoading = ref(false)
@@ -1244,30 +1245,36 @@ async function handleFeedbackSubmit(turn: QaTurnVO, payload: QaFeedbackSubmitPay
   const targetCourse = courseId.value
   const targetConversation = activeConversation.value.id
   const authStamp = authIdentityKey.value
+  const contextSeq = activeSeq
+  const revision = turnRevision
+  const opSeq = ++feedbackOpSeq
+  const isCurrentConversation = () =>
+    !unmounted &&
+    authStamp === authIdentityKey.value &&
+    courseId.value === targetCourse &&
+    contextSeq === activeSeq &&
+    activeConversation.value?.id === targetConversation
   feedbackBusyTurnId.value = turn.id
   actionError.value = ''
   notice.value = ''
   try {
     const saved = await submitQaFeedbackApi(targetCourse, targetConversation, turn.id, payload)
-    if (
-      unmounted ||
-      authStamp !== authIdentityKey.value ||
-      courseId.value !== targetCourse ||
-      activeConversation.value?.id !== targetConversation
-    ) {
-      return
-    }
+    if (!isCurrentConversation() || revision !== turnRevision) return
+    const target = turns.value.find((item) => item.id === turn.id)
+    if (!target || target.protectedContent) return
+    turnRevision += 1
     turns.value = turns.value.map((item) =>
-      item.id === turn.id ? { ...item, feedback: saved } : item,
+      item.id === turn.id && !item.protectedContent ? { ...item, feedback: saved } : item,
     )
     notice.value = '反馈已保存，感谢你的评价。'
   } catch (err) {
-    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
+    if (!isCurrentConversation()) return
     if (isApiError(err) && err.kind === 'forbidden') {
       handleForbidden(err.message)
       return
     }
     if (isApiError(err) && err.businessCode === 300501) {
+      turnRevision += 1
       turns.value = turns.value.map((item) =>
         item.id === turn.id ? maskQaTurn(item, '该轮次当前不可评价或依据已受限，已重新校验') : item,
       )
@@ -1276,7 +1283,11 @@ async function handleFeedbackSubmit(turn: QaTurnVO, payload: QaFeedbackSubmitPay
     }
     actionError.value = describeQaError(err, '提交反馈失败')
   } finally {
-    if (authStamp === authIdentityKey.value && feedbackBusyTurnId.value === turn.id) {
+    if (
+      authStamp === authIdentityKey.value &&
+      opSeq === feedbackOpSeq &&
+      feedbackBusyTurnId.value === turn.id
+    ) {
       feedbackBusyTurnId.value = ''
     }
   }
@@ -1288,32 +1299,47 @@ async function handleFeedbackWithdraw(turn: QaTurnVO) {
   const targetCourse = courseId.value
   const targetConversation = activeConversation.value.id
   const authStamp = authIdentityKey.value
+  const contextSeq = activeSeq
+  const revision = turnRevision
+  const opSeq = ++feedbackOpSeq
+  const isCurrentConversation = () =>
+    !unmounted &&
+    authStamp === authIdentityKey.value &&
+    courseId.value === targetCourse &&
+    contextSeq === activeSeq &&
+    activeConversation.value?.id === targetConversation
   feedbackBusyTurnId.value = turn.id
   actionError.value = ''
   notice.value = ''
   try {
     await withdrawQaFeedbackApi(targetCourse, targetConversation, turn.id)
-    if (
-      unmounted ||
-      authStamp !== authIdentityKey.value ||
-      courseId.value !== targetCourse ||
-      activeConversation.value?.id !== targetConversation
-    ) {
-      return
-    }
+    if (!isCurrentConversation() || revision !== turnRevision) return
+    turnRevision += 1
     turns.value = turns.value.map((item) =>
       item.id === turn.id ? { ...item, feedback: null } : item,
     )
     notice.value = '反馈已撤回。'
   } catch (err) {
-    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
+    if (!isCurrentConversation()) return
     if (isApiError(err) && err.kind === 'forbidden') {
       handleForbidden(err.message)
       return
     }
+    if (isApiError(err) && err.businessCode === 300501) {
+      turnRevision += 1
+      turns.value = turns.value.map((item) =>
+        item.id === turn.id ? maskQaTurn(item, '该轮次当前不可评价或依据已受限，已重新校验') : item,
+      )
+      startRestrictionRevalidation()
+      return
+    }
     actionError.value = describeQaError(err, '撤回反馈失败')
   } finally {
-    if (authStamp === authIdentityKey.value && feedbackBusyTurnId.value === turn.id) {
+    if (
+      authStamp === authIdentityKey.value &&
+      opSeq === feedbackOpSeq &&
+      feedbackBusyTurnId.value === turn.id
+    ) {
       feedbackBusyTurnId.value = ''
     }
   }

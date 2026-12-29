@@ -34,6 +34,8 @@ public interface AiMonitoringMapper {
     AiIndexQueueStatsVO selectIndexQueueStats(@Param("fromUtc") LocalDateTime fromUtc,
                                               @Param("toUtcExclusive") LocalDateTime toUtcExclusive);
 
+    long countRebuildCourses();
+
     List<AiCourseRebuildOverviewVO> selectRebuildCourses(@Param("limit") int limit);
 
     List<AiRecentFailureVO> selectRecentFailures(@Param("limit") int limit);

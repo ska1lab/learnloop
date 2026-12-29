@@ -97,6 +97,14 @@
         FROM rag_index_job
     </select>
 
+    <select id="countRebuildCourses" resultType="long" flushCache="true">
+        SELECT COUNT(*)
+        FROM rag_course_index_state s
+        JOIN course c ON c.id = s.course_id
+        WHERE s.state = 'REBUILD_REQUIRED'
+          AND c.deleted = FALSE
+    </select>
+
     <select id="selectRebuildCourses" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiCourseRebuildOverviewVO" flushCache="true">
         SELECT
             CAST(s.course_id AS TEXT) AS course_id,
@@ -134,7 +142,7 @@
             retry_count,
             duration_ms,
             trace_id,
-            to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS started_at
+            to_char(started_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS started_at
         FROM ai_invocation_log
         WHERE success = FALSE
         ORDER BY started_at DESC, id DESC
@@ -149,7 +157,7 @@
             detail-&gt;&gt;'modelType' AS model_type,
             detail-&gt;&gt;'configId' AS config_id,
             detail-&gt;&gt;'versionNo' AS version_no,
-            to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS occurred_at
+            to_char(occurred_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS occurred_at
         FROM sys_audit_log
         WHERE event_type IN (
             'AI_MODEL_CONFIG_CREATED',
@@ -187,14 +195,39 @@
               AND j.finished_at IS NOT NULL
               AND j.finished_at &lt; #{cutoff}
               AND NOT (
+                  (
+                      j.status = 'FAILED'
+                      OR (j.status = 'CANCELLED' AND j.last_failure_code = 'VECTOR_SPACE_SWITCHED')
+                  )
+                  AND EXISTS (
+                      SELECT 1
+                      FROM course_material_version v
+                      WHERE v.id = j.version_id
+                        AND v.course_id = j.course_id
+                        AND v.material_id = j.material_id
+                        AND v.state = 'CANDIDATE'
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM rag_index_job newer
+                      WHERE newer.version_id = j.version_id
+                        AND newer.id &gt; j.id
+                  )
+              )
+              AND NOT (
                   j.status = 'FAILED'
                   AND EXISTS (
                       SELECT 1
                       FROM rag_course_rebuild_target t
+                      JOIN rag_course_index_state s
+                        ON s.course_id = t.course_id
+                       AND s.state = 'REBUILD_REQUIRED'
+                       AND s.required_space_id = t.space_id
                       WHERE t.course_id = j.course_id
                         AND t.material_id = j.material_id
                         AND t.version_id = j.version_id
                         AND t.state = 'FAILED'
+                        AND (j.vector_space_id IS NULL OR j.vector_space_id = t.space_id)
                   )
               )
             ORDER BY j.finished_at ASC, j.id ASC

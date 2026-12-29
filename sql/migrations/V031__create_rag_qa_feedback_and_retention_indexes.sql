@@ -28,7 +28,7 @@ CREATE TABLE rag_qa_feedback (
     CONSTRAINT chk_rag_qa_feedback_rating CHECK (rating IN ('HELPFUL', 'UNHELPFUL')),
     CONSTRAINT chk_rag_qa_feedback_reason CHECK (
         (rating = 'HELPFUL' AND reason_code IS NULL)
-        OR (rating = 'UNHELPFUL' AND reason_code IN (
+        OR (rating = 'UNHELPFUL' AND reason_code IS NOT NULL AND reason_code IN (
             'INACCURATE', 'INCOMPLETE', 'CITATION_MISMATCH',
             'LOCATION_INACCURATE', 'MISUNDERSTOOD', 'FALSE_REFUSAL', 'OTHER'
         ))

@@ -446,15 +446,25 @@ function isCurrentTurn(turn: MobileQaTurn): boolean {
 }
 
 async function handleFeedbackSubmit(turn: MobileQaTurn, payload: MobileQaFeedbackPayload) {
-  if (!canFeedback.value || !courseId.value || !conversationId.value)
+  if (!canFeedback.value || !courseId.value || !conversationId.value || !isCurrentTurn(turn))
     return
-  await qaStore.submitFeedback(courseId.value, conversationId.value, turn.id, payload)
+  const context = contextEpoch
+  const targetCourse = courseId.value
+  const targetConversation = conversationId.value
+  const isActive = () =>
+    visible && context === contextEpoch && courseId.value === targetCourse && conversationId.value === targetConversation
+  await qaStore.submitFeedback(targetCourse, targetConversation, turn.id, payload, isActive)
 }
 
 async function handleFeedbackWithdraw(turn: MobileQaTurn) {
-  if (!canFeedback.value || !courseId.value || !conversationId.value)
+  if (!canFeedback.value || !courseId.value || !conversationId.value || !isCurrentTurn(turn))
     return
-  await qaStore.withdrawFeedback(courseId.value, conversationId.value, turn.id)
+  const context = contextEpoch
+  const targetCourse = courseId.value
+  const targetConversation = conversationId.value
+  const isActive = () =>
+    visible && context === contextEpoch && courseId.value === targetCourse && conversationId.value === targetConversation
+  await qaStore.withdrawFeedback(targetCourse, targetConversation, turn.id, isActive)
 }
 
 async function stopTurn(turn: MobileQaTurn) {
