@@ -2,6 +2,7 @@ package cn.learnloop.system.agent.domain.bo;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import jakarta.validation.constraints.NotBlank;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
@@ -17,8 +18,10 @@ import java.util.Set;
 @JsonIgnoreProperties(ignoreUnknown = false)
 public class AgentFeedbackGenerateBO {
 
+    @NotBlank(message = "taskId 不能为空")
     private String taskId;
 
+    @NotBlank(message = "submissionId 不能为空")
     private String submissionId;
 
     @Getter(AccessLevel.NONE)

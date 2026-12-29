@@ -1,6 +1,7 @@
 package cn.learnloop.system.course.service.task;
 
 import cn.learnloop.framework.security.LoginUser;
+import cn.learnloop.system.course.service.access.CourseAccessContext;
 import cn.learnloop.system.course.domain.task.CourseTaskEvaluationCorrectBO;
 import cn.learnloop.system.course.domain.task.CourseTaskEvaluationPublishBO;
 import cn.learnloop.system.course.domain.task.CourseTaskEvaluationVO;
@@ -35,6 +36,16 @@ public interface ICourseTaskEvaluationService {
                                              CourseTaskEvaluationPublishBO bo,
                                              HttpRequestMeta meta,
                                              String requestPath);
+
+    CourseTaskEvaluationVO publishEvaluationInLockedTx(LoginUser actor,
+                                                       CourseAccessContext ctx,
+                                                       Long courseId,
+                                                       Long taskId,
+                                                       Long submissionId,
+                                                       int score,
+                                                       String feedback,
+                                                       HttpRequestMeta meta,
+                                                       String requestPath);
 
     CourseTaskEvaluationVO correctEvaluation(LoginUser actor,
                                              Long courseId,

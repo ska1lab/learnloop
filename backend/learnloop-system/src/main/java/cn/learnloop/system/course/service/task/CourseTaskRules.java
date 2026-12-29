@@ -9,6 +9,7 @@ import cn.learnloop.system.course.domain.enums.CourseTaskType;
 import cn.learnloop.system.course.domain.enums.KnowledgeNodeType;
 import cn.learnloop.system.course.domain.enums.KnowledgePointStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
+import cn.learnloop.system.course.domain.enums.TaskCompletionMode;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -216,10 +217,10 @@ public final class CourseTaskRules {
     public static String normalizeCompletionMode(String raw) {
         String trimmed = trimToNull(raw);
         if (trimmed == null) {
-            return cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name();
+            return TaskCompletionMode.SELF_MARK.name();
         }
-        cn.learnloop.system.course.domain.enums.TaskCompletionMode parsed =
-                cn.learnloop.system.course.domain.enums.TaskCompletionMode.fromCode(trimmed);
+        TaskCompletionMode parsed =
+                TaskCompletionMode.fromCode(trimmed);
         if (parsed == null) {
             throw new IllegalArgumentException("任务完成方式参数不正确");
         }
@@ -237,7 +238,7 @@ public final class CourseTaskRules {
                                                   Collection<Long> pointIds) {
         return computeCreateRequestHash(title, taskType, instructions, learningObjective,
                 estimatedMinutes, priority, requirement, dueAtUtc, pointIds,
-                cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name());
+                TaskCompletionMode.SELF_MARK.name());
     }
 
     public static String computeCreateRequestHash(String title,
@@ -269,7 +270,7 @@ public final class CourseTaskRules {
                 dueAtUtc == null ? "" : dueAtUtc.toString(),
                 sortedPoints.toString());
         if (completionMode != null
-                && !cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name()
+                && !TaskCompletionMode.SELF_MARK.name()
                 .equals(completionMode)) {
             canonical = canonical + "\u001f" + completionMode;
         }

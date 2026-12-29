@@ -649,6 +649,10 @@ class AgentTaskPostgresTest {
                 "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + activeDraftId + "/confirm",
                 "{\"score\":101,\"feedback\":\"越界\"}", Map.of());
         assertEquals(400, json(badScore).path("code").asInt());
+        HttpResponse<byte[]> decimalScore = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + activeDraftId + "/confirm",
+                "{\"score\":87.5,\"feedback\":\"非整数\"}", Map.of());
+        assertEquals(400, json(decimalScore).path("code").asInt());
         assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
         HttpResponse<byte[]> confirmed = send(teacherToken, WEB_ORIGIN, "POST",
                 "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + activeDraftId + "/confirm",
@@ -702,6 +706,33 @@ class AgentTaskPostgresTest {
         assertEquals("SOURCE_CHANGED", queryString("SELECT invalidated_reason FROM agent_draft WHERE id = " + draftBId));
         assertEquals(1, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
         assertEquals(2, queryLong("SELECT COUNT(*) FROM course_task_submission WHERE task_id = " + taskId));
+
+        // Confirm audit failure rolls back evaluation, draft decision and both audits atomically.
+        grantVisibility(teacherToken, courseId, materialId, "ALL_COURSE");
+        HttpResponse<byte[]> draftB2Resp = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionBId + "\"}", Map.of());
+        assertOk(draftB2Resp);
+        String draftB2Id = json(draftB2Resp).path("data").path("id").asText();
+        try {
+            exec("CREATE OR REPLACE FUNCTION test_fail_feedback_audit() RETURNS trigger AS $$ "
+                    + "BEGIN IF NEW.event_type = 'AGENT_DRAFT_CONFIRMED' THEN "
+                    + "RAISE EXCEPTION 'injected feedback audit failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql");
+            exec("CREATE TRIGGER trg_test_fail_feedback_audit BEFORE INSERT ON sys_audit_log "
+                    + "FOR EACH ROW EXECUTE FUNCTION test_fail_feedback_audit()");
+            HttpResponse<byte[]> failedConfirm = send(teacherToken, WEB_ORIGIN, "POST",
+                    "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + draftB2Id + "/confirm",
+                    "{\"score\":78,\"feedback\":\"审计失败应回滚\"}", Map.of());
+            assertEquals(503, failedConfirm.statusCode(),
+                    new String(failedConfirm.body(), StandardCharsets.UTF_8));
+            assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id = " + draftB2Id));
+            assertEquals(1, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+            assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId
+                    + " AND student_id = (SELECT student_id FROM course_task_submission WHERE id = " + submissionBId + ")"));
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_test_fail_feedback_audit ON sys_audit_log");
+            exec("DROP FUNCTION IF EXISTS test_fail_feedback_audit()");
+        }
 
         // Cross-course / non-owner / missing permission are rejected.
         assertEquals(403, send(login(WEB_ORIGIN, "fb_collab", "/api/web/auth/login"), WEB_ORIGIN, "POST",

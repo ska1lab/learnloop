@@ -22,7 +22,11 @@ public class MobileTaskProgressVO {
 
     private boolean viewed;
 
+    private String completionMode;
+
     private boolean canComplete;
+
+    private boolean canSubmit;
 
     private boolean readOnly;
 }

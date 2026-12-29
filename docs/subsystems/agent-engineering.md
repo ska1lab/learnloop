@@ -80,19 +80,19 @@
 | `POST /api/web/courses/{courseId}/agent/feedback-drafts/{draftId}/reject` | `course:agent:feedback:generate` | 仅本人草案，幂等拒绝，不改正式评价 |
 | `POST /api/web/courses/{courseId}/agent/feedback-drafts/{draftId}/regenerate` | `course:agent:feedback:generate` 且 `course:task:grade` | 先使旧待确认反馈草案失效再针对原目标重新生成 |
 | `POST /api/mobile/courses/{courseId}/tasks/{taskId}/submissions` | `course:task:submit` | 严格 `{content}` 非空且 ≤5000 字符；同事务写提交、完成进度与事件，返回提交与完成信息 |
-| `PUT /api/mobile/courses/{courseId}/tasks/{taskId}/completion` | `course:task:complete` | 自主任务保持原行为；作业型任务在任何状态判断前返回 `201002` |
+| `PUT /api/mobile/courses/{courseId}/tasks/{taskId}/completion` | `course:task:complete` | 自主任务保持原行为；作业型任务不进入手动完成/撤销状态机并返回 `201002`（仍先做请求体、课程/任务/分配/撤回/归档等基础校验） |
 | `GET /api/mobile/courses/{courseId}/tasks/{taskId}` | `course:task:query` | 返回 `completionMode`、`canSubmit`、本人 `submission{id,content,submittedAt}` 与已发布 `evaluation{id,score,feedback,publishedAt,updatedAt}`；发布前评价为 `null` |
 
 ### 业务错误码与审计
 
-- `CourseErrorCodeConstants` 新增 `201001` 提交已存在、`201002` 完成方式不允许该操作、`201003` 超过截止时间、`201004` 评价已发布；分数越界/反馈为空/内容非法为 HTTP 200 + 业务码 `400`；版本冲突复用 `200901`；撤回复用 `200402`；归档 `200002`；越权/跨课 `403` 并写 `COURSE_ACCESS_DENIED`。
+- `CourseErrorCodeConstants` 新增 `201001` 提交已存在、`201002` 完成方式不允许该操作、`201003` 超过截止时间、`201004` 评价已发布；分数越界/非整数/反馈为空/内容非法为 HTTP 200 + 业务码 `400`；版本冲突复用 `200901`；撤回复用 `200402`；归档 `200002`；越权/跨课 `403` 并写 `COURSE_ACCESS_DENIED`。
 - `AuditEventType` 新增 `COURSE_TASK_EVALUATION_PUBLISHED`、`COURSE_TASK_EVALUATION_CORRECTED`；审计白名单新增 `evaluationId`、`submissionId`、`studentId`、`score`、`previousScore`、`feedbackChanged`、`evaluationVersion`。反馈草案继续使用 `AGENT_DRAFT_CONFIRMED`/`AGENT_DRAFT_REJECTED`/`AGENT_DRAFT_INVALIDATED`。
 
 ### 执行与隔离
 
 - `AgentFeedbackServiceImpl` 复用 `TeacherAgent` 配置（白名单仍仅 `COURSE_EVIDENCE_SEARCH`）、`AgentAccessGuard`、`AgentRuntimeGuard`、`AgentCourseSwitchService`、`RetrievalService`（`RetrievalScope.allCourse()` + `audienceRole=STUDENT`）、`AgentChatGateway`（`task_ref=agent-submission-feedback`）与 `AgentOutputParser.parseFeedback`；输入只含当前任务要求、选中单份作答与学生可见课程证据，不读取其他学生作答或教师专用/跨课资料。
-- 反馈草案确认在课程行锁内复核成员加入时点、任务版本、提交、尚无评价、证据资料版本/可见性/隐藏内容/切片；生成时同一目标新草案使该教师同一课程/任务/提交的旧待确认草案 `INVALIDATED/REGENERATED`。模型输出 `score` 字段或分数/得分/打分等表述按 `400410` 拒绝且不保存草案；模型不可用、超时、证据不足、输出无效或草案失效时保留手写反馈与人工评分路径。
-- 评价发布/修正与反馈确认复用课程全局锁序 `sys_user -> course -> course_member -> sys_session -> course_task -> course_task_assignment -> course_task_progress`；提交与完成同事务、同时间戳，并发提交由课程行锁与唯一约束保证只成功一次；审计失败整单回滚且不在持锁事务内开独立审计事务。
+- 反馈草案确认在课程行锁内复核成员加入时点、任务版本、提交、尚无评价、证据资料版本/可见性/隐藏内容/切片；生成时同一目标新草案使该教师同一课程/任务/提交的旧待确认草案 `INVALIDATED/REGENERATED`。模型输出 `score` 字段或数字分数/得分/打分/评分/给分/等级等表述按 `400410` 拒绝且不保存草案；模型不可用、超时、证据不足、输出无效或草案失效时保留手写反馈与人工评分路径。
+- 评价发布/修正与反馈确认复用课程全局锁序 `sys_user -> course -> course_member -> sys_session -> course_task -> course_task_assignment -> course_task_progress`；提交与完成同事务、同时间戳，并发提交由课程行锁与唯一约束保证只成功一次；审计失败整单回滚且不在持锁事务内开独立审计事务（反馈确认直接复用外层草案事务写入评价，不再嵌套独立事务；拒绝/越权审计在事务回滚后记录）。
 
 ## 验证入口
 

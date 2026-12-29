@@ -3,6 +3,8 @@ package cn.learnloop.system.course.service.task;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
 
+import java.math.BigDecimal;
+
 /**
  * M4 MVP-02 作业提交与人工评价纯规则。
  */
@@ -28,11 +30,45 @@ public final class CourseTaskEvaluationRules {
         return normalized;
     }
 
-    public static int normalizeScore(Integer raw) {
-        if (raw == null || raw < MIN_SCORE || raw > MAX_SCORE) {
+    public static int normalizeScore(Number raw) {
+        if (raw == null) {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "分数须为 0 到 100 之间的整数");
         }
-        return raw;
+        BigDecimal value = toBigDecimal(raw);
+        BigDecimal stripped = value.stripTrailingZeros();
+        if (stripped.scale() > 0
+                || stripped.compareTo(BigDecimal.valueOf(MIN_SCORE)) < 0
+                || stripped.compareTo(BigDecimal.valueOf(MAX_SCORE)) > 0) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "分数须为 0 到 100 之间的整数");
+        }
+        return stripped.intValueExact();
+    }
+
+    public static int normalizeVersion(Number raw) {
+        if (raw == null) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "版本号必须为正整数");
+        }
+        BigDecimal value = toBigDecimal(raw);
+        BigDecimal stripped = value.stripTrailingZeros();
+        if (stripped.scale() > 0 || stripped.compareTo(BigDecimal.ONE) < 0
+                || stripped.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "版本号必须为正整数");
+        }
+        return stripped.intValueExact();
+    }
+
+    private static BigDecimal toBigDecimal(Number raw) {
+        if (raw instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (raw instanceof Integer || raw instanceof Long || raw instanceof Short || raw instanceof Byte) {
+            return BigDecimal.valueOf(raw.longValue());
+        }
+        try {
+            return new BigDecimal(raw.toString());
+        } catch (NumberFormatException ex) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "数值格式不正确");
+        }
     }
 
     public static String normalizeFeedback(String raw) {

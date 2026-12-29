@@ -42,12 +42,12 @@ public class AgentChatGateway {
                                          AiCallPurpose purpose,
                                          String runRef,
                                          AiCallControl control,
-                                         String taskRef) {
+                                         String callRef) {
         List<Message> messages = List.of(new SystemMessage(spec.system()), new UserMessage(spec.user()));
         return callExecutor.execute(
                 AiModelType.CHAT,
                 purpose,
-                taskRef == null || taskRef.isBlank() ? TASK_REF : taskRef,
+                callRef == null || callRef.isBlank() ? TASK_REF : callRef,
                 runRef,
                 () -> modelRegistry.acquire(AiModelType.CHAT),
                 lease -> invoke(lease, messages, control),

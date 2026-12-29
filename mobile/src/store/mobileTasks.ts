@@ -72,8 +72,13 @@ export interface MobileTaskSubmitResult {
   forbidden?: boolean
   serviceUnavailable?: boolean
   error?: string
-  result?: MobileTaskSubmissionResult
 }
+
+const CODE_TASK_SUBMISSION_ALREADY_EXISTS = 201001
+const CODE_TASK_SUBMISSION_PAST_DUE = 201003
+const CODE_TASK_PROGRESS_CONFLICT = 200501
+const CODE_COURSE_STATUS_NOT_ALLOWED = 200002
+const CODE_TASK_WITHDRAWN = 200402
 
 const PRIORITY_RANK: Record<string, number> = {
   URGENT: 3,
@@ -892,7 +897,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
         completionError.value = message
         return { ok: false, archived: true, error: message }
       }
-      if (errorCode(err) === 200402) {
+      if (errorCode(err) === CODE_TASK_WITHDRAWN) {
         const message = errorMessage(err, '该任务已撤回，无法操作')
         removeTaskInCaches(normalizedCourse, normalizedTask)
         resetDetailState('withdrawn', message)
@@ -999,19 +1004,19 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
       if (isCurrentDetail(seq, normalizedCourse, normalizedTask)) {
         applySubmissionToCaches(normalizedCourse, normalizedTask, result)
       }
-      return { ok: true, result }
+      return { ok: true }
     }
     catch (err) {
       if (discardStaleError(seq, normalizedCourse, normalizedTask, err))
         return { ok: false }
-      if (errorCode(err) === 201001) {
+      if (errorCode(err) === CODE_TASK_SUBMISSION_ALREADY_EXISTS) {
         const message = errorMessage(err, '该作业已提交，不能重复提交')
         await reloadDetailSilently(normalizedCourse, normalizedTask)
         if (isCurrentDetail(seq, normalizedCourse, normalizedTask))
           completionError.value = message
         return { ok: false, conflict: true, error: message }
       }
-      if (errorCode(err) === 201003) {
+      if (errorCode(err) === CODE_TASK_SUBMISSION_PAST_DUE) {
         const message = errorMessage(err, '已超过截止时间，不能提交作业')
         await reloadDetailSilently(normalizedCourse, normalizedTask)
         if (isCurrentDetail(seq, normalizedCourse, normalizedTask)) {
@@ -1022,14 +1027,14 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
         }
         return { ok: false, expired: true, error: message }
       }
-      if (errorCode(err) === 200501) {
+      if (errorCode(err) === CODE_TASK_PROGRESS_CONFLICT) {
         const message = errorMessage(err, '当前学习进度已更新，请核对后再操作')
         await reloadDetailSilently(normalizedCourse, normalizedTask)
         if (isCurrentDetail(seq, normalizedCourse, normalizedTask))
           completionError.value = message
         return { ok: false, conflict: true, error: message }
       }
-      if (errorCode(err) === 200002) {
+      if (errorCode(err) === CODE_COURSE_STATUS_NOT_ALLOWED) {
         const message = errorMessage(err, '已归档课程只读，不能提交作业')
         if (currentDetail.value && currentDetail.value.id === normalizedTask) {
           currentDetail.value = { ...currentDetail.value, readOnly: true, canComplete: false, canSubmit: false }
@@ -1038,7 +1043,7 @@ export const useMobileTasksStore = defineStore('mobileTasks', () => {
         completionError.value = message
         return { ok: false, archived: true, error: message }
       }
-      if (errorCode(err) === 200402) {
+      if (errorCode(err) === CODE_TASK_WITHDRAWN) {
         const message = errorMessage(err, '该任务已撤回，无法操作')
         removeTaskInCaches(normalizedCourse, normalizedTask)
         resetDetailState('withdrawn', message)

@@ -21,6 +21,7 @@ import cn.learnloop.system.course.domain.enums.CourseTaskType;
 import cn.learnloop.system.course.domain.enums.KnowledgeNodeType;
 import cn.learnloop.system.course.domain.enums.KnowledgePointStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
+import cn.learnloop.system.course.domain.enums.TaskCompletionMode;
 import cn.learnloop.system.course.domain.task.CourseTaskActorVO;
 import cn.learnloop.system.course.domain.task.CourseTaskAllowedActionsVO;
 import cn.learnloop.system.course.domain.task.CourseTaskDetailVO;
@@ -351,7 +352,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                 entity.setPriority(CourseTaskPriority.NORMAL.name());
                 entity.setRequirement(CourseTaskRequirement.REQUIRED.name());
                 entity.setCompletionMode(
-                        cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name());
+                        TaskCompletionMode.SELF_MARK.name());
                 entity.setDueAt(null);
                 entity.setStatus(CourseTaskStatus.DRAFT.name());
                 entity.setSource(CourseTaskSource.AGENT_DRAFT.name());
@@ -462,7 +463,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
             completionMode = normalizeCompletionModeOrBadRequest(bo.getCompletionMode());
         } else {
             completionMode = current.getCompletionMode() == null
-                    ? cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name()
+                    ? TaskCompletionMode.SELF_MARK.name()
                     : current.getCompletionMode();
         }
         LocalDateTime dueAt = bo.isDueAtPresent() ? parseDueAtOrBadRequest(bo.getDueAt()) : current.getDueAt();
@@ -525,7 +526,7 @@ public class CourseTaskServiceImpl implements ICourseTaskService {
                                                         UpdateCourseTaskBO bo) {
         if (bo.hasFrozenFieldForPublished()) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_UPDATE_NOT_ALLOWED,
-                    "已发布任务不可修改活动类型、必做/选做要求或关联知识点，请复制为新草稿");
+                    "已发布任务不可修改活动类型、必做/选做要求、完成方式或关联知识点，请复制为新草稿");
         }
         if (!CourseStatus.ONGOING.name().equals(ctx.course().getStatus())) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED,

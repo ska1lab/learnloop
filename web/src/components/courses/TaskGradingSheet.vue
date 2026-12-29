@@ -29,6 +29,11 @@ import {
   type CourseTaskSubmissionPage,
   type CourseTaskSubmissionStatus,
 } from '@/types/courseTask'
+import {
+  AGENT_DRAFT_EXPIRED_CODE,
+  AGENT_DRAFT_INVALIDATED_CODE,
+  AGENT_DRAFT_STATE_CONFLICT_CODE,
+} from '@/types/agent'
 import type { AgentDraft, AgentFeedbackDecision } from '@/types/agent'
 import { formatUtcToBeijingMinute } from '@/utils/date'
 import { isApiError } from '@/utils/request'
@@ -41,7 +46,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
-  updated: []
 }>()
 
 const { hasPermission } = usePermission()
@@ -175,7 +179,7 @@ function applyDetail(data: CourseTaskSubmissionDetail) {
 }
 
 async function openSubmission(submissionId: string) {
-  if (!submissionId || loadingDetail.value) return
+  if (!submissionId || loadingDetail.value || aiBusy.value || saving.value) return
   const seq = ++detailSeq
   const cid = props.courseId
   const tid = props.taskId
@@ -223,7 +227,9 @@ function handleBusinessError(err: unknown, fallback: string) {
   }
   if (
     isApiError(err) &&
-    (err.businessCode === 400402 || err.businessCode === 400404 || err.businessCode === 400403)
+    (err.businessCode === AGENT_DRAFT_INVALIDATED_CODE ||
+      err.businessCode === AGENT_DRAFT_EXPIRED_CODE ||
+      err.businessCode === AGENT_DRAFT_STATE_CONFLICT_CODE)
   ) {
     aiDraft.value = null
     actionError.value = err.message || '反馈草案已失效，请重新生成或直接手写反馈。'
@@ -235,6 +241,10 @@ function handleBusinessError(err: unknown, fallback: string) {
     return
   }
   actionError.value = errorText(err, fallback)
+}
+
+function isSameSubmissionSelected(submissionId: string): boolean {
+  return selectedSubmissionId.value === submissionId && detail.value?.submissionId === submissionId
 }
 
 async function refreshSelected() {
@@ -270,43 +280,52 @@ async function submitEvaluation() {
   saving.value = true
   const cid = props.courseId
   const tid = props.taskId
+  const submissionId = current.submissionId
+  const draftId = pendingAiDraft.value?.id ?? null
   try {
     let evaluation: CourseTaskEvaluation
-    if (pendingAiDraft.value) {
-      const decision: AgentFeedbackDecision = await confirmAgentFeedbackDraftApi(
-        cid,
-        pendingAiDraft.value.id,
-        { score: parsed.value, feedback },
-      )
+    let message: string
+    if (draftId) {
+      const decision: AgentFeedbackDecision = await confirmAgentFeedbackDraftApi(cid, draftId, {
+        score: parsed.value,
+        feedback,
+      })
       if (!decision.evaluation) {
         throw new Error('评价结果缺失，请刷新核对。')
       }
       evaluation = decision.evaluation
-      aiDraft.value = null
-      actionMessage.value = `已确认发布评价（v${evaluation.version}）。`
+      message = `已确认发布评价（v${evaluation.version}）。`
     } else if (current.evaluation) {
-      evaluation = await correctTaskEvaluationApi(
-        cid,
-        tid,
-        current.submissionId,
-        current.evaluation.id,
-        { version: current.evaluation.version, score: parsed.value, feedback },
-      )
-      actionMessage.value = `已修正评价（v${evaluation.version}），并记录审计；提交与完成时间保持不变。`
-    } else {
-      evaluation = await publishTaskEvaluationApi(cid, tid, current.submissionId, {
+      evaluation = await correctTaskEvaluationApi(cid, tid, submissionId, current.evaluation.id, {
+        version: current.evaluation.version,
         score: parsed.value,
         feedback,
       })
-      actionMessage.value = `评价已发布（v${evaluation.version}），仅该学生本人可见。`
+      message = `已修正评价（v${evaluation.version}），并记录审计；提交与完成时间保持不变。`
+    } else {
+      evaluation = await publishTaskEvaluationApi(cid, tid, submissionId, {
+        score: parsed.value,
+        feedback,
+      })
+      message = `评价已发布（v${evaluation.version}），仅该学生本人可见。`
     }
     if (props.courseId !== cid || props.taskId !== tid) return
+    if (!isSameSubmissionSelected(submissionId)) {
+      void loadList()
+      return
+    }
+    if (draftId) aiDraft.value = null
     detail.value = { ...current, evaluation }
     scoreInput.value = String(evaluation.score)
     feedbackInput.value = evaluation.feedback
-    emit('updated')
+    actionMessage.value = message
     void loadList()
   } catch (err) {
+    if (props.courseId !== cid || props.taskId !== tid) return
+    if (!isSameSubmissionSelected(submissionId)) {
+      void loadList()
+      return
+    }
     handleBusinessError(err, '保存评价失败，请重试')
   } finally {
     saving.value = false
@@ -316,18 +335,27 @@ async function submitEvaluation() {
 async function generateAiFeedback() {
   const current = detail.value
   if (!current || !canUseAi.value || aiBusy.value) return
+  const cid = props.courseId
+  const tid = props.taskId
+  const submissionId = current.submissionId
   aiBusy.value = true
   actionError.value = ''
   actionMessage.value = ''
   try {
-    const draft = await generateAgentFeedbackDraftApi(props.courseId, {
-      taskId: props.taskId,
-      submissionId: current.submissionId,
+    const draft = await generateAgentFeedbackDraftApi(cid, {
+      taskId: tid,
+      submissionId,
     })
+    if (props.courseId !== cid || props.taskId !== tid || !isSameSubmissionSelected(submissionId)) {
+      return
+    }
     aiDraft.value = draft
     feedbackInput.value = draft.originalFeedback ?? feedbackInput.value
     actionMessage.value = 'AI 已生成文字反馈草案；请核对修改并手动填写分数后确认发布。'
   } catch (err) {
+    if (props.courseId !== cid || props.taskId !== tid || !isSameSubmissionSelected(submissionId)) {
+      return
+    }
     handleBusinessError(err, '生成 AI 反馈失败，可直接手写反馈与评分')
   } finally {
     aiBusy.value = false
@@ -336,16 +364,26 @@ async function generateAiFeedback() {
 
 async function regenerateAiFeedback() {
   const draft = pendingAiDraft.value
-  if (!draft || aiBusy.value) return
+  const current = detail.value
+  if (!draft || !current || aiBusy.value) return
+  const cid = props.courseId
+  const tid = props.taskId
+  const submissionId = current.submissionId
   aiBusy.value = true
   actionError.value = ''
   actionMessage.value = ''
   try {
-    const next = await regenerateAgentFeedbackDraftApi(props.courseId, draft.id)
+    const next = await regenerateAgentFeedbackDraftApi(cid, draft.id)
+    if (props.courseId !== cid || props.taskId !== tid || !isSameSubmissionSelected(submissionId)) {
+      return
+    }
     aiDraft.value = next
     feedbackInput.value = next.originalFeedback ?? feedbackInput.value
     actionMessage.value = '已重新生成反馈草案，请核对后确认。'
   } catch (err) {
+    if (props.courseId !== cid || props.taskId !== tid || !isSameSubmissionSelected(submissionId)) {
+      return
+    }
     handleBusinessError(err, '重新生成反馈失败，可直接手写反馈与评分')
   } finally {
     aiBusy.value = false
@@ -354,15 +392,25 @@ async function regenerateAiFeedback() {
 
 async function rejectAiFeedback() {
   const draft = pendingAiDraft.value
-  if (!draft || aiBusy.value) return
+  const current = detail.value
+  if (!draft || !current || aiBusy.value) return
+  const cid = props.courseId
+  const tid = props.taskId
+  const submissionId = current.submissionId
   aiBusy.value = true
   actionError.value = ''
   actionMessage.value = ''
   try {
-    await rejectAgentFeedbackDraftApi(props.courseId, draft.id)
+    await rejectAgentFeedbackDraftApi(cid, draft.id)
+    if (props.courseId !== cid || props.taskId !== tid || !isSameSubmissionSelected(submissionId)) {
+      return
+    }
     aiDraft.value = null
     actionMessage.value = '已拒绝该反馈草案，未修改正式评价。'
   } catch (err) {
+    if (props.courseId !== cid || props.taskId !== tid || !isSameSubmissionSelected(submissionId)) {
+      return
+    }
     handleBusinessError(err, '拒绝反馈草案失败，可直接手写反馈与评分')
   } finally {
     aiBusy.value = false
@@ -486,7 +534,7 @@ watch(
                 type="button"
                 size="sm"
                 variant="outline"
-                :disabled="loadingDetail"
+                :disabled="loadingDetail || aiBusy || saving"
                 :data-testid="`grading-open-${item.studentId}`"
                 @click="openSubmission(item.submissionId)"
               >
@@ -710,6 +758,7 @@ watch(
                 variant="ghost"
                 size="sm"
                 :disabled="saving || aiBusy"
+                data-testid="grading-close-detail-btn"
                 @click="
                   () => {
                     detail = null

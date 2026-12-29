@@ -58,7 +58,6 @@ import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
 import cn.learnloop.system.course.domain.enums.CourseTaskStatus;
 import cn.learnloop.system.course.domain.enums.TaskCompletionMode;
-import cn.learnloop.system.course.domain.task.CourseTaskEvaluationPublishBO;
 import cn.learnloop.system.course.domain.task.CourseTaskEvaluationVO;
 import cn.learnloop.system.course.mapper.CourseMapper;
 import cn.learnloop.system.course.mapper.CourseTaskEvaluationMapper;
@@ -822,12 +821,9 @@ public class AgentFeedbackServiceImpl implements IAgentFeedbackService {
                     : AgentErrorCodeConstants.AGENT_DRAFT_INVALIDATED;
             return new ConfirmTxResult(null, new TxFailure(code, code.msg()));
         }
-        CourseTaskEvaluationPublishBO publishBO = new CourseTaskEvaluationPublishBO();
-        publishBO.setScore(score);
-        publishBO.setFeedback(feedback);
-        CourseTaskEvaluationVO evaluation = evaluationService.publishEvaluation(
-                actor, courseId, draft.getTargetTaskId(), draft.getSubmissionId(),
-                publishBO, meta, requestPath);
+        CourseTaskEvaluationVO evaluation = evaluationService.publishEvaluationInLockedTx(
+                actor, ctx, courseId, draft.getTargetTaskId(), draft.getSubmissionId(),
+                score, feedback, meta, requestPath);
         boolean modified = !Objects.equals(feedback, draft.getOriginalFeedback());
         int updated = draftMapper.updateAcceptedFeedback(courseId, draftId, feedback, modified,
                 Long.valueOf(evaluation.getId()), actor.getUserId(), now, now);

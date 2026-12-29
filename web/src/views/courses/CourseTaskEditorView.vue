@@ -364,7 +364,7 @@ async function saveDraft(): Promise<CourseTaskDetail | null> {
       const dueChanged = updated.dueAt !== originalDueAt
       saveMessage.value = dueChanged
         ? `已保存已发布任务修改并登记延期（当前版本 v${updated.version}）；不会扩大原分配范围，学生历史完成记录保持不变。`
-        : `已保存已发布任务修改（当前版本 v${updated.version}）；任务类型、完成要求与知识点保持不变。`
+        : `已保存已发布任务修改（当前版本 v${updated.version}）；任务类型、完成要求、完成方式与知识点保持不变。`
     } else {
       saveMessage.value = `草稿已保存（当前版本 v${updated.version}）。`
     }
@@ -613,7 +613,7 @@ onBeforeUnmount(() => {
           <AlertTitle>已发布任务受限修改</AlertTitle>
           <AlertDescription class="flex flex-col gap-1 text-xs">
             <span>
-              仅允许纠错、补充说明、调整预计时长或优先级，以及延后截止时间；任务类型、必做/选做要求与关联知识点已冻结，如需调整请复制为新草稿后重新发布。
+              仅允许纠错、补充说明、调整预计时长或优先级，以及延后截止时间；任务类型、必做/选做要求、完成方式与关联知识点已冻结，如需调整请复制为新草稿后重新发布。
             </span>
             <span>
               延期不会扩大原分配范围，也不会改写学生历史完成/撤销记录；保存后学生端刷新将看到“任务已更新”与最新截止时间。

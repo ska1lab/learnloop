@@ -195,6 +195,7 @@ export interface CourseTaskProgress {
   taskType: CourseTaskType | null
   priority: CourseTaskPriority
   requirement: CourseTaskRequirement
+  completionMode?: CourseTaskCompletionMode
   status: CourseTaskStatus
   dueAt: string | null
   withdrawnAt: string | null

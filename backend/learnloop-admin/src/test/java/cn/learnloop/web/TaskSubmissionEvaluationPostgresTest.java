@@ -235,6 +235,22 @@ class TaskSubmissionEvaluationPostgresTest {
             assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task_progress_event WHERE task_id = " + subTaskId));
             assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task_submission WHERE task_id = " + subTaskId));
         }
+
+        // Draft can switch completion mode before publish; publishing freezes the selected mode.
+        JsonNode editable = createDraft(teacherToken, courseId, pointId, "可切换完成方式", null, null);
+        long editableId = editable.path("data").path("id").asLong();
+        assertEquals("SELF_MARK", editable.path("data").path("completionMode").asText());
+        JsonNode switched = patchJson(teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + editableId,
+                "{\"version\":1,\"completionMode\":\"SUBMISSION\"}");
+        assertEquals(0, switched.path("code").asInt(), switched.toString());
+        assertEquals("SUBMISSION", switched.path("data").path("completionMode").asText());
+        publish(teacherToken, courseId, editableId, 2);
+        JsonNode switchedDetail = ok(get(studentToken, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + editableId));
+        assertEquals("SUBMISSION", switchedDetail.path("completionMode").asText());
+        assertFalse(switchedDetail.path("canComplete").asBoolean());
+        assertTrue(switchedDetail.path("canSubmit").asBoolean());
     }
 
     @Test
@@ -378,6 +394,11 @@ class TaskSubmissionEvaluationPostgresTest {
         JsonNode dueDetail = ok(get(tokenC, MOBILE_ORIGIN,
                 "/api/mobile/courses/" + courseId + "/tasks/" + dueTask));
         assertTrue(dueDetail.path("canSubmit").asBoolean());
+        // 截止分钟最后一秒内（UTC 15:59:59.999999）仍可实际提交成功
+        JsonNode boundarySubmit = postJson(tokenA, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + dueTask + "/submissions",
+                "{\"content\":\"截止分钟边界内提交\"}");
+        assertEquals(0, boundarySubmit.path("code").asInt(), boundarySubmit.toString());
         FIXED_NOW = Instant.parse("2026-12-28T16:00:00Z");
         JsonNode expired = postJson(tokenC, MOBILE_ORIGIN,
                 "/api/mobile/courses/" + courseId + "/tasks/" + dueTask + "/submissions",
@@ -482,6 +503,8 @@ class TaskSubmissionEvaluationPostgresTest {
         assertEquals(400, postJson(teacherToken, WEB_ORIGIN, evaluationPath,
                 "{\"score\":101,\"feedback\":\"越界\"}").path("code").asInt());
         assertEquals(400, postJson(teacherToken, WEB_ORIGIN, evaluationPath,
+                "{\"score\":88.5,\"feedback\":\"非整数\"}").path("code").asInt());
+        assertEquals(400, postJson(teacherToken, WEB_ORIGIN, evaluationPath,
                 "{\"score\":88,\"feedback\":\"   \"}").path("code").asInt());
         assertEquals(400, postJson(teacherToken, WEB_ORIGIN, evaluationPath,
                 "{\"score\":88,\"feedback\":\"ok\",\"studentId\":\"" + studentA + "\"}").path("code").asInt());
@@ -527,6 +550,10 @@ class TaskSubmissionEvaluationPostgresTest {
         String correctionPath = evaluationPath + "/" + evaluationId;
         assertEquals(200901, patchJson(teacherToken, WEB_ORIGIN, correctionPath,
                 "{\"version\":9,\"score\":95,\"feedback\":\"修正\"}").path("code").asInt());
+        assertEquals(400, patchJson(teacherToken, WEB_ORIGIN, correctionPath,
+                "{\"version\":1,\"score\":95.5,\"feedback\":\"非整数修正\"}").path("code").asInt());
+        assertEquals(400, patchJson(teacherToken, WEB_ORIGIN, correctionPath,
+                "{\"version\":1.5,\"score\":95,\"feedback\":\"非整数版本\"}").path("code").asInt());
         FIXED_NOW = Instant.parse("2026-12-28T03:00:00Z");
         JsonNode corrected = patchJson(teacherToken, WEB_ORIGIN, correctionPath,
                 "{\"version\":1,\"score\":95,\"feedback\":\"修正后的反馈\"}");
@@ -579,6 +606,69 @@ class TaskSubmissionEvaluationPostgresTest {
         assertEquals(200002, patchJson(teacherToken, WEB_ORIGIN, correctionPath,
                 "{\"version\":2,\"score\":96,\"feedback\":\"归档后修正\"}").path("code").asInt());
         assertTrue(teacherId > 0);
+    }
+
+    @Test
+    void evaluationPublishAndCorrectionAuditFailureRollBack() throws Exception {
+        insertUser("T90005", "回滚教师", "teacher", "ENABLED");
+        long studentId = insertUser("20260031", "回滚学生", "student", "ENABLED");
+        String teacherToken = loginWeb("T90005");
+        String studentToken = loginMobile("20260031");
+        long courseId = createOpenCourse(teacherToken, "评价回滚课", "1班");
+        addStudent(teacherToken, courseId, studentId, "20260031");
+        long pointId = createPoint(teacherToken, courseId, "回滚知识点");
+        long taskId = createAndPublishSubmission(teacherToken, courseId, pointId, "回滚作业", null);
+        JsonNode submitted = postJson(studentToken, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskId + "/submissions",
+                "{\"content\":\"用于评价回滚的作答\"}");
+        assertEquals(0, submitted.path("code").asInt(), submitted.toString());
+        long submissionId = submitted.path("data").path("submission").path("id").asLong();
+        String evaluationPath = "/api/web/courses/" + courseId + "/tasks/" + taskId
+                + "/submissions/" + submissionId + "/evaluations";
+
+        try {
+            exec("CREATE OR REPLACE FUNCTION test_fail_eval_audit() RETURNS trigger AS $$ "
+                    + "BEGIN IF NEW.event_type = 'COURSE_TASK_EVALUATION_PUBLISHED' THEN "
+                    + "RAISE EXCEPTION 'injected publish audit failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql");
+            exec("CREATE TRIGGER trg_test_fail_eval_audit BEFORE INSERT ON sys_audit_log "
+                    + "FOR EACH ROW EXECUTE FUNCTION test_fail_eval_audit()");
+            HttpResponse<String> failedPublish = post(teacherToken, WEB_ORIGIN, evaluationPath,
+                    "{\"score\":80,\"feedback\":\"应回滚\"}");
+            assertEquals(503, failedPublish.statusCode(), failedPublish.body());
+            try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                 Statement stmt = conn.createStatement()) {
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_TASK_EVALUATION_PUBLISHED'"));
+            }
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_test_fail_eval_audit ON sys_audit_log");
+            exec("DROP FUNCTION IF EXISTS test_fail_eval_audit()");
+        }
+
+        JsonNode published = postJson(teacherToken, WEB_ORIGIN, evaluationPath,
+                "{\"score\":80,\"feedback\":\"首次发布\"}");
+        assertEquals(0, published.path("code").asInt(), published.toString());
+        long evaluationId = published.path("data").path("id").asLong();
+        try {
+            exec("CREATE OR REPLACE FUNCTION test_fail_eval_audit() RETURNS trigger AS $$ "
+                    + "BEGIN IF NEW.event_type = 'COURSE_TASK_EVALUATION_CORRECTED' THEN "
+                    + "RAISE EXCEPTION 'injected correction audit failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql");
+            exec("CREATE TRIGGER trg_test_fail_eval_audit BEFORE INSERT ON sys_audit_log "
+                    + "FOR EACH ROW EXECUTE FUNCTION test_fail_eval_audit()");
+            HttpResponse<String> failedCorrect = send("PATCH", teacherToken, WEB_ORIGIN,
+                    evaluationPath + "/" + evaluationId, "{\"version\":1,\"score\":99,\"feedback\":\"应回滚修正\"}");
+            assertEquals(503, failedCorrect.statusCode(), failedCorrect.body());
+            try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+                 Statement stmt = conn.createStatement()) {
+                assertEquals(80, queryInt(stmt, "SELECT score FROM course_task_evaluation WHERE id = " + evaluationId));
+                assertEquals(1, queryInt(stmt, "SELECT version FROM course_task_evaluation WHERE id = " + evaluationId));
+                assertEquals("首次发布", queryString(stmt, "SELECT feedback FROM course_task_evaluation WHERE id = " + evaluationId));
+                assertEquals(0, queryInt(stmt, "SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'COURSE_TASK_EVALUATION_CORRECTED'"));
+            }
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_test_fail_eval_audit ON sys_audit_log");
+            exec("DROP FUNCTION IF EXISTS test_fail_eval_audit()");
+        }
     }
 
     private HttpResponse<String> genTeacher(String token, long courseId, long taskId, long submissionId) throws Exception {

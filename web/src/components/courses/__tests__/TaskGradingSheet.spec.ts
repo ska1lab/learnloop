@@ -381,4 +381,82 @@ describe('TaskGradingSheet', () => {
     expect(regenerateAgentFeedbackDraftApi).not.toHaveBeenCalled()
     expect(rejectAgentFeedbackDraftApi).not.toHaveBeenCalled()
   })
+
+  it('disables switching students while AI feedback is in flight and keeps each draft bound to its own submission', async () => {
+    const studentBSubmissionId = '302'
+    const detailB: CourseTaskSubmissionDetail = {
+      ...detailData,
+      submissionId: studentBSubmissionId,
+      studentId: '102',
+      username: 'S102',
+      realName: '学生乙',
+      content: '学生乙的作答正文',
+    }
+    let resolveDraft!: (value: typeof aiDraft) => void
+    const pendingDraft = new Promise<typeof aiDraft>((resolve) => {
+      resolveDraft = resolve
+    })
+    await mountSheet()
+    vi.mocked(fetchTaskSubmissionsApi).mockResolvedValue({
+      ...pageData,
+      assignedCount: 2,
+      unsubmittedCount: 0,
+      submittedCount: 2,
+      total: 2,
+      items: [
+        pageData.items[0],
+        {
+          ...pageData.items[0],
+          studentId: '102',
+          username: 'S102',
+          realName: '学生乙',
+          submissionId: studentBSubmissionId,
+        },
+      ],
+    })
+    vi.mocked(fetchTaskSubmissionDetailApi).mockImplementation((_courseId, _taskId, submissionId) =>
+      Promise.resolve(submissionId === studentBSubmissionId ? detailB : detailData),
+    )
+    ;(
+      document.body.querySelector('[data-testid="grading-refresh-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    ;(document.body.querySelector('[data-testid="grading-open-101"]') as HTMLButtonElement).click()
+    await flushAsync()
+    vi.mocked(generateAgentFeedbackDraftApi).mockReturnValueOnce(pendingDraft)
+    ;(
+      document.body.querySelector('[data-testid="grading-ai-generate-btn"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(generateAgentFeedbackDraftApi).toHaveBeenCalledWith('10', {
+      taskId: '20',
+      submissionId: '301',
+    })
+    const openB = document.body.querySelector(
+      '[data-testid="grading-open-102"]',
+    ) as HTMLButtonElement
+    expect(openB.disabled).toBe(true)
+    resolveDraft(aiDraft)
+    await flushAsync()
+    expect(openB.disabled).toBe(false)
+    expect(
+      (document.body.querySelector('[data-testid="grading-feedback-input"]') as HTMLTextAreaElement)
+        .value,
+    ).toBe('建议补充异常流程说明。')
+    expect(
+      document.body.querySelector('[data-testid="grading-ai-evidence"]')?.textContent,
+    ).toContain('需求讲义')
+
+    openB.click()
+    await flushAsync()
+    expect(fetchTaskSubmissionDetailApi).toHaveBeenLastCalledWith('10', '20', studentBSubmissionId)
+    expect(
+      document.body.querySelector('[data-testid="grading-answer-content"]')?.textContent,
+    ).toContain('学生乙的作答正文')
+    expect(
+      (document.body.querySelector('[data-testid="grading-feedback-input"]') as HTMLTextAreaElement)
+        .value,
+    ).toBe('')
+    expect(document.body.querySelector('[data-testid="grading-ai-evidence"]')).toBeNull()
+  })
 })

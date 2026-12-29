@@ -2,6 +2,7 @@ package cn.learnloop.system.course.service.task;
 
 import cn.learnloop.system.course.domain.enums.CourseStatus;
 import cn.learnloop.system.course.domain.enums.TaskAssignmentScope;
+import cn.learnloop.system.course.domain.enums.TaskCompletionMode;
 import cn.learnloop.system.course.domain.task.MobileTaskProgressVO;
 import cn.learnloop.system.course.domain.task.MobileTaskRow;
 import cn.learnloop.system.course.domain.task.MobileTaskSummaryVO;
@@ -63,7 +64,7 @@ public final class MobileTaskSummaryAssembler {
         target.setPriority(row.getPriority());
         target.setRequirement(row.getRequirement());
         String completionMode = row.getCompletionMode() == null
-                ? cn.learnloop.system.course.domain.enums.TaskCompletionMode.SELF_MARK.name()
+                ? TaskCompletionMode.SELF_MARK.name()
                 : row.getCompletionMode();
         target.setCompletionMode(completionMode);
         target.setAssignmentScope(scope.name());
@@ -80,7 +81,7 @@ public final class MobileTaskSummaryAssembler {
         target.setViewed(viewed);
         target.setOverdue(isOverdue(row, nowUtc));
         boolean ongoing = CourseStatus.ONGOING.name().equals(row.getCourseStatus());
-        boolean submissionMode = cn.learnloop.system.course.domain.enums.TaskCompletionMode.SUBMISSION.name()
+        boolean submissionMode = TaskCompletionMode.SUBMISSION.name()
                 .equals(completionMode);
         boolean submitted = Boolean.TRUE.equals(row.getSubmitted()) || completed;
         boolean pastDue = CourseTaskRules.isPastDue(row.getDueAt(), nowUtc);
@@ -97,7 +98,9 @@ public final class MobileTaskSummaryAssembler {
         vo.setOverdue(summary.isOverdue());
         vo.setProgressVersion(summary.getProgressVersion());
         vo.setViewed(summary.isViewed());
+        vo.setCompletionMode(summary.getCompletionMode());
         vo.setCanComplete(summary.isCanComplete());
+        vo.setCanSubmit(summary.isCanSubmit());
         vo.setReadOnly(summary.isReadOnly());
         return vo;
     }

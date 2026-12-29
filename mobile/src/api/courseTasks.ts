@@ -117,7 +117,9 @@ export interface MobileTaskProgress {
   overdue: boolean
   progressVersion: number
   viewed: boolean
+  completionMode?: MobileTaskCompletionMode | string
   canComplete: boolean
+  canSubmit?: boolean
   readOnly: boolean
 }
 

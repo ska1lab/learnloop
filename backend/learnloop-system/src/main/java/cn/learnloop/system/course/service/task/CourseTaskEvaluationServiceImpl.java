@@ -234,7 +234,7 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
         );
         CourseTask task = requireSubmissionTaskForUpdate(actor, ctx, courseId, taskId,
                 "PUBLISH_TASK_EVALUATION", meta, requestPath);
-        requireWritableTaskStatus(ctx, task, "仅进行中课程的已发布作业型任务可发布评价");
+        requireWritableTaskStatus(ctx, "仅进行中课程的已发布作业型任务可发布评价");
         CourseTaskSubmission submission = submissionMapper.selectByTaskAndIdForUpdate(
                 courseId, taskId, submissionId);
         if (submission == null) {
@@ -244,9 +244,48 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
         if (evaluationMapper.selectByKeyForUpdate(courseId, taskId, submission.getStudentId()) != null) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_EVALUATION_ALREADY_EXISTS);
         }
+        return insertEvaluationAndAudit(actor, ctx, taskId, submission, score, feedback,
+                "PUBLISH_TASK_EVALUATION", meta, requestPath);
+    }
+
+    @Override
+    public CourseTaskEvaluationVO publishEvaluationInLockedTx(LoginUser actor,
+                                                               CourseAccessContext ctx,
+                                                               Long courseId,
+                                                               Long taskId,
+                                                               Long submissionId,
+                                                               int score,
+                                                               String feedback,
+                                                               HttpRequestMeta meta,
+                                                               String requestPath) {
+        CourseTask task = requireSubmissionTaskForUpdate(actor, ctx, courseId, taskId,
+                "PUBLISH_TASK_EVALUATION", meta, requestPath);
+        requireWritableTaskStatus(ctx, "仅进行中课程的已发布作业型任务可发布评价");
+        CourseTaskSubmission submission = submissionMapper.selectByTaskAndIdForUpdate(
+                courseId, taskId, submissionId);
+        if (submission == null) {
+            throw deniedInTx(actor, ctx, courseId, "PUBLISH_TASK_EVALUATION",
+                    CourseAccessService.REASON_RESOURCE_MISMATCH, meta, requestPath);
+        }
+        if (evaluationMapper.selectByKeyForUpdate(courseId, taskId, submission.getStudentId()) != null) {
+            throw new ServiceException(CourseErrorCodeConstants.COURSE_TASK_EVALUATION_ALREADY_EXISTS);
+        }
+        return insertEvaluationAndAudit(actor, ctx, taskId, submission, score, feedback,
+                "PUBLISH_TASK_EVALUATION", meta, requestPath);
+    }
+
+    private CourseTaskEvaluationVO insertEvaluationAndAudit(LoginUser actor,
+                                                            CourseAccessContext ctx,
+                                                            Long taskId,
+                                                            CourseTaskSubmission submission,
+                                                            int score,
+                                                            String feedback,
+                                                            String action,
+                                                            HttpRequestMeta meta,
+                                                            String requestPath) {
         LocalDateTime now = nowUtcMicros();
         CourseTaskEvaluation evaluation = new CourseTaskEvaluation();
-        evaluation.setCourseId(courseId);
+        evaluation.setCourseId(ctx.course().getId());
         evaluation.setTaskId(taskId);
         evaluation.setStudentId(submission.getStudentId());
         evaluation.setScore(score);
@@ -256,7 +295,7 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
         evaluation.setUpdatedBy(actor.getUserId());
         evaluation.setUpdatedAt(now);
         evaluationMapper.insertEvaluation(evaluation);
-        Map<String, Object> detail = evaluationAuditDetail(ctx, taskId, submission, evaluation, "PUBLISH_TASK_EVALUATION");
+        Map<String, Object> detail = evaluationAuditDetail(ctx, taskId, submission, evaluation, action);
         auditLogService.recordInCurrentTx(
                 AuditEventType.COURSE_TASK_EVALUATION_PUBLISHED,
                 actor.getUserId(),
@@ -268,7 +307,7 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
                 null,
                 detail
         );
-        return toEvaluationVO(evaluation, submissionId);
+        return toEvaluationVO(evaluation);
     }
 
     @Override
@@ -289,12 +328,9 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
         if (bo.hasUnknownFields()) {
             throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请求包含不支持的字段");
         }
-        if (bo.getVersion() == null || bo.getVersion() < 1) {
-            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "版本号必须为正整数");
-        }
         int score = CourseTaskEvaluationRules.normalizeScore(bo.getScore());
         String feedback = CourseTaskEvaluationRules.normalizeFeedback(bo.getFeedback());
-        int expectedVersion = bo.getVersion();
+        int expectedVersion = CourseTaskEvaluationRules.normalizeVersion(bo.getVersion());
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         try {
             return tx.execute(status -> correctInTx(actor, courseId, taskId, submissionId, evaluationId,
@@ -331,7 +367,7 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
         );
         CourseTask task = requireSubmissionTaskForUpdate(actor, ctx, courseId, taskId,
                 "CORRECT_TASK_EVALUATION", meta, requestPath);
-        requireWritableTaskStatus(ctx, task, "仅进行中课程的已发布作业型任务可修正评价");
+        requireWritableTaskStatus(ctx, "仅进行中课程的已发布作业型任务可修正评价");
         CourseTaskSubmission submission = submissionMapper.selectByTaskAndIdForUpdate(
                 courseId, taskId, submissionId);
         if (submission == null) {
@@ -370,7 +406,7 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
                 null,
                 detail
         );
-        return toEvaluationVO(saved, submissionId);
+        return toEvaluationVO(saved);
     }
 
     private Map<String, Object> evaluationAuditDetail(CourseAccessContext ctx,
@@ -449,7 +485,7 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
         return task;
     }
 
-    private void requireWritableTaskStatus(CourseAccessContext ctx, CourseTask task, String message) {
+    private void requireWritableTaskStatus(CourseAccessContext ctx, String message) {
         if (!CourseStatus.ONGOING.name().equals(ctx.course().getStatus())) {
             throw new ServiceException(CourseErrorCodeConstants.COURSE_STATUS_NOT_ALLOWED, message);
         }
@@ -522,12 +558,12 @@ public class CourseTaskEvaluationServiceImpl implements ICourseTaskEvaluationSer
             vo.setCompletedAt(UtcTimeUtils.formatUtc(progress.getCompletedAt()));
         }
         if (evaluation != null) {
-            vo.setEvaluation(toEvaluationVO(evaluation, submission.getId()));
+            vo.setEvaluation(toEvaluationVO(evaluation));
         }
         return vo;
     }
 
-    private CourseTaskEvaluationVO toEvaluationVO(CourseTaskEvaluation evaluation, Long submissionId) {
+    private CourseTaskEvaluationVO toEvaluationVO(CourseTaskEvaluation evaluation) {
         CourseTaskEvaluationVO vo = new CourseTaskEvaluationVO();
         vo.setId(String.valueOf(evaluation.getId()));
         vo.setTaskId(String.valueOf(evaluation.getTaskId()));

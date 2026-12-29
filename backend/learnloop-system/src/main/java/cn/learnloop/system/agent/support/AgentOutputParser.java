@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 助手 JSON 动作协议解析与严格字段/引用校验。不信任模型输出的任何额外字段或自报来源。
@@ -26,9 +27,18 @@ public class AgentOutputParser {
     public static final String ERROR_TOOL_INVALID = "TOOL_ARGUMENTS_INVALID";
     public static final String ERROR_FEEDBACK_INVALID = "FEEDBACK_INVALID";
 
-    private static final java.util.regex.Pattern SCORE_SUGGESTION_PATTERN = java.util.regex.Pattern.compile(
-            "(?i)(\\d+\\s*分(?!钟)|得\\s*分|分\\s*数|评\\s*分|打\\s*分|给\\s*分|"
-                    + "score\\s*[:：=]?\\s*\\d+|建议.{0,6}\\d+\\s*分)");
+    private static final Pattern SCORE_SUGGESTION_PATTERN = Pattern.compile(
+            "(?i)("
+                    + "\\d+(?:\\.\\d+)?\\s*分(?!钟)"
+                    + "|\\d+(?:\\.\\d+)?\\s*/\\s*100"
+                    + "|(?:满分|总分|得分|分数|评分|打分|给分|考分|成绩|分值)\\s*(?:为|是|[:：=])?\\s*\\d+"
+                    + "|(?:建议|可以|应|应该|值得|可得|给|得|评|打)\\s*(?:给|为|是|评|打)?\\s*"
+                    + "\\d+(?:\\.\\d+)?\\s*(?:分(?!钟)|/\\s*100)"
+                    + "|\\bscore\\b\\s*(?:is|of|[:：=]|would\\s+be)?\\s*\\d+"
+                    + "|\\b(?:grade|rating|mark)\\b\\s*(?:is|of|[:：=])?\\s*(?:\\d+|[A-F][+-]?)\\b"
+                    + "|\\b[A-F][+-]?\\s*(?:等级|级)"
+                    + "|(?:等级|评级)\\s*(?:为|是|[:：=])?\\s*[A-F][+-]?"
+                    + ")");
 
     public enum ActionType {
         TOOL,
