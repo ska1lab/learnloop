@@ -28,6 +28,41 @@ export type MobileQaProtectionReason = 'RESTRICTED' | 'PURGED'
 
 export type MobileQaExpandDirection = 'PREV' | 'NEXT'
 
+export type MobileQaFeedbackRating = 'HELPFUL' | 'UNHELPFUL'
+
+export type MobileQaFeedbackReason
+  = | 'INACCURATE'
+    | 'INCOMPLETE'
+    | 'CITATION_MISMATCH'
+    | 'LOCATION_INACCURATE'
+    | 'MISUNDERSTOOD'
+    | 'FALSE_REFUSAL'
+    | 'OTHER'
+
+export interface MobileQaFeedback {
+  rating: MobileQaFeedbackRating
+  reasonCode: MobileQaFeedbackReason | null
+  comment: string | null
+  updatedAt: string | null
+  version: number
+}
+
+export interface MobileQaFeedbackPayload {
+  rating: MobileQaFeedbackRating
+  reasonCode?: MobileQaFeedbackReason | null
+  comment?: string | null
+}
+
+export const MOBILE_QA_FEEDBACK_REASONS: Array<{ value: MobileQaFeedbackReason, label: string }> = [
+  { value: 'INACCURATE', label: '回答不准确' },
+  { value: 'INCOMPLETE', label: '回答不完整' },
+  { value: 'CITATION_MISMATCH', label: '引用与答案不符' },
+  { value: 'LOCATION_INACCURATE', label: '引用位置不准确' },
+  { value: 'MISUNDERSTOOD', label: '没有理解问题' },
+  { value: 'FALSE_REFUSAL', label: '本应可以回答却拒答' },
+  { value: 'OTHER', label: '其他' },
+]
+
 export interface MobileQaScope {
   type: MobileQaScopeType
   materialIds?: string[]
@@ -88,6 +123,7 @@ export interface MobileQaTurn {
   startedAt: string | null
   completedAt: string | null
   citations: MobileQaCitation[]
+  feedback?: MobileQaFeedback | null
 }
 
 export interface MobileQaConversationSummary {
@@ -255,6 +291,32 @@ export function fetchMobileQaCitationApi(
     url: `${basePath(courseId)}/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/citations/${encodeURIComponent(citationId)}`,
     method: 'GET',
     query: expand ? { expand } : undefined,
+    hideErrorToast: true,
+  })
+}
+
+export function submitMobileQaFeedbackApi(
+  courseId: string,
+  conversationId: string,
+  turnId: string,
+  payload: MobileQaFeedbackPayload,
+): Promise<MobileQaFeedback> {
+  return http<MobileQaFeedback>({
+    url: `${basePath(courseId)}/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/feedback`,
+    method: 'PUT',
+    data: payload,
+    hideErrorToast: true,
+  })
+}
+
+export async function withdrawMobileQaFeedbackApi(
+  courseId: string,
+  conversationId: string,
+  turnId: string,
+): Promise<void> {
+  await httpRaw<null>({
+    url: `${basePath(courseId)}/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/feedback`,
+    method: 'DELETE',
     hideErrorToast: true,
   })
 }

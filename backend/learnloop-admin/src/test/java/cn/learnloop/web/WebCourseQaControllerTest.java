@@ -6,12 +6,15 @@ import cn.learnloop.common.exception.enums.QaErrorCodeConstants;
 import cn.learnloop.common.pojo.PageResult;
 import cn.learnloop.framework.handler.GlobalExceptionHandler;
 import cn.learnloop.system.ai.qa.domain.bo.QaCreateConversationBO;
+import cn.learnloop.system.ai.qa.domain.vo.CourseQaQualityVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaCitationDetailVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationDetailVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationStartVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationSummaryVO;
+import cn.learnloop.system.ai.qa.domain.vo.QaFeedbackVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaRetrievalTestVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaTurnVO;
+import cn.learnloop.system.ai.qa.service.ICourseQaQualityService;
 import cn.learnloop.system.ai.qa.service.IQaService;
 import cn.learnloop.web.controller.web.WebCourseQaController;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +39,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -43,12 +47,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class WebCourseQaControllerTest {
 
     private IQaService service;
+    private ICourseQaQualityService qualityService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         service = mock(IQaService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new WebCourseQaController(service))
+        qualityService = mock(ICourseQaQualityService.class);
+        mockMvc = MockMvcBuilders.standaloneSetup(new WebCourseQaController(service, qualityService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -65,6 +71,39 @@ class WebCourseQaControllerTest {
         assertEquals("@ss.hasPermission('course:qa:cancel')", preAuthorize("cancelTurn"));
         assertEquals("@ss.hasPermission('course:qa:query')", preAuthorize("getCitation"));
         assertEquals("@ss.hasPermission('course:rag:test')", preAuthorize("runRetrievalTest"));
+        assertEquals("@ss.hasPermission('course:qa:feedback')", preAuthorize("submitFeedback"));
+        assertEquals("@ss.hasPermission('course:qa:feedback')", preAuthorize("withdrawFeedback"));
+        assertEquals("@ss.hasPermission('course:qa:quality')", preAuthorize("getCourseQuality"));
+    }
+
+    @Test
+    void feedbackAndQualityEndpointsDelegateWithNoStore() throws Exception {
+        QaFeedbackVO feedback = new QaFeedbackVO();
+        feedback.setRating("HELPFUL");
+        feedback.setVersion(1);
+        when(service.submitFeedback(isNull(), eq(10L), eq(11L), eq(12L), any(), any(), any()))
+                .thenReturn(feedback);
+        CourseQaQualityVO quality = new CourseQaQualityVO();
+        quality.setPreset("LAST_7_DAYS");
+        when(qualityService.getCourseQuality(isNull(), eq(10L), any(), any(), any()))
+                .thenReturn(quality);
+
+        mockMvc.perform(put("/api/web/courses/10/conversations/11/turns/12/feedback")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rating\":\"HELPFUL\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.rating").value("HELPFUL"));
+
+        mockMvc.perform(delete("/api/web/courses/10/conversations/11/turns/12/feedback"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verify(service).withdrawFeedback(isNull(), eq(10L), eq(11L), eq(12L), any(), any());
+
+        mockMvc.perform(get("/api/web/courses/10/qa-quality").param("preset", "LAST_7_DAYS"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.preset").value("LAST_7_DAYS"));
     }
 
     @Test

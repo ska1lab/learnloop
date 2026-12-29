@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import type { MobileQaCitation, MobileQaTurn } from '@/api/qa'
-import { computed } from 'vue'
+import type {
+  MobileQaCitation,
+  MobileQaFeedbackPayload,
+  MobileQaFeedbackReason,
+  MobileQaTurn,
+} from '@/api/qa'
+import { computed, ref, watch } from 'vue'
+import { MOBILE_QA_FEEDBACK_REASONS } from '@/api/qa'
 import QaAnswerBody from '@/components/QaAnswerBody.vue'
 import {
   isActiveMobileQaTurn,
@@ -15,17 +21,76 @@ const props = withDefaults(
     canRetry?: boolean
     canStop?: boolean
     canCopy?: boolean
+    canFeedback?: boolean
     busy?: boolean
   }>(),
-  { canCopy: true },
+  { canCopy: true, canFeedback: false },
 )
 
 const emit = defineEmits<{
   citation: [citation: MobileQaCitation]
   copy: [withSources: boolean]
+  feedbackSubmit: [payload: MobileQaFeedbackPayload]
+  feedbackWithdraw: []
   retry: []
   stop: []
 }>()
+
+const feedbackOpen = ref(false)
+const feedbackRating = ref<'HELPFUL' | 'UNHELPFUL'>('HELPFUL')
+const feedbackReason = ref<MobileQaFeedbackReason>('INACCURATE')
+const feedbackComment = ref('')
+const feedbackLocalError = ref('')
+
+const canShowFeedback = computed(
+  () =>
+    props.canFeedback
+    && !props.turn.protectedContent
+    && props.turn.executionStatus === 'COMPLETED'
+    && (props.turn.businessResult === 'ANSWERED'
+      || props.turn.businessResult === 'PARTIALLY_ANSWERED'
+      || props.turn.businessResult === 'INSUFFICIENT_EVIDENCE'),
+)
+
+const feedbackReasonLabel = computed(() => {
+  const code = props.turn.feedback?.reasonCode
+  if (!code)
+    return ''
+  return MOBILE_QA_FEEDBACK_REASONS.find(item => item.value === code)?.label ?? code
+})
+
+function openFeedbackForm(rating: 'HELPFUL' | 'UNHELPFUL') {
+  feedbackRating.value = rating
+  feedbackReason.value = props.turn.feedback?.reasonCode ?? 'INACCURATE'
+  feedbackComment.value = props.turn.feedback?.comment ?? ''
+  feedbackLocalError.value = ''
+  feedbackOpen.value = true
+}
+
+function submitFeedback() {
+  feedbackLocalError.value = ''
+  const comment = feedbackComment.value.trim()
+  if (comment.length > 300) {
+    feedbackLocalError.value = '反馈说明不能超过 300 字'
+    return
+  }
+  const payload: MobileQaFeedbackPayload = feedbackRating.value === 'UNHELPFUL'
+    ? { rating: 'UNHELPFUL', reasonCode: feedbackReason.value, comment: comment || null }
+    : { rating: 'HELPFUL', reasonCode: null, comment: comment || null }
+  emit('feedbackSubmit', payload)
+  feedbackOpen.value = false
+}
+
+watch(
+  () => [props.turn.id, props.turn.protectedContent, props.canFeedback],
+  () => {
+    if (props.turn.protectedContent || !props.canFeedback) {
+      feedbackOpen.value = false
+      feedbackComment.value = ''
+      feedbackLocalError.value = ''
+    }
+  },
+)
 
 const active = computed(() => isActiveMobileQaTurn(props.turn))
 const hasAnswer = computed(
@@ -181,6 +246,120 @@ const failureText = computed(() => {
 
       <view v-if="failureText" class="mt-2 text-12px text-[#b43e32]" data-testid="qa-chat-turn-failure">
         {{ failureText }}
+      </view>
+
+      <view
+        v-if="canShowFeedback"
+        class="mt-3 border-t border-[#e5eae8] pt-2.5 text-12px"
+        :data-testid="`qa-chat-feedback-section-${turn.id}`"
+      >
+        <view class="flex flex-wrap items-center gap-2">
+          <template v-if="turn.feedback">
+            <view class="rounded-full bg-[#e4eeeb] px-2.5 py-0.5 text-11px text-[#1f5e5b]" :data-testid="`qa-chat-feedback-badge-${turn.id}`">
+              {{ turn.feedback.rating === 'HELPFUL' ? '已评价：有帮助' : '已评价：无帮助' }}
+              <template v-if="feedbackReasonLabel">
+                （{{ feedbackReasonLabel }}）
+              </template>
+            </view>
+            <button
+              class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#17211f]"
+              :disabled="busy"
+              :data-testid="`qa-chat-feedback-edit-${turn.id}`"
+              @click="openFeedbackForm(turn.feedback.rating)"
+            >
+              修改
+            </button>
+            <button
+              class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#17211f]"
+              :disabled="busy"
+              :data-testid="`qa-chat-feedback-withdraw-${turn.id}`"
+              @click="emit('feedbackWithdraw')"
+            >
+              撤回
+            </button>
+          </template>
+          <template v-else>
+            <text class="text-[#5a6663]">有帮助吗？</text>
+            <button
+              class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#17211f]"
+              :disabled="busy"
+              :data-testid="`qa-chat-feedback-helpful-${turn.id}`"
+              @click="openFeedbackForm('HELPFUL')"
+            >
+              有帮助
+            </button>
+            <button
+              class="m-0 h-28px border border-[#cfd8d4] rounded-8px bg-white px-2.5 text-11px text-[#17211f]"
+              :disabled="busy"
+              :data-testid="`qa-chat-feedback-unhelpful-${turn.id}`"
+              @click="openFeedbackForm('UNHELPFUL')"
+            >
+              无帮助
+            </button>
+          </template>
+        </view>
+
+        <view
+          v-if="feedbackOpen"
+          class="mt-2 rounded-10px bg-[#f7f8f6] p-2.5"
+          :data-testid="`qa-chat-feedback-form-${turn.id}`"
+        >
+          <view class="flex gap-2">
+            <button
+              class="m-0 h-28px rounded-8px px-3 text-11px"
+              :class="feedbackRating === 'HELPFUL' ? 'bg-[#1f5e5b] text-white' : 'border border-[#cfd8d4] bg-white text-[#17211f]'"
+              @click="feedbackRating = 'HELPFUL'"
+            >
+              有帮助
+            </button>
+            <button
+              class="m-0 h-28px rounded-8px px-3 text-11px"
+              :class="feedbackRating === 'UNHELPFUL' ? 'bg-[#1f5e5b] text-white' : 'border border-[#cfd8d4] bg-white text-[#17211f]'"
+              @click="feedbackRating = 'UNHELPFUL'"
+            >
+              无帮助
+            </button>
+          </view>
+          <view v-if="feedbackRating === 'UNHELPFUL'" class="mt-2 flex flex-wrap gap-1.5">
+            <button
+              v-for="reason in MOBILE_QA_FEEDBACK_REASONS"
+              :key="reason.value"
+              class="m-0 rounded-full px-2.5 py-1 text-11px"
+              :class="feedbackReason === reason.value ? 'bg-[#1f5e5b] text-white' : 'border border-[#cfd8d4] bg-white text-[#17211f]'"
+              :data-testid="`qa-chat-feedback-reason-${reason.value}`"
+              @click="feedbackReason = reason.value"
+            >
+              {{ reason.label }}
+            </button>
+          </view>
+          <textarea
+            v-model="feedbackComment"
+            :maxlength="300"
+            class="mt-2 box-border h-64px w-full border border-[#cfd8d4] rounded-8px bg-white p-2 text-12px text-[#17211f]"
+            placeholder="可选说明（最多 300 字）"
+            :data-testid="`qa-chat-feedback-comment-${turn.id}`"
+          />
+          <view v-if="feedbackLocalError" class="mt-1 text-11px text-[#b43e32]">
+            {{ feedbackLocalError }}
+          </view>
+          <view class="mt-2 flex gap-2">
+            <button
+              class="m-0 h-30px rounded-8px bg-[#1f5e5b] px-3 text-12px text-white"
+              :disabled="busy"
+              :data-testid="`qa-chat-feedback-submit-${turn.id}`"
+              @click="submitFeedback"
+            >
+              提交反馈
+            </button>
+            <button
+              class="m-0 h-30px border border-[#cfd8d4] rounded-8px bg-white px-3 text-12px text-[#17211f]"
+              :disabled="busy"
+              @click="feedbackOpen = false"
+            >
+              取消
+            </button>
+          </view>
+        </view>
       </view>
     </template>
 

@@ -7,11 +7,13 @@ import cn.learnloop.framework.security.SecurityFrameworkUtils;
 import cn.learnloop.system.ai.qa.domain.bo.QaAskBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaConversationQueryBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaCreateConversationBO;
+import cn.learnloop.system.ai.qa.domain.bo.QaFeedbackSubmitBO;
 import cn.learnloop.system.ai.qa.domain.bo.QaRenameConversationBO;
 import cn.learnloop.system.ai.qa.domain.vo.QaCitationDetailVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationDetailVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationStartVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaConversationSummaryVO;
+import cn.learnloop.system.ai.qa.domain.vo.QaFeedbackVO;
 import cn.learnloop.system.ai.qa.domain.vo.QaTurnVO;
 import cn.learnloop.system.ai.qa.service.IQaService;
 import cn.learnloop.web.controller.common.AuthControllerSupport;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -176,5 +179,37 @@ public class MobileCourseQaController {
         return CommonResult.success(qaService.getCitation(
                 actor, courseId, conversationId, turnId, citationId, expand,
                 AuthControllerSupport.extractMeta(request), request.getRequestURI()));
+    }
+
+    @PutMapping("/conversations/{conversationId}/turns/{turnId}/feedback")
+    @PreAuthorize("@ss.hasPermission('course:qa:feedback')")
+    public CommonResult<QaFeedbackVO> submitFeedback(
+            @PathVariable("courseId") Long courseId,
+            @PathVariable("conversationId") Long conversationId,
+            @PathVariable("turnId") Long turnId,
+            @RequestBody(required = false) QaFeedbackSubmitBO bo,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        return CommonResult.success(qaService.submitFeedback(
+                actor, courseId, conversationId, turnId, bo,
+                AuthControllerSupport.extractMeta(request), request.getRequestURI()));
+    }
+
+    @DeleteMapping("/conversations/{conversationId}/turns/{turnId}/feedback")
+    @PreAuthorize("@ss.hasPermission('course:qa:feedback')")
+    public CommonResult<Void> withdrawFeedback(
+            @PathVariable("courseId") Long courseId,
+            @PathVariable("conversationId") Long conversationId,
+            @PathVariable("turnId") Long turnId,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        AuthControllerSupport.setNoStoreHeaders(response);
+        LoginUser actor = SecurityFrameworkUtils.getLoginUser().orElse(null);
+        qaService.withdrawFeedback(
+                actor, courseId, conversationId, turnId,
+                AuthControllerSupport.extractMeta(request), request.getRequestURI());
+        return CommonResult.success();
     }
 }

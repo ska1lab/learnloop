@@ -25,6 +25,7 @@ export const ROUTE_NAMES = {
   systemAudit: 'system-audit',
   systemCourseHandovers: 'system-course-handovers',
   systemAiModels: 'system-ai-models',
+  systemAiMonitoring: 'system-ai-monitoring',
   profile: 'profile',
   forbidden: 'forbidden',
   notFound: 'not-found',
@@ -32,7 +33,12 @@ export const ROUTE_NAMES = {
 
 export type AppRouteName = (typeof ROUTE_NAMES)[keyof typeof ROUTE_NAMES]
 
-const QA_ENTRY_PERMISSIONS = ['course:qa:list', 'course:qa:ask', 'course:rag:test'] as const
+const QA_ENTRY_PERMISSIONS = [
+  'course:qa:list',
+  'course:qa:ask',
+  'course:rag:test',
+  'course:qa:quality',
+] as const
 
 export interface AppPageDefinition {
   /** 相对于父路由（或根路径）的路由 path */
@@ -310,6 +316,16 @@ export const APP_PAGES = {
     apiPrefix: '/api/web/system/ai-models',
     constraint: '仅独立管理员可管理；凭据仅显示掩码；启用/停用/恢复须确认并记录审计',
     summary: '管理对话与向量化模型配置版本，执行连通性测试、启用、停用与全局紧急停用恢复。',
+  },
+  [ROUTE_NAMES.systemAiMonitoring]: {
+    path: 'system/ai-monitoring',
+    title: 'AI 运行概览',
+    group: '系统管理',
+    allowedUserTypes: ['admin'],
+    requiredPermission: 'system:ai-monitoring:query',
+    apiPrefix: '/api/web/system/ai-monitoring',
+    constraint: '仅独立管理员可查看；不含教学正文、个人问答或明文凭据',
+    summary: '查看生效模型掩码、当日调用/耗时/重试/用量、索引队列、待重建课程及脱敏异常。',
   },
   [ROUTE_NAMES.profile]: {
     path: 'profile',

@@ -56,6 +56,7 @@ describe('multi-role workbench navigation and identity', () => {
     expect(routes).not.toContain(ROUTE_NAMES.systemUsers)
     expect(routes).not.toContain(ROUTE_NAMES.systemSessions)
     expect(routes).not.toContain(ROUTE_NAMES.systemAudit)
+    expect(routes).not.toContain(ROUTE_NAMES.systemAiMonitoring)
     expect(formatIdentityLabel(teacher)).toBe('教师')
 
     const shortcutRoutes = getVisibleWorkbenchShortcuts(teacher).map((s) => s.routeName)
@@ -192,10 +193,11 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'admin',
       userType: 'admin',
       roles: ['admin'],
-      permissions: ['system:ai-model:list'],
+      permissions: ['system:ai-model:list', 'system:ai-monitoring:query'],
     }
     const adminRoutes = routeNames(getVisibleNavGroups(admin))
     expect(adminRoutes).toContain(ROUTE_NAMES.systemAiModels)
+    expect(adminRoutes).toContain(ROUTE_NAMES.systemAiMonitoring)
     expect(adminRoutes).not.toContain(ROUTE_NAMES.materials)
 
     const dualTeacher: UserInfo = {
@@ -206,11 +208,17 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'admin',
       userType: 'teacher',
       roles: ['admin', 'teacher'],
-      permissions: ['course:course:list', 'course:course:query', 'system:ai-model:list'],
+      permissions: [
+        'course:course:list',
+        'course:course:query',
+        'system:ai-model:list',
+        'system:ai-monitoring:query',
+      ],
     }
     const dualRoutes = routeNames(getVisibleNavGroups(dualTeacher))
     expect(dualRoutes).toContain(ROUTE_NAMES.courses)
     expect(dualRoutes).not.toContain(ROUTE_NAMES.systemAiModels)
+    expect(dualRoutes).not.toContain(ROUTE_NAMES.systemAiMonitoring)
     expect(dualRoutes).not.toContain(ROUTE_NAMES.materials)
 
     const teacherWithMaterials: UserInfo = {

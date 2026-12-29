@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.qa.mapper.QaFeedbackMapper">
+
+    <sql id="feedbackColumns">
+        id, course_id, conversation_id, turn_id, user_id, rating, reason_code, comment,
+        withdrawn, withdrawn_at, version, creator, create_time, updater, update_time
+    </sql>
+
+    <select id="selectByTurnId" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaFeedback" flushCache="true">
+        SELECT <include refid="feedbackColumns"/>
+        FROM rag_qa_feedback
+        WHERE turn_id = #{turnId}
+    </select>
+
+    <select id="selectByTurnIdForUpdate" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaFeedback" flushCache="true">
+        SELECT <include refid="feedbackColumns"/>
+        FROM rag_qa_feedback
+        WHERE turn_id = #{turnId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectActiveByTurnIds" resultType="cn.learnloop.system.ai.qa.domain.entity.RagQaFeedback" flushCache="true">
+        SELECT <include refid="feedbackColumns"/>
+        FROM rag_qa_feedback
+        WHERE user_id = #{userId}
+          AND withdrawn = FALSE
+          AND turn_id IN
+          <foreach collection="turnIds" item="turnId" open="(" separator="," close=")">
+              #{turnId}
+          </foreach>
+    </select>
+
+    <insert id="upsertFeedback" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO rag_qa_feedback (
+            course_id, conversation_id, turn_id, user_id,
+            rating, reason_code, comment, withdrawn, withdrawn_at,
+            version, creator, create_time, updater, update_time
+        ) VALUES (
+            #{courseId}, #{conversationId}, #{turnId}, #{userId},
+            #{rating}, #{reasonCode}, #{comment}, FALSE, NULL,
+            1, #{creator}, #{createTime}, #{updater}, #{updateTime}
+        )
+        ON CONFLICT (turn_id) DO UPDATE SET
+            rating = EXCLUDED.rating,
+            reason_code = EXCLUDED.reason_code,
+            comment = EXCLUDED.comment,
+            withdrawn = FALSE,
+            withdrawn_at = NULL,
+            version = rag_qa_feedback.version + 1,
+            updater = EXCLUDED.updater,
+            update_time = EXCLUDED.update_time
+        WHERE rag_qa_feedback.user_id = EXCLUDED.user_id
+          AND rag_qa_feedback.course_id = EXCLUDED.course_id
+          AND rag_qa_feedback.conversation_id = EXCLUDED.conversation_id
+    </insert>
+
+    <update id="withdrawFeedback">
+        UPDATE rag_qa_feedback
+        SET withdrawn = TRUE,
+            withdrawn_at = #{now},
+            version = version + 1,
+            updater = #{updater},
+            update_time = #{now}
+        WHERE course_id = #{courseId}
+          AND conversation_id = #{conversationId}
+          AND turn_id = #{turnId}
+          AND user_id = #{userId}
+          AND withdrawn = FALSE
+    </update>
+</mapper>

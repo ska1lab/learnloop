@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.monitoring.mapper.AiMonitoringMapper">
+
+    <select id="selectActiveModel" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiActiveModelVO" flushCache="true">
+        SELECT
+            CAST(c.id AS TEXT) AS config_id,
+            c.name,
+            c.model_type,
+            v.provider,
+            v.model_name,
+            v.version_no,
+            v.credential_present,
+            v.credential_mask,
+            CAST(v.embedding_space_id AS TEXT) AS space_id,
+            v.dimensions
+        FROM ai_model_config c
+        JOIN ai_model_config_version v ON v.id = c.active_version_id
+        WHERE c.deleted = FALSE
+          AND c.model_type = #{modelType}
+          AND c.active_version_id IS NOT NULL
+        LIMIT 1
+    </select>
+
+    <select id="selectDailySummary" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiPurposeStatsVO" flushCache="true">
+        SELECT
+            'ALL' AS purpose,
+            COUNT(*) AS total_calls,
+            COUNT(*) FILTER (WHERE success = TRUE) AS success_calls,
+            COUNT(*) FILTER (WHERE success = FALSE) AS failure_calls,
+            COALESCE(SUM(retry_count), 0) AS total_retries,
+            AVG(duration_ms) AS avg_duration_ms,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_duration_ms,
+            COUNT(*) FILTER (WHERE input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR total_tokens IS NOT NULL) AS reported_token_calls,
+            SUM(input_tokens) AS input_tokens,
+            SUM(output_tokens) AS output_tokens,
+            SUM(total_tokens) AS total_tokens
+        FROM ai_invocation_log
+        WHERE started_at &gt;= #{fromUtc}
+          AND started_at &lt; #{toUtcExclusive}
+    </select>
+
+    <select id="selectDailyTokenUsage" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiTokenUsageVO" flushCache="true">
+        SELECT
+            (COUNT(*) FILTER (WHERE input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR total_tokens IS NOT NULL) &gt; 0) AS usage_provided,
+            COUNT(*) AS total_calls,
+            COUNT(*) FILTER (WHERE input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR total_tokens IS NOT NULL) AS reported_calls,
+            COUNT(*) FILTER (WHERE input_tokens IS NULL AND output_tokens IS NULL AND total_tokens IS NULL) AS missing_calls,
+            SUM(input_tokens) AS input_tokens,
+            SUM(output_tokens) AS output_tokens,
+            SUM(total_tokens) AS total_tokens
+        FROM ai_invocation_log
+        WHERE started_at &gt;= #{fromUtc}
+          AND started_at &lt; #{toUtcExclusive}
+    </select>
+
+    <select id="selectDailyPurposeStats" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiPurposeStatsVO" flushCache="true">
+        SELECT
+            purpose,
+            COUNT(*) AS total_calls,
+            COUNT(*) FILTER (WHERE success = TRUE) AS success_calls,
+            COUNT(*) FILTER (WHERE success = FALSE) AS failure_calls,
+            COALESCE(SUM(retry_count), 0) AS total_retries,
+            AVG(duration_ms) AS avg_duration_ms,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_duration_ms,
+            COUNT(*) FILTER (WHERE input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR total_tokens IS NOT NULL) AS reported_token_calls,
+            SUM(input_tokens) AS input_tokens,
+            SUM(output_tokens) AS output_tokens,
+            SUM(total_tokens) AS total_tokens
+        FROM ai_invocation_log
+        WHERE started_at &gt;= #{fromUtc}
+          AND started_at &lt; #{toUtcExclusive}
+        GROUP BY purpose
+        ORDER BY purpose ASC
+    </select>
+
+    <select id="selectDailyFailureCounts" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiFailureCountVO" flushCache="true">
+        SELECT
+            COALESCE(failure_category, 'UNKNOWN') AS failure_category,
+            COUNT(*) AS count
+        FROM ai_invocation_log
+        WHERE started_at &gt;= #{fromUtc}
+          AND started_at &lt; #{toUtcExclusive}
+          AND success = FALSE
+        GROUP BY COALESCE(failure_category, 'UNKNOWN')
+        ORDER BY count DESC, failure_category ASC
+    </select>
+
+    <select id="selectIndexQueueStats" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiIndexQueueStatsVO" flushCache="true">
+        SELECT
+            COUNT(*) FILTER (WHERE status = 'PENDING') AS pending_count,
+            COUNT(*) FILTER (WHERE status = 'BLOCKED') AS blocked_count,
+            COUNT(*) FILTER (WHERE status = 'RUNNING') AS running_count,
+            COUNT(*) FILTER (WHERE status = 'RETRY_WAIT') AS retry_wait_count,
+            COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_count,
+            COUNT(*) FILTER (WHERE status = 'SUCCEEDED' AND finished_at &gt;= #{fromUtc} AND finished_at &lt; #{toUtcExclusive}) AS today_succeeded_count
+        FROM rag_index_job
+    </select>
+
+    <select id="selectRebuildCourses" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiCourseRebuildOverviewVO" flushCache="true">
+        SELECT
+            CAST(s.course_id AS TEXT) AS course_id,
+            c.course_no,
+            c.status AS course_status,
+            s.state AS index_state,
+            CAST(s.required_space_id AS TEXT) AS required_space_id,
+            (SELECT COUNT(*) FROM rag_course_rebuild_target t
+              WHERE t.course_id = s.course_id AND t.space_id = s.required_space_id) AS total_targets,
+            (SELECT COUNT(*) FROM rag_course_rebuild_target t
+              WHERE t.course_id = s.course_id AND t.space_id = s.required_space_id AND t.state = 'PENDING') AS pending_targets,
+            (SELECT COUNT(*) FROM rag_course_rebuild_target t
+              WHERE t.course_id = s.course_id AND t.space_id = s.required_space_id AND t.state = 'READY') AS ready_targets,
+            (SELECT COUNT(*) FROM rag_course_rebuild_target t
+              WHERE t.course_id = s.course_id AND t.space_id = s.required_space_id AND t.state = 'FAILED') AS failed_targets,
+            (SELECT COUNT(*) FROM rag_course_rebuild_target t
+              WHERE t.course_id = s.course_id AND t.space_id = s.required_space_id AND t.state = 'EXCLUDED') AS excluded_targets,
+            (SELECT COUNT(*) FROM rag_index_job j
+              WHERE j.course_id = s.course_id AND j.status IN ('PENDING', 'BLOCKED', 'RUNNING', 'RETRY_WAIT')) AS active_job_count
+        FROM rag_course_index_state s
+        JOIN course c ON c.id = s.course_id
+        WHERE s.state = 'REBUILD_REQUIRED'
+          AND c.deleted = FALSE
+        ORDER BY s.required_at ASC, s.course_id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectRecentFailures" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiRecentFailureVO" flushCache="true">
+        SELECT
+            purpose,
+            model_type,
+            CAST(config_id AS TEXT) AS config_id,
+            COALESCE(failure_category, 'UNKNOWN') AS failure_category,
+            http_status,
+            retry_count,
+            duration_ms,
+            trace_id,
+            to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS started_at
+        FROM ai_invocation_log
+        WHERE success = FALSE
+        ORDER BY started_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectRecentConfigChanges" resultType="cn.learnloop.system.ai.monitoring.domain.vo.AiConfigChangeVO" flushCache="true">
+        SELECT
+            event_id,
+            event_type,
+            result,
+            detail-&gt;&gt;'modelType' AS model_type,
+            detail-&gt;&gt;'configId' AS config_id,
+            detail-&gt;&gt;'versionNo' AS version_no,
+            to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS occurred_at
+        FROM sys_audit_log
+        WHERE event_type IN (
+            'AI_MODEL_CONFIG_CREATED',
+            'AI_MODEL_CONFIG_UPDATED',
+            'AI_MODEL_CONFIG_DELETED',
+            'AI_MODEL_VERSION_TESTED',
+            'AI_MODEL_ACTIVATED',
+            'AI_MODEL_DISABLED',
+            'AI_MODEL_EMERGENCY_DISABLED',
+            'AI_MODEL_EMERGENCY_RESTORED',
+            'AI_MAINTENANCE_REBUILD_REQUESTED'
+        )
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <delete id="deleteExpiredInvocationLogs">
+        DELETE FROM ai_invocation_log
+        WHERE id IN (
+            SELECT id
+            FROM ai_invocation_log
+            WHERE created_at &lt; #{cutoff}
+            ORDER BY created_at ASC, id ASC
+            LIMIT #{limit}
+            FOR UPDATE SKIP LOCKED
+        )
+    </delete>
+
+    <delete id="deleteExpiredTerminalIndexJobs">
+        DELETE FROM rag_index_job
+        WHERE id IN (
+            SELECT id
+            FROM rag_index_job
+            WHERE status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+              AND finished_at IS NOT NULL
+              AND finished_at &lt; #{cutoff}
+            ORDER BY finished_at ASC, id ASC
+            LIMIT #{limit}
+            FOR UPDATE SKIP LOCKED
+        )
+    </delete>
+
+    <delete id="deleteExpiredIdempotencyRecords">
+        DELETE FROM ai_idempotency_record
+        WHERE id IN (
+            SELECT id
+            FROM ai_idempotency_record
+            WHERE expires_at &lt; #{now}
+            ORDER BY expires_at ASC, id ASC
+            LIMIT #{limit}
+            FOR UPDATE SKIP LOCKED
+        )
+    </delete>
+</mapper>

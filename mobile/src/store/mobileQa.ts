@@ -1,6 +1,7 @@
 import type {
   MobileQaConversationDetail,
   MobileQaConversationSummary,
+  MobileQaFeedbackPayload,
   MobileQaScope,
   MobileQaTurn,
 } from '@/api/qa'
@@ -14,7 +15,9 @@ import {
   fetchMobileQaTurnApi,
   listMobileQaConversationsApi,
   renameMobileQaConversationApi,
+  submitMobileQaFeedbackApi,
   submitMobileQaTurnApi,
+  withdrawMobileQaFeedbackApi,
 } from '@/api/qa'
 import { isMobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
@@ -906,6 +909,86 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     },
   )
 
+  async function submitFeedback(
+    targetCourse: string,
+    targetConversation: string,
+    targetTurn: string,
+    payload: MobileQaFeedbackPayload,
+  ): Promise<boolean> {
+    const stamp = authKey()
+    if (!targetCourse || !targetConversation || !targetTurn || busyTurnId.value)
+      return false
+    busyTurnId.value = targetTurn
+    actionError.value = ''
+    notice.value = ''
+    try {
+      const saved = await submitMobileQaFeedbackApi(
+        targetCourse,
+        targetConversation,
+        targetTurn,
+        payload,
+      )
+      if (!isSameContext(stamp, targetCourse) || activeConversation.value?.id !== targetConversation)
+        return false
+      turns.value = turns.value.map(item =>
+        item.id === targetTurn ? { ...item, feedback: saved } : item,
+      )
+      notice.value = '反馈已保存，感谢你的评价。'
+      return true
+    }
+    catch (err) {
+      if (!isSameContext(stamp, targetCourse))
+        return false
+      if (isForbiddenMobileQaError(err)) {
+        handleForbidden(describeMobileQaError(err, '无权提交反馈'), targetCourse)
+        return false
+      }
+      actionError.value = describeMobileQaError(err, '提交反馈失败')
+      return false
+    }
+    finally {
+      if (busyTurnId.value === targetTurn)
+        busyTurnId.value = ''
+    }
+  }
+
+  async function withdrawFeedback(
+    targetCourse: string,
+    targetConversation: string,
+    targetTurn: string,
+  ): Promise<boolean> {
+    const stamp = authKey()
+    if (!targetCourse || !targetConversation || !targetTurn || busyTurnId.value)
+      return false
+    busyTurnId.value = targetTurn
+    actionError.value = ''
+    notice.value = ''
+    try {
+      await withdrawMobileQaFeedbackApi(targetCourse, targetConversation, targetTurn)
+      if (!isSameContext(stamp, targetCourse) || activeConversation.value?.id !== targetConversation)
+        return false
+      turns.value = turns.value.map(item =>
+        item.id === targetTurn ? { ...item, feedback: null } : item,
+      )
+      notice.value = '反馈已撤回。'
+      return true
+    }
+    catch (err) {
+      if (!isSameContext(stamp, targetCourse))
+        return false
+      if (isForbiddenMobileQaError(err)) {
+        handleForbidden(describeMobileQaError(err, '无权撤回反馈'), targetCourse)
+        return false
+      }
+      actionError.value = describeMobileQaError(err, '撤回反馈失败')
+      return false
+    }
+    finally {
+      if (busyTurnId.value === targetTurn)
+        busyTurnId.value = ''
+    }
+  }
+
   return {
     courseId,
     conversations,
@@ -940,6 +1023,8 @@ export const useMobileQaStore = defineStore('mobileQa', () => {
     submitFollowUp,
     refreshTurn,
     stopTurn,
+    submitFeedback,
+    withdrawFeedback,
     deleteConversation,
     renameConversation,
     revalidateAfterRestriction,

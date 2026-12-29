@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.learnloop.system.ai.qa.mapper.QaQualityMapper">
+
+    <select id="aggregateStudentQuality" resultType="cn.learnloop.system.ai.qa.domain.vo.QaQualityAggregateRow" flushCache="true">
+        WITH eligible_turns AS (
+            SELECT t.id, t.user_id, t.business_result
+            FROM rag_qa_turn t
+            JOIN sys_user u ON u.id = t.user_id
+            WHERE t.course_id = #{courseId}
+              AND u.user_type = 'student'
+              AND t.execution_status = 'COMPLETED'
+              AND t.business_result IN ('ANSWERED', 'PARTIALLY_ANSWERED', 'INSUFFICIENT_EVIDENCE')
+              AND t.accepted_at &gt;= #{fromUtc}
+              AND t.accepted_at &lt; #{toUtcExclusive}
+        ),
+        active_feedback AS (
+            SELECT f.turn_id, f.user_id, f.rating
+            FROM rag_qa_feedback f
+            JOIN eligible_turns et ON et.id = f.turn_id
+            WHERE f.withdrawn = FALSE
+              AND f.user_id = et.user_id
+        )
+        SELECT
+            (SELECT COUNT(DISTINCT user_id) FROM eligible_turns) AS participating_student_count,
+            (SELECT COUNT(*) FROM eligible_turns) AS effective_turn_count,
+            (SELECT COUNT(*) FROM eligible_turns WHERE business_result = 'ANSWERED') AS answered_count,
+            (SELECT COUNT(*) FROM eligible_turns WHERE business_result = 'PARTIALLY_ANSWERED') AS partially_answered_count,
+            (SELECT COUNT(*) FROM eligible_turns WHERE business_result = 'INSUFFICIENT_EVIDENCE') AS refusal_count,
+            (SELECT COUNT(DISTINCT user_id) FROM active_feedback) AS feedback_student_count,
+            (SELECT COUNT(*) FROM active_feedback) AS feedback_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'HELPFUL') AS helpful_count,
+            (SELECT COUNT(*) FROM active_feedback WHERE rating = 'UNHELPFUL') AS unhelpful_count
+    </select>
+
+    <select id="aggregateUnhelpfulReasons" resultType="cn.learnloop.system.ai.qa.domain.vo.QaReasonAggregateRow" flushCache="true">
+        SELECT f.reason_code AS reason_code,
+               COUNT(*) AS count
+        FROM rag_qa_feedback f
+        JOIN rag_qa_turn t ON t.id = f.turn_id
+        JOIN sys_user u ON u.id = t.user_id
+        WHERE t.course_id = #{courseId}
+          AND u.user_type = 'student'
+          AND t.execution_status = 'COMPLETED'
+          AND t.business_result IN ('ANSWERED', 'PARTIALLY_ANSWERED', 'INSUFFICIENT_EVIDENCE')
+          AND t.accepted_at &gt;= #{fromUtc}
+          AND t.accepted_at &lt; #{toUtcExclusive}
+          AND f.withdrawn = FALSE
+          AND f.user_id = t.user_id
+          AND f.rating = 'UNHELPFUL'
+          AND f.reason_code IS NOT NULL
+        GROUP BY f.reason_code
+    </select>
+</mapper>

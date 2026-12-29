@@ -554,3 +554,26 @@ N1–N8 各指定对应单份资料，F1–F3 沿用原会话，R1–R4 全课�
 - 以上覆盖 API 与浏览器组合链路。管理员配置写入、上传、开放、撤权及索引预览由 API 执行，未逐项点测管理表单。未运行真机、跨浏览器、长列表精确滚动、跨标签切号、完整 M1/M2 回归或正式离线评测。5 份资料和 20 题不替代 65 项验收。
 - **已登记契约缺口（不伪造字段、不改后端）**：`QaTurnVO` 不包含该轮真实检索/证据元数据，独立检索诊断结果不作为某轮问答生成元数据证据；`QaCitationDetailVO` 不含资料格式/原文件名，当前版本完整预览复用受限资料入口；E09 反馈/质量统计与 E11 正式实验/真实设备矩阵未实现或未运行。
 - **测试盲区**：`QaScopeSheet` 无独立组件测试；`knowledge-detail` 的 ask 入口仅源码条件核对；Web 停止失败后恢复轮询与卸载清理未单独假时钟覆盖；超时/过期保护复核、跨浏览器剪贴板异常分支、永久清理时钟推进展示与二次清理浏览器行为未运行；jsdom/mock 通过不能推断真实模型、真实后端或真实浏览器验收通过。
+
+### M3-E09 反馈、问答质量与平台运行治理阶段证据（#103）
+
+> 范围：Issue #103（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)）本人反馈（Web + Mobile H5 + 后端）、教师课程问答质量汇总（双 5 人隐私阈值）、独立管理员 AI 运行概览与维护性重建、90 天留存治理、审计事件筛选与历史版本恢复界面。基线提交：`39953111f5f83cbe5a1c1ebb4c2c8d94f892a897`（分支 `issue-103`）。
+
+- **涉及端完整检查（2026-12-29，退出码均为 0）**：
+  - Backend（真实 PostgreSQL 17.12 + pgvector 5434 + Redis 6379 逻辑库 3）：`.\backend\mvnw.cmd -f backend/pom.xml -B test package` → `BUILD SUCCESS`；`learnloop-common` 4、`learnloop-framework` 11、`learnloop-system` 442、`learnloop-admin` 261，合计 **718** 项通过，0 失败 / 0 错误 / **0 跳过**。包含 `FlywayMigrationPostgresTest`（7/7，含 V031/V032）、`MigrationResourcesTest`、`RagGovernancePostgresTest`、`QaFeedbackRulesTest`、`QaQualityCalculatorTest`、`WebCourseQaControllerTest`、`MobileCourseQaControllerTest`、`WebSystemAiMonitoringControllerTest`。
+  - Web（`web/`）：`pnpm lint`、`pnpm format:check`、`pnpm type-check`、`pnpm test:unit`（61 个测试文件 **497** 项通过）、`pnpm build` 全部通过。
+  - Mobile H5（`mobile/`）：`pnpm build:h5`、`pnpm type-check`、`pnpm lint`、`pnpm test:run`（34 个测试文件 **348** 项通过）全部通过。
+
+| 编号 | 本批自动化证据与结论 | 跨任务待补 / 未运行 |
+| --- | --- | --- |
+| B01–B05 | `MaterialDetailSheet.vue` 补齐未清理 `HISTORY` 版本恢复为候选版本按钮（二次确认 + `Idempotency-Key`）；既有 `CourseMaterialPostgresTest` 与 `RagIndexPostgresTest` 在全量构建中回归通过 | 真实浏览器点击恢复操作及到期清理 UI 巡检待 E11 |
+| D02 | `RagGovernancePostgresTest` 验证独立管理员按课程（含 `ARCHIVED` 归档课程）触发维护性重建、幂等重放与 `AI_MAINTENANCE_REBUILD_REQUESTED` 审计 | 真实向量空间切换配合真实模型重建与浏览器演示待 E11 |
+| G01 | `QaFeedbackRulesTest`、`QaQualityCalculatorTest`、`RagGovernancePostgresTest` 验证本人反馈提交/修改/撤回、教师试问与失败/取消/超时排除、空分母返回 `null`（前端显示“暂无数据”） | 真实浏览器学生反馈与教师汇总联动待 E11 |
+| G02 | `RagGovernancePostgresTest` 验证按 5 类用途、次数、耗时（平均/P95）、重试次数（`todayTotalRetries`/`totalRetries`）、token 用量已提供/未提供（`usageProvided=false` 显示“未提供”） | 真实供应商返回 token 用量实测待 E11 |
+| G03 | `RagGovernancePostgresTest` 验证 `AiGovernanceMaintenanceService.runOnce()`（90 天调用明细/终态索引任务/过期幂等）与 `QaMaintenanceService.runOnce()`（30 天已删除会话）重复运行幂等，在途任务与 `sys_audit_outbox` 不受影响 | 定时 cron 真实触发未单独等待运行 |
+| H09 | `RagGovernancePostgresTest` 验证兼管教师直访 `/api/web/system/ai-monitoring/overview` 与 `/rebuild` 均 HTTP 403 并记 `MANAGEMENT_SCOPE_DENIED`；Web `navigation.spec.ts` 与 `SystemAiMonitoringView.spec.ts` 验证入口隐藏与直接拦截；`types/audit.ts` 保持兼管教师 7 项账号事件白名单不变 | 真实浏览器兼管教师直访 URL 巡检待 E11 |
+| H19 | `RagGovernancePostgresTest` 验证他人提交/撤回反馈返回 `300401` 不泄露存在性；失败轮次反馈返回 `300501` | 无额外缺口 |
+| H26 | `RagGovernancePostgresTest` 验证运行概览与质量汇总响应不含学生问题、自由文本说明、资料名或明文凭据；`SystemAiMonitoringView.spec.ts` 验证仅展示 `credentialMask` | 真实供应商异常响应抓包巡检待 E11 |
+| H28 | `RagGovernancePostgresTest` 与 `QaQualityCalculatorTest` 验证 4 人 vs 5 人参与问答、5 人参与问答 + 4 人 vs 5 人反馈两类独立隐私阈值（低于 5 人返回 `null` 而非 `0`），撤回跌回 4 人后立即重新隐藏；Web `CourseQaQualityPanel.spec.ts` 验证双提示文案 | 真实浏览器阈值切换演示待 E11 |
+| H29 | `RagGovernancePostgresTest` 注入 `sys_audit_log` 触发器故障验证管理员维护性重建整体回滚并返回 HTTP `503`、`rag_index_job` 无残留 | 资料普通变更/收权审计故障注入仍待 E11 |
+| I01–I03 | Web `SystemAiMonitoringView.spec.ts`、`CourseQaQualityPanel.spec.ts`、Mobile H5 `api/__tests__/qa.spec.ts` 与组件编译/单测通过 | **未运行**：E09 新增页面的真实浏览器 E2E 联调与真实模型端到端验收（留待 E11） |

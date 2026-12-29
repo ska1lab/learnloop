@@ -25,6 +25,81 @@ export type QaProtectionReason = 'RESTRICTED' | 'PURGED'
 
 export type QaExpandDirection = 'PREV' | 'NEXT'
 
+export type QaFeedbackRating = 'HELPFUL' | 'UNHELPFUL'
+
+export type QaFeedbackReason =
+  | 'INACCURATE'
+  | 'INCOMPLETE'
+  | 'CITATION_MISMATCH'
+  | 'LOCATION_INACCURATE'
+  | 'MISUNDERSTOOD'
+  | 'FALSE_REFUSAL'
+  | 'OTHER'
+
+export interface QaFeedbackVO {
+  rating: QaFeedbackRating
+  reasonCode: QaFeedbackReason | null
+  comment: string | null
+  updatedAt: string | null
+  version: number
+}
+
+export interface QaFeedbackSubmitPayload {
+  rating: QaFeedbackRating
+  reasonCode?: QaFeedbackReason | null
+  comment?: string | null
+}
+
+export const QA_FEEDBACK_REASONS: Array<{ value: QaFeedbackReason; label: string }> = [
+  { value: 'INACCURATE', label: '回答不准确' },
+  { value: 'INCOMPLETE', label: '回答不完整' },
+  { value: 'CITATION_MISMATCH', label: '引用与答案不符' },
+  { value: 'LOCATION_INACCURATE', label: '引用位置不准确' },
+  { value: 'MISUNDERSTOOD', label: '没有理解问题' },
+  { value: 'FALSE_REFUSAL', label: '本应可以回答却拒答' },
+  { value: 'OTHER', label: '其他' },
+]
+
+export type CourseQaQualityPreset = 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'SEMESTER' | 'CUSTOM'
+
+export interface CourseQaQualityQuery {
+  preset?: CourseQaQualityPreset
+  fromDate?: string
+  toDate?: string
+}
+
+export interface QaUnhelpfulReasonCount {
+  reasonCode: QaFeedbackReason
+  label: string
+  count: number
+}
+
+export interface CourseQaQualityVO {
+  preset: CourseQaQualityPreset
+  fromDate: string
+  toDate: string
+  privacyThreshold: number
+  participatingStudentCount: number
+  effectiveTurnCount: number
+  qaBreakdownVisible: boolean
+  qaPrivacySuppressed: boolean
+  answeredCount: number | null
+  partiallyAnsweredCount: number | null
+  refusalCount: number | null
+  answeredRate: number | null
+  partiallyAnsweredRate: number | null
+  refusalRate: number | null
+  feedbackStudentCount: number
+  feedbackCount: number
+  feedbackBreakdownVisible: boolean
+  feedbackPrivacySuppressed: boolean
+  helpfulCount: number | null
+  unhelpfulCount: number | null
+  helpfulRate: number | null
+  feedbackParticipationRate: number | null
+  unhelpfulReasons: QaUnhelpfulReasonCount[] | null
+}
+
 export interface QaScope {
   type: QaScopeType
   materialIds?: string[]
@@ -85,6 +160,7 @@ export interface QaTurnVO {
   startedAt: string | null
   completedAt: string | null
   citations: QaCitationVO[]
+  feedback?: QaFeedbackVO | null
 }
 
 export interface QaConversationSummary {

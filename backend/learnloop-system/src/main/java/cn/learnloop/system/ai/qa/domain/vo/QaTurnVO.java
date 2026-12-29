@@ -23,4 +23,5 @@ public class QaTurnVO {
     private String startedAt;
     private String completedAt;
     private List<QaCitationVO> citations = new ArrayList<>();
+    private QaFeedbackVO feedback;
 }

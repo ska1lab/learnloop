@@ -13,6 +13,7 @@ import {
   fetchMaterialDetailApi,
   fetchMaterialOriginalBlobApi,
 } from '@/api/materials'
+import { restoreRagIndexVersionApi } from '@/api/ragIndex'
 import MaterialPreviewPanel from '@/components/materials/MaterialPreviewPanel.vue'
 import IndexPreviewPanel from '@/components/rag/IndexPreviewPanel.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -38,6 +39,7 @@ import {
   isMaterialInvalidationCode,
   triggerBlobDownload,
 } from '@/utils/materialFiles'
+import { createQaIdempotencyKey } from '@/utils/qa'
 import { isApiError } from '@/utils/request'
 
 const props = withDefaults(
@@ -47,10 +49,11 @@ const props = withDefaults(
     materialId: string | null
     canUpdate: boolean
     canDownload: boolean
+    canReplace?: boolean
     readOnlyCourse: boolean
     canViewIndex?: boolean
   }>(),
-  { canViewIndex: true },
+  { canReplace: false, canViewIndex: true },
 )
 
 const emit = defineEmits<{
@@ -68,6 +71,8 @@ const downloading = ref(false)
 const confirmingHidden = ref(false)
 const showHiddenConfirm = ref(false)
 const previewVersionId = ref('')
+const confirmRestoreVersionId = ref('')
+const restoringVersionId = ref('')
 let loadSeq = 0
 let abortController: AbortController | null = null
 let downloadAbort: AbortController | null = null
@@ -191,6 +196,58 @@ async function downloadOriginal() {
       downloadAbort = null
       if (seq === downloadSeq && !unmounted) downloading.value = false
     }
+  }
+}
+
+function canRestoreVersion(version: MaterialVersion): boolean {
+  if (!detail.value || detail.value.deleted) return false
+  if (!props.canReplace || props.readOnlyCourse) return false
+  return version.state === 'HISTORY'
+}
+
+async function submitRestoreVersion(version: MaterialVersion) {
+  if (!detail.value || restoringVersionId.value) return
+  const targetCourseId = props.courseId
+  const targetMaterialId = detail.value.id
+  actionError.value = ''
+  notice.value = ''
+  restoringVersionId.value = version.id
+  try {
+    const result = await restoreRagIndexVersionApi(
+      targetCourseId,
+      targetMaterialId,
+      version.id,
+      createQaIdempotencyKey(),
+    )
+    if (
+      unmounted ||
+      !props.open ||
+      props.courseId !== targetCourseId ||
+      props.materialId !== targetMaterialId
+    ) {
+      return
+    }
+    confirmRestoreVersionId.value = ''
+    notice.value = `已将 v${version.versionNo} 恢复为新候选版本（ID: ${result.versionId}），索引完成后生效。`
+    emit('changed')
+    await loadDetail()
+  } catch (err) {
+    if (
+      unmounted ||
+      !props.open ||
+      props.courseId !== targetCourseId ||
+      props.materialId !== targetMaterialId
+    ) {
+      return
+    }
+    if (isApiError(err) && err.kind === 'forbidden') {
+      actionError.value = err.message || '无权恢复历史版本（403）'
+      emit('forbidden', actionError.value)
+      return
+    }
+    actionError.value = describeMaterialError(err, '恢复历史版本失败')
+  } finally {
+    if (!unmounted) restoringVersionId.value = ''
   }
 }
 
@@ -606,17 +663,55 @@ watch(
                 >
                   失败信息：{{ version.failureCode || '' }} {{ version.failureReason || '' }}
                 </p>
-                <Button
-                  v-if="props.canViewIndex && version.id !== currentVersion?.id"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  class="mt-1.5 h-7"
-                  :data-testid="`material-version-preview-btn-${version.id}`"
-                  @click="previewVersionId = previewVersionId === version.id ? '' : version.id"
-                >
-                  {{ previewVersionId === version.id ? '收起结构化预览' : '查看结构化预览' }}
-                </Button>
+                <div class="mt-1.5 flex flex-wrap items-center gap-2">
+                  <Button
+                    v-if="props.canViewIndex && version.id !== currentVersion?.id"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="h-7"
+                    :data-testid="`material-version-preview-btn-${version.id}`"
+                    @click="previewVersionId = previewVersionId === version.id ? '' : version.id"
+                  >
+                    {{ previewVersionId === version.id ? '收起结构化预览' : '查看结构化预览' }}
+                  </Button>
+                  <template v-if="canRestoreVersion(version)">
+                    <template v-if="confirmRestoreVersionId === version.id">
+                      <Button
+                        type="button"
+                        size="sm"
+                        class="h-7"
+                        :disabled="restoringVersionId === version.id"
+                        :data-testid="`material-version-restore-confirm-${version.id}`"
+                        @click="submitRestoreVersion(version)"
+                      >
+                        {{ restoringVersionId === version.id ? '恢复中…' : '确认恢复为候选版本' }}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        class="h-7"
+                        :disabled="restoringVersionId === version.id"
+                        @click="confirmRestoreVersionId = ''"
+                      >
+                        取消
+                      </Button>
+                    </template>
+                    <Button
+                      v-else
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      class="h-7"
+                      :disabled="restoringVersionId !== ''"
+                      :data-testid="`material-version-restore-btn-${version.id}`"
+                      @click="confirmRestoreVersionId = version.id"
+                    >
+                      恢复为此版本
+                    </Button>
+                  </template>
+                </div>
                 <IndexPreviewPanel
                   v-if="
                     props.canViewIndex &&

@@ -131,6 +131,7 @@ export const NAV_GROUPS: NavGroup[] = [
       createNavItem(ROUTE_NAMES.systemAudit, ShieldCheck),
       createNavItem(ROUTE_NAMES.systemCourseHandovers, ArrowLeftRight),
       createNavItem(ROUTE_NAMES.systemAiModels, Cpu),
+      createNavItem(ROUTE_NAMES.systemAiMonitoring, Activity),
     ],
   },
 ]
@@ -189,6 +190,13 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
     '模型配置',
     '管理对话与向量化模型版本、连通性测试与全局紧急停用，凭据仅显示掩码。',
     Cpu,
+    true,
+  ),
+  createShortcut(
+    ROUTE_NAMES.systemAiMonitoring,
+    'AI 运行概览',
+    '仅限独立管理员查看模型调用指标、索引队列、待重建课程与脱敏异常。',
+    Activity,
     true,
   ),
 ]

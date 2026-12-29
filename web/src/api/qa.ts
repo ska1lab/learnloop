@@ -1,4 +1,6 @@
 import type {
+  CourseQaQualityQuery,
+  CourseQaQualityVO,
   QaCitationDetail,
   QaConversationDetail,
   QaConversationListQuery,
@@ -6,6 +8,8 @@ import type {
   QaConversationSummary,
   QaCreateConversationPayload,
   QaExpandDirection,
+  QaFeedbackSubmitPayload,
+  QaFeedbackVO,
   QaPageResult,
   QaRetrievalTestPayload,
   QaRetrievalTestResult,
@@ -148,6 +152,47 @@ export function runQaRetrievalTestApi(
     url: `${basePath(courseId)}/retrieval-tests`,
     method: 'POST',
     data: payload,
+    signal,
+  })
+}
+
+export function submitQaFeedbackApi(
+  courseId: string,
+  conversationId: string,
+  turnId: string,
+  payload: QaFeedbackSubmitPayload,
+): Promise<QaFeedbackVO> {
+  return request<QaFeedbackVO>({
+    url: `${basePath(courseId)}/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/feedback`,
+    method: 'PUT',
+    data: payload,
+  })
+}
+
+export async function withdrawQaFeedbackApi(
+  courseId: string,
+  conversationId: string,
+  turnId: string,
+): Promise<void> {
+  await requestRaw<null>({
+    url: `${basePath(courseId)}/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/feedback`,
+    method: 'DELETE',
+  })
+}
+
+export function fetchCourseQaQualityApi(
+  courseId: string,
+  query: CourseQaQualityQuery = {},
+  signal?: AbortSignal,
+): Promise<CourseQaQualityVO> {
+  const params: Record<string, string> = {}
+  if (query.preset) params.preset = query.preset
+  if (query.fromDate) params.fromDate = query.fromDate
+  if (query.toDate) params.toDate = query.toDate
+  return request<CourseQaQualityVO>({
+    url: `${basePath(courseId)}/qa-quality`,
+    method: 'GET',
+    params,
     signal,
   })
 }

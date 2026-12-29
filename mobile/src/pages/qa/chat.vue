@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import type { MobileQaCitation, MobileQaScope, MobileQaScopeType, MobileQaTurn } from '@/api/qa'
+import type {
+  MobileQaCitation,
+  MobileQaFeedbackPayload,
+  MobileQaScope,
+  MobileQaScopeType,
+  MobileQaTurn,
+} from '@/api/qa'
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -37,6 +43,7 @@ const routePath = route.path
 const canAsk = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:ask'))
 const canCancel = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:cancel'))
 const canQuery = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:query'))
+const canFeedback = computed(() => (authStore.user?.permissions ?? []).includes('course:qa:feedback'))
 const canPreviewMaterial = computed(() =>
   (authStore.user?.permissions ?? []).includes('course:material:query'),
 )
@@ -438,6 +445,18 @@ function isCurrentTurn(turn: MobileQaTurn): boolean {
   return turns.value.some(item => item.id === turn.id)
 }
 
+async function handleFeedbackSubmit(turn: MobileQaTurn, payload: MobileQaFeedbackPayload) {
+  if (!canFeedback.value || !courseId.value || !conversationId.value)
+    return
+  await qaStore.submitFeedback(courseId.value, conversationId.value, turn.id, payload)
+}
+
+async function handleFeedbackWithdraw(turn: MobileQaTurn) {
+  if (!canFeedback.value || !courseId.value || !conversationId.value)
+    return
+  await qaStore.withdrawFeedback(courseId.value, conversationId.value, turn.id)
+}
+
 async function stopTurn(turn: MobileQaTurn) {
   if (!courseId.value || !canCancel.value || qaStore.busyTurnId || !isCurrentTurn(turn))
     return
@@ -805,9 +824,12 @@ defineExpose({
           :can-retry="canAsk && index === turns.length - 1 && !isActiveMobileQaTurn(turn)"
           :can-stop="canCancel && Boolean(activeTurn && activeTurn.id === turn.id)"
           :can-copy="canQuery"
+          :can-feedback="canFeedback"
           :busy="qaStore.busyTurnId === turn.id || qaStore.submitting"
           @citation="openCitation(turn, $event)"
           @copy="copyTurn(turn, $event)"
+          @feedback-submit="handleFeedbackSubmit(turn, $event)"
+          @feedback-withdraw="handleFeedbackWithdraw(turn)"
           @retry="retryLastTurn"
           @stop="stopTurn(turn)"
         />

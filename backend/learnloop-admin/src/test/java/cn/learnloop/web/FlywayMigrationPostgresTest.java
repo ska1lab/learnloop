@@ -58,14 +58,16 @@ class FlywayMigrationPostgresTest {
             "course:rag:cancel", "course:rag:exclude",
             "course:rag:test",
             "course:qa:ask", "course:qa:list", "course:qa:query",
-            "course:qa:update", "course:qa:delete", "course:qa:cancel"
+            "course:qa:update", "course:qa:delete", "course:qa:cancel",
+            "course:qa:feedback", "course:qa:quality"
     );
 
     private static final Set<String> EXPECTED_M3_AI_ADMIN_PERMISSIONS = Set.of(
             "system:ai-model:list", "system:ai-model:query", "system:ai-model:create",
             "system:ai-model:update", "system:ai-model:delete", "system:ai-model:test",
             "system:ai-model:activate", "system:ai-model:disable",
-            "system:ai-model:emergency-disable", "system:ai-model:emergency-restore"
+            "system:ai-model:emergency-disable", "system:ai-model:emergency-restore",
+            "system:ai-monitoring:query", "system:ai-monitoring:rebuild"
     );
 
     private static final Set<String> EXPECTED_M2_STUDENT_PERMISSIONS = Set.of(
@@ -77,7 +79,8 @@ class FlywayMigrationPostgresTest {
             "course:analytics:me",
             "course:material:list", "course:material:query", "course:material:download",
             "course:qa:ask", "course:qa:list", "course:qa:query",
-            "course:qa:update", "course:qa:delete", "course:qa:cancel"
+            "course:qa:update", "course:qa:delete", "course:qa:cancel",
+            "course:qa:feedback"
     );
 
     private static Set<String> expectedAdminPermissions() {
@@ -104,7 +107,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(30, first.migrationsExecuted);
+            assertEquals(32, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -130,7 +133,8 @@ class FlywayMigrationPostgresTest {
                         "rag_chunk_set", "rag_document_chunk", "rag_chunk_embedding",
                         "rag_course_index_state", "rag_course_rebuild_target",
                         "rag_conversation", "rag_conversation_material", "rag_qa_turn",
-                        "rag_qa_evidence", "rag_qa_citation", "rag_qa_turn_history"
+                        "rag_qa_evidence", "rag_qa_citation", "rag_qa_turn_history",
+                        "rag_qa_feedback"
                 )));
                 assertTrue(tables.containsAll(Set.of(
                         "ai_model_config", "ai_model_config_version", "ai_embedding_space",
@@ -552,7 +556,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(24, upgrade.migrationsExecuted);
+            assertEquals(26, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -617,7 +621,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(29, upgrade.migrationsExecuted);
+            assertEquals(31, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -677,7 +681,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(18, upgrade.migrationsExecuted);
+            assertEquals(20, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -779,7 +783,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(15, upgrade.migrationsExecuted);
+            assertEquals(17, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -855,7 +859,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(13, upgrade.migrationsExecuted);
+            assertEquals(15, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -878,7 +882,7 @@ class FlywayMigrationPostgresTest {
                 Set<String> studentPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'student'");
                 assertEquals(EXPECTED_M2_STUDENT_PERMISSIONS, studentPerms);
-                assertEquals(23, studentPerms.size());
+                assertEquals(24, studentPerms.size());
             }
         } finally {
             dropDatabase(adminUrl, user, password, tempDb);
@@ -922,7 +926,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(8, upgrade.migrationsExecuted);
+            assertEquals(10, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -944,7 +948,8 @@ class FlywayMigrationPostgresTest {
                         "rag_chunk_set", "rag_document_chunk", "rag_chunk_embedding",
                         "rag_course_index_state", "rag_course_rebuild_target",
                         "rag_conversation", "rag_conversation_material", "rag_qa_turn",
-                        "rag_qa_evidence", "rag_qa_citation", "rag_qa_turn_history"
+                        "rag_qa_evidence", "rag_qa_citation", "rag_qa_turn_history",
+                        "rag_qa_feedback"
                 )));
 
                 Set<String> indexes = queryStrings(stmt,
@@ -967,12 +972,18 @@ class FlywayMigrationPostgresTest {
                         "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'course:rag:%' AND r.role_code = 'teacher'"));
                 assertEquals(0, queryInt(stmt,
                         "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'course:rag:%' AND r.role_code <> 'teacher'"));
-                assertEquals(6, queryInt(stmt,
+                assertEquals(8, queryInt(stmt,
                         "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE 'course:qa:%'"));
-                assertEquals(12, queryInt(stmt,
+                assertEquals(15, queryInt(stmt,
                         "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'course:qa:%' AND r.role_code IN ('teacher', 'student')"));
                 assertEquals(0, queryInt(stmt,
                         "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'course:qa:%' AND r.role_code = 'admin'"));
+                assertEquals(2, queryInt(stmt,
+                        "SELECT COUNT(*) FROM sys_permission WHERE permission_code LIKE 'system:ai-monitoring:%'"));
+                assertEquals(2, queryInt(stmt,
+                        "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'system:ai-monitoring:%' AND r.role_code = 'admin'"));
+                assertEquals(0, queryInt(stmt,
+                        "SELECT COUNT(*) FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE p.permission_code LIKE 'system:ai-monitoring:%' AND r.role_code <> 'admin'"));
 
                 Set<String> teacherPerms = queryStrings(stmt,
                         "SELECT p.permission_code FROM sys_role_permission rp JOIN sys_role r ON r.id = rp.role_id JOIN sys_permission p ON p.id = rp.permission_id WHERE r.role_code = 'teacher'");

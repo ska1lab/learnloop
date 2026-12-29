@@ -61,6 +61,14 @@ learnloop:
       allow-local-targets: ${LEARNLOOP_AI_ALLOW_LOCAL_TARGETS:false}
     registry:
       drain-timeout: ${LEARNLOOP_AI_DRAIN_TIMEOUT:PT30S}
+    retention:
+      enabled: ${LEARNLOOP_AI_RETENTION_ENABLED:true}
+      cron: ${LEARNLOOP_AI_RETENTION_CRON:0 30 3 * * *}
+      zone: ${LEARNLOOP_AI_RETENTION_ZONE:UTC}
+      invocation-log-retention: ${LEARNLOOP_AI_INVOCATION_LOG_RETENTION:P90D}
+      index-job-retention: ${LEARNLOOP_AI_INDEX_JOB_RETENTION:P90D}
+      batch-size: ${LEARNLOOP_AI_RETENTION_BATCH_SIZE:100}
+      max-batches-per-run: ${LEARNLOOP_AI_RETENTION_MAX_BATCHES_PER_RUN:20}
   material:
     storage-dir: ${MATERIAL_STORAGE_DIR:${user.home}/.learnloop/materials}
     default-quota-bytes: ${LEARNLOOP_MATERIAL_DEFAULT_QUOTA_BYTES:2147483648}

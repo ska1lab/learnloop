@@ -22,8 +22,11 @@ import {
   fetchQaTurnApi,
   listQaConversationsApi,
   renameQaConversationApi,
+  submitQaFeedbackApi,
   submitQaTurnApi,
+  withdrawQaFeedbackApi,
 } from '@/api/qa'
+import CourseQaQualityPanel from '@/components/qa/CourseQaQualityPanel.vue'
 import QaCitationDrawer from '@/components/qa/QaCitationDrawer.vue'
 import QaRetrievalDiagnosticPanel from '@/components/qa/QaRetrievalDiagnosticPanel.vue'
 import QaScopePicker from '@/components/qa/QaScopePicker.vue'
@@ -41,6 +44,7 @@ import type {
   QaCitationVO,
   QaConversationDetail,
   QaConversationSummary,
+  QaFeedbackSubmitPayload,
   QaScope,
   QaTurnVO,
 } from '@/types/qa'
@@ -79,7 +83,11 @@ const canDelete = computed(() => hasPermission('course:qa:delete'))
 const canUpdate = computed(() => hasPermission('course:qa:update'))
 const canCancel = computed(() => hasPermission('course:qa:cancel'))
 const canDiagnose = computed(() => hasPermission('course:rag:test'))
+const canFeedback = computed(() => hasPermission('course:qa:feedback'))
+const canQuality = computed(() => hasPermission('course:qa:quality'))
 const canPreviewMaterial = computed(() => hasPermission('course:material:query'))
+const activeTab = ref<'chat' | 'quality'>('chat')
+const feedbackBusyTurnId = ref('')
 
 const conversations = ref<QaConversationSummary[]>([])
 const listLoading = ref(false)
@@ -1192,6 +1200,8 @@ watch(
     optionsError.value = ''
     historyGuardId.value = ''
     createKeyState.value = null
+    feedbackBusyTurnId.value = ''
+    if (!canQuality.value && activeTab.value === 'quality') activeTab.value = 'chat'
     resetInFlightState()
     if (!courseId.value) return
     void loadConversations()
@@ -1221,6 +1231,76 @@ watch(
   },
 )
 
+async function handleFeedbackSubmit(turn: QaTurnVO, payload: QaFeedbackSubmitPayload) {
+  if (!canFeedback.value || !activeConversation.value || !courseId.value) return
+  if (feedbackBusyTurnId.value) return
+  const targetCourse = courseId.value
+  const targetConversation = activeConversation.value.id
+  const authStamp = authIdentityKey.value
+  feedbackBusyTurnId.value = turn.id
+  actionError.value = ''
+  notice.value = ''
+  try {
+    const saved = await submitQaFeedbackApi(targetCourse, targetConversation, turn.id, payload)
+    if (
+      unmounted ||
+      authStamp !== authIdentityKey.value ||
+      courseId.value !== targetCourse ||
+      activeConversation.value?.id !== targetConversation
+    ) {
+      return
+    }
+    turns.value = turns.value.map((item) =>
+      item.id === turn.id ? { ...item, feedback: saved } : item,
+    )
+    notice.value = '反馈已保存，感谢你的评价。'
+  } catch (err) {
+    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    actionError.value = describeQaError(err, '提交反馈失败')
+  } finally {
+    if (feedbackBusyTurnId.value === turn.id) feedbackBusyTurnId.value = ''
+  }
+}
+
+async function handleFeedbackWithdraw(turn: QaTurnVO) {
+  if (!canFeedback.value || !activeConversation.value || !courseId.value) return
+  if (feedbackBusyTurnId.value) return
+  const targetCourse = courseId.value
+  const targetConversation = activeConversation.value.id
+  const authStamp = authIdentityKey.value
+  feedbackBusyTurnId.value = turn.id
+  actionError.value = ''
+  notice.value = ''
+  try {
+    await withdrawQaFeedbackApi(targetCourse, targetConversation, turn.id)
+    if (
+      unmounted ||
+      authStamp !== authIdentityKey.value ||
+      courseId.value !== targetCourse ||
+      activeConversation.value?.id !== targetConversation
+    ) {
+      return
+    }
+    turns.value = turns.value.map((item) =>
+      item.id === turn.id ? { ...item, feedback: null } : item,
+    )
+    notice.value = '反馈已撤回。'
+  } catch (err) {
+    if (unmounted || authStamp !== authIdentityKey.value || courseId.value !== targetCourse) return
+    if (isApiError(err) && err.kind === 'forbidden') {
+      handleForbidden(err.message)
+      return
+    }
+    actionError.value = describeQaError(err, '撤回反馈失败')
+  } finally {
+    if (feedbackBusyTurnId.value === turn.id) feedbackBusyTurnId.value = ''
+  }
+}
+
 onBeforeUnmount(() => {
   unmounted = true
   clearPoll()
@@ -1239,6 +1319,26 @@ onBeforeUnmount(() => {
         <p class="mt-1 text-sm text-muted-foreground">
           基于当前课程资料授权检索与引用追溯；会话内固定提问范围，历史引用按当前权限实时展示。
         </p>
+      </div>
+      <div v-if="canQuality" class="flex items-center gap-2" data-testid="qa-view-tabs">
+        <Button
+          type="button"
+          size="sm"
+          :variant="activeTab === 'chat' ? 'default' : 'outline'"
+          data-testid="qa-tab-chat"
+          @click="activeTab = 'chat'"
+        >
+          问答对话
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          :variant="activeTab === 'quality' ? 'default' : 'outline'"
+          data-testid="qa-tab-quality"
+          @click="activeTab = 'quality'"
+        >
+          质量汇总
+        </Button>
       </div>
       <div class="flex flex-wrap gap-2">
         <Button
@@ -1289,7 +1389,13 @@ onBeforeUnmount(() => {
         <AlertDescription>{{ notice }}</AlertDescription>
       </Alert>
 
-      <div class="grid gap-4" :class="{ 'lg:grid-cols-[280px_minmax(0,1fr)]': canList }">
+      <CourseQaQualityPanel
+        v-if="activeTab === 'quality' && canQuality"
+        :course-id="courseId"
+        @forbidden="handleForbidden"
+      />
+
+      <div v-else class="grid gap-4" :class="{ 'lg:grid-cols-[280px_minmax(0,1fr)]': canList }">
         <aside
           v-if="canList"
           class="flex flex-col gap-3 rounded-xl border border-border bg-card p-3"
@@ -1522,9 +1628,13 @@ onBeforeUnmount(() => {
               :can-retry="canAsk && index === turns.length - 1 && !isActiveQaTurn(turn)"
               :can-stop="canCancel"
               :can-copy="canQuery"
+              :can-feedback="canFeedback"
+              :feedback-busy="feedbackBusyTurnId === turn.id"
               :busy="busyTurnId === turn.id || submitting"
               @citation="selectCitation(turn, $event)"
               @copy="copyTurn(turn, $event)"
+              @feedback-submit="handleFeedbackSubmit(turn, $event)"
+              @feedback-withdraw="handleFeedbackWithdraw(turn)"
               @retry="retryLastTurn"
               @stop="stopTurn(turn)"
             />

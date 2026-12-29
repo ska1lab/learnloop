@@ -22,6 +22,8 @@ public class AiProperties {
 
     private Registry registry = new Registry();
 
+    private Retention retention = new Retention();
+
     @Data
     public static class Security {
 
@@ -58,5 +60,23 @@ public class AiProperties {
          * 旧实例排空等待上限；超时后强制关闭并取消剩余在途调用。
          */
         private Duration drainTimeout = Duration.ofSeconds(30);
+    }
+
+    @Data
+    public static class Retention {
+
+        private boolean enabled = true;
+
+        private String cron = "0 30 3 * * *";
+
+        private String zone = "UTC";
+
+        private Duration invocationLogRetention = Duration.ofDays(90);
+
+        private Duration indexJobRetention = Duration.ofDays(90);
+
+        private int batchSize = 100;
+
+        private int maxBatchesPerRun = 20;
     }
 }

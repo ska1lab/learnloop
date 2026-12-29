@@ -335,3 +335,29 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 - `application.yaml` 追加 `learnloop.qa.*`：`enabled`、`poll-interval`、`turn-budget`（180s）、`max-turns-per-conversation`（50）、`per-user-concurrency`（2）、`per-user-per-minute`（10）、`per-user-per-day`（100）、`global-queue-capacity`（200）、`global-concurrency`（8）、`worker-pool`、`default-threshold`（0.50）、`retrieval-top-k`（12）、`max-evidence`（5）、`max-evidence-per-material`（3）、`single-material-max-evidence`（5）、`evidence-token-budget`（4000）、`max-history-turns`（3）、`history-token-budget`（1500）、`deleted-conversation-retention`（30d）、`retrieval-diagnostic-per-minute`（20）、`maintenance.*`。
 - 代码：`backend/learnloop-system/src/main/java/cn/learnloop/system/ai/{retrieval,qa}/**`；XML：`backend/learnloop-system/src/main/resources/mapper/ai/{retrieval,qa}/*.xml`；错误码：`QaErrorCodeConstants`；控制器：`WebCourseQaController`、`MobileCourseQaController`；模型取消扩展：`AiCallControl`（取消、剩余预算与内部追踪标识）、`AiCallTrace`、`RestrictedHttpClient`（按追踪头/同步线程精确取消并剥离内部头）、`AiCallExecutor` 向后兼容重载与 `QaChatGateway` 单次调用超时收缩；检索诊断限频：`QaRetrievalDiagnosticRateLimiter`（Redisson Lua）；课程删除钩子接口：`CourseDeletedHook`（`CourseServiceImpl.deleteCourse` 同事务调用）。
 - 测试：纯规则 `CitationValidatorTest`、`QaPromptBuilderTest`、`QaTurnStateMachineTest`、`QaQuotaRulesTest`、`EvidenceSelectorTest`、`QaScopeBOTest`；模型运行时 `AiRuntimeLocalHttpTest`（含并发流式按追踪取消与内部头不外发）；控制器 `WebCourseQaControllerTest`、`MobileCourseQaControllerTest`；真实 PostgreSQL/Redis 端到端 `RagQaPostgresTest`（7 项，本地 Embedding/Chat HTTP 替身）；迁移 `FlywayMigrationPostgresTest`、`MigrationResourcesTest`。证据见 [M3 验收实施证据](rag-acceptance.md#m3-e07-授权检索异步问答拒答与引用保护阶段证据)。
+
+## E09 实现位置与契约（反馈、问答质量与平台运行治理）
+
+> 对应 Issue #103（父规格 #94），交付本人反馈、课程问答质量汇总、独立管理员运行概览、维护性重建、90 天留存治理与历史版本恢复界面。
+
+### 迁移、权限与错误码
+
+- `sql/migrations/V031__create_rag_qa_feedback_and_retention_indexes.sql`：新建 `rag_qa_feedback`（`turn_id` 唯一、复合外键级联随轮次清理、`HELPFUL`/`UNHELPFUL` 与 7 项负面原因互斥检查、撤回时间戳一致检查），并补充 `ai_invocation_log`、`rag_index_job` 终态及 `rag_qa_turn` 质量汇总索引。
+- `sql/migrations/V032__seed_rag_governance_permissions.sql`：显式授予 4 项权限（无通配）：`course:qa:feedback`（teacher/student）、`course:qa:quality`（仅 teacher）、`system:ai-monitoring:query` 与 `system:ai-monitoring:rebuild`（仅 admin）。
+- 错误码 `AiGovernanceErrorCodeConstants`（`300501`–`300505`）：不支持反馈、参数非法、无有效反馈可撤回、统计日期范围无效、目标课程不可维护重建。
+- 审计：`AuditEventType.AI_MAINTENANCE_REBUILD_REQUESTED`，`AuditLogService.ALLOWED_DETAIL_KEYS` 增加 `enqueuedCount`；维护性重建与审计同事务提交（审计失败整体回滚）。
+
+### 接口与配置
+
+- `PUT/DELETE W/M /conversations/{conversationId}/turns/{turnId}/feedback`（`course:qa:feedback`）：仅本人未受保护的 `COMPLETED` 且 `ANSWERED`/`PARTIALLY_ANSWERED`/`INSUFFICIENT_EVIDENCE` 轮次可提交、修改或撤回；`QaTurnVO.feedback` 在受保护或撤回时不返回。
+- `GET W /qa-quality?preset=LAST_7_DAYS|LAST_30_DAYS|SEMESTER|CUSTOM&fromDate=&toDate=`（`course:qa:quality`）：仅统计学生有效问答，排除教师试问、技术故障、超时、取消及其他 5 种业务结果；参与学生 `<5` 或有效反馈学生 `<5` 时分别隐藏对应细分并返回 `null`（不以 `0` 替代）；空分母返回 `null`；不含姓名、账号、个人次数、正文或自由文本说明。
+- `GET /api/web/system/ai-monitoring/overview`（`system:ai-monitoring:query` + `ManagementScopeGuard.requireIndependentAdminScope`）：返回全局停用态、生效模型（仅掩码）、当日（北京时间自然日）调用/成功/失败/重试/平均与 P95 耗时、token 用量（无用量时 `usageProvided=false`）、用途与失败分类统计、索引队列、待重建课程最小标识（仅 `courseId`/`courseNo`/`courseStatus`/`indexState`/目标计数）、近期配置变更、近期脱敏异常与恢复建议告警。
+- `POST /api/web/system/ai-monitoring/courses/{courseId}/rebuild`（`system:ai-monitoring:rebuild` + `ManagementScopeGuard.requireIndependentAdminScope` + 强制 `Idempotency-Key`）：按课程触发维护性重建（允许 `PREPARING`/`ONGOING`/`ARCHIVED`，不改变教学内容与归档快照），幂等记录 `ai_idempotency_record`（`AI_ADMIN_COURSE_REBUILD`，过期 `IN_PROGRESS` 自动回收）。
+- 留存配置：`application.yaml` 追加 `learnloop.ai.retention.*`（`enabled`/`cron`/`zone`/`invocation-log-retention: P90D`/`index-job-retention: P90D`/`batch-size`/`max-batches-per-run`）；`AiGovernanceMaintenanceService` 分批（`REQUIRES_NEW` + `FOR UPDATE SKIP LOCKED`）清理到期调用明细、终态索引任务及过期幂等记录，跳过在途任务与 `sys_audit_outbox`；`QaMaintenanceService` 防御性跳过仍含活动轮次的已删除会话。
+
+### 源码与前端位置
+
+- 后端：`cn.learnloop.system.ai.qa.{domain,mapper,support,service}`（反馈与 `CourseQaQualityServiceImpl`）、`cn.learnloop.system.ai.monitoring.{domain,mapper,service,maintenance}`、`WebSystemAiMonitoringController`、`WebCourseQaController`、`MobileCourseQaController`。
+- Web：`web/src/{types/qa.ts,api/qa.ts,components/qa/QaTurnCard.vue,components/qa/CourseQaQualityPanel.vue,views/courses/CourseQaView.vue,types/aiMonitoring.ts,api/aiMonitoring.ts,views/SystemAiMonitoringView.vue,types/audit.ts,config/pages.ts,config/navigation.ts,router/index.ts,components/materials/MaterialDetailSheet.vue,views/courses/CourseMaterialsView.vue}`（`MaterialDetailSheet` 为未清理的 `HISTORY` 版本补齐恢复为新候选版本按钮）。
+- Mobile H5：`mobile/src/{api/qa.ts,store/mobileQa.ts,components/QaTurnCard.vue,pages/qa/chat.vue}`。
+- 测试：`QaFeedbackRulesTest`、`QaQualityCalculatorTest`、`WebSystemAiMonitoringControllerTest`、`WebCourseQaControllerTest`、`MobileCourseQaControllerTest`、`FlywayMigrationPostgresTest`、`MigrationResourcesTest`、`RagGovernancePostgresTest`；Web `CourseQaQualityPanel.spec.ts`、`SystemAiMonitoringView.spec.ts`、`navigation.spec.ts`；Mobile `api/__tests__/qa.spec.ts`。
