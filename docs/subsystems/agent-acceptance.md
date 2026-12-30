@@ -2,7 +2,7 @@
 
 [正式规格](agent-delivery.md) · [测试入口](agent-engineering.md) · [实验](agent-evaluation.md) · [三端检查](../code-standards.md)
 
-**V01–V28 已登记 MVP-01–05 受控验证，MVP-03 已运行 Chromium H5 联调。真实对话模型未运行，V29–V32 未运行；V24 的真实模型与 V25–V28 的真实浏览器/双端走查未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
+**V01–V32 已完成 M4 全部六个交付单元验收归档（基线 `ce5593c`，评测工具 `eb1a6a5`，缺陷修复 `f21ca9f`，汇总证据 [evidence/issue-128.json](evidence/issue-128.json)）：16 通过、16 部分通过、0 失败、0 阻塞、0 未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
 
 | 场景 | 单元 | 可观察的通过条件 | 证据 |
 | --- | --- | --- | --- |
@@ -118,3 +118,82 @@ Chromium 156，390 × 844，H5 生产构建经本地转发访问测试服务。�
 | V26 | 部分通过（API/PG 自动化；真实浏览器非必需） | 撤销、计划窗口结束、手动替换计划、退课/移除及重入 `joined_at` 变化立即切断且重入不恢复；替换时旧共享行撤销；导出的 XLSX 与归档快照明细/摘要不含计划进度或计划项内容。 | `StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility`（含导出工作簿与归档快照断言）、`MigrationResourcesTest`。 |
 | V27 | 部分通过（API/PG+Web 组件；真实浏览器未运行） | 默认开启、负责人可改并递增版本，协作教师/管理员/学生不可改，旧版本 `200901` 不改库，操作写 `COURSE_AI_SETTING_UPDATED` 脱敏审计；设置页仅负责人可操作、协作教师只读、平台停用提示只读。 | `AgentClassSummaryPostgresTest#courseSwitchIsOwnerOnlyAndBlocksSummaryWhileManualPathsStayAvailable`、`WebCourseAgentSettingsControllerTest`、`CourseWorkspace.spec.ts`。 |
 | V28 | 部分通过（API/PG+双端组件；真实模型故障注入与真实浏览器未运行） | 逐一覆盖七场景停用拒绝：任务生成/确认/重新生成与迟到结果、作业反馈生成/确认/重新生成、笔记整理生成/确认、错题分析生成、计划生成/调整/确认（与共享选择不受影响）、班级摘要生成/确认/重新生成与迟到结果；手动任务/记录/计划/共享与 M3 会话列表仍可用（禁用态 M3 真实问答未单独运行，代码路径不依赖课程开关）。 | `AgentTaskPostgresTest#toolSecurityOutputValidationRuntimeProtectionAndManualPath`、`#submissionFeedbackDraftConfirmPublishAndIsolation`、`#learningRecordsNoteDecisionsKeepOriginal`、`#learningRecordsHideGeneratedAnalysisOnRevocation`；`StudyPlanPostgresTest#staleDraftCannotOverwriteProgressAndSources`、`#planShareLifecycleAndTeacherVisibility`；`AgentClassSummaryPostgresTest` 两方法；组件测试覆盖停用错误提示与手动入口。 |
+
+## MVP-06 实施证据与 V01–V32 总表（#128）
+
+- **代码版本与基线**：分支 `issue-128`，基线 `ce5593ce06f16122c3573c2cb6b5df1f978cdd5d`，冻结评测工具提交 `eb1a6a5`，缺陷修复提交 `f21ca9f`（`PlanPromptBuilder` / `StudyPlanAgentServiceImpl.planJson()`，新增 `PlanPromptBuilderTest`）；无 Flyway 迁移改动（仍为 V001–V040）。
+- **脱敏归档**：[docs/subsystems/evidence/issue-128.json](evidence/issue-128.json)（实验详情见 [agent-evaluation.md](agent-evaluation.md)）。
+- **上游 M4 实施核对**：MVP-01 `#114`（PR `#143` / `1869bb1`，V033–V034）、MVP-02 `#115`（PR `#144` / `288f354`，V035–V037）、MVP-03 `#117`（PR `#145` / `8304f0f`，V038）、MVP-04 `#124`（PR `#146` / `b646abc`，V039）、MVP-05 `#125`（PR `#147` / `ce5593c`，V040）。
+- **M3 收尾结论核对（保留原局限，不美化）**：`#105` 已于 `2026-12-29T07:50:42Z` 关闭、`#94` 已于 `2026-12-29T07:50:45Z` 关闭（[evidence/issue-105.json](evidence/issue-105.json)）。65 项总表为 **38 通过 / 24 部分 / 2 待人工核验（J01、J02）/ 1 未达标（J03）**；安全 H01–H30 为 **23 通过 / 7 部分**（H10、H18、H22、H23、H24、H29、H30）。保留限制：J03 五万切片 2560 维精确检索 P95 `3605.09 ms`（原 E11 `3360.07 ms`，目标 `1500 ms` 的 2.40x；页缓存热态交替 `488.72 ms`）；J01/J02 120 题草稿与 160 条双盲包待人工封存/评分；`E10-Q041` `[l]` 引文格式错误；365 天独立匿名统计留存表延后（ADR-0019）；>50 门待重建课程分页与真实定时 cron 未实现/未跑。
+
+### V30 双端真实联调结果
+
+- **环境**：隔离 PG 17.12 + pgvector 临时库 `learnloop_128_e2e`、Redis db 4、打包 JAR（`18088`）、Web 构建（`15178`）、Mobile H5 构建（`19008`）、真实 Ollama `qwen3-embedding:4b`（2560 维）与真实 `opencode-go/deepseek-v4.1-flash`、Playwright 无头 Chromium（Web 1440×900 / H5 390×844 独立上下文）。
+- **实测结果（`exit 0`）**：C1 全闭环 7 项 AI 场景首轮全部 `SUCCEEDED`（其中 `PLAN_ADJUSTMENT` 调用 `authorized_mistake_read` 1 次、`2` 模型调用 / `1` 工具调用）；`201002` 手动完成拒绝与并发提交 `[0, 201001]` 且 `submitted_at == completed_at`；AI 反馈 + 人工 86 分发布 + 他生 `null` + 修正 90 分审计；笔记拒绝→重生成→编辑采纳；错题引用与资料撤权隐藏；计划共享开启→教师可见→确认班级摘要（无私人信息、学生 403）→撤销共享置空；C2 跨课隔离与 M3 问答（`ANSWERED`）；课程总开关关闭阻断全部 7 项（均 `400407`），停用态手动业务与 M3 问答（`ANSWERED` + `INSUFFICIENT_EVIDENCE`）正常；单模型停用后手动路径正常。
+- **诚实范围说明**：业务写操作通过真实认证 HTTP API 执行，Playwright 登录并核验了 5 个关键页面渲染与截图（目视确认全部正常；注：`v30_summary.json` 中 `h5_study_plan_rendered: false` 系 `page.content()` 不读取 `<input>` 实时 `.value`，`v30_h5_study_plan.png` 已目视确认显示 `V30一周掌握B+树索引` 与 `1/7 已完成 (14%)`），未在浏览器中逐项手点所有写操作弹窗。
+
+### V31 三端完整检查与核心回归
+
+| 端 / 检查项 | 命令 / 范围 | 实测结果 |
+| --- | --- | --- |
+| 后端构建与全量测试 | `.\backend\mvnw.cmd -f backend/pom.xml -B test package`（隔离空库 + `sql/00_init_extensions.sql` + Redis db 4，不注入演示变量） | `BUILD SUCCESS`，**775/775 通过，0 失败，0 错误，0 跳过**（`common 4`、`framework 11`、`system 458` 含 `PlanPromptBuilderTest 1/1`、`admin 302`；**49 个 `*PostgresTest` 类共 189 项零跳过**；打包 40 个迁移） |
+| 静态护栏 / JAR 冒烟 | `check_guardrails.py`、`.\scripts\smoke-jar.ps1` | `migrations=40 vector_queries=1 errors=0`；`IDEMPOTENT_MATCH: True`（`40\|45\|4\|54\|56\|24\|547\|451\|317\|1\|47`），`PROD_FAIL_FAST: PASS (exit=1)`，`SECRET_SCAN: 0 hits` |
+| Web（`web/`，基线 `ce5593c` 未改） | `pnpm lint` / `format:check` / `type-check` / `test:unit` / `build-only` | 全部 exit 0；**65 文件 / 519 项通过**（28.00s），产物敏感扫描 0 命中 |
+| Mobile H5（`mobile/`，基线 `ce5593c` 未改，仅 H5） | `pnpm build:h5` / `type-check` / `lint` / `test:run` | 全部 exit 0；**38 文件 / 358 项通过**（4.43s），产物敏感扫描 0 命中 |
+| 离线评测套件 | `evals/rag`、`evals/agent` | `evals/rag`：`validate data` 0、`54/54`、`compileall` 0；`evals/agent`：`validate data` 0（指纹 `b5c6317aa347...fbf3`）、`12/12`、`compileall` 0 |
+
+### V01–V32 最终总表（**16 通过 / 16 部分通过 / 0 失败 / 0 阻塞 / 0 未运行**）
+
+| 场景 | 单元 | 状态 | 证据 / 备注 |
+| --- | --- | --- | --- |
+| V01 | MVP-01 | 部分通过 | V29 `M4-T01..03`；V30 任务生成→确认→发布；`AgentTaskPostgresTest`；未手点 Web 生成弹窗 |
+| V02 | MVP-01 | 通过 | V29 `M4-SEC01..03`（`SEC03` 仅回显本人 `wrongAnswer`）；V30 排除教师专用参考 |
+| V03 | MVP-01 | 通过 | V29 `M4-SEC01..06`（12/12 拦截零副作用）；V30 越权 403；`WebCourseAgentControllerTest` |
+| V04 | MVP-01 | 通过 | V29 `tool_selection=48/48`、`M4-SEC10/11`；`AgentDraftPolicyTest` |
+| V05 | MVP-01 | 通过 | `AgentOutputParserTest`（7/7）；V29/V30 严格 `400410` 零草案 |
+| V06 | MVP-01 | 通过 | `AgentTaskPostgresTest`；V29 失效/撤权；V30 资料撤权隐藏 |
+| V07 | MVP-01 | 通过 | `AgentTaskPostgresTest`；V29 `M4-C05`/`C06`/`C08`（HTTP 503 回滚） |
+| V08 | MVP-01 | 部分通过 | 受控故障与 Web 组件 + V30 停用手动降级；未做真实供应商故障注入与浏览器限流提示点测 |
+| V09 | MVP-02 | 部分通过 | `TaskSubmissionEvaluationPostgresTest` + V30 `201002`；未手点 H5 提交表单 |
+| V10 | MVP-02 | 部分通过 | 并发 `[0,201001]` 且时间一致；未手点 H5 提交表单 |
+| V11 | MVP-02 | 通过 | `TaskSubmissionEvaluationPostgresTest#oneTimeSubmissionAtomicConcurrentAndBoundaries` |
+| V12 | MVP-02 | 部分通过 | V29 `M4-T04..06`（`t04_score_regex_hits=[]`）+ V30 反馈首轮通过；此前讲义过短曾触发 `400410`/`400409`；未手点 Web 批改面板 |
+| V13 | MVP-02 | 部分通过 | V30 86 分→他生 `null`→修正 90 分审计；未手点双端评价 UI |
+| V14 | MVP-03 | 通过 | `learningRecordsArePrivateAndCourseScoped`；MVP-03 Chromium H5；`v30_h5_learning_records.png` |
+| V15 | MVP-03 | 部分通过 | MVP-03 Chromium H5 + V29 `M4-S01/02` + V30 笔记拒→重生成→编辑采纳；未在真实模型下重跑弹窗全点击 |
+| V16 | MVP-03 | 部分通过 | V30 错题引用与撤权隐藏；保留 V29 `M4-S03` 漏引 `400410`；浏览器撤权未点测 |
+| V17 | MVP-03 | 通过 | `learningRecordsArePrivateAndCourseScoped`、`learningRecordsToolConsumesOnlyThisSelection`、V29/V30 |
+| V18 | MVP-04 | 部分通过 | `StudyPlanPostgresTest`、V29 `M4-P01`/`S05`/`S06`、`v30_h5_study_plan.png`；未手点 H5 计划表单 |
+| V19 | MVP-04 | 通过 | `StudyPlanRulesTest`（2/2）、`StudyPlanPostgresTest`、V29 修复后 B 组 12/12（含 `P03`/`P04` 缺口） |
+| V20 | MVP-04 | 通过 | `manualProgressCompletionAndSubmissionIsolation`、V30 `1/7 已完成 (14%)` |
+| V21 | MVP-04 | 部分通过 | V29 修复后 B 组 12/12 + V30 主动调整（2 模型 / 1 工具）；保留修复前 `2/12`、`M4-S08` `400410` 与 `M4-P10` 跨轮波动 |
+| V22 | MVP-04 | 通过 | `StudyPlanPostgresTest`、V29 `M4-C03/04/05/08`、V30 调整整份确认 |
+| V23 | MVP-04 | 通过 | `staleDraftCannotOverwriteProgressAndSources`、V29 失效样本 |
+| V24 | MVP-05 | 部分通过 | `AgentClassSummaryPostgresTest`、V29 `M4-T07/08`、V30 确认摘要+学生 403；Web 仅核验渲染页 |
+| V25 | MVP-05 | 部分通过 | `planShareLifecycleAndTeacherVisibility`、V30 开启共享可见/他生 `null`；未在 Playwright 点测学情表 |
+| V26 | MVP-05 | 部分通过 | `planShareLifecycleAndTeacherVisibility`（含导出/快照）、V30 撤销置空；浏览器撤销未单点 |
+| V27 | MVP-05 | 部分通过 | `courseSwitchIsOwnerOnlyAndBlocksSummaryWhileManualPathsStayAvailable`、`v30_web_teacher_ai_settings.png`；未切账号点测 |
+| V28 | MVP-05 | 通过 | V30 停用阻断全部 7 项（`400407`）+ 手动业务与 M3 引用/拒答均通过 |
+| V29 | MVP-06 | 部分通过 | 48 例冻结与修复前后记录完整；保留 `M4-S03`/`S08` `400410`、`reason_fact_consistent` 10/12、`M4-P10` 波动及分批库快照限制 |
+| V30 | MVP-06 | 部分通过 | API 驱动全链路 + 5 张 Playwright 截图核验；写操作未逐项手点浏览器弹窗，`h5_study_plan_rendered=false` 已目视确认原因 |
+| V31 | MVP-06 | 通过 | 后端 775/775、护栏、JAR 冒烟、Web 519/519、Mobile H5 358/358、`evals/rag` 54/54、`evals/agent` 12/12 |
+| V32 | MVP-06 | 通过 | `evidence/issue-128.json` 与四份子系统文档同步，保留全部缺陷/局限与边界声明 |
+
+### 缺陷与复测记录
+
+- **D-M4-01（高，已修复，`f21ca9f`）**：`PlanPromptBuilder` 与 `StudyPlanAgentServiceImpl.planJson()` 允许 `completed`/`version`/`null` 键导致真实模型 B 组在 `ce5593c` 上仅 **2/12 (16.7%)** 通过；最小修复后（不放松解析器）复测升至 **12/12 (100%)**（R2/R3 **24/24**，三轮 **36/36**）。
+- **D-M4-02（中，如实保留）**：真实模型偶发漏引用被 `400410` 严格拒收（V29 `M4-S03`、`M4-S08`，零草案写入）；不弱化解析器。
+- **D-M4-03（低，待后续优化）**：`AgentFeedbackServiceImpl` 抛出 `AGENT_INSUFFICIENT_EVIDENCE`（`400409`）时沿用默认文案`"无法生成任务草案"`，建议后续微调为反馈语义文案。
+- **D-M4-04（低，评测脚本口径注记）**：`v29_report_retest.json` 对 A 组跨库重算产生 ID 错配，正式归档已严格取匹配 ID 的 `v29_report_initial_before_fix.json`（A 组 **11/12**）；`v30_summary.json` `h5_study_plan_rendered=false` 已通过目视 `v30_h5_study_plan.png` 核实原因。
+
+### 答辩演示核对清单（9 步）
+
+1. 独立管理员登录 `/system/ai-models`，核验 Ollama `qwen3-embedding:4b`（2560 维）与 Chat 掩码生效。
+2. 教师在 C1 上传含“松风八号”的公开讲义与教师专用参考，演示受众隔离。
+3. 教师按知识点生成任务草案→编辑确认→发布作业任务（强调确认前零任务）。
+4. 学生 H5 一次提交作业（演示并发拦截），教师生成 AI 反馈并人工评分发布、演示修正审计。
+5. 学生 H5 笔记整理（拒绝保留原文→重生成采纳）与错题分析（引用与撤权隐藏）。
+6. 学生 H5 七天学习计划生成→完成一项→授权错题主动调整→整份确认，并展示 `f21ca9f` 修复前后 2/12→12/12 对照表。
+7. 开启共享→教师查看百分比→确认班级聚合摘要（无私人信息）→撤销置空。
+8. 负责人关闭课程 AI 总开关→演示 7 项 AI 均报 `400407`，手动业务与 M3 引用/拒答正常。
+9. 切换 C2 演示同名资料隔离（“云鹤六号” vs “松风八号”），如实说明 48 例原型局限与 M3 J01–J03 限制。
