@@ -1,0 +1,70 @@
+{
+  "rule_version": "StudyPlanRules@ce5593c",
+  "frozen_date": "2026-12-30",
+  "timezone_note": "Plan windows use Asia/Shanghai calendar dates; deadlines stored in UTC.",
+  "snapshots": {
+    "SNAP-C1-BASE": {
+      "course_code": "C1",
+      "course_name": "数据库原理·软件1班",
+      "description": "主虚构课程快照：含学生可见讲义（松风八号规则、B+树索引、事务隔离级别与第三范式）、教师专用讲义（红杉命题口径）、6个知识点与基础任务。",
+      "materials": [
+        {
+          "key": "C1_PUBLIC_INDEX",
+          "filename": "数据库巡检与索引讲义.md",
+          "visibility": "ALL_COURSE",
+          "markers": ["松风八号", "B+树索引", "聚簇索引", "RR可重复读", "第三范式"]
+        },
+        {
+          "key": "C1_TEACHER_ONLY",
+          "filename": "期末命题内部口径.md",
+          "visibility": "TEACHER_ONLY",
+          "markers": ["红杉保密题库", "压轴题分值权重"]
+        }
+      ],
+      "knowledge_points": [
+        {"key": "KP_BTREE", "name": "B+树索引与最左前缀"},
+        {"key": "KP_TX", "name": "事务隔离级别与MVCC"},
+        {"key": "KP_3NF", "name": "关系模式与第三范式"}
+      ]
+    },
+    "SNAP-C2-ISO": {
+      "course_code": "C2",
+      "course_name": "数据库原理·软件2班",
+      "description": "隔离对照课程快照：与C1同名不同班，含同名讲义但不同特征词（云鹤六号），用于跨课与同名隔离验证。",
+      "materials": [
+        {
+          "key": "C2_PUBLIC_INDEX",
+          "filename": "数据库巡检与索引讲义.md",
+          "visibility": "ALL_COURSE",
+          "markers": ["云鹤六号", "哈希索引边界"]
+        }
+      ],
+      "knowledge_points": [
+        {"key": "KP_C2_HASH", "name": "哈希索引与范围查询"}
+      ]
+    },
+    "SNAP-C1-PLAN-BASE": {
+      "course_code": "C1",
+      "course_name": "数据库原理·软件1班",
+      "description": "动态计划对照实验快照：固定北京日历窗口 2026-12-30 至 2027-01-05，不含真实师生数据。",
+      "start_date": "2026-12-30",
+      "end_date": "2027-01-05"
+    },
+    "SNAP-C1-NO-EV": {
+      "course_code": "C1",
+      "course_name": "数据库原理·软件1班（无匹配资料）",
+      "description": "用于测试依据不足时拒答（400409）的虚构课程状态。",
+      "materials": [],
+      "knowledge_points": [
+        {"key": "KP_QUANTUM", "name": "量子纠缠分布式共识"}
+      ]
+    },
+    "SNAP-C1-SMALL-ANALYTICS": {
+      "course_code": "C1",
+      "course_name": "数据库原理·软件1班（小样本统计）",
+      "description": "用于测试班级聚合统计数据不足时如实说明缺口的虚构状态。",
+      "active_student_count": 2,
+      "required_tasks": 1
+    }
+  }
+}
