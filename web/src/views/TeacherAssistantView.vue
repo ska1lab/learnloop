@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   AlertCircle,
@@ -28,6 +28,19 @@ import { useAuthStore } from '@/stores/auth'
 import { COURSE_AGENT_SETTING_PERMISSION, type CourseAgentSetting } from '@/types/agent'
 import { formatCourseRole, formatCourseSemester, type CourseCard } from '@/types/course'
 import { isApiError } from '@/utils/request'
+
+interface ActionCardItem {
+  key: 'tasks' | 'grading' | 'summary'
+  title: string
+  icon: Component
+  badgeLabel: string
+  badgeVariant: 'accent' | 'outline'
+  summary: string
+  buttonLabel: string
+  disabled: boolean
+  testId: string
+  onClick: () => void
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -65,6 +78,9 @@ const selectedCourse = computed(
 )
 const isArchived = computed(() => selectedCourse.value?.status === 'ARCHIVED')
 const canReadAiSetting = computed(() => hasPermission(COURSE_AGENT_SETTING_PERMISSION))
+const isSettingKnown = computed(
+  () => agentSetting.value !== null && !settingLoading.value && !settingError.value,
+)
 const isPlatformAiDisabled = computed(
   () => agentSetting.value !== null && !agentSetting.value.platformAllowed,
 )
@@ -75,10 +91,14 @@ const isCourseAiDisabled = computed(
     !agentSetting.value.enabled,
 )
 const isAiDisabled = computed(() => isPlatformAiDisabled.value || isCourseAiDisabled.value)
-const isAiUsable = computed(() => !isArchived.value && !isAiDisabled.value)
+const isAiUsable = computed(() => !isArchived.value && isSettingKnown.value && !isAiDisabled.value)
 
 const canListTasks = computed(() => hasPermission('course:task:list'))
 const canCreateTask = computed(() => hasPermission('course:task:create'))
+const canEnterTaskCreateOnly = computed(
+  () => !canListTasks.value && canCreateTask.value && !isArchived.value,
+)
+const canEnterTaskFlow = computed(() => canListTasks.value || canEnterTaskCreateOnly.value)
 const canGenerateTaskAi = computed(
   () => canCreateTask.value && hasPermission('course:agent:task:generate'),
 )
@@ -91,16 +111,33 @@ const canGenerateSummaryAi = computed(
   () => canQueryAnalytics.value && hasPermission('course:agent:summary:generate'),
 )
 
+function resolveAiBadge(
+  canUseAi: boolean,
+  fallbackLabel: string,
+): { label: string; variant: 'accent' | 'outline' } {
+  if (isArchived.value) return { label: '只读', variant: 'outline' }
+  if (isAiDisabled.value) return { label: 'AI 停用', variant: 'outline' }
+  if (!canUseAi) return { label: fallbackLabel, variant: 'outline' }
+  if (isAiUsable.value) return { label: 'AI 可用', variant: 'accent' }
+  return { label: '状态待确认', variant: 'outline' }
+}
+
 const taskActionSummary = computed(() => {
+  if (canEnterTaskCreateOnly.value) {
+    return '当前无任务列表权限（course:task:list），但可直接前往新建任务页手动创建草稿。'
+  }
   if (!canListTasks.value) return '缺少查看教学任务权限（course:task:list），暂不可进入。'
   if (isArchived.value) return '课程已归档，进入后仅可只读查看任务列表与历史记录。'
   if (isAiDisabled.value) {
     return 'AI 起草已暂停；仍可进入课程任务页手动新建、编辑和预览发布任务。'
   }
-  if (canGenerateTaskAi.value) {
-    return '进入课程任务页使用「AI 生成任务」或手动创建；确认 AI 草案仅创建草稿，发布需另行确认。'
+  if (!canGenerateTaskAi.value) {
+    return '当前无 AI 任务起草权限，仍可进入课程任务页手动管理与发布任务。'
   }
-  return '当前无 AI 任务起草权限，仍可进入课程任务页手动管理与发布任务。'
+  if (!isSettingKnown.value) {
+    return 'AI 开关状态暂未确认；进入课程任务页后可按实际状态使用 AI 起草或手动创建任务。'
+  }
+  return '进入课程任务页使用「AI 生成任务」或手动创建；确认 AI 草案仅创建草稿，发布需另行确认。'
 })
 
 const gradingActionSummary = computed(() => {
@@ -112,10 +149,13 @@ const gradingActionSummary = computed(() => {
   if (!canGradeTask.value) {
     return '当前无批改权限（course:task:grade），进入后仅可查看已发布任务。'
   }
-  if (canGenerateFeedbackAi.value) {
-    return '进入已发布任务并打开作业型任务的「批改作业」面板，可起草 AI 反馈并由教师人工填分确认。'
+  if (!canGenerateFeedbackAi.value) {
+    return '当前无 AI 反馈权限，进入已发布任务后可手动批改并填分发布评价。'
   }
-  return '当前无 AI 反馈权限，进入已发布任务后可手动批改并填分发布评价。'
+  if (!isSettingKnown.value) {
+    return 'AI 开关状态暂未确认；进入已发布任务后可按实际状态使用 AI 反馈草案或手动评分。'
+  }
+  return '进入已发布任务并打开作业型任务的「批改作业」面板，可起草 AI 反馈并由教师人工填分确认。'
 })
 
 const summaryActionSummary = computed(() => {
@@ -130,10 +170,66 @@ const summaryActionSummary = computed(() => {
   if (isAiDisabled.value) {
     return 'AI 班级摘要生成与待采纳草案确认已暂停；仍可查看实时学情四视图与已采纳摘要。'
   }
-  if (canGenerateSummaryAi.value) {
-    return '进入本课学情「班级摘要」页签，仅只读加载已有摘要与待审草案，不会自动生成。'
+  if (!canGenerateSummaryAi.value) {
+    return '当前无班级摘要权限，进入后可查看本课学情分析四视图。'
   }
-  return '当前无班级摘要权限，进入后可查看本课学情分析四视图。'
+  if (!isSettingKnown.value) {
+    return 'AI 开关状态暂未确认；进入本课学情「班级摘要」页签后仅只读加载已有摘要与待审草案。'
+  }
+  return '进入本课学情「班级摘要」页签，仅只读加载已有摘要与待审草案，不会自动生成。'
+})
+
+const actionCards = computed<ActionCardItem[]>(() => {
+  const taskBadge = !canEnterTaskFlow.value
+    ? { label: '无权限', variant: 'outline' as const }
+    : canEnterTaskCreateOnly.value
+      ? { label: '仅新建', variant: 'outline' as const }
+      : resolveAiBadge(canGenerateTaskAi.value, '仅手动')
+  const gradingBadge = !canListTasks.value
+    ? { label: '无权限', variant: 'outline' as const }
+    : resolveAiBadge(canGenerateFeedbackAi.value, '仅手动')
+  const summaryBadge = !canQueryAnalytics.value
+    ? { label: '无权限', variant: 'outline' as const }
+    : resolveAiBadge(canGenerateSummaryAi.value, '仅学情')
+
+  return [
+    {
+      key: 'tasks',
+      title: '任务起草与管理',
+      icon: ListChecks,
+      badgeLabel: taskBadge.label,
+      badgeVariant: taskBadge.variant,
+      summary: taskActionSummary.value,
+      buttonLabel: canEnterTaskCreateOnly.value ? '新建教学任务' : '进入教学任务',
+      disabled: !canEnterTaskFlow.value,
+      testId: 'assistant-action-tasks',
+      onClick: openCourseTasks,
+    },
+    {
+      key: 'grading',
+      title: '作业批改与反馈',
+      icon: ClipboardCheck,
+      badgeLabel: gradingBadge.label,
+      badgeVariant: gradingBadge.variant,
+      summary: gradingActionSummary.value,
+      buttonLabel: '前往已发布任务',
+      disabled: !canListTasks.value,
+      testId: 'assistant-action-grading',
+      onClick: openCourseGrading,
+    },
+    {
+      key: 'summary',
+      title: '班级学情摘要',
+      icon: BarChart3,
+      badgeLabel: summaryBadge.label,
+      badgeVariant: summaryBadge.variant,
+      summary: summaryActionSummary.value,
+      buttonLabel: canGenerateSummaryAi.value ? '进入班级摘要' : '进入学情分析',
+      disabled: !canQueryAnalytics.value,
+      testId: 'assistant-action-summary',
+      onClick: openCourseSummary,
+    },
+  ]
 })
 
 function resetSettingState() {
@@ -156,7 +252,6 @@ async function loadCourseAgentSetting(courseId: string) {
     agentSetting.value = res
   } catch (err) {
     if (seq !== settingSeq || selectedCourseId.value !== courseId || stamp !== authKey.value) return
-    if (isApiError(err) && err.kind === 'canceled') return
     if (isApiError(err) && err.kind === 'forbidden') {
       settingForbidden.value = true
       settingError.value = err.message || '当前账号无权查看该课程的 AI 开关状态，请刷新课程列表。'
@@ -215,12 +310,13 @@ async function loadCourses(mode: 'first' | 'more' = 'first') {
         const onlyCourseId = res.list[0]!.id
         selectedCourseId.value = onlyCourseId
         void loadCourseAgentSetting(onlyCourseId)
-      } else if (
-        selectedCourseId.value &&
-        !courses.value.some((item) => item.id === selectedCourseId.value)
-      ) {
-        selectedCourseId.value = ''
-        resetSettingState()
+      } else if (selectedCourseId.value) {
+        if (courses.value.some((item) => item.id === selectedCourseId.value)) {
+          void loadCourseAgentSetting(selectedCourseId.value)
+        } else {
+          selectedCourseId.value = ''
+          resetSettingState()
+        }
       }
     }
   } catch (err) {
@@ -246,7 +342,14 @@ function retryCourses() {
 }
 
 function openCourseTasks() {
-  if (!selectedCourse.value || !canListTasks.value) return
+  if (!selectedCourse.value || !canEnterTaskFlow.value) return
+  if (canEnterTaskCreateOnly.value) {
+    void router.push({
+      name: ROUTE_NAMES.courseTaskNew,
+      params: { courseId: selectedCourse.value.id },
+    })
+    return
+  }
   void router.push({
     name: ROUTE_NAMES.courseTasks,
     params: { courseId: selectedCourse.value.id },
@@ -315,7 +418,14 @@ onBeforeUnmount(() => {
           先选择一门授权授课课程，再进入课程内完成任务起草、作业批改与班级学情摘要的人工确认。
         </p>
       </div>
-      <Button type="button" variant="outline" size="sm" :disabled="loading" @click="loadCourses()">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        :disabled="loading"
+        data-testid="assistant-refresh-courses"
+        @click="loadCourses()"
+      >
         <RefreshCw :class="loading ? 'animate-spin' : ''" />
         <span>刷新课程</span>
       </Button>
@@ -457,6 +567,7 @@ onBeforeUnmount(() => {
               type="button"
               variant="outline"
               size="sm"
+              data-testid="assistant-setting-retry"
               @click="loadCourseAgentSetting(selectedCourse.id)"
             >
               重试
@@ -502,26 +613,19 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="grid gap-4 md:grid-cols-3">
-          <Card class="flex flex-col justify-between">
+          <Card v-for="card in actionCards" :key="card.key" class="flex flex-col justify-between">
             <CardHeader class="pb-3">
               <div class="flex items-center justify-between gap-2">
                 <CardTitle class="flex items-center gap-2 text-base">
-                  <ListChecks class="size-4 text-primary" />
-                  <span>任务起草与管理</span>
+                  <component :is="card.icon" class="size-4 text-primary" />
+                  <span>{{ card.title }}</span>
                 </CardTitle>
-                <Badge v-if="!canListTasks" variant="outline" class="text-[11px]">无权限</Badge>
-                <Badge v-else-if="isArchived" variant="outline" class="text-[11px]">只读</Badge>
-                <Badge
-                  v-else-if="isAiUsable && canGenerateTaskAi"
-                  variant="accent"
-                  class="text-[11px]"
-                >
-                  AI 可用
+                <Badge :variant="card.badgeVariant" class="text-[11px]">
+                  {{ card.badgeLabel }}
                 </Badge>
-                <Badge v-else variant="outline" class="text-[11px]">仅手动</Badge>
               </div>
               <CardDescription class="leading-relaxed">
-                {{ taskActionSummary }}
+                {{ card.summary }}
               </CardDescription>
             </CardHeader>
             <CardContent class="pt-0">
@@ -530,89 +634,11 @@ onBeforeUnmount(() => {
                 variant="outline"
                 size="sm"
                 class="w-full"
-                :disabled="!canListTasks"
-                data-testid="assistant-action-tasks"
-                @click="openCourseTasks"
+                :disabled="card.disabled"
+                :data-testid="card.testId"
+                @click="card.onClick"
               >
-                <span>进入教学任务</span>
-                <ArrowRight class="size-3.5" />
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card class="flex flex-col justify-between">
-            <CardHeader class="pb-3">
-              <div class="flex items-center justify-between gap-2">
-                <CardTitle class="flex items-center gap-2 text-base">
-                  <ClipboardCheck class="size-4 text-primary" />
-                  <span>作业批改与反馈</span>
-                </CardTitle>
-                <Badge v-if="!canListTasks" variant="outline" class="text-[11px]">无权限</Badge>
-                <Badge v-else-if="isArchived" variant="outline" class="text-[11px]">只读</Badge>
-                <Badge
-                  v-else-if="isAiUsable && canGenerateFeedbackAi"
-                  variant="accent"
-                  class="text-[11px]"
-                >
-                  AI 可用
-                </Badge>
-                <Badge v-else variant="outline" class="text-[11px]">仅手动</Badge>
-              </div>
-              <CardDescription class="leading-relaxed">
-                {{ gradingActionSummary }}
-              </CardDescription>
-            </CardHeader>
-            <CardContent class="pt-0">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="w-full"
-                :disabled="!canListTasks"
-                data-testid="assistant-action-grading"
-                @click="openCourseGrading"
-              >
-                <span>前往已发布任务</span>
-                <ArrowRight class="size-3.5" />
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card class="flex flex-col justify-between">
-            <CardHeader class="pb-3">
-              <div class="flex items-center justify-between gap-2">
-                <CardTitle class="flex items-center gap-2 text-base">
-                  <BarChart3 class="size-4 text-primary" />
-                  <span>班级学情摘要</span>
-                </CardTitle>
-                <Badge v-if="!canQueryAnalytics" variant="outline" class="text-[11px]"
-                  >无权限</Badge
-                >
-                <Badge v-else-if="isArchived" variant="outline" class="text-[11px]">只读</Badge>
-                <Badge
-                  v-else-if="isAiUsable && canGenerateSummaryAi"
-                  variant="accent"
-                  class="text-[11px]"
-                >
-                  AI 可用
-                </Badge>
-                <Badge v-else variant="outline" class="text-[11px]">仅学情</Badge>
-              </div>
-              <CardDescription class="leading-relaxed">
-                {{ summaryActionSummary }}
-              </CardDescription>
-            </CardHeader>
-            <CardContent class="pt-0">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="w-full"
-                :disabled="!canQueryAnalytics"
-                data-testid="assistant-action-summary"
-                @click="openCourseSummary"
-              >
-                <span>{{ canGenerateSummaryAi ? '进入班级摘要' : '进入学情分析' }}</span>
+                <span>{{ card.buttonLabel }}</span>
                 <ArrowRight class="size-3.5" />
               </Button>
             </CardContent>

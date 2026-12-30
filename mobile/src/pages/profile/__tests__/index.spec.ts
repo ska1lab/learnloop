@@ -247,6 +247,30 @@ describe('mobile profile learning entries (M5.1 1A)', () => {
     expect(container.querySelector('[data-testid="profile-courses-more"]')).toBeNull()
   })
 
+  it('clears cached page-1 courses when load-more fails with 403', async () => {
+    seedAuth()
+    const firstPage = Array.from({ length: 50 }, (_, i) => makeCourse(String(i + 1), 'ONGOING'))
+    mockedCourses
+      .mockResolvedValueOnce({ list: firstPage, total: 51 })
+      .mockRejectedValueOnce(createHttpError({
+        type: HttpErrorType.Auth,
+        message: '无权访问课程列表',
+        statusCode: 403,
+        code: 403,
+      }))
+    mountPage()
+    await flush()
+
+    ;(container.querySelector('[data-testid="profile-entry-note"]') as HTMLElement).click()
+    await flush()
+    expect(container.querySelectorAll('[data-testid^="profile-course-option-"]')).toHaveLength(50)
+
+    ;(container.querySelector('[data-testid="profile-courses-more"]') as HTMLElement).click()
+    await flush()
+    expect(container.querySelector('[data-testid="profile-courses-error"]')?.textContent).toContain('无权访问')
+    expect(container.querySelectorAll('[data-testid^="profile-course-option-"]')).toHaveLength(0)
+  })
+
   it('clears stale courses and shows explicit error on missing permission or API failure', async () => {
     const auth = seedAuth(['course:record:manage'])
     mountPage()

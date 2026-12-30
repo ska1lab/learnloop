@@ -112,8 +112,6 @@ const sortedCourses = computed(() => {
   return [...ongoing, ...archived]
 })
 
-const hasPermissionForCourses = computed(() => canListCourses.value)
-
 function authStamp(): string {
   return `${authStore.loginEpoch}:${authStore.user?.id ?? ''}:${authStore.isAuthenticated ? 'in' : 'out'}`
 }
@@ -153,7 +151,7 @@ async function fetchCoursesForPicker(mode: 'first' | 'more' = 'first') {
   const target = activeTarget.value
   if (!target)
     return
-  if (!hasPermissionForCourses.value) {
+  if (!canListCourses.value) {
     pickerSeq += 1
     resetPickerCourses()
     coursesError.value = '当前账号暂无查看课程列表的权限，请联系管理员核对权限。'
@@ -200,10 +198,16 @@ async function fetchCoursesForPicker(mode: 'first' | 'more' = 'first') {
   catch (err) {
     if (!isCurrent())
       return
-    coursesRetryMode.value = loadMore ? 'more' : 'first'
-    if (!loadMore) {
+    const statusOrCode = (err as { statusCode?: number, code?: number }) ?? {}
+    const authLost = statusOrCode.statusCode === 401
+      || statusOrCode.statusCode === 403
+      || statusOrCode.code === 401
+      || statusOrCode.code === 403
+    coursesRetryMode.value = loadMore && !authLost ? 'more' : 'first'
+    if (!loadMore || authLost) {
       courses.value = []
       coursesTotal.value = 0
+      coursesPage.value = 1
     }
     coursesError.value = err instanceof Error && err.message ? err.message : '加载课程列表失败，请重试'
   }
@@ -472,7 +476,7 @@ function handleLogout() {
             {{ coursesError }}
           </view>
           <button
-            v-if="hasPermissionForCourses"
+            v-if="canListCourses"
             class="m-0 mt-3 h-36px w-full border border-[#cfd8d4] rounded-10px bg-white text-13px text-[#17211f]"
             data-testid="profile-courses-retry"
             @click="retryPickerCourses"

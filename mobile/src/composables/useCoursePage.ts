@@ -2,7 +2,7 @@ import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { watch } from 'vue'
 import { useRoute } from 'vue-router'
 
-function readId(value: unknown) {
+export function readId(value: unknown) {
   if (typeof value !== 'string')
     return ''
   try {

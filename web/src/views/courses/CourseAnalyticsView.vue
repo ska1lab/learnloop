@@ -474,6 +474,16 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => route.query.tab,
+  (raw) => {
+    if (!courseId.value || raw === undefined) return
+    const nextTab = parseAnalyticsTabQuery(raw)
+    if (nextTab === activeTab.value) return
+    switchTab(nextTab)
+  },
+)
+
 onBeforeUnmount(() => {
   abortController?.abort()
   abortController = null

@@ -383,6 +383,18 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => route.query.status,
+  (raw) => {
+    if (!courseId.value || raw === undefined) return
+    const nextStatus = parseTaskStatusQuery(raw)
+    if (nextStatus === statusTab.value) return
+    statusTab.value = nextStatus
+    pageNo.value = 1
+    loadTasks()
+  },
+)
+
 onBeforeUnmount(() => {
   abortController?.abort()
   loadSeq += 1

@@ -4,7 +4,7 @@ import type { LearningRecord, RecordDraft, RecordForm, RecordSummary } from '@/a
 import { computed, ref, watch } from 'vue'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { learningRecords } from '@/api/learningRecords'
-import { useCoursePage } from '@/composables/useCoursePage'
+import { readId, useCoursePage } from '@/composables/useCoursePage'
 import { useAuthStore } from '@/store/auth'
 
 definePage({ style: { navigationBarTitleText: '学习记录' } })
@@ -21,6 +21,7 @@ const current = ref<LearningRecord>()
 const draft = ref<RecordDraft>()
 const editing = ref(false)
 const busy = ref(false)
+const loaded = ref(false)
 const readOnly = ref(true)
 const error = ref('')
 const form = ref<RecordForm>(empty())
@@ -30,14 +31,7 @@ const api = computed(() => learningRecords(courseId.value))
 let epoch = 0
 
 function parseRecordTab(value: unknown): RecordForm['type'] {
-  if (typeof value !== 'string')
-    return 'NOTE'
-  try {
-    return decodeURIComponent(value).trim().toUpperCase() === 'MISTAKE' ? 'MISTAKE' : 'NOTE'
-  }
-  catch {
-    return 'NOTE'
-  }
+  return readId(value).toUpperCase() === 'MISTAKE' ? 'MISTAKE' : 'NOTE'
 }
 
 function empty(): RecordForm {
@@ -55,6 +49,7 @@ function clear() {
   epoch++
   generating.value = false
   busy.value = false
+  loaded.value = false
   rows.value = []
   points.value = []
   readOnly.value = true
@@ -93,6 +88,7 @@ async function refresh() {
   await run(() => api.value.list(), (records) => {
     rows.value = records.items
     readOnly.value = records.readOnly
+    loaded.value = true
   }, true)
   if (error.value || !auth.user?.permissions?.includes('course:knowledge:list'))
     return
@@ -221,7 +217,7 @@ function choosePoint(event: { detail: { value: string | number } }) {
     <view v-if="error" class="mb-3 text-[#a23c26]" role="alert" data-testid="records-error">
       {{ error }}
     </view>
-    <view v-if="readOnly && !busy && !error" class="mb-3 rounded-10px bg-[#f7f8f6] p-3 text-12px text-[#5a6663]" data-testid="records-readonly">
+    <view v-if="loaded && readOnly && !busy && !error" class="mb-3 rounded-10px bg-[#f7f8f6] p-3 text-12px text-[#5a6663]" data-testid="records-readonly">
       当前课程已归档或不可编辑，学习记录仅可查看。
     </view>
     <template v-if="!editing">

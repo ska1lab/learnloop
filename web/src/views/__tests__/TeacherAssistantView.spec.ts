@@ -127,6 +127,11 @@ describe('TeacherAssistantView (M5.1 1B)', () => {
           component: { template: '<div data-testid="course-tasks-page">tasks</div>' },
         },
         {
+          path: '/courses/:courseId/tasks/new',
+          name: ROUTE_NAMES.courseTaskNew,
+          component: { template: '<div data-testid="course-task-new-page">task-new</div>' },
+        },
+        {
           path: '/courses/:courseId/analytics',
           name: ROUTE_NAMES.courseAnalytics,
           component: { template: '<div data-testid="course-analytics-page">analytics</div>' },
@@ -373,5 +378,53 @@ describe('TeacherAssistantView (M5.1 1B)', () => {
     await flushAsync()
     expect(mockedCourses).toHaveBeenNthCalledWith(2, { pageNo: 2, pageSize: 50 })
     expect(container.querySelector('[data-testid="assistant-course-51"]')).not.toBeNull()
+  })
+
+  it('fails closed on AI badge when setting is loading, forbidden, or skipped and refreshes setting on course refresh', async () => {
+    const pending = deferred<CourseAgentSetting>()
+    mockedCourses.mockResolvedValue({ list: [makeCourse()], total: 1 })
+    mockedSetting.mockReturnValueOnce(pending.promise)
+    await mountView()
+
+    // While loading, must NOT claim AI 可用
+    expect(container.querySelector('[data-testid="assistant-setting-loading"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('AI 可用')
+    expect(container.textContent).toContain('状态待确认')
+
+    // When resolved enabled, shows AI 可用
+    pending.resolve(makeSetting({ enabled: true, platformAllowed: true }))
+    await flushAsync()
+    expect(container.textContent).toContain('AI 可用')
+
+    // Clicking 刷新课程 re-fetches agentSetting for retained course
+    mockedSetting.mockRejectedValueOnce(
+      new ApiError({ kind: 'forbidden', message: '无权查看', code: 403, httpStatus: 403 }),
+    )
+    ;(
+      container.querySelector('[data-testid="assistant-refresh-courses"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    expect(mockedSetting).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[data-testid="assistant-setting-error"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('AI 可用')
+  })
+
+  it('keeps manual create-task route accessible when teacher has course:task:create without list permission', async () => {
+    mockedCourses.mockResolvedValue({ list: [makeCourse()], total: 1 })
+    const { router } = await mountView('/agent-teacher', [
+      'course:course:list',
+      'course:course:query',
+      'course:task:create',
+    ])
+
+    const taskBtn = container.querySelector(
+      '[data-testid="assistant-action-tasks"]',
+    ) as HTMLButtonElement
+    expect(taskBtn.disabled).toBe(false)
+    expect(taskBtn.textContent).toContain('新建教学任务')
+    taskBtn.click()
+    await flushAsync()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courseTaskNew)
+    expect(router.currentRoute.value.params.courseId).toBe('101')
   })
 })

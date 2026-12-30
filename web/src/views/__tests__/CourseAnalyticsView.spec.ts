@@ -1810,6 +1810,19 @@ describe('CourseAnalyticsView', () => {
     expect(summaryTab?.getAttribute('aria-selected')).toBe('true')
     expect(fetchCourseAnalyticsOverviewApi).not.toHaveBeenCalled()
 
+    vi.mocked(fetchCourseAnalyticsTasksApi).mockResolvedValue(makeTaskPage())
+    await router.push('/courses/10/analytics?tab=tasks')
+    await flushAsync()
+    const tasksTab = container.querySelector(
+      '[data-testid="analytics-tab-tasks"]',
+    ) as HTMLButtonElement | null
+    expect(tasksTab?.getAttribute('aria-selected')).toBe('true')
+    expect(fetchCourseAnalyticsTasksApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ pageNo: 1 }),
+      expect.objectContaining({ snapshotId: null }),
+    )
+
     await router.push('/courses/20/analytics?tab=invalid')
     await flushAsync()
     const overviewTab = container.querySelector(

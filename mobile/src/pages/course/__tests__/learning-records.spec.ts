@@ -13,11 +13,17 @@ const routeState = vi.hoisted(() => ({
 }))
 vi.mock('@/api/learningRecords', () => ({ learningRecords: () => api }))
 vi.mock('@/api/courseKnowledge', () => ({ fetchMobileKnowledgeTreeApi: vi.fn().mockRejectedValue({ code: 403 }) }))
-vi.mock('@/composables/useCoursePage', () => ({ useCoursePage: (_key: unknown, set: (id: string, resourceId: string, query?: Record<string, unknown>) => void) => {
-  routeState.onSet = set
-  set(routeState.courseId, '', routeState.tab === undefined ? {} : { tab: routeState.tab })
-  return () => true
-} }))
+vi.mock('@/composables/useCoursePage', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/composables/useCoursePage')>()
+  return {
+    ...actual,
+    useCoursePage: (_key: unknown, set: (id: string, resourceId: string, query?: Record<string, unknown>) => void) => {
+      routeState.onSet = set
+      set(routeState.courseId, '', routeState.tab === undefined ? {} : { tab: routeState.tab })
+      return () => true
+    },
+  }
+})
 
 let scope: ReturnType<typeof effectScope>
 afterEach(() => {
@@ -45,8 +51,10 @@ it('applies tab query whitelist, enforces archived read-only, and clears stale c
   const app = createSSRApp(Records).provide(ssrContextKey, {})
   const page = scope.run(() => app.runWithContext(() => (Records as any).setup({}, { expose: vi.fn() })))
   expect(page.tab.value).toBe('MISTAKE')
+  expect(page.loaded.value).toBe(false)
 
   await page.refresh()
+  expect(page.loaded.value).toBe(true)
   expect(page.readOnly.value).toBe(true)
   expect(page.visibleRows.value).toHaveLength(1)
   expect(page.visibleRows.value[0].id).toBe('m1')

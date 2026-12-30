@@ -659,6 +659,15 @@ describe('CourseTasksView', () => {
     )
 
     vi.mocked(fetchCourseTasksApi).mockClear()
+    await router.push('/courses/10/tasks?status=DRAFT')
+    await flushAsync()
+    expect(fetchCourseTasksApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ status: 'DRAFT' }),
+      expect.any(AbortSignal),
+    )
+
+    vi.mocked(fetchCourseTasksApi).mockClear()
     await router.push('/courses/20/tasks?status=INVALID')
     await flushAsync()
     expect(fetchCourseTasksApi).toHaveBeenCalledWith(

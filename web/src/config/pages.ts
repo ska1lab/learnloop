@@ -280,8 +280,6 @@ export const APP_PAGES = {
     allowedUserTypes: ['teacher'],
     allPermissions: ['course:course:list', 'course:course:query'],
     anyPermission: TEACHER_ASSISTANT_PERMISSIONS,
-    constraint: '已取消跨课程集中确认队列，人工确认均收敛至各授权课程内部页面',
-    summary: '旧地址重定向至教师助手引导页。',
   },
   [ROUTE_NAMES.systemUsers]: {
     path: 'system/users',
