@@ -323,7 +323,8 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
             }
             if ("insufficient".equals(parsed.action())) {
                 failRun(state, "REFUSED", "INSUFFICIENT_EVIDENCE", null,
-                        new ServiceException(AGENT_INSUFFICIENT_EVIDENCE));
+                        new ServiceException(AGENT_INSUFFICIENT_EVIDENCE,
+                                "当前课程事实依据不足，无法生成学习计划建议"));
             }
             if ("tool".equals(parsed.action())) {
                 var toolAction = parsed.tool();
