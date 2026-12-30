@@ -65,6 +65,8 @@ public class AgentAccessGuard {
     private final KnowledgePointMapper knowledgePointMapper;
     private final Clock clock;
 
+    public static final Set<CourseStatus> ONGOING_ONLY = Set.of(CourseStatus.ONGOING);
+
     public AgentPrincipal requireTeacher(LoginUser actor,
                                          Long courseId,
                                          String permissionCode,
@@ -78,8 +80,7 @@ public class AgentAccessGuard {
                 meta,
                 requestPath);
         verifySessionAndPermission(actor, context.course(), permissionCode, action, meta, requestPath);
-        return new AgentPrincipal(actor.getUserId(), courseId, context.member().getMemberRole(),
-                actor.getSessionId(), actor.getClientType(), context.owner(), context.member().getJoinedAt());
+        return principal(actor, courseId, context);
     }
 
     public AgentPrincipal requireTeacherWithPermissions(LoginUser actor,
@@ -88,21 +89,27 @@ public class AgentAccessGuard {
                                                         String action,
                                                         HttpRequestMeta meta,
                                                         String requestPath) {
-        if (permissionCodes == null || permissionCodes.isEmpty()) {
-            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-        }
-        AgentPrincipal principal = requireTeacher(actor, courseId, permissionCodes.get(0), action, meta, requestPath);
-        for (int i = 1; i < permissionCodes.size(); i++) {
-            String code = permissionCodes.get(i);
-            if (code != null && !code.isBlank() && !hasPermission(actor.getUserId(), code)) {
-                courseAccessService.recordAccessDenied(new CourseAccessDeniedInTxException(
-                        actor.getUserId(), actor.getSessionId(), actor.getClientType(),
-                        meta != null ? meta.clientIp() : null, courseId, null,
-                        action, CourseAccessService.REASON_PERMISSION_REVOKED, requestPath, null));
-                throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-            }
-        }
-        return principal;
+        return requireTeacherWithPermissions(actor, courseId, permissionCodes, WRITABLE, action, meta, requestPath);
+    }
+
+    public AgentPrincipal requireTeacherWithPermissions(LoginUser actor,
+                                                        Long courseId,
+                                                        List<String> permissionCodes,
+                                                        Set<CourseStatus> allowedStatuses,
+                                                        String action,
+                                                        HttpRequestMeta meta,
+                                                        String requestPath) {
+        requirePermissionList(permissionCodes);
+        CourseAccessContext context = courseAccessService.requireAccess(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.TEACHER, false, allowedStatuses, action),
+                meta,
+                requestPath);
+        verifySessionAndPermission(actor, context.course(), permissionCodes.get(0), action, meta, requestPath);
+        verifyAdditionalPermissions(actor, courseId, context.course().getCourseNo(), permissionCodes,
+                action, meta, requestPath);
+        return principal(actor, courseId, context);
     }
 
     /**
@@ -114,9 +121,7 @@ public class AgentAccessGuard {
                                                String action,
                                                HttpRequestMeta meta,
                                                String requestPath) {
-        if (permissionCodes == null || permissionCodes.isEmpty()) {
-            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-        }
+        requirePermissionList(permissionCodes);
         CourseAccessContext context = courseAccessService.requireAccess(
                 actor,
                 courseId,
@@ -124,18 +129,9 @@ public class AgentAccessGuard {
                 meta,
                 requestPath);
         verifySessionAndPermission(actor, context.course(), permissionCodes.get(0), action, meta, requestPath);
-        for (int i = 1; i < permissionCodes.size(); i++) {
-            String code = permissionCodes.get(i);
-            if (code != null && !code.isBlank() && !hasPermission(actor.getUserId(), code)) {
-                courseAccessService.recordAccessDenied(new CourseAccessDeniedInTxException(
-                        actor.getUserId(), actor.getSessionId(), actor.getClientType(),
-                        meta != null ? meta.clientIp() : null, courseId, context.course().getCourseNo(),
-                        action, CourseAccessService.REASON_PERMISSION_REVOKED, requestPath, null));
-                throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
-            }
-        }
-        return new AgentPrincipal(actor.getUserId(), courseId, context.member().getMemberRole(),
-                actor.getSessionId(), actor.getClientType(), context.owner(), context.member().getJoinedAt());
+        verifyAdditionalPermissions(actor, courseId, context.course().getCourseNo(), permissionCodes,
+                action, meta, requestPath);
+        return principal(actor, courseId, context);
     }
 
     public CourseAccessContext lockTeacherInTx(LoginUser actor,
@@ -144,17 +140,52 @@ public class AgentAccessGuard {
                                                List<String> permissionCodes,
                                                HttpRequestMeta meta,
                                                String requestPath) {
+        return lockTeacherInTx(actor, courseId, action, permissionCodes, WRITABLE, meta, requestPath);
+    }
+
+    public CourseAccessContext lockTeacherInTx(LoginUser actor,
+                                               Long courseId,
+                                               String action,
+                                               List<String> permissionCodes,
+                                               Set<CourseStatus> allowedStatuses,
+                                               HttpRequestMeta meta,
+                                               String requestPath) {
+        return lockTeacherAccessInTx(actor, courseId, action, permissionCodes, false, allowedStatuses, meta, requestPath);
+    }
+
+    /**
+     * 仅当前课程负责人在事务内加锁并复核操作权限（用于课程 AI 总开关）。
+     */
+    public CourseAccessContext lockTeacherOwnerInTx(LoginUser actor,
+                                                    Long courseId,
+                                                    String action,
+                                                    String permissionCode,
+                                                    HttpRequestMeta meta,
+                                                    String requestPath) {
+        List<String> permissions = permissionCode == null || permissionCode.isBlank()
+                ? List.of() : List.of(permissionCode);
+        return lockTeacherAccessInTx(actor, courseId, action, permissions, true, WRITABLE, meta, requestPath);
+    }
+
+    private CourseAccessContext lockTeacherAccessInTx(LoginUser actor,
+                                                      Long courseId,
+                                                      String action,
+                                                      List<String> permissionCodes,
+                                                      boolean ownerOnly,
+                                                      Set<CourseStatus> allowedStatuses,
+                                                      HttpRequestMeta meta,
+                                                      String requestPath) {
         String primary = (permissionCodes == null || permissionCodes.isEmpty()) ? null : permissionCodes.get(0);
         CourseAccessContext context = courseAccessService.lockAndRequireAccessInTx(
                 actor,
                 courseId,
-                new CourseAccessRequirement(CourseMemberRole.TEACHER, false, WRITABLE, action),
+                new CourseAccessRequirement(CourseMemberRole.TEACHER, ownerOnly, allowedStatuses, action),
                 primary,
                 meta,
                 requestPath);
         if (permissionCodes != null) {
             for (String permission : permissionCodes) {
-                if (!hasPermission(actor.getUserId(), permission)) {
+                if (permission != null && !permission.isBlank() && !hasPermission(actor.getUserId(), permission)) {
                     throw new CourseAccessDeniedInTxException(
                             actor.getUserId(),
                             actor.getSessionId(),
@@ -172,29 +203,34 @@ public class AgentAccessGuard {
         return context;
     }
 
-    /**
-     * 仅当前课程负责人在事务内加锁并复核操作权限（用于课程 AI 总开关）。
-     */
-    public CourseAccessContext lockTeacherOwnerInTx(LoginUser actor,
-                                                    Long courseId,
-                                                    String action,
-                                                    String permissionCode,
-                                                    HttpRequestMeta meta,
-                                                    String requestPath) {
-        CourseAccessContext context = courseAccessService.lockAndRequireAccessInTx(
-                actor,
-                courseId,
-                new CourseAccessRequirement(CourseMemberRole.TEACHER, true, WRITABLE, action),
-                permissionCode,
-                meta,
-                requestPath);
-        if (permissionCode != null && !permissionCode.isBlank() && !hasPermission(actor.getUserId(), permissionCode)) {
-            throw new CourseAccessDeniedInTxException(
-                    actor.getUserId(), actor.getSessionId(), actor.getClientType(),
-                    meta != null ? meta.clientIp() : null, courseId, context.course().getCourseNo(),
-                    action, CourseAccessService.REASON_PERMISSION_REVOKED, requestPath, null);
+    private static void requirePermissionList(List<String> permissionCodes) {
+        if (permissionCodes == null || permissionCodes.isEmpty()) {
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
         }
-        return context;
+    }
+
+    private void verifyAdditionalPermissions(LoginUser actor,
+                                             Long courseId,
+                                             String courseNo,
+                                             List<String> permissionCodes,
+                                             String action,
+                                             HttpRequestMeta meta,
+                                             String requestPath) {
+        for (int i = 1; i < permissionCodes.size(); i++) {
+            String code = permissionCodes.get(i);
+            if (code != null && !code.isBlank() && !hasPermission(actor.getUserId(), code)) {
+                courseAccessService.recordAccessDenied(new CourseAccessDeniedInTxException(
+                        actor.getUserId(), actor.getSessionId(), actor.getClientType(),
+                        meta != null ? meta.clientIp() : null, courseId, courseNo,
+                        action, CourseAccessService.REASON_PERMISSION_REVOKED, requestPath, null));
+                throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+            }
+        }
+    }
+
+    private static AgentPrincipal principal(LoginUser actor, Long courseId, CourseAccessContext context) {
+        return new AgentPrincipal(actor.getUserId(), courseId, context.member().getMemberRole(),
+                actor.getSessionId(), actor.getClientType(), context.owner(), context.member().getJoinedAt());
     }
 
     public boolean hasPermission(Long userId, String permissionCode) {

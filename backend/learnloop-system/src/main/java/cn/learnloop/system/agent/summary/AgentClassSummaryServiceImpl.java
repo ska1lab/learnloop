@@ -91,9 +91,6 @@ public class AgentClassSummaryServiceImpl implements IClassSummaryAgentService {
     private record ConfirmTxResult(ClassSummaryDecisionVO decision, TxFailure failure) {
     }
 
-    private record TxResult(ClassSummaryDraft draft, TxFailure failure) {
-    }
-
     private record RegenerateResult(boolean regenerated, TxFailure failure) {
     }
 
@@ -128,7 +125,7 @@ public class AgentClassSummaryServiceImpl implements IClassSummaryAgentService {
     public ClassSummaryDraftVO generate(SummaryRequest r) {
         requireRequest(r);
         AgentPrincipal principal = accessGuard.requireTeacherWithPermissions(
-                r.actor(), r.courseId(), summaryPermissions(),
+                r.actor(), r.courseId(), summaryPermissions(), AgentAccessGuard.ONGOING_ONLY,
                 "GENERATE_CLASS_SUMMARY", r.meta(), r.path());
         AgentProfile profile = profileRegistry.resolve(principal.memberRole(), AgentScene.CLASS_SUMMARY);
         if (profile == null) {
@@ -256,7 +253,7 @@ public class AgentClassSummaryServiceImpl implements IClassSummaryAgentService {
             saved = tx.execute(status -> {
                 CourseAccessContext ctx = accessGuard.lockTeacherInTx(
                         r.actor(), r.courseId(), "GENERATE_CLASS_SUMMARY",
-                        summaryPermissions(), r.meta(), r.path());
+                        summaryPermissions(), AgentAccessGuard.ONGOING_ONLY, r.meta(), r.path());
                 if (!switchService.isEnabled(r.courseId())) {
                     throw new PersistFailure("COURSE_DISABLED", null,
                             new ServiceException(AgentErrorCodeConstants.AGENT_DISABLED));
@@ -341,7 +338,7 @@ public class AgentClassSummaryServiceImpl implements IClassSummaryAgentService {
     private ConfirmTxResult confirmInTx(SummaryRequest r, Long draftId, String summary) {
         CourseAccessContext ctx = accessGuard.lockTeacherInTx(
                 r.actor(), r.courseId(), "CONFIRM_CLASS_SUMMARY_DRAFT",
-                summaryPermissions(), r.meta(), r.path());
+                summaryPermissions(), AgentAccessGuard.ONGOING_ONLY, r.meta(), r.path());
         ClassSummaryDraft draft = requireOwnDraftForUpdate(r, ctx, draftId, "CONFIRM_CLASS_SUMMARY_DRAFT");
         if ("ACCEPTED".equals(draft.status())) {
             if (!Objects.equals(draft.finalSummary(), summary)) {
@@ -398,7 +395,7 @@ public class AgentClassSummaryServiceImpl implements IClassSummaryAgentService {
     private ConfirmTxResult rejectInTx(SummaryRequest r, Long draftId) {
         CourseAccessContext ctx = accessGuard.lockTeacherInTx(
                 r.actor(), r.courseId(), "REJECT_CLASS_SUMMARY_DRAFT",
-                summaryPermissions(), r.meta(), r.path());
+                summaryPermissions(), AgentAccessGuard.ONGOING_ONLY, r.meta(), r.path());
         ClassSummaryDraft draft = requireOwnDraftForUpdate(r, ctx, draftId, "REJECT_CLASS_SUMMARY_DRAFT");
         if ("REJECTED".equals(draft.status())) {
             return new ConfirmTxResult(toDecision(draft), null);
@@ -448,7 +445,7 @@ public class AgentClassSummaryServiceImpl implements IClassSummaryAgentService {
     private RegenerateResult regenerateInTx(SummaryRequest r, Long draftId) {
         CourseAccessContext ctx = accessGuard.lockTeacherInTx(
                 r.actor(), r.courseId(), "REGENERATE_CLASS_SUMMARY_DRAFT",
-                summaryPermissions(), r.meta(), r.path());
+                summaryPermissions(), AgentAccessGuard.ONGOING_ONLY, r.meta(), r.path());
         ClassSummaryDraft draft = requireOwnDraftForUpdate(r, ctx, draftId, "REGENERATE_CLASS_SUMMARY_DRAFT");
         if (!"PENDING".equals(draft.status())) {
             return new RegenerateResult(false, new TxFailure(

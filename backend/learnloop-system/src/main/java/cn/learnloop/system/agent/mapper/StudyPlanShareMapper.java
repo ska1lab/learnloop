@@ -22,10 +22,6 @@ public interface StudyPlanShareMapper {
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     StudyPlanShare selectByPlan(@Param("courseId") Long courseId, @Param("planId") Long planId);
 
-    @Select("SELECT " + COLS + " FROM study_plan_share WHERE course_id=#{courseId} AND plan_id=#{planId} FOR UPDATE")
-    @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    StudyPlanShare selectByPlanForUpdate(@Param("courseId") Long courseId, @Param("planId") Long planId);
-
     @Update("""
             INSERT INTO study_plan_share(course_id, plan_id, student_id, member_joined_at,
                                          shared, shared_at, revoked_at, version, create_time, update_time)
@@ -58,7 +54,6 @@ public interface StudyPlanShareMapper {
 
     @Select("""
             SELECT sps.student_id AS student_id,
-                   sps.plan_id AS plan_id,
                    COUNT(i.id) FILTER (WHERE i.completed)::int AS completed_count,
                    COUNT(i.id)::int AS total_count
             FROM study_plan_share sps
@@ -75,7 +70,7 @@ public interface StudyPlanShareMapper {
               AND cm.member_status = 'ACTIVE'
               AND cm.joined_at = sps.member_joined_at
               AND sp.end_date >= #{today}
-            GROUP BY sps.student_id, sps.plan_id
+            GROUP BY sps.student_id
             """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     List<PlanShareProgress> selectEffectiveForCourse(@Param("courseId") Long courseId,

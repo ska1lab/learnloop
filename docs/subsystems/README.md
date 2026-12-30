@@ -15,8 +15,8 @@
 | M2 教学任务与学习进度 | [course-tasks.md](course-tasks.md) | M2.3 T07–T09（#77–#79）任务协作/发布/分配、学生执行/个人进度、已发布受限修改与延期、撤回、复制新草稿及教师任务进度与工作台已实现 |
 | M2 学情统计与数据隐私 | [course-analytics.md](course-analytics.md) | T10（#80）实时学情统计、Web 四视图与 H5 本人学习概览及 T11（#81）P0 归档快照/升级补建与 P1 趋势/待关注/受控导出全部已实现 |
 | M2 Web 与 Mobile H5 交互 | [course-interaction.md](course-interaction.md) | 已实现 M2.1 Web/H5 课程与成员交互、M2.2 知识点管理/导入/学习导航、M2.3 Web 任务管理/进度/工作台与 H5 学习首页、任务执行和更新同步、M2.4 T10 Web 学情四视图/H5 本人进度、T11 P0 快照批次选择与归档/基线标注及 P1 趋势/待关注/导出确认弹窗/H5 本人趋势 |
-| M2 课程数据模型与迁移 | [course-database.md](course-database.md) | M2.1 四张表、M2.2 两张知识点表、M2.3 六张任务表、M2.4 T11 P0 两张快照表及 V022 教师导出权限均已落地；M4 MVP-01–04 追加 V033–V039（任务完成方式与提交/评价两表、Agent 表/反馈扩展与权限、V038 学习记录、V039 七天学习计划与权限；当前断言教师 65、管理员 26、学生 29） |
-| M2 课程 API 与权限清单 | [course-api.md](course-api.md) | M2.1、M2.2、M2.3 T07–T09 及 M2.4 T10/T11 全部已实现：Web 学情 9 项（含快照列表、趋势、待关注、导出）、Mobile 个人概览与本人趋势 2 项；M4 追加学习记录与 MVP-04 `/study-plan` 接口及 `2011xx` 错误码 |
+| M2 课程数据模型与迁移 | [course-database.md](course-database.md) | M2.1 四张表、M2.2 两张知识点表、M2.3 六张任务表、M2.4 T11 P0 两张快照表及 V022 教师导出权限均已落地；M4 MVP-01–05 追加 V033–V040（任务完成方式与提交/评价两表、Agent 表/反馈/摘要扩展与权限、V038 学习记录、V039 七天学习计划、V040 计划进展共享与课程 AI 设置权限；当前断言教师 67、管理员 26、学生 29） |
+| M2 课程 API 与权限清单 | [course-api.md](course-api.md) | M2.1、M2.2、M2.3 T07–T09 及 M2.4 T10/T11 全部已实现：Web 学情 9 项（含快照列表、趋势、待关注、导出）、Mobile 个人概览与本人趋势 2 项；M4 追加学习记录、MVP-04 `/study-plan` 与看板、MVP-05 `/study-plan/share`、班级摘要与课程 AI 设置接口及 `2011xx` 等错误码 |
 | M2 课程访问、安全与事务 | [course-security.md](course-security.md) | M2.1–M2.3 T09 双重权限、并发锁、跨课隔离、导入绑定预览、进度事务与归档互斥及审计，M2.4 T10 只读学情与隐私边界、T11 P0 归档快照事务一致性/不可变约束/升级补建隔离及 P1 受控导出先审计后交付/文本安全已实现 |
 | M2 交付与验收 | [course-acceptance.md](course-acceptance.md) | M2.1–M2.4（#71–#81）与最终全量验收 T12（#82，57 项矩阵、M1 回归、真实浏览器 H01–H06）均已完成并关闭 #70 / #82，准备进入 M3（课程级 RAG） |
 | M3 交付计划与范围 | [rag-delivery.md](rag-delivery.md) | 159 项决策已冻结，按[方案 E](../agents/sprint-e.md)重排为 11 个交付单元（[父规格 #94](https://github.com/ska1lab/learnloop/issues/94)），E02–E10（#96–#104，含 PR #130/#137/#138/#139）已合入 `main`；E11（#105）真实对照实验、三端全量回归、双端联调及 65 项验收矩阵已归档，待用户最终裁定与关闭 `#94` |

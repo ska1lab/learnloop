@@ -1062,6 +1062,9 @@ class AgentTaskPostgresTest {
         assertEquals(400407, json(send(teacherToken, WEB_ORIGIN, "POST",
                 "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + pendingFeedbackId + "/confirm",
                 "{\"score\":70,\"feedback\":\"停用期间不可采纳\"}", Map.of())).path("code").asInt());
+        assertEquals(400407, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + pendingFeedbackId + "/regenerate",
+                null, Map.of())).path("code").asInt());
         assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id = " + pendingFeedbackId));
         exec("UPDATE course_ai_setting SET agent_enabled = TRUE WHERE course_id = " + courseId);
         assertOk(send(teacherToken, WEB_ORIGIN, "POST",
@@ -1542,6 +1545,9 @@ class AgentTaskPostgresTest {
                 "/api/web/courses/" + courseId + "/agent/drafts/" + switchDraftId + "/confirm",
                 "{\"title\":\"开关标题\",\"instructions\":\"开关说明\"}", Map.of());
         assertEquals(400407, json(confirmDisabled).path("code").asInt());
+        assertEquals(400407, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + switchDraftId + "/regenerate",
+                null, Map.of())).path("code").asInt());
         assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id = " + switchDraftId));
         exec("UPDATE course_ai_setting SET agent_enabled = TRUE WHERE course_id = " + courseId);
         assertOk(send(teacherToken, WEB_ORIGIN, "POST",

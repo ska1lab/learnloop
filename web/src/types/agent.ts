@@ -4,6 +4,7 @@ export const AGENT_DRAFT_INVALIDATED_CODE = 400402
 export const AGENT_DRAFT_STATE_CONFLICT_CODE = 400403
 export const AGENT_DRAFT_EXPIRED_CODE = 400404
 export const AGENT_DRAFT_ALREADY_DECIDED_CODE = 400405
+export const AGENT_DISABLED_CODE = 400407
 
 export interface AgentEvidence {
   rank: number

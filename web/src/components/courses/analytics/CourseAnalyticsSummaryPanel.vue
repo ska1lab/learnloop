@@ -15,6 +15,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Label } from '@/components/ui/label'
 import { usePermission } from '@/composables/usePermission'
 import {
+  AGENT_DISABLED_CODE,
+  AGENT_DRAFT_ALREADY_DECIDED_CODE,
+  AGENT_DRAFT_EXPIRED_CODE,
+  AGENT_DRAFT_INVALIDATED_CODE,
+  AGENT_DRAFT_STATE_CONFLICT_CODE,
   CLASS_SUMMARY_GENERATE_PERMISSION,
   type ClassSummaryDraft,
   type ClassSummaryLatest,
@@ -47,7 +52,13 @@ const busy = computed(
 const canConfirm = computed(
   () => Boolean(pendingDraft.value?.id) && editSummary.value.trim().length > 0 && !busy.value,
 )
-const staleDraftCodes = [400402, 400403, 400404, 400405, 400407]
+const staleDraftCodes = [
+  AGENT_DRAFT_INVALIDATED_CODE,
+  AGENT_DRAFT_STATE_CONFLICT_CODE,
+  AGENT_DRAFT_EXPIRED_CODE,
+  AGENT_DRAFT_ALREADY_DECIDED_CODE,
+  AGENT_DISABLED_CODE,
+]
 
 function reset() {
   latest.value = null
@@ -94,7 +105,7 @@ async function load() {
 function handleDraftError(err: unknown, fallback: string) {
   const message = errorMessage(err, fallback)
   if (isApiError(err) && err.businessCode != null && staleDraftCodes.includes(err.businessCode)) {
-    if (err.businessCode === 400407) {
+    if (err.businessCode === AGENT_DISABLED_CODE) {
       error.value = message || '课程智能助手功能当前已停用'
       return
     }

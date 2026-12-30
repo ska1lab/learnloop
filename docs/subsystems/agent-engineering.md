@@ -141,11 +141,11 @@
 | `GET /api/web/courses/{courseId}/agent/settings` | `course:agent:setting:manage` + 本课有效教师 | `{enabled, platformAllowed, canManage, version, updatedAt}`；无设置行且平台允许时默认 `enabled=true`，版本 0；`canManage` 表示当前课程负责人 |
 | `PUT /api/web/courses/{courseId}/agent/settings` | 同上且仅课程负责人 | 严格 `{enabled, version}`；乐观锁冲突 `200901`，写 `COURSE_AI_SETTING_UPDATED` 脱敏审计（仅课程、版本与启停状态） |
 | `GET /api/web/courses/{courseId}/agent/class-summary` | `course:agent:summary:generate` 且 `course:analytics:query` + 本课教师 | `{latest, pendingDraft}`；`latest` 为全课最近一次已采纳摘要，`pendingDraft` 仅本人待确认草案；学生/管理员/非成员拒绝 |
-| `POST /api/web/courses/{courseId}/agent/class-summary-generations` | 同上，课程 `ONGOING`/`PREPARING` | 只读取 `ICourseAnalyticsService.getOverview` 的 M2 本课实时班级聚合（`activeStudentCount`、任务计数、完成率、截止分布、状态分布、低完成率任务及 `asOf/metricVersion`），保存 `PENDING` 摘要草案与聚合事实/指纹；不保存或请求学生个人行、共享进度、问答、笔记错题或任务明细 |
+| `POST /api/web/courses/{courseId}/agent/class-summary-generations` | 同上，仅课程 `ONGOING`（`PREPARING`/`ARCHIVED` 在写入运行记录前拒绝） | 只读取 `ICourseAnalyticsService.getOverview` 的 M2 本课实时班级聚合（`activeStudentCount`、任务计数、完成率、截止分布、状态分布、低完成率任务及 `asOf/metricVersion`），保存 `PENDING` 摘要草案与聚合事实/指纹；不保存或请求学生个人行、共享进度、问答、笔记错题或任务明细 |
 | `POST /api/web/courses/{courseId}/agent/class-summary-drafts/{draftId}/confirm` | 同上 | 严格 `{summary}`（去空白非空 ≤5000）；锁内复核权限、开关、有效期、成员加入时点与 M2 聚合事实指纹，同事务写入 `ACCEPTED`、最终正文与 `AGENT_DRAFT_CONFIRMED` 审计；同内容重试返回原决定，异内容 `400405`，过期 `400404`，来源变化 `400402/SOURCE_CHANGED` |
 | `POST /api/web/courses/{courseId}/agent/class-summary-drafts/{draftId}/reject`、`.../regenerate` | 同上 | 仅本人草案；拒绝幂等保留最近结果；重新生成先使旧待确认草案失效为 `REGENERATED`（过期/来源变化记实际原因）再重新生成 |
-| `PUT /api/mobile/courses/{courseId}/study-plan/share` | `course:plan:manage` + 当前学生有效成员 | 严格 `{planId, enabled}`；仅当前 `ACTIVE` 计划且 `planId` 匹配可切换；绑定计划与成员 `joined_at` 写入 `study_plan_share`，写 `STUDY_PLAN_SHARE_CHANGED` 审计。`GET /study-plan` 追加 `share:{planId, shared}` |
-| `GET /api/web/courses/{courseId}/analytics/students` | `course:analytics:query` + 本课教师 | 仅实时 `LIVE` 当前有效学生行追加 `planProgress: null \| {completedCount,totalCount,percent}`；`null` 表示未共享，共享且无计划项时 `totalCount=0, percent=null`；快照读取、归档快照与导出绝不包含 `planProgress` |
+| `PUT /api/mobile/courses/{courseId}/study-plan/share` | `course:plan:manage` + 当前学生有效成员 | 严格 `{planId, enabled}`；仅当前 `ACTIVE` 且仍在七天有效期内的计划且 `planId` 匹配可切换；绑定计划与成员 `joined_at` 写入 `study_plan_share`，写 `STUDY_PLAN_SHARE_CHANGED` 审计。`GET /study-plan` 追加 `share:{planId, shared}`（尚无当前计划时为 `null`） |
+| `GET /api/web/courses/{courseId}/analytics/students` | `course:analytics:query` + 本课教师 | 仅实时 `LIVE` 当前有效学生行追加 `planProgress: null \| {completedCount,totalCount,percent}`；`null` 表示未共享，共享且无计划项时 `totalCount=0, percent=null`；快照/历史读取不访问共享表且 `planProgress` 为 `null`（不含任何进度数据），导出工作簿与归档快照不含该字段或进度数据 |
 
 ### 共享与摘要隔离规则
 

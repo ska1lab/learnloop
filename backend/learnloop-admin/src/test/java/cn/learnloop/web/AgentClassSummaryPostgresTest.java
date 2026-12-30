@@ -399,6 +399,7 @@ class AgentClassSummaryPostgresTest {
         configureChatModel(admin, "sw-chat", "chat-switch");
         long course = createOpenCourse(teacher, "开关课程", "1班", studentId);
         insertTeacherMember(course, collabId);
+        long preparing = createCourse(teacher, "筹备课程", "2班");
         long point = seedPoint(course, "开关知识点");
         String settings = "/api/web/courses/" + course + "/agent/settings";
         String summaryBase = "/api/web/courses/" + course + "/agent";
@@ -441,6 +442,9 @@ class AgentClassSummaryPostgresTest {
         assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id=" + pendingId));
         assertEquals(400407, json(send(teacher, WEB_ORIGIN, "POST",
                 summaryBase + "/class-summary-generations", null, Map.of())).path("code").asInt());
+        assertEquals(200002, json(send(teacher, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + preparing + "/agent/class-summary-generations", null, Map.of())).path("code").asInt());
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM agent_run WHERE course_id=" + preparing));
         assertOk(send(teacher, WEB_ORIGIN, "GET", "/api/web/courses/" + course + "/analytics", null, Map.of()));
         assertOk(send(teacher, WEB_ORIGIN, "GET", "/api/web/courses/" + course + "/conversations", null, Map.of()));
         var manualPlan = okData(send(student, MOBILE_ORIGIN, "POST",

@@ -1311,6 +1311,8 @@ class StudyPlanPostgresTest {
                 .path("items").get(0).path("planProgress").isNull());
         assertFalse(okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of()))
                 .path("share").path("shared").asBoolean());
+        assertNotEquals(0, json(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + newPlanId + "\",\"enabled\":true}", Map.of())).path("code").asInt());
         exec("UPDATE study_plan SET start_date=start_date+10, end_date=end_date+10 WHERE id=" + newPlanId);
         assertTrue(okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of()))
                 .path("share").path("shared").asBoolean());
@@ -1347,6 +1349,9 @@ class StudyPlanPostgresTest {
                 + "OR payload::text ILIKE '%新安排%')"));
         assertEquals(0, queryInt("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id=" + course
                 + " AND (summary::text ILIKE '%planProgress%' OR summary::text ILIKE '%planShare%')"));
+        var archivedStudents = okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()));
+        assertEquals("ARCHIVE", archivedStudents.path("meta").path("source").asText());
+        assertTrue(archivedStudents.path("items").get(0).path("planProgress").isNull());
         assertNotNull(point);
     }
 

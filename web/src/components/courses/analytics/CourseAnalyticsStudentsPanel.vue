@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
+  COURSE_ANALYTICS_SOURCE_LIVE,
   formatAnalyticsAccountStatus,
   formatAnalyticsCount,
   formatAnalyticsMemberStatus,
@@ -40,6 +41,7 @@ const emit = defineEmits<{
 
 const pageSize = computed(() => props.data?.pageSize ?? 20)
 const totalPages = computed(() => Math.max(1, Math.ceil((props.data?.total ?? 0) / pageSize.value)))
+const isLiveSource = computed(() => props.data?.meta.source === COURSE_ANALYTICS_SOURCE_LIVE)
 
 function onScopeChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value as CourseAnalyticsStudentScope
@@ -231,7 +233,7 @@ function planProgressText(progress: CourseAnalyticsPlanProgress | null | undefin
                 </td>
                 <td class="px-3 py-2.5 align-top tabular-nums">
                   <span
-                    v-if="item.includedInCurrentStats"
+                    v-if="item.includedInCurrentStats && isLiveSource"
                     :data-testid="`analytics-student-plan-progress-${item.userId}`"
                   >
                     {{ planProgressText(item.planProgress) }}

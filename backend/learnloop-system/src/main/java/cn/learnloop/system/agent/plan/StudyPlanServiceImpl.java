@@ -253,6 +253,9 @@ public class StudyPlanServiceImpl implements IStudyPlanService {
             if (!plan.id().equals(body.planId())) {
                 throw versionConflict();
             }
+            if (body.enabled() && rules.today(clock).isAfter(plan.endDate())) {
+                throw bad("当前学习计划已结束，请开始新的七天周期后再共享");
+            }
             LocalDateTime now = now();
             shares.upsert(r.courseId(), plan.id(), r.userId(), ctx.member().getJoinedAt(),
                     body.enabled(), now);
