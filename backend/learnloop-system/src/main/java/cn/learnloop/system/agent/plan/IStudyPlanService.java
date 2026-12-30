@@ -94,7 +94,17 @@ public interface IStudyPlanService {
                        String reason, Object basis, Object diff, String expiresAt, boolean modified) {
     }
 
-    record ListVO(boolean readOnly, PlanVO plan, PlanDraftVO pendingDraft) {
+    record ShareVO(String planId, boolean shared) {
+    }
+
+    record ShareBO(@NotNull @Positive Long planId, @NotNull Boolean enabled) {
+        @JsonAnySetter
+        public void unknown(String key, Object value) {
+            throw new IllegalArgumentException("未知字段");
+        }
+    }
+
+    record ListVO(boolean readOnly, PlanVO plan, PlanDraftVO pendingDraft, ShareVO share) {
     }
 
     ListVO get(PlanRequest request);
@@ -110,4 +120,6 @@ public interface IStudyPlanService {
     PlanItemVO completeItem(PlanRequest request, Long itemId, CompleteBO body);
 
     boolean deleteItem(PlanRequest request, Long itemId, int version);
+
+    ShareVO updateShare(PlanRequest request, ShareBO body);
 }

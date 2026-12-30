@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertCircle,
@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-vue-next'
+import { fetchCourseAgentSettingApi, updateCourseAgentSettingApi } from '@/api/agent'
 import { archiveCourseApi, deleteCourseApi, openCourseApi, restoreCourseApi } from '@/api/courses'
 import CourseFormSheet from '@/components/courses/CourseFormSheet.vue'
 import CourseOwnerTransferCard from '@/components/courses/CourseOwnerTransferCard.vue'
@@ -22,7 +23,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ROUTE_NAMES } from '@/config/pages'
+import { usePermission } from '@/composables/usePermission'
 import { useCourseContextStore } from '@/stores/courseContext'
+import { COURSE_AGENT_SETTING_PERMISSION, type CourseAgentSetting } from '@/types/agent'
 import {
   COURSE_NON_EMPTY_CODE,
   COURSE_STATUS_NOT_ALLOWED_CODE,
@@ -39,7 +42,16 @@ type LifecycleAction = 'open' | 'archive' | 'restore' | 'delete'
 
 const router = useRouter()
 const courseContext = useCourseContextStore()
+const { hasPermission } = usePermission()
 const course = computed(() => courseContext.currentCourse)
+const canManageAiSetting = computed(() => hasPermission(COURSE_AGENT_SETTING_PERMISSION))
+
+const aiSetting = ref<CourseAgentSetting | null>(null)
+const aiLoading = ref(false)
+const aiSaving = ref(false)
+const aiError = ref('')
+const aiSuccess = ref('')
+let aiEpoch = 0
 
 const editSheetOpen = ref(false)
 const confirmingAction = ref<LifecycleAction | null>(null)
@@ -52,7 +64,89 @@ let unmounted = false
 
 onBeforeUnmount(() => {
   unmounted = true
+  aiEpoch += 1
 })
+
+async function loadAiSetting() {
+  const current = course.value
+  if (!current || !canManageAiSetting.value) {
+    aiSetting.value = null
+    aiLoading.value = false
+    return
+  }
+  const targetId = current.id
+  const token = ++aiEpoch
+  aiLoading.value = true
+  aiError.value = ''
+  try {
+    const setting = await fetchCourseAgentSettingApi(targetId)
+    if (unmounted || token !== aiEpoch || course.value?.id !== targetId) return
+    aiSetting.value = setting
+  } catch (err) {
+    if (unmounted || token !== aiEpoch) return
+    aiSetting.value = null
+    if (isApiError(err) && err.kind === 'forbidden') {
+      courseContext.markForbidden(err.message || '无权查看课程 AI 设置')
+      return
+    }
+    aiError.value =
+      err instanceof Error && err.message ? err.message : '加载课程 AI 开关失败，请稍后重试'
+  } finally {
+    if (token === aiEpoch) aiLoading.value = false
+  }
+}
+
+async function toggleAiSetting(nextEnabled: boolean) {
+  const current = course.value
+  const setting = aiSetting.value
+  if (!current || !setting || aiSaving.value || !setting.canManage) return
+  const targetId = current.id
+  aiSaving.value = true
+  aiError.value = ''
+  aiSuccess.value = ''
+  try {
+    const updated = await updateCourseAgentSettingApi(targetId, {
+      enabled: nextEnabled,
+      version: setting.version,
+    })
+    if (unmounted || course.value?.id !== targetId) return
+    aiSetting.value = updated
+    aiSuccess.value = updated.enabled
+      ? '课程 AI 助手已启用。'
+      : '课程 AI 助手已停用；手动教学、当前计划共享与 M3 课程问答不受影响。'
+  } catch (err) {
+    if (unmounted || course.value?.id !== targetId) return
+    if (isApiError(err)) {
+      if (err.kind === 'forbidden') {
+        courseContext.markForbidden(err.message || '仅课程负责人可调整课程 AI 开关')
+        return
+      }
+      if (err.businessCode === COURSE_VERSION_CONFLICT_CODE) {
+        aiError.value = '课程 AI 开关已被其他操作更新，请刷新后重试。'
+      } else {
+        aiError.value = err.message || '更新课程 AI 开关失败，请稍后重试'
+      }
+    } else {
+      aiError.value =
+        err instanceof Error && err.message ? err.message : '更新课程 AI 开关失败，请稍后重试'
+    }
+  } finally {
+    if (!unmounted && course.value?.id === targetId) {
+      aiSaving.value = false
+    }
+  }
+}
+
+watch(
+  () => [course.value?.id, canManageAiSetting.value] as const,
+  () => {
+    aiEpoch += 1
+    aiSuccess.value = ''
+    aiError.value = ''
+    void loadAiSetting()
+  },
+  { immediate: true },
+)
 
 const isOwner = computed(() => course.value?.myCourseRole === 'OWNER')
 
@@ -296,6 +390,96 @@ async function handleManualRefresh() {
             </dd>
           </div>
         </dl>
+      </CardContent>
+    </Card>
+
+    <!-- Course AI switch card -->
+    <Card v-if="canManageAiSetting" data-testid="settings-ai-card">
+      <CardHeader>
+        <CardTitle class="text-base">课程 AI 总开关</CardTitle>
+        <CardDescription>
+          平台允许时默认开启；停用后阻止本课七项 AI
+          助手生成、迟到交付和待采纳草案确认，不影响手动教学、当前计划共享选择及 M3 课程问答。
+        </CardDescription>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-3">
+        <Alert v-if="aiError" variant="destructive" data-testid="settings-ai-error">
+          <AlertCircle />
+          <AlertTitle>AI 开关操作失败</AlertTitle>
+          <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
+            <span>{{ aiError }}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="h-7 text-xs"
+              data-testid="settings-ai-refresh-btn"
+              @click="loadAiSetting"
+            >
+              <RefreshCw />
+              <span>刷新开关</span>
+            </Button>
+          </AlertDescription>
+        </Alert>
+        <Alert v-if="aiSuccess" variant="accent" data-testid="settings-ai-success">
+          <AlertDescription>{{ aiSuccess }}</AlertDescription>
+        </Alert>
+        <div
+          v-if="aiLoading"
+          class="rounded-lg border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground"
+          data-testid="settings-ai-loading"
+        >
+          正在加载课程 AI 开关…
+        </div>
+        <template v-else-if="aiSetting">
+          <Alert
+            v-if="!aiSetting.platformAllowed"
+            variant="default"
+            data-testid="settings-ai-platform-disabled"
+          >
+            <AlertTitle>平台已停用 AI 助手</AlertTitle>
+            <AlertDescription>
+              当前平台总开关关闭，本课开关暂不生效；手动教学、计划共享与 M3 课程问答仍可用。
+            </AlertDescription>
+          </Alert>
+          <Alert v-if="!aiSetting.canManage" data-testid="settings-ai-readonly">
+            <Lock />
+            <AlertTitle>只读（协作教师）</AlertTitle>
+            <AlertDescription
+              >仅课程负责人可调整课程 AI 总开关，协作教师可查看当前状态。</AlertDescription
+            >
+          </Alert>
+          <div
+            class="flex flex-col justify-between gap-3 rounded-lg border border-border p-4 sm:flex-row sm:items-center"
+          >
+            <div class="flex flex-col gap-1">
+              <span class="text-sm font-medium text-foreground" data-testid="settings-ai-status">
+                本课 AI 助手：{{ aiSetting.enabled ? '已启用' : '已停用' }}
+              </span>
+              <span class="text-xs text-muted-foreground">
+                统一约束任务生成、作业反馈、学习记录整理/分析、计划生成/调整、班级学情摘要七项 AI
+                操作。
+              </span>
+              <span class="text-[11px] text-muted-foreground">
+                配置版本 v{{ aiSetting.version }}
+                <template v-if="aiSetting.updatedAt"> · 更新于 {{ aiSetting.updatedAt }}</template>
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              :variant="aiSetting.enabled ? 'outline' : 'default'"
+              :disabled="!aiSetting.canManage || !aiSetting.platformAllowed || aiSaving"
+              data-testid="settings-ai-toggle"
+              @click="toggleAiSetting(!aiSetting.enabled)"
+            >
+              <Loader2 v-if="aiSaving" class="animate-spin" />
+              <span>{{
+                aiSaving ? '保存中...' : aiSetting.enabled ? '停用 AI 助手' : '启用 AI 助手'
+              }}</span>
+            </Button>
+          </div>
+        </template>
       </CardContent>
     </Card>
 

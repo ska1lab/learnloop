@@ -8,9 +8,11 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
+  COURSE_ANALYTICS_SOURCE_LIVE,
   formatAnalyticsAccountStatus,
   formatAnalyticsCount,
   formatAnalyticsMemberStatus,
+  type CourseAnalyticsPlanProgress,
   type CourseAnalyticsStudentPage,
   type CourseAnalyticsStudentScope,
 } from '@/types/courseAnalytics'
@@ -39,6 +41,7 @@ const emit = defineEmits<{
 
 const pageSize = computed(() => props.data?.pageSize ?? 20)
 const totalPages = computed(() => Math.max(1, Math.ceil((props.data?.total ?? 0) / pageSize.value)))
+const isLiveSource = computed(() => props.data?.meta.source === COURSE_ANALYTICS_SOURCE_LIVE)
 
 function onScopeChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value as CourseAnalyticsStudentScope
@@ -66,6 +69,13 @@ function openDetail(userId: string) {
 function onViewModeChange(mode: StudentAnalyticsViewMode) {
   if (props.viewMode === mode) return
   emit('update:viewMode', mode)
+}
+
+function planProgressText(progress: CourseAnalyticsPlanProgress | null | undefined): string {
+  if (!progress) return '未共享'
+  const base = `${progress.completedCount} / ${progress.totalCount}`
+  if (progress.percent === null || progress.percent === undefined) return `${base}（—）`
+  return `${base}（${progress.percent}%）`
 }
 </script>
 
@@ -172,6 +182,7 @@ function onViewModeChange(mode: StudentAnalyticsViewMode) {
                 <th class="px-3 py-2.5 font-medium">学生</th>
                 <th class="px-3 py-2.5 font-medium">成员 / 账号</th>
                 <th class="px-3 py-2.5 font-medium">必做完成率</th>
+                <th class="px-3 py-2.5 font-medium">计划进度（学生自愿共享）</th>
                 <th class="px-3 py-2.5 font-medium">逾期未完成</th>
                 <th class="px-3 py-2.5 font-medium">选做（完成 / 分配）</th>
                 <th class="px-3 py-2.5 font-medium">历史补学 / 已记录</th>
@@ -218,6 +229,15 @@ function onViewModeChange(mode: StudentAnalyticsViewMode) {
                     unit="人次"
                     :test-id="`analytics-student-ratio-${item.userId}`"
                   />
+                  <span v-else class="text-muted-foreground">—</span>
+                </td>
+                <td class="px-3 py-2.5 align-top tabular-nums">
+                  <span
+                    v-if="item.includedInCurrentStats && isLiveSource"
+                    :data-testid="`analytics-student-plan-progress-${item.userId}`"
+                  >
+                    {{ planProgressText(item.planProgress) }}
+                  </span>
                   <span v-else class="text-muted-foreground">—</span>
                 </td>
                 <td class="px-3 py-2.5 align-top tabular-nums">

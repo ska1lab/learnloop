@@ -79,6 +79,13 @@ public class MobileStudyPlanController {
         return CommonResult.success(plans.deleteItem(context(courseId, request, response), itemId, version));
     }
 
+    @PutMapping("/share")
+    public CommonResult<IStudyPlanService.ShareVO> updateShare(@PathVariable("courseId") Long courseId,
+                                                               @Valid @RequestBody IStudyPlanService.ShareBO body,
+                                                               HttpServletRequest request, HttpServletResponse response) {
+        return CommonResult.success(plans.updateShare(context(courseId, request, response), body));
+    }
+
     @PostMapping("/generations")
     @PreAuthorize(AI)
     public CommonResult<IStudyPlanService.PlanDraftVO> generate(@PathVariable("courseId") Long courseId,

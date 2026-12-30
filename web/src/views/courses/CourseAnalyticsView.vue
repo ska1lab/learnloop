@@ -24,6 +24,7 @@ import CourseAnalyticsKnowledgePanel from '@/components/courses/analytics/Course
 import CourseAnalyticsOverviewPanel from '@/components/courses/analytics/CourseAnalyticsOverviewPanel.vue'
 import CourseAnalyticsStudentDetailSheet from '@/components/courses/analytics/CourseAnalyticsStudentDetailSheet.vue'
 import CourseAnalyticsStudentsPanel from '@/components/courses/analytics/CourseAnalyticsStudentsPanel.vue'
+import CourseAnalyticsSummaryPanel from '@/components/courses/analytics/CourseAnalyticsSummaryPanel.vue'
 import CourseAnalyticsTasksPanel from '@/components/courses/analytics/CourseAnalyticsTasksPanel.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -49,7 +50,7 @@ import { usePermission } from '@/composables/usePermission'
 import { useCourseContextStore } from '@/stores/courseContext'
 import { isApiError } from '@/utils/request'
 
-type AnalyticsTab = 'overview' | 'tasks' | 'students' | 'knowledge'
+type AnalyticsTab = 'overview' | 'tasks' | 'students' | 'knowledge' | 'summary'
 type AnalyticsErrorKind =
   'batch_unavailable' | 'course_status' | 'service_unavailable' | 'other' | null
 
@@ -65,6 +66,7 @@ const tabs: Array<{ key: AnalyticsTab; label: string }> = [
   { key: 'tasks', label: '任务分析' },
   { key: 'students', label: '学生分析' },
   { key: 'knowledge', label: '知识点分析' },
+  { key: 'summary', label: '班级摘要' },
 ]
 
 const activeTab = ref<AnalyticsTab>('overview')
@@ -94,6 +96,7 @@ const studentPageNo = ref(1)
 const selectedUserId = ref<string | null>(null)
 const studentViewMode = ref<'list' | 'attention'>('list')
 const exportDialogOpen = ref(false)
+const summaryRefreshKey = ref(0)
 
 let loadSeq = 0
 let abortController: AbortController | null = null
@@ -147,6 +150,8 @@ const hasActiveData = computed(() => {
       return studentPage.value !== null
     case 'knowledge':
       return knowledge.value !== null
+    case 'summary':
+      return true
     default:
       return false
   }
@@ -246,6 +251,10 @@ async function loadActive() {
   errorKind.value = null
   errorMessage.value = ''
   clearData()
+  if (tab === 'summary') {
+    loading.value = false
+    return
+  }
 
   const isStale = () =>
     seq !== loadSeq ||
@@ -337,6 +346,10 @@ function switchTab(tab: AnalyticsTab) {
 
 async function refreshAll() {
   await loadSnapshots()
+  if (activeTab.value === 'summary') {
+    summaryRefreshKey.value += 1
+    return
+  }
   await loadActive()
 }
 
@@ -645,6 +658,13 @@ onBeforeUnmount(() => {
       <CourseAnalyticsKnowledgePanel
         v-else-if="activeTab === 'knowledge' && knowledge"
         :data="knowledge"
+      />
+
+      <CourseAnalyticsSummaryPanel
+        v-else-if="activeTab === 'summary'"
+        :key="`${courseId}-${summaryRefreshKey}`"
+        :course-id="courseId"
+        @forbidden="onAnalyticsForbidden"
       />
     </template>
 

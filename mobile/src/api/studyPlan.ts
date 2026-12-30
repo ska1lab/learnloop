@@ -114,10 +114,16 @@ export interface PlanDecision {
   decidedAt: string
 }
 
+export interface PlanShareState {
+  planId: string | null
+  shared: boolean
+}
+
 export interface StudyPlanList {
   readOnly: boolean
   plan: StudyPlan | null
   pendingDraft: PlanDraft | null
+  share?: PlanShareState | null
 }
 
 function itemData(item: PlanItemInput, withId: boolean) {
@@ -174,6 +180,12 @@ export function studyPlan(courseId: string) {
       method: 'PATCH',
       query: { version },
       data: itemData(item, false),
+      hideErrorToast: true,
+    }),
+    updateShare: (planId: string, enabled: boolean) => http<PlanShareState>({
+      url: `${base}/share`,
+      method: 'PUT',
+      data: { planId, enabled },
       hideErrorToast: true,
     }),
     completeItem: (itemId: string, version: number) => http<PlanItem>({

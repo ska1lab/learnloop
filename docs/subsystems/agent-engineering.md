@@ -130,6 +130,34 @@
 
 源码：`backend/learnloop-system/src/main/java/cn/learnloop/system/agent/plan/`（规则、服务、草案决策、提示词、工具、视图）、`backend/learnloop-admin/src/main/java/cn/learnloop/web/controller/mobile/MobileStudyPlanController.java`；H5 页面 `mobile/src/pages/course/study-plan.vue`（课程详情概览入口 `course-study-plan`）与 `mobile/src/api/studyPlan.ts`。验证见 `StudyPlanRulesTest`、`AgentOutputParserTest`、`AgentDraftPolicyTest`、`MobileStudyPlanControllerTest`、`StudyPlanPostgresTest`、`FlywayMigrationPostgresTest`、`MigrationResourcesTest` 及 Mobile 页面/API 测试；真实模型与真实 H5 浏览器未运行。
 
+## MVP-05 班级摘要、授权进度与课程总开关（#125）
+
+`V040__class_summary_and_plan_share.sql` 创建 `study_plan_share`（课程/计划/学生绑定、`member_joined_at`、共享状态与版本，唯一约束 `(course_id, plan_id)`），扩展 `agent_run` 场景 `CLASS_SUMMARY`（教师且 `point_id` 为空），为 `agent_draft` 增加 `original_summary/final_summary/summary_basis` 及摘要形状/终态约束（保留 V036/V038/V039 既有教师、学生和计划约束），并仅向 `teacher` 授予 `course:agent:summary:generate`、`course:agent:setting:manage`（教师 67、学生 29、管理员 26）。
+
+### 公开接口（Web/Mobile，全部 `no-store`、严格未知字段拒绝）
+
+| 方法与路径 | 权限 / 约束 | 输入与结果 |
+| --- | --- | --- |
+| `GET /api/web/courses/{courseId}/agent/settings` | `course:agent:setting:manage` + 本课有效教师 | `{enabled, platformAllowed, canManage, version, updatedAt}`；无设置行且平台允许时默认 `enabled=true`，版本 0；`canManage` 表示当前课程负责人 |
+| `PUT /api/web/courses/{courseId}/agent/settings` | 同上且仅课程负责人 | 严格 `{enabled, version}`；乐观锁冲突 `200901`，写 `COURSE_AI_SETTING_UPDATED` 脱敏审计（仅课程、版本与启停状态） |
+| `GET /api/web/courses/{courseId}/agent/class-summary` | `course:agent:summary:generate` 且 `course:analytics:query` + 本课教师 | `{latest, pendingDraft}`；`latest` 为全课最近一次已采纳摘要，`pendingDraft` 仅本人待确认草案；学生/管理员/非成员拒绝 |
+| `POST /api/web/courses/{courseId}/agent/class-summary-generations` | 同上，仅课程 `ONGOING`（`PREPARING`/`ARCHIVED` 在写入运行记录前拒绝） | 只读取 `ICourseAnalyticsService.getOverview` 的 M2 本课实时班级聚合（`activeStudentCount`、任务计数、完成率、截止分布、状态分布、低完成率任务及 `asOf/metricVersion`），保存 `PENDING` 摘要草案与聚合事实/指纹；不保存或请求学生个人行、共享进度、问答、笔记错题或任务明细 |
+| `POST /api/web/courses/{courseId}/agent/class-summary-drafts/{draftId}/confirm` | 同上 | 严格 `{summary}`（去空白非空 ≤5000）；锁内复核权限、开关、有效期、成员加入时点与 M2 聚合事实指纹，同事务写入 `ACCEPTED`、最终正文与 `AGENT_DRAFT_CONFIRMED` 审计；同内容重试返回原决定，异内容 `400405`，过期 `400404`，来源变化 `400402/SOURCE_CHANGED` |
+| `POST /api/web/courses/{courseId}/agent/class-summary-drafts/{draftId}/reject`、`.../regenerate` | 同上 | 仅本人草案；拒绝幂等保留最近结果；重新生成先使旧待确认草案失效为 `REGENERATED`（过期/来源变化记实际原因）再重新生成 |
+| `PUT /api/mobile/courses/{courseId}/study-plan/share` | `course:plan:manage` + 当前学生有效成员 | 严格 `{planId, enabled}`；仅当前 `ACTIVE` 且仍在七天有效期内的计划且 `planId` 匹配可切换；绑定计划与成员 `joined_at` 写入 `study_plan_share`，写 `STUDY_PLAN_SHARE_CHANGED` 审计。`GET /study-plan` 追加 `share:{planId, shared}`（尚无当前计划时为 `null`） |
+| `GET /api/web/courses/{courseId}/analytics/students` | `course:analytics:query` + 本课教师 | 仅实时 `LIVE` 当前有效学生行追加 `planProgress: null \| {completedCount,totalCount,percent}`；`null` 表示未共享，共享且无计划项时 `totalCount=0, percent=null`；快照/历史读取不访问共享表且 `planProgress` 为 `null`（不含任何进度数据），导出工作簿与归档快照不含该字段或进度数据 |
+
+### 共享与摘要隔离规则
+
+- 共享默认关闭；读取时实时复核 `study_plan_share.shared=true`、当前 `ACTIVE` 计划、计划窗口（北京时间今日不晚于 `end_date`）、课程 `ONGOING` 未删除、当前学生 `ACTIVE` 且 `joined_at` 等于授权时成员加入时点。撤销、计划结束/归档、手动或 AI 替换计划（替换事务内撤销旧计划共享）、退课/移除及重入（`joined_at` 变化）立即不再提供进度，重入不恢复。共享选择不调用模型、不受课程 AI 总开关影响。
+- 课程 AI 总开关由 `AgentCourseSwitchService` 同时约束平台 `learnloop.agent.enabled` 与课程 `course_ai_setting`；停用阻止七项场景的新生成、运行中迟到交付/后续工具调用与待确认草案采纳（`400407`），手动任务、计划、学习记录、共享选择与 M3 问答保持可用。
+- 摘要绝不使用共享进度、快照、导出、学生个人行或私人记录；确认后仅教师端显示最近已采纳结果，学生无任何摘要读取入口。摘要草案与既有任务/反馈/计划/记录草案共用四态与 `AGENT_DRAFT_CONFIRMED/REJECTED/INVALIDATED` 审计，不记录摘要正文到审计详情。
+
+### 源码与验证
+
+- 源码：`backend/learnloop-system/src/main/java/cn/learnloop/system/agent/summary/`、`agent/service/CourseAgentSettingServiceImpl.java`、`agent/mapper/StudyPlanShareMapper.java`、`agent/mapper/SummaryDraftMapper.java`、`web/controller/web/WebCourseAgentSettingsController.java`、`WebCourseClassSummaryController.java`、`MobileStudyPlanController.java`、`CourseAnalyticsServiceImpl.java`；Web `CourseSettingsView.vue`、`CourseAnalyticsSummaryPanel.vue`、`CourseAnalyticsStudentsPanel.vue`；Mobile `study-plan.vue` 与 `api/studyPlan.ts`。
+- 验证：`AgentClassSummaryPostgresTest`、`StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility`、`AgentTaskPostgresTest`（各场景停用矩阵）、`FlywayMigrationPostgresTest`、`MigrationResourcesTest`、`AgentOutputParserTest`、`WebCourseAgentSettingsControllerTest`、`WebCourseClassSummaryControllerTest`、`WebCourseAnalyticsControllerTest`、`MobileStudyPlanControllerTest` 与 Web/Mobile 组件测试；真实模型供应商与真实浏览器联调未运行（无批准目标/凭据），以受控 HTTP 替身和组件/API 结果登记，不得替代真实模型结论。
+
 ## 验证入口
 
 从真实身份的页面和 API 判断能否完成业务及拒绝后的可见状态。沿用 CourseTaskDraftPostgresTest、CourseTaskPublishPostgresTest、MobileCourseTaskPostgresTest、CourseAnalyticsPostgresTest 同类测试的真实数据库边界，验证跨角色访问、唯一性、事务失败及重试。对真实模型验证授权工具和来源，对故障采用可控输入验证超时及畸形输出。测试允许等价路径，不断言内部方法调用顺序。按[验收矩阵](agent-acceptance.md)归档。

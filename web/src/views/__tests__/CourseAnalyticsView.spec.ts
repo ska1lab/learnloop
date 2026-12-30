@@ -253,6 +253,7 @@ function makeStudentPage(
         historicalAssignedCount: 1,
         recordedTaskCount: null,
         recordedCompletedCount: null,
+        planProgress: { completedCount: 1, totalCount: 2, percent: 50 },
       },
       {
         userId: '202',
@@ -269,6 +270,7 @@ function makeStudentPage(
         historicalAssignedCount: 0,
         recordedTaskCount: null,
         recordedCompletedCount: null,
+        planProgress: null,
       },
     ],
     ...overrides,
@@ -616,8 +618,14 @@ describe('CourseAnalyticsView', () => {
     expect(row201?.textContent).toContain('王同学')
     expect(row201?.textContent).toContain('100.0%')
     expect(row201?.textContent).toContain('历史补学 1 项')
+    expect(
+      container.querySelector('[data-testid="analytics-student-plan-progress-201"]')?.textContent,
+    ).toContain('1 / 2（50%）')
     const row202 = container.querySelector('[data-testid="analytics-student-row-202"]')
     expect(row202?.textContent).toContain('暂无数据')
+    expect(
+      container.querySelector('[data-testid="analytics-student-plan-progress-202"]')?.textContent,
+    ).toContain('未共享')
 
     const detailBtn = container.querySelector(
       '[data-testid="analytics-student-detail-201"]',
@@ -676,6 +684,45 @@ describe('CourseAnalyticsView', () => {
     expect(row203?.textContent).toContain('未计入当前统计')
     expect(row203?.textContent).toContain('已退出')
     expect(row203?.textContent).toContain('已记录完成 1 / 2 项')
+  })
+
+  it('does not label snapshot plan progress as unshared', async () => {
+    const archiveMeta = { ...meta, source: 'ARCHIVE', snapshotId: '77' }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue({
+      courseId: '10',
+      defaultSnapshotId: '77',
+      items: [
+        {
+          id: '77',
+          sequenceNo: 1,
+          source: 'ARCHIVE',
+          archivedAt: '2026-12-29T00:00:00Z',
+          capturedAt: '2026-12-29T00:00:00Z',
+          actorUserId: '2',
+          metricVersion: 'M2.4-v1',
+          defaultSnapshot: true,
+        },
+      ],
+    })
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(
+      makeOverview({ meta: archiveMeta }),
+    )
+    vi.mocked(fetchCourseAnalyticsStudentsApi).mockResolvedValue(
+      makeStudentPage({
+        meta: archiveMeta,
+        items: [{ ...makeStudentPage().items[0], planProgress: null }],
+        total: 1,
+        activeStudentCount: 1,
+      }),
+    )
+    await mountAnalytics()
+    ;(
+      container.querySelector('[data-testid="analytics-tab-students"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    const row = container.querySelector('[data-testid="analytics-student-row-201"]')
+    expect(row?.textContent).not.toContain('未共享')
+    expect(row?.querySelector('[data-testid="analytics-student-plan-progress-201"]')).toBeNull()
   })
 
   it('renders historical student detail without counting it into current stats', async () => {

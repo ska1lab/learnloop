@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { fetchCourseAgentSettingApi, updateCourseAgentSettingApi } from '@/api/agent'
 import {
   archiveCourseApi,
   deleteCourseApi,
@@ -22,6 +23,11 @@ import { ApiError } from '@/utils/request'
 import CourseMembersView from '@/views/courses/CourseMembersView.vue'
 import CourseModulePlaceholderView from '@/views/courses/CourseModulePlaceholderView.vue'
 import CourseSettingsView from '@/views/courses/CourseSettingsView.vue'
+
+vi.mock('@/api/agent', () => ({
+  fetchCourseAgentSettingApi: vi.fn(),
+  updateCourseAgentSettingApi: vi.fn(),
+}))
 
 vi.mock('@/api/courses', () => ({
   fetchCourseDetailApi: vi.fn(),
@@ -53,6 +59,8 @@ vi.mock('@/api/courseStudents', () => ({
   buildStudentImportFailureWorkbook: vi.fn(),
 }))
 
+const mockedFetchAgentSetting = vi.mocked(fetchCourseAgentSettingApi)
+const mockedUpdateAgentSetting = vi.mocked(updateCourseAgentSettingApi)
 const mockedFetchDetail = vi.mocked(fetchCourseDetailApi)
 const mockedUpdate = vi.mocked(updateCourseApi)
 const mockedOpen = vi.mocked(openCourseApi)
@@ -118,6 +126,8 @@ describe('Course workspace views', () => {
   let container: HTMLDivElement | null = null
 
   beforeEach(() => {
+    mockedFetchAgentSetting.mockReset()
+    mockedUpdateAgentSetting.mockReset()
     mockedFetchDetail.mockReset()
     mockedUpdate.mockReset()
     mockedOpen.mockReset()
@@ -140,6 +150,7 @@ describe('Course workspace views', () => {
     component: object,
     course: CourseDetail,
     initialPath = '/courses/101/settings',
+    extraPermissions: string[] = [],
   ) {
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -152,7 +163,12 @@ describe('Course workspace views', () => {
       role: 'teacher',
       userType: 'teacher',
       roles: ['teacher'],
-      permissions: ['course:course:query', 'course:course:update', 'course:course:open'],
+      permissions: [
+        'course:course:query',
+        'course:course:update',
+        'course:course:open',
+        ...extraPermissions,
+      ],
     })
     const context = useCourseContextStore()
     context.setCourse(course)
@@ -330,6 +346,64 @@ describe('Course workspace views', () => {
     expect(
       document.body.querySelector('[data-testid="course-form-notice"]')?.textContent,
     ).toContain('v4')
+  })
+
+  it('shows course AI switch to owner and keeps collaborator read-only', async () => {
+    mockedFetchAgentSetting.mockResolvedValue({
+      enabled: true,
+      platformAllowed: true,
+      canManage: true,
+      version: 0,
+      updatedAt: null,
+    })
+    mockedUpdateAgentSetting.mockResolvedValue({
+      enabled: false,
+      platformAllowed: true,
+      canManage: true,
+      version: 1,
+      updatedAt: '2026-12-30T01:00:00Z',
+    })
+    await mountWithCourse(CourseSettingsView, makeCourse(), '/courses/101/settings', [
+      'course:agent:setting:manage',
+    ])
+    expect(mockedFetchAgentSetting).toHaveBeenCalledWith('101')
+    const card = container!.querySelector('[data-testid="settings-ai-card"]')
+    expect(card?.textContent).toContain('本课 AI 助手：已启用')
+    const toggle = container!.querySelector(
+      '[data-testid="settings-ai-toggle"]',
+    ) as HTMLButtonElement
+    expect(toggle.disabled).toBe(false)
+    toggle.click()
+    await flushAsync()
+    expect(mockedUpdateAgentSetting).toHaveBeenCalledWith('101', { enabled: false, version: 0 })
+    expect(container!.querySelector('[data-testid="settings-ai-status"]')?.textContent).toContain(
+      '已停用',
+    )
+    expect(container!.querySelector('[data-testid="settings-ai-success"]')?.textContent).toContain(
+      '已停用',
+    )
+
+    app?.unmount()
+    app = null
+    container!.innerHTML = ''
+    mockedFetchAgentSetting.mockResolvedValue({
+      enabled: true,
+      platformAllowed: true,
+      canManage: false,
+      version: 1,
+      updatedAt: null,
+    })
+    await mountWithCourse(
+      CourseSettingsView,
+      makeCourse({ myCourseRole: 'COLLABORATOR' }),
+      '/courses/101/settings',
+      ['course:agent:setting:manage'],
+    )
+    expect(container!.querySelector('[data-testid="settings-ai-readonly"]')).not.toBeNull()
+    expect(
+      (container!.querySelector('[data-testid="settings-ai-toggle"]') as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
   })
 
   it('shows read-only settings for collaborator teachers', async () => {

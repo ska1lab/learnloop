@@ -62,7 +62,8 @@ class FlywayMigrationPostgresTest {
             "course:qa:update", "course:qa:delete", "course:qa:cancel",
             "course:qa:feedback", "course:qa:quality",
             "course:agent:task:generate",
-            "course:task:grade", "course:agent:feedback:generate"
+            "course:task:grade", "course:agent:feedback:generate",
+            "course:agent:summary:generate", "course:agent:setting:manage"
     );
 
     private static final Set<String> EXPECTED_M3_AI_ADMIN_PERMISSIONS = Set.of(
@@ -111,7 +112,7 @@ class FlywayMigrationPostgresTest {
                     .load();
 
             MigrateResult first = flyway.migrate();
-            assertEquals(39, first.migrationsExecuted);
+            assertEquals(40, first.migrationsExecuted);
 
             MigrateResult second = flyway.migrate();
             assertEquals(0, second.migrationsExecuted);
@@ -144,7 +145,7 @@ class FlywayMigrationPostgresTest {
                         "ai_model_config", "ai_model_config_version", "ai_embedding_space",
                         "ai_runtime_control", "ai_invocation_log", "ai_idempotency_record"
                 )));
-                assertTrue(tables.containsAll(Set.of("study_plan", "study_plan_item", "agent_draft")));
+                assertTrue(tables.containsAll(Set.of("study_plan", "study_plan_item", "agent_draft", "study_plan_share")));
                 assertTrue(queryStrings(stmt,
                         "SELECT indexname FROM pg_indexes WHERE schemaname='public'")
                         .containsAll(Set.of("uk_study_plan_active", "uk_plan_pending_draft")));
@@ -567,7 +568,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(33, upgrade.migrationsExecuted);
+            assertEquals(34, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -632,7 +633,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(38, upgrade.migrationsExecuted);
+            assertEquals(39, upgrade.migrationsExecuted);
 
             try (Connection conn = DriverManager.getConnection(tempUrl, user, password);
                  Statement stmt = conn.createStatement()) {
@@ -692,7 +693,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(27, upgrade.migrationsExecuted);
+            assertEquals(28, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -794,7 +795,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(24, upgrade.migrationsExecuted);
+            assertEquals(25, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -870,7 +871,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(22, upgrade.migrationsExecuted);
+            assertEquals(23, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)
@@ -937,7 +938,7 @@ class FlywayMigrationPostgresTest {
                     .locations("classpath:db/migration")
                     .load()
                     .migrate();
-            assertEquals(17, upgrade.migrationsExecuted);
+            assertEquals(18, upgrade.migrationsExecuted);
 
             MigrateResult rerun = Flyway.configure()
                     .dataSource(tempUrl, user, password)

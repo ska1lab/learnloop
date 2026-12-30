@@ -3,6 +3,7 @@ package cn.learnloop.web;
 import cn.learnloop.system.agent.config.AgentProperties;
 import cn.learnloop.web.support.TestRedisClientFactory;
 import com.sun.net.httpserver.HttpExchange;
+import org.apache.commons.compress.archivers.zip.ZipFile;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -208,7 +209,7 @@ class StudyPlanPostgresTest {
         try (Connection conn = jdbc(); Statement stmt = conn.createStatement()) {
             stmt.executeUpdate("""
                     TRUNCATE TABLE
-                        study_plan_item, study_plan, learning_record,
+                        study_plan_share, study_plan_item, study_plan, learning_record,
                         agent_draft_evidence, agent_draft, agent_tool_call, agent_run, course_ai_setting,
                         rag_qa_turn_history, rag_qa_citation, rag_qa_evidence, rag_qa_turn,
                         rag_conversation_material, rag_conversation,
@@ -1195,6 +1196,177 @@ class StudyPlanPostgresTest {
             ps.setLong(2, userId);
             ps.executeUpdate();
         }
+    }
+
+    private void insertTeacherMember(long courseId, long userId) throws Exception {
+        try (Connection conn = jdbc(); PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO course_member (course_id, user_id, member_role, member_status, join_source)
+                VALUES (?, ?, 'TEACHER', 'ACTIVE', 'TEACHER_ADD')
+                """)) {
+            ps.setLong(1, courseId);
+            ps.setLong(2, userId);
+            ps.executeUpdate();
+        }
+    }
+
+    @Test
+    void planShareLifecycleAndTeacherVisibility() throws Exception {
+        long teacherId = seedUser("sh_teacher", "Teacher", "teacher", "teacher");
+        long collabId = seedUser("sh_collab", "Collab", "teacher", "teacher");
+        seedUser("sh_other", "Other", "teacher", "teacher");
+        long studentId = seedUser("sh_student", "Student", "student", "student");
+        seedUser("sh_admin", "Admin", "admin", "admin");
+        String teacher = login(WEB_ORIGIN, "sh_teacher", "/api/web/auth/login");
+        String collab = login(WEB_ORIGIN, "sh_collab", "/api/web/auth/login");
+        String otherTeacher = login(WEB_ORIGIN, "sh_other", "/api/web/auth/login");
+        String student = login(MOBILE_ORIGIN, "sh_student", "/api/mobile/auth/login");
+        String admin = login(WEB_ORIGIN, "sh_admin", "/api/web/auth/login");
+        long course = createOpenCourse(teacher, "共享课程", "1班", studentId);
+        insertTeacherMember(course, collabId);
+        long point = seedPoint(course, "共享知识点");
+        seedTask(course, teacherId, studentId, "共享任务", TODAY.plusDays(1).atTime(15, 59), 30, true, "SELF_MARK");
+        String base = "/api/mobile/courses/" + course + "/study-plan";
+        String analytics = "/api/web/courses/" + course + "/analytics/students?pageNo=1&pageSize=20";
+        String createBody = "{\"goal\":\"共享计划\",\"dailyBudgetMinutes\":60,\"items\":["
+                + "{\"date\":\"" + TODAY + "\",\"content\":\"复习一\",\"estimatedMinutes\":30,\"type\":\"POINT\",\"pointId\":" + point + "},"
+                + "{\"date\":\"" + TODAY + "\",\"content\":\"复习二\",\"estimatedMinutes\":20,\"type\":\"POINT\",\"pointId\":" + point + "}]}";
+        var created = okData(send(student, MOBILE_ORIGIN, "POST", base, createBody, Map.of()));
+        String planId = created.path("id").asText();
+        String firstItem = created.path("items").get(0).path("id").asText();
+        okData(send(student, MOBILE_ORIGIN, "PUT", base + "/items/" + firstItem + "/completion",
+                "{\"completed\":true,\"version\":1}", Map.of()));
+
+        // Default not shared; teacher list returns null while student cannot access teacher analytics.
+        var state = okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of()));
+        assertEquals(planId, state.path("share").path("planId").asText());
+        assertFalse(state.path("share").path("shared").asBoolean());
+        var before = okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()));
+        assertTrue(before.path("items").get(0).path("planProgress").isNull());
+        assertEquals(403, send(student, WEB_ORIGIN, "GET", analytics, null, Map.of()).statusCode());
+        assertEquals(403, send(admin, WEB_ORIGIN, "GET", analytics, null, Map.of()).statusCode());
+        assertEquals(403, send(otherTeacher, WEB_ORIGIN, "GET", analytics, null, Map.of()).statusCode());
+
+        // Enable: owner and collaborative teacher see only counts/percent; no plan details.
+        var enabled = okData(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + planId + "\",\"enabled\":true}", Map.of()));
+        assertTrue(enabled.path("shared").asBoolean());
+        for (String token : List.of(teacher, collab)) {
+            var progress = okData(send(token, WEB_ORIGIN, "GET", analytics, null, Map.of()))
+                    .path("items").get(0).path("planProgress");
+            assertTrue(progress.isObject());
+            assertEquals(1, progress.path("completedCount").asInt());
+            assertEquals(2, progress.path("totalCount").asInt());
+            assertEquals(50, progress.path("percent").asInt());
+            assertFalse(progress.toString().contains("复习一"));
+            assertFalse(progress.toString().contains("共享计划"));
+        }
+
+        // Revoke removes progress immediately; re-enable is allowed on the same active plan.
+        okData(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + planId + "\",\"enabled\":false}", Map.of()));
+        assertTrue(okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()))
+                .path("items").get(0).path("planProgress").isNull());
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM study_plan_share WHERE shared=TRUE"));
+        okData(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + planId + "\",\"enabled\":true}", Map.of()));
+
+        // Replacing the current plan cuts sharing and new plan defaults to off.
+        String replacedBody = "{\"goal\":\"新周期\",\"dailyBudgetMinutes\":60,\"items\":[{\"date\":\"" + TODAY
+                + "\",\"content\":\"新安排\",\"estimatedMinutes\":20,\"type\":\"POINT\",\"pointId\":" + point + "}]}";
+        var replaced = okData(send(student, MOBILE_ORIGIN, "POST", base, replacedBody, Map.of()));
+        String newPlanId = replaced.path("id").asText();
+        assertNotEquals(planId, newPlanId);
+        assertFalse(okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of()))
+                .path("share").path("shared").asBoolean());
+        assertTrue(okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()))
+                .path("items").get(0).path("planProgress").isNull());
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM study_plan_share WHERE plan_id=" + planId + " AND shared=TRUE"));
+
+        // Shared zero progress differs from not shared.
+        okData(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + newPlanId + "\",\"enabled\":true}", Map.of()));
+        var zero = okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()))
+                .path("items").get(0).path("planProgress");
+        assertEquals(0, zero.path("completedCount").asInt());
+        assertEquals(1, zero.path("totalCount").asInt());
+        assertEquals(0, zero.path("percent").asInt());
+
+        // Manual sharing choice stays available when course AI is disabled; AI generation/adjustment are blocked.
+        exec("INSERT INTO course_ai_setting (course_id, agent_enabled) VALUES (" + course + ", FALSE) "
+                + "ON CONFLICT (course_id) DO UPDATE SET agent_enabled=FALSE");
+        assertEquals(400407, json(send(student, MOBILE_ORIGIN, "POST", base + "/generations",
+                "{\"authorized\":true,\"goal\":\"停用\",\"dailyBudgetMinutes\":60}", Map.of())).path("code").asInt());
+        assertEquals(400407, json(send(student, MOBILE_ORIGIN, "POST", base + "/adjustments",
+                "{\"authorized\":true,\"planVersion\":1,\"mistakes\":[]}", Map.of())).path("code").asInt());
+        okData(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + newPlanId + "\",\"enabled\":false}", Map.of()));
+        okData(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + newPlanId + "\",\"enabled\":true}", Map.of()));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM study_plan_share WHERE plan_id=" + newPlanId + " AND shared=TRUE"));
+        exec("UPDATE course_ai_setting SET agent_enabled=TRUE WHERE course_id=" + course);
+
+        // Plan window ended cuts sharing even if the row is still marked shared.
+        exec("UPDATE study_plan SET start_date=start_date-10, end_date=end_date-10 WHERE id=" + newPlanId);
+        assertTrue(okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()))
+                .path("items").get(0).path("planProgress").isNull());
+        assertFalse(okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of()))
+                .path("share").path("shared").asBoolean());
+        assertNotEquals(0, json(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + newPlanId + "\",\"enabled\":true}", Map.of())).path("code").asInt());
+        exec("UPDATE study_plan SET start_date=start_date+10, end_date=end_date+10 WHERE id=" + newPlanId);
+        assertTrue(okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of()))
+                .path("share").path("shared").asBoolean());
+
+        // Leaving cuts sharing immediately and rejoining with a new joined_at never restores it.
+        exec("UPDATE course_member SET member_status='LEFT', ended_at=CURRENT_TIMESTAMP AT TIME ZONE 'UTC' "
+                + "WHERE course_id=" + course + " AND user_id=" + studentId);
+        var afterLeave = okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()));
+        assertTrue(afterLeave.path("items").isEmpty());
+        exec("UPDATE course_member SET member_status='ACTIVE', ended_at=NULL, "
+                + "joined_at=joined_at+INTERVAL '1 second' WHERE course_id=" + course + " AND user_id=" + studentId);
+        assertTrue(okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()))
+                .path("items").get(0).path("planProgress").isNull());
+        assertFalse(okData(send(student, MOBILE_ORIGIN, "GET", base, null, Map.of()))
+                .path("share").path("shared").asBoolean());
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM study_plan_share WHERE plan_id=" + newPlanId));
+        assertTrue(queryLong("SELECT COUNT(*) FROM sys_audit_log WHERE event_type='STUDY_PLAN_SHARE_CHANGED'") >= 4);
+
+        // Re-enable sharing on the joined member, then verify export and archive snapshot never contain plan progress.
+        okData(send(student, MOBILE_ORIGIN, "PUT", base + "/share",
+                "{\"planId\":\"" + newPlanId + "\",\"enabled\":true}", Map.of()));
+        var exported = send(teacher, WEB_ORIGIN, "POST", "/api/web/courses/" + course + "/analytics/export",
+                "{\"snapshotId\":null,\"confirmed\":true}", Map.of());
+        assertEquals(200, exported.statusCode());
+        String workbook = workbookText(exported.body());
+        assertFalse(workbook.contains("计划进度"));
+        assertFalse(workbook.contains("未共享"));
+        assertFalse(workbook.contains("新安排"));
+        int courseVersion = queryInt("SELECT version FROM course WHERE id=" + course);
+        assertOk(send(teacher, WEB_ORIGIN, "POST", "/api/web/courses/" + course + "/archive",
+                "{\"version\":" + courseVersion + "}", Map.of()));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM course_analytics_snapshot_detail WHERE course_id=" + course
+                + " AND (payload::text ILIKE '%planProgress%' OR payload::text ILIKE '%planShare%' "
+                + "OR payload::text ILIKE '%新安排%')"));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM course_analytics_snapshot WHERE course_id=" + course
+                + " AND (summary::text ILIKE '%planProgress%' OR summary::text ILIKE '%planShare%')"));
+        var archivedStudents = okData(send(teacher, WEB_ORIGIN, "GET", analytics, null, Map.of()));
+        assertEquals("ARCHIVE", archivedStudents.path("meta").path("source").asText());
+        assertTrue(archivedStudents.path("items").get(0).path("planProgress").isNull());
+        assertNotNull(point);
+    }
+
+    private String workbookText(byte[] bytes) throws Exception {
+        StringBuilder text = new StringBuilder();
+        try (ZipFile zip = ZipFile.builder().setByteArray(bytes).get()) {
+            var entries = zip.getEntries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                if (!entry.isDirectory()) {
+                    text.append(new String(zip.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+        }
+        return text.toString();
     }
 
     private long configureChatModel(String adminToken, String name, String modelName) throws Exception {

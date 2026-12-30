@@ -15,6 +15,7 @@ import cn.learnloop.system.agent.mapper.AgentToolCallMapper;
 import cn.learnloop.system.agent.mapper.PlanDraftMapper;
 import cn.learnloop.system.agent.mapper.StudyPlanItemMapper;
 import cn.learnloop.system.agent.mapper.StudyPlanMapper;
+import cn.learnloop.system.agent.mapper.StudyPlanShareMapper;
 import cn.learnloop.system.agent.mapper.StudyPlanSourceMapper;
 import cn.learnloop.system.agent.record.AuthorizedMistakeTool;
 import cn.learnloop.system.agent.record.RecordRequest;
@@ -56,6 +57,7 @@ import static cn.learnloop.common.exception.enums.AgentErrorCodeConstants.*;
 public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
     private final PlanAccess access;
     private final StudyPlanMapper plans;
+    private final StudyPlanShareMapper shares;
     private final StudyPlanItemMapper items;
     private final StudyPlanSourceMapper sources;
     private final KnowledgePointMapper points;
@@ -673,6 +675,7 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
             newVersion = active.version() + 1;
         } else {
             if (active != null) {
+                shares.revokeAllForStudent(r.courseId(), r.userId(), now);
                 plans.replaceActive(r.courseId(), r.userId(), r.userId().toString(), now);
             }
             Long newId = plans.insert(r.courseId(), r.userId(), validated.goal(), validated.dailyBudgetMinutes(),

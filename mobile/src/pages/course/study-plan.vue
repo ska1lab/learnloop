@@ -26,6 +26,7 @@ const auth = useAuthStore()
 const courseId = ref('')
 const plan = ref<StudyPlan>()
 const draft = ref<PlanDraft>()
+const shared = ref(false)
 const readOnly = ref(true)
 const busy = ref(false)
 const generating = ref(false)
@@ -106,6 +107,7 @@ function clear() {
   epoch++
   busy.value = false
   plan.value = undefined
+  shared.value = false
   readOnly.value = true
   points.value = []
   tasks.value = []
@@ -186,6 +188,7 @@ async function refresh() {
     readOnly.value = result.readOnly
     plan.value = result.plan ?? undefined
     draft.value = result.pendingDraft ?? undefined
+    shared.value = result.share?.shared ?? false
     if (result.plan) {
       goal.value = result.plan.goal
       budget.value = String(result.plan.dailyBudgetMinutes)
@@ -296,6 +299,18 @@ async function saveItem() {
   }, () => {
     cancelItem()
     void refresh()
+  })
+}
+
+async function toggleShare() {
+  const current = plan.value
+  if (readOnly.value || !current || busy.value)
+    return
+  await run(() => api.value.updateShare(current.id, !shared.value), (result) => {
+    shared.value = result.shared
+    notice.value = result.shared
+      ? '已开启当前计划进度共享；仅本课获准教师可见完成数、总数与百分比。'
+      : '已撤销当前计划进度共享。'
   })
 }
 
@@ -551,6 +566,29 @@ function closeNotice() {
     </view>
 
     <template v-if="plan">
+      <view class="ll-card mb-3 p-4" data-testid="plan-share-card">
+        <view class="mb-1 font-600">
+          计划进度共享
+        </view>
+        <view class="text-12px text-[#5a6663]">
+          默认不共享。开启后仅本课获准教师在学情列表看到完成数、总数与百分比；不展示目标或计划明细，不进入摘要、快照或导出。
+        </view>
+        <view class="mt-2 flex items-center justify-between gap-2">
+          <text class="text-13px" data-testid="plan-share-status">
+            {{ shared ? '当前计划已共享' : '当前计划未共享' }}
+          </text>
+          <button
+            v-if="!readOnly"
+            :class="{ selected: shared }"
+            :disabled="busy"
+            data-testid="plan-share-toggle"
+            @click="toggleShare"
+          >
+            {{ shared ? '撤销共享' : '开启共享' }}
+          </button>
+        </view>
+      </view>
+
       <view v-if="!readOnly" class="mb-3 flex items-center justify-between">
         <text class="text-13px text-[#5a6663]">计划项</text>
         <button size="mini" class="selected" :disabled="busy" data-testid="plan-add-item" @click="openNewItem">

@@ -504,6 +504,20 @@ class AgentTaskPostgresTest {
         assertEquals(400410, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent.replace("1", "3"), Map.of())).path("code").asInt());
         assertEquals(3, okData(send(student, MOBILE_ORIGIN, "GET", item, null, Map.of())).path("version").asInt());
         assertEquals(0, EMBED_HITS.get());
+
+        // V28: course switch disabled blocks NOTE_ORGANIZE generation and pending confirmation; manual edits remain.
+        CHAT_MODE.set("NOTE");
+        var beforeDisable = okData(send(student, MOBILE_ORIGIN, "POST", item + "/generate", consent.replace("1", "3"), Map.of()));
+        String disabledDraft = beforeDisable.path("id").asString();
+        exec("INSERT INTO course_ai_setting (course_id, agent_enabled) VALUES (" + course + ", FALSE) "
+                + "ON CONFLICT (course_id) DO UPDATE SET agent_enabled=FALSE");
+        assertEquals(400407, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate",
+                consent.replace("1", "3"), Map.of())).path("code").asInt());
+        assertEquals(400407, json(send(student, MOBILE_ORIGIN, "POST",
+                drafts + disabledDraft + "/confirm", "{\"text\":\"停用\",\"version\":3}", Map.of())).path("code").asInt());
+        assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id=" + disabledDraft));
+        assertOk(send(student, MOBILE_ORIGIN, "PUT", item, note.replace("}", ",\"version\":3}"), Map.of()));
+        exec("UPDATE course_ai_setting SET agent_enabled=TRUE WHERE course_id=" + course);
     }
 
     @Test
@@ -630,6 +644,17 @@ class AgentTaskPostgresTest {
             assertEquals(url.equals(item), visible.contains("我的分析"));
             assertEquals(url.equals(item), visible.contains("只写文档"));
         }
+
+        // V28: course switch disabled blocks MISTAKE_ANALYZE generation; manual record edit still works.
+        exec("INSERT INTO course_ai_setting (course_id, agent_enabled) VALUES (" + course + ", FALSE) "
+                + "ON CONFLICT (course_id) DO UPDATE SET agent_enabled=FALSE");
+        CHAT_MODE.set("MISTAKE");
+        assertEquals(400407, json(send(student, MOBILE_ORIGIN, "POST", item + "/generate",
+                consent.replace("1", "2"), Map.of())).path("code").asInt());
+        assertOk(send(student, MOBILE_ORIGIN, "PUT", item,
+                "{\"type\":\"MISTAKE\",\"title\":\"手工修订\",\"body\":\"需求分析步骤\",\"wrongAnswer\":\"只写文档\",\"version\":2}",
+                Map.of()));
+        exec("UPDATE course_ai_setting SET agent_enabled=TRUE WHERE course_id=" + course);
     }
 
     @Test
@@ -1021,6 +1046,30 @@ class AgentTaskPostgresTest {
                     + "WHERE r.role_code = 'teacher' AND p.permission_code = 'course:agent:feedback:generate' "
                     + "ON CONFLICT DO NOTHING");
         }
+        // V28: course switch disabled blocks SUBMISSION_FEEDBACK generation and pending confirmation.
+        grantVisibility(teacherToken, courseId, materialId, "ALL_COURSE");
+        CHAT_MODE.set("FEEDBACK_NORMAL");
+        HttpResponse<byte[]> pendingFeedbackResp = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionBId + "\"}", Map.of());
+        assertOk(pendingFeedbackResp);
+        String pendingFeedbackId = json(pendingFeedbackResp).path("data").path("id").asText();
+        exec("INSERT INTO course_ai_setting (course_id, agent_enabled) VALUES (" + courseId + ", FALSE) "
+                + "ON CONFLICT (course_id) DO UPDATE SET agent_enabled = FALSE");
+        assertEquals(400407, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionBId + "\"}", Map.of())).path("code").asInt());
+        assertEquals(400407, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + pendingFeedbackId + "/confirm",
+                "{\"score\":70,\"feedback\":\"停用期间不可采纳\"}", Map.of())).path("code").asInt());
+        assertEquals(400407, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + pendingFeedbackId + "/regenerate",
+                null, Map.of())).path("code").asInt());
+        assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id = " + pendingFeedbackId));
+        exec("UPDATE course_ai_setting SET agent_enabled = TRUE WHERE course_id = " + courseId);
+        assertOk(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-drafts/" + pendingFeedbackId + "/reject", null, Map.of()));
+
         // Manual grading path remains available even if AI source revoked.
         HttpResponse<byte[]> manualPublish = send(teacherToken, WEB_ORIGIN, "POST",
                 "/api/web/courses/" + courseId + "/tasks/" + taskId + "/submissions/" + submissionBId + "/evaluations",
@@ -1496,6 +1545,9 @@ class AgentTaskPostgresTest {
                 "/api/web/courses/" + courseId + "/agent/drafts/" + switchDraftId + "/confirm",
                 "{\"title\":\"开关标题\",\"instructions\":\"开关说明\"}", Map.of());
         assertEquals(400407, json(confirmDisabled).path("code").asInt());
+        assertEquals(400407, json(send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/drafts/" + switchDraftId + "/regenerate",
+                null, Map.of())).path("code").asInt());
         assertEquals("PENDING", queryString("SELECT status FROM agent_draft WHERE id = " + switchDraftId));
         exec("UPDATE course_ai_setting SET agent_enabled = TRUE WHERE course_id = " + courseId);
         assertOk(send(teacherToken, WEB_ORIGIN, "POST",

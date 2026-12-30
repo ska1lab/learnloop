@@ -962,6 +962,10 @@ public class AgentFeedbackServiceImpl implements IAgentFeedbackService {
                     AgentErrorCodeConstants.AGENT_DRAFT_STATE_CONFLICT,
                     AgentErrorCodeConstants.AGENT_DRAFT_STATE_CONFLICT.msg()));
         }
+        if (!switchService.isEnabled(courseId)) {
+            return new RegenerateTxResult(null, null, new TxFailure(
+                    AgentErrorCodeConstants.AGENT_DISABLED, AgentErrorCodeConstants.AGENT_DISABLED.msg()));
+        }
         LocalDateTime now = nowUtc();
         String invalidReason = validateDraftStillEffective(ctx, draft, now);
         String reason = invalidReason == null ? "REGENERATED" : invalidReason;

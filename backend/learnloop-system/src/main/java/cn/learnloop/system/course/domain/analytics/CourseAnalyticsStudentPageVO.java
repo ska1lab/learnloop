@@ -61,5 +61,21 @@ public class CourseAnalyticsStudentPageVO {
         private Long recordedTaskCount;
 
         private Long recordedCompletedCount;
+
+        /**
+         * 仅实时统计的当前有效学生返回：获准共享的当前计划完成数、总数与百分比；
+         * null 表示未共享，totalCount=0 时 percent=null（不伪造百分比）。
+         */
+        private PlanProgress planProgress;
+    }
+
+    @Data
+    public static class PlanProgress {
+
+        private long completedCount;
+
+        private long totalCount;
+
+        private Integer percent;
     }
 }
