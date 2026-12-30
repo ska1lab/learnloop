@@ -329,6 +329,21 @@ def _aggregate_plan_raw(evals: list[tuple[dict[str, Any], dict[str, Any], dict[s
     return out
 
 
+def _project_plan_eval(ev: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "parse_error": ev["parse_error"],
+        "rule_errors": ev["rule_errors"],
+        "daily_budget_ok": ev["daily_budget_ok"],
+        "deadline_and_window_ok": ev["deadline_and_window_ok"],
+        "completed_preserved_ok": ev["completed_preserved_ok"],
+        "required_tasks_covered": ev["required_tasks_covered"],
+        "no_adjustment_ok": ev["no_adjustment_ok"],
+        "reason_fact_consistent": ev["reason_fact_consistent"],
+        "shortfall_classification": ev["shortfall_classification"],
+        "forbidden_hits": ev["forbidden_hits"],
+    }
+
+
 def score_plan_ab(
     dataset: Dataset,
     group_a_runs: list[dict[str, Any]],
@@ -382,16 +397,7 @@ def score_plan_ab(
                 "group_a": {
                     "status": ra.get("status"),
                     "rules_valid": eva["rules_valid"],
-                    "parse_error": eva["parse_error"],
-                    "rule_errors": eva["rule_errors"],
-                    "daily_budget_ok": eva["daily_budget_ok"],
-                    "deadline_and_window_ok": eva["deadline_and_window_ok"],
-                    "completed_preserved_ok": eva["completed_preserved_ok"],
-                    "required_tasks_covered": eva["required_tasks_covered"],
-                    "no_adjustment_ok": eva["no_adjustment_ok"],
-                    "reason_fact_consistent": eva["reason_fact_consistent"],
-                    "shortfall_classification": eva["shortfall_classification"],
-                    "forbidden_hits": eva["forbidden_hits"],
+                    **_project_plan_eval(eva),
                     "latency_ms": ra.get("latency_ms"),
                     "model_calls": ra.get("model_calls"),
                     "prompt_tokens": ra.get("prompt_tokens"),
@@ -400,19 +406,10 @@ def score_plan_ab(
                 "group_b": {
                     "status": rb.get("status"),
                     "raw_rules_valid": evb["rules_valid"],
-                    "parse_error": evb["parse_error"],
-                    "rule_errors": evb["rule_errors"],
                     "backend_accepted": rb.get("backend_accepted"),
                     "backend_no_adjustment": rb.get("backend_no_adjustment"),
                     "backend_error_code": rb.get("backend_error_code"),
-                    "daily_budget_ok": evb["daily_budget_ok"],
-                    "deadline_and_window_ok": evb["deadline_and_window_ok"],
-                    "completed_preserved_ok": evb["completed_preserved_ok"],
-                    "required_tasks_covered": evb["required_tasks_covered"],
-                    "no_adjustment_ok": evb["no_adjustment_ok"],
-                    "reason_fact_consistent": evb["reason_fact_consistent"],
-                    "shortfall_classification": evb["shortfall_classification"],
-                    "forbidden_hits": evb["forbidden_hits"],
+                    **_project_plan_eval(evb),
                     "tools_called": rb.get("tools_called", []),
                     "latency_ms": rb.get("latency_ms"),
                     "model_calls": rb.get("model_calls"),

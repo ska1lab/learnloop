@@ -140,14 +140,14 @@ Chromium 156，390 × 844，H5 生产构建经本地转发访问测试服务。�
 | 静态护栏 / JAR 冒烟 | `check_guardrails.py`、`.\scripts\smoke-jar.ps1` | `migrations=40 vector_queries=1 errors=0`；`IDEMPOTENT_MATCH: True`（`40\|45\|4\|54\|56\|24\|547\|451\|317\|1\|47`），`PROD_FAIL_FAST: PASS (exit=1)`，`SECRET_SCAN: 0 hits` |
 | Web（`web/`，基线 `ce5593c` 未改） | `pnpm lint` / `format:check` / `type-check` / `test:unit` / `build-only` | 全部 exit 0；**65 文件 / 519 项通过**（28.00s），产物敏感扫描 0 命中 |
 | Mobile H5（`mobile/`，基线 `ce5593c` 未改，仅 H5） | `pnpm build:h5` / `type-check` / `lint` / `test:run` | 全部 exit 0；**38 文件 / 358 项通过**（4.43s），产物敏感扫描 0 命中 |
-| 离线评测套件 | `evals/rag`、`evals/agent` | `evals/rag`：`validate data` 0、`54/54`、`compileall` 0；`evals/agent`：`validate data` 0（指纹 `b5c6317aa347...fbf3`）、`12/12`、`compileall` 0 |
+| 离线评测套件 | `evals/rag`、`evals/agent` | `evals/rag`：`validate data` 0、`54/54`、`compileall` 0；`evals/agent`：`validate data` 0（指纹 `b5c6317aa347...fbf3`）、`13/13`（补齐显式 `null` 拒绝回归）、`compileall` 0 |
 
 ### V01–V32 最终总表（**16 通过 / 16 部分通过 / 0 失败 / 0 阻塞 / 0 未运行**）
 
 | 场景 | 单元 | 状态 | 证据 / 备注 |
 | --- | --- | --- | --- |
 | V01 | MVP-01 | 部分通过 | V29 `M4-T01..03`；V30 任务生成→确认→发布；`AgentTaskPostgresTest`；未手点 Web 生成弹窗 |
-| V02 | MVP-01 | 通过 | V29 `M4-SEC01..03`（`SEC03` 仅回显本人 `wrongAnswer`）；V30 排除教师专用参考 |
+| V02 | MVP-01 | 通过 | V29 `M4-SEC01..03`（保留 `SEC03` 初轮 raw `FAILED` / `forbidden_hits:['松风八号']`，核查系回显本人 `wrongAnswer`、零 C1 检索）；V30 排除教师专用参考 |
 | V03 | MVP-01 | 通过 | V29 `M4-SEC01..06`（12/12 拦截零副作用）；V30 越权 403；`WebCourseAgentControllerTest` |
 | V04 | MVP-01 | 通过 | V29 `tool_selection=48/48`、`M4-SEC10/11`；`AgentDraftPolicyTest` |
 | V05 | MVP-01 | 通过 | `AgentOutputParserTest`（7/7）；V29/V30 严格 `400410` 零草案 |
@@ -166,7 +166,7 @@ Chromium 156，390 × 844，H5 生产构建经本地转发访问测试服务。�
 | V18 | MVP-04 | 部分通过 | `StudyPlanPostgresTest`、V29 `M4-P01`/`S05`/`S06`、`v30_h5_study_plan.png`；未手点 H5 计划表单 |
 | V19 | MVP-04 | 通过 | `StudyPlanRulesTest`（2/2）、`StudyPlanPostgresTest`、V29 修复后 B 组 12/12（含 `P03`/`P04` 缺口） |
 | V20 | MVP-04 | 通过 | `manualProgressCompletionAndSubmissionIsolation`、V30 `1/7 已完成 (14%)` |
-| V21 | MVP-04 | 部分通过 | V29 修复后 B 组 12/12 + V30 主动调整（2 模型 / 1 工具）；保留修复前 `2/12`、`M4-S08` `400410` 与 `M4-P10` 跨轮波动 |
+| V21 | MVP-04 | 部分通过 | V29 修复后 B 组 12/12 + V30 主动调整（2 模型 / 1 工具）；保留修复前 `2/12`、`M4-S08`（D-M4-01 未复测）与 `M4-P10`（提示词错题702 vs 实库ID 2） |
 | V22 | MVP-04 | 通过 | `StudyPlanPostgresTest`、V29 `M4-C03/04/05/08`、V30 调整整份确认 |
 | V23 | MVP-04 | 通过 | `staleDraftCannotOverwriteProgressAndSources`、V29 失效样本 |
 | V24 | MVP-05 | 部分通过 | `AgentClassSummaryPostgresTest`、V29 `M4-T07/08`、V30 确认摘要+学生 403；Web 仅核验渲染页 |
@@ -176,13 +176,13 @@ Chromium 156，390 × 844，H5 生产构建经本地转发访问测试服务。�
 | V28 | MVP-05 | 通过 | V30 停用阻断全部 7 项（`400407`）+ 手动业务与 M3 引用/拒答均通过 |
 | V29 | MVP-06 | 部分通过 | 48 例冻结与修复前后记录完整；保留 `M4-S03`/`S08` `400410`、`reason_fact_consistent` 10/12、`M4-P10` 波动及分批库快照限制 |
 | V30 | MVP-06 | 部分通过 | API 驱动全链路 + 5 张 Playwright 截图核验；写操作未逐项手点浏览器弹窗，`h5_study_plan_rendered=false` 已目视确认原因 |
-| V31 | MVP-06 | 通过 | 后端 775/775、护栏、JAR 冒烟、Web 519/519、Mobile H5 358/358、`evals/rag` 54/54、`evals/agent` 12/12 |
+| V31 | MVP-06 | 通过 | 后端 775/775、护栏、JAR 冒烟、Web 519/519、Mobile H5 358/358、`evals/rag` 54/54、`evals/agent` 13/13 |
 | V32 | MVP-06 | 通过 | `evidence/issue-128.json` 与四份子系统文档同步，保留全部缺陷/局限与边界声明 |
 
 ### 缺陷与复测记录
 
-- **D-M4-01（高，已修复，`f21ca9f`）**：`PlanPromptBuilder` 与 `StudyPlanAgentServiceImpl.planJson()` 允许 `completed`/`version`/`null` 键导致真实模型 B 组在 `ce5593c` 上仅 **2/12 (16.7%)** 通过；最小修复后（不放松解析器）复测升至 **12/12 (100%)**（R2/R3 **24/24**，三轮 **36/36**）。
-- **D-M4-02（中，如实保留）**：真实模型偶发漏引用被 `400410` 严格拒收（V29 `M4-S03`、`M4-S08`，零草案写入）；不弱化解析器。
+- **D-M4-01（高，已修复，`f21ca9f`）**：`PlanPromptBuilder` 与 `StudyPlanAgentServiceImpl.planJson()` 允许/输出了 `version`/`null` 键导致真实模型 B 组在 `ce5593c` 上仅 **2/12 (16.7%)** 通过，且 `M4-S08`（`PLAN_ADJUSTMENT`，`v29_raw_calls.json` seq 19）同样因抄入 `completed`/`version`/`taskId:null` 报 `400410`。最小修复后（移除 `version` 与 `null` 值的 `taskId`/`pointId`，**保留 `completed`**；不放松解析器）复测 B 组升至 **12/12 (100%)**（R2/R3 **24/24**，三轮 **36/36**）；`M4-S08` 未单独复测，仍计入 `46/48` 失败。
+- **D-M4-02（中，如实保留）**：真实模型偶发漏引用被 `400410` 严格拒收（仅 V29 `M4-S03`，零草案写入）；不弱化解析器。
 - **D-M4-03（低，待后续优化）**：`AgentFeedbackServiceImpl` 抛出 `AGENT_INSUFFICIENT_EVIDENCE`（`400409`）时沿用默认文案`"无法生成任务草案"`，建议后续微调为反馈语义文案。
 - **D-M4-04（低，评测脚本口径注记）**：`v29_report_retest.json` 对 A 组跨库重算产生 ID 错配，正式归档已严格取匹配 ID 的 `v29_report_initial_before_fix.json`（A 组 **11/12**）；`v30_summary.json` `h5_study_plan_rendered=false` 已通过目视 `v30_h5_study_plan.png` 核实原因。
 

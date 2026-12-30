@@ -11,7 +11,6 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 BEIJING = timezone(timedelta(hours=8))
-MAX_GOAL_LENGTH = 200
 MAX_ITEMS = 50
 MAX_ITEM_CONTENT = 500
 MAX_REASON_LENGTH = 1000
@@ -24,6 +23,16 @@ ALLOWED_ITEM_KEYS = frozenset(
 
 def _is_pos_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val > 0
+
+
+def _optional_pos_int(node: dict[str, Any], key: str) -> tuple[bool, int | None]:
+    """Mirror AgentOutputParser.parsePlanItem: reject explicit null or non-positive values."""
+    if key not in node:
+        return True, None
+    val = node[key]
+    if val is None or not _is_pos_int(val):
+        return False, None
+    return True, val
 
 
 def _parse_iso_date(raw: Any) -> date | None:
@@ -89,11 +98,8 @@ def _parse_raw_plan_json(raw_output: str | None) -> tuple[dict[str, Any] | None,
     for node in items:
         if not isinstance(node, dict) or not set(node.keys()).issubset(ALLOWED_ITEM_KEYS):
             return None, "PLAN_INVALID"
-        item_id = node.get("id")
-        if "id" in node and item_id is not None and not _is_pos_int(item_id):
-            return None, "PLAN_INVALID"
-        if item_id is None and "id" in node:
-            # Strict Java optionalPositiveLong rejects explicit null id in JSON
+        id_ok, item_id = _optional_pos_int(node, "id")
+        if not id_ok:
             return None, "PLAN_INVALID"
         d = _parse_iso_date(node.get("date"))
         content = node.get("content")
@@ -107,11 +113,9 @@ def _parse_raw_plan_json(raw_output: str | None) -> tuple[dict[str, Any] | None,
         if not _is_pos_int(minutes) or minutes > 1440:
             return None, "PLAN_INVALID"
         t_s = itype.strip()
-        task_id = node.get("taskId")
-        point_id = node.get("pointId")
-        if "taskId" in node and task_id is not None and not _is_pos_int(task_id):
-            return None, "PLAN_INVALID"
-        if "pointId" in node and point_id is not None and not _is_pos_int(point_id):
+        task_ok, task_id = _optional_pos_int(node, "taskId")
+        point_ok, point_id = _optional_pos_int(node, "pointId")
+        if not task_ok or not point_ok:
             return None, "PLAN_INVALID"
         if t_s == "TASK":
             if not _is_pos_int(task_id) or point_id is not None:

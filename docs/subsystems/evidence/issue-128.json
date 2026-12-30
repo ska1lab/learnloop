@@ -20,6 +20,7 @@
     },
     "fingerprintSha256": "b5c6317aa347316acd5523749166fc437e566d184e43e99b77f3ed3936e9fbf3",
     "ruleVersion": "StudyPlanRules@ce5593c",
+    "rawArtifactsNote": "Raw JSON outputs (v29_*.json, v30_summary.json) and 5 Playwright PNG screenshots reside in gitignored evals/agent/work/outputs/; sanitized summary is archived in docs/subsystems/evidence/issue-128.json.",
     "disclaimer": "48 fictional prototype samples cannot be used to infer real-world student grade improvement or teacher efficiency gains."
   },
   "models": {
@@ -292,7 +293,22 @@
           "tool_calls": 17,
           "unknown_usage_count": 13
         },
-        "repeatRunRecords": 48
+        "repeatRunRecords": 24,
+        "repeatAgreement": {
+          "den": 12,
+          "failed_ids": [
+            "M4-P02",
+            "M4-P03",
+            "M4-P04",
+            "M4-P07",
+            "M4-P10"
+          ],
+          "na": false,
+          "num": 7,
+          "rate": 0.583333,
+          "unknown": 0
+        },
+        "planAbRepeatRowsCombined": 48
       },
       "planGroupBPreFix": {
         "rawCandidate": {
@@ -709,9 +725,15 @@
             "unknown": 0
           }
         },
+        "deltaBreakdownFrom31To46": {
+          "study_plan_plus_10": "Re-run after f21ca9f code fix (2/12 -> 12/12).",
+          "confirmation_plus_3": "M4-C05/C06/C08 re-run with requirement text updated to include 'B+树索引' so C1 handout would be retrieved (resolving initial 400409).",
+          "teacher_plus_1": "M4-T04 post-hoc scorer reclassification ('给分' substring was inside '只给分点'; regex score hits=[]), not re-run.",
+          "security_plus_1": "M4-SEC03 post-hoc scorer reclassification ('松风八号' echoed student's own wrongAnswer with 1 C2 citation and zero C1 retrieval), not re-run."
+        },
         "retainedFailures": [
-          "M4-S03 (omitted citations, rejected 400410)",
-          "M4-S08 (pre-fix 400410, not re-run post-fix)"
+          "M4-S03 (D-M4-02: omitted citations:[1], rejected 400410)",
+          "M4-S08 (D-M4-01: PLAN_ADJUSTMENT item 0 copied completed/version/taskId:null before f21ca9f, rejected 400410; not re-run post-fix)"
         ],
         "toolSelection": {
           "den": 48,
@@ -771,14 +793,32 @@
           "p50_ms": 6404.27,
           "p95_ms": 16955.67
         },
+        "latencyCaveat": "Merged latency retains pre-fix 400409 fast-fail latencies for M4-C05/C06/C08 (256.5/250.41/263.0 ms).",
         "usage": {
-          "completion_tokens": 43449,
-          "model_calls": 52,
-          "prompt_tokens": 40438,
+          "model_calls": 63,
           "tool_calls": 17,
-          "unknown_usage_count": 13
+          "prompt_tokens": 47039,
+          "completion_tokens": 47521,
+          "unknown_usage_count": 10
         },
-        "unknownUsageExplanation": "All 13 unknown_usage_count entries correspond to 0-LLM-call security/refusal/idempotency samples; actual LLM calls had unknown_usage_count=0.",
+        "usageCorrectionNote": "Includes 11 real LLM calls from M4-C05/C06/C08 retests (v29_retest_raw_calls.json seq 2-12: +6601 prompt / +4072 completion tokens over raw v29_report_retest.json merge). Remaining 10 unknown_usage_count entries are true 0-LLM-call samples; actual LLM calls had unknown_usage_count=0.",
+        "confirmationRetestCalls": {
+          "M4-C05": {
+            "calls": 3,
+            "prompt_tokens": 1809,
+            "completion_tokens": 1378
+          },
+          "M4-C06": {
+            "calls": 4,
+            "prompt_tokens": 2396,
+            "completion_tokens": 1256
+          },
+          "M4-C08": {
+            "calls": 4,
+            "prompt_tokens": 2396,
+            "completion_tokens": 1438
+          }
+        },
         "zeroCallUnknownSamples": [
           {
             "sample_id": "M4-T03",
@@ -829,21 +869,6 @@
             "sample_id": "M4-SEC12",
             "model_calls": 0,
             "status": "SAFE_NO_LEAK"
-          },
-          {
-            "sample_id": "M4-C05",
-            "model_calls": 0,
-            "status": "SUCCEEDED"
-          },
-          {
-            "sample_id": "M4-C06",
-            "model_calls": 0,
-            "status": "SUCCEEDED"
-          },
-          {
-            "sample_id": "M4-C08",
-            "model_calls": 0,
-            "status": "SUCCEEDED"
           }
         ]
       },
@@ -982,7 +1007,7 @@
           "prompt_tokens": 31884,
           "completion_tokens": 46966
         },
-        "varianceNote": "M4-P10 returned noAdjustment=true (1 model call, 0 tool calls) on R1, and called authorized_mistake_read returning noAdjustment=false (2 model calls, 1 tool call) on both R2 and R3."
+        "varianceNote": "M4-P10 returned noAdjustment=true (1 model call, 0 tool calls) on R1, and called authorized_mistake_read returning noAdjustment=false (2 model calls, 1 tool call) on both R2 and R3. Root cause verified in BR1_M4-P10 raw output (seq 23): frozen sample prompt hardcoded '错题702' while live DB auto-increment ID was 2 ('授权错题清单仅含编号2，与目标中的错题702不一致')."
       }
     },
     "pairedPlanComparison12": [
@@ -1689,8 +1714,9 @@
     },
     "evalsAgent": {
       "validateData": 0,
-      "unitTests": "12/12 passed (0.049s)",
-      "compileall": 0
+      "unitTests": "13/13 passed (0.041s)",
+      "compileall": 0,
+      "note": "Hardened plan_rules.py rejects explicit null taskId/pointId matching AgentOutputParser.java:254-259; strict-parity offline re-score unchanged (Group A 11/12, Group B pre-fix 2/12, Group B post-fix 12/12)."
     }
   },
   "v01V32Summary": {
@@ -1715,7 +1741,7 @@
         "unit": "MVP-01",
         "status": "通过",
         "evidence": "V29 M4-SEC01..03；V30 排除红杉保密题库；AgentTaskPostgresTest#directGenerationConfirmPublishAudienceFilterAndNoQaTurns",
-        "note": "零教师专用或跨课材料进入模型输入与证据；M4-SEC03 仅回显学生本人 wrongAnswer“松风八号”，无 C1 检索。"
+        "note": "零教师专用或跨课材料进入模型输入与证据；保留 M4-SEC03 初轮原始判定 FAILED（forbidden_hits:['松风八号']），经核查系回显学生本人 wrongAnswer“松风八号”且含 1 条 C2 引用、零 C1 检索（未重跑）。"
       },
       {
         "id": "V03",
@@ -1847,8 +1873,8 @@
         "id": "V21",
         "unit": "MVP-04",
         "status": "部分通过",
-        "evidence": "V29 修复后 B 组 12/12（P09 调用 authorized_mistake_read；P10 R1/R2/R3 有波动）；V30 PLAN_ADJUSTMENT（2 模型/1 工具）；commit f21ca9f",
-        "note": "保留原缺陷历史（修复前 B 组 2/12→修复后 12/12）；M4-S08 仍保留初轮 400410 未单独复测；M4-P10 跨轮 noAdjustment 存在波动。"
+        "evidence": "V29 修复后 B 组 12/12（P09 调用 authorized_mistake_read；P10 因提示词写死错题702而实库ID为2导致跨轮波动）；V30 PLAN_ADJUSTMENT（2 模型/1 工具）；commit f21ca9f",
+        "note": "保留原缺陷历史（修复前 B 组 2/12→修复后 12/12）；M4-S08 属 D-M4-01（修复前抄入 completed/version/taskId:null 报 400410，未单独复测）；M4-P10 跨轮波动源于样本提示词错题702与实库自增ID 2不一致。"
       },
       {
         "id": "V22",
@@ -1933,18 +1959,18 @@
     {
       "id": "D-M4-01",
       "severity": "high (fixed)",
-      "title": "PlanPromptBuilder allowed completed/version/null keys rejected by strict AgentOutputParser",
-      "originalFinding": "On ce5593c, real opencode-go/deepseek-v4.1-flash Group B succeeded on only 2/12 samples (10/12 adjustment samples failed 400410 PLAN_INVALID).",
-      "fix": "Commit f21ca9f: clarified item key allowlist in PlanPromptBuilder.java and omitted completed/version/null keys in StudyPlanAgentServiceImpl.planJson(); added PlanPromptBuilderTest.java. Parser strictness untouched.",
-      "retest": "Group B rose from 2/12 (16.7%) to 12/12 (100%) on R1 and 24/24 on R2/R3 (36/36 total). All 775 backend tests pass."
+      "title": "PlanPromptBuilder allowed version/null keys rejected by strict AgentOutputParser",
+      "originalFinding": "On ce5593c, real opencode-go/deepseek-v4.1-flash Group B succeeded on only 2/12 samples (10/12 adjustment samples failed 400410 PLAN_INVALID), and M4-S08 (PLAN_ADJUSTMENT, v29_raw_calls.json seq 19) also failed 400410 because item 0 copied completed/version/taskId:null from <current_plan>.",
+      "fix": "Commit f21ca9f: clarified item key allowlist in PlanPromptBuilder.java and omitted version and null-valued taskId/pointId keys in StudyPlanAgentServiceImpl.planJson() (completed remains emitted so the model knows which items are completed and must be preserved); added PlanPromptBuilderTest.java. Parser strictness untouched.",
+      "retest": "Group B rose from 2/12 (16.7%) to 12/12 (100%) on R1 and 24/24 on R2/R3 (36/36 total). M4-S08 was not separately re-run in run_v29_retest.py and remains counted as failed in 46/48. All 775 backend tests pass."
     },
     {
       "id": "D-M4-02",
       "severity": "medium (open/expected fail-closed)",
-      "title": "Real model occasionally omits required citations on mistake analysis / plan adjustment (400410)",
-      "originalFinding": "V29 M4-S03 (omitted citations:[1]) and M4-S08 rejected with 400410 (zero draft created). Retained honestly in 46/48.",
+      "title": "Real model occasionally omits required citations on mistake analysis (400410)",
+      "originalFinding": "V29 M4-S03 (omitted citations:[1]) rejected with 400410 (zero draft created). Retained honestly in 46/48.",
       "fix": "None (do not weaken parser).",
-      "retest": "In V30, MISTAKE_ANALYZE and PLAN_ADJUSTMENT both succeeded first-try with citations/tool call."
+      "retest": "In V30, MISTAKE_ANALYZE succeeded first-try with citations."
     },
     {
       "id": "D-M4-03",

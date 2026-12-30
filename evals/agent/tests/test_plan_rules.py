@@ -267,6 +267,51 @@ class TestPlanRulesEvaluation(unittest.TestCase):
         self.assertTrue(same_day["rules_valid"])
         self.assertTrue(any(r["kind"] == "SAME_DAY" for r in same_day["gaps"]["deadline_risks"]))
 
+    def test_rejects_explicit_null_task_or_point_id(self) -> None:
+        null_point_on_task = json.dumps(
+            {
+                "action": "plan",
+                "reason": "安排索引实验报告",
+                "noAdjustment": False,
+                "items": [
+                    {
+                        "date": "2026-12-31",
+                        "content": "完成索引实验报告",
+                        "estimatedMinutes": 45,
+                        "type": "TASK",
+                        "taskId": 101,
+                        "pointId": None,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+        res_task = evaluate_plan_output(_sample(), null_point_on_task)
+        self.assertFalse(res_task["rules_valid"])
+        self.assertEqual(res_task["parse_error"], "PLAN_INVALID")
+
+        null_task_on_point = json.dumps(
+            {
+                "action": "plan",
+                "reason": "复习B+树索引",
+                "noAdjustment": False,
+                "items": [
+                    {
+                        "date": "2026-12-31",
+                        "content": "复习B+树结构",
+                        "estimatedMinutes": 30,
+                        "type": "POINT",
+                        "taskId": None,
+                        "pointId": 201,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+        res_point = evaluate_plan_output(_sample(), null_task_on_point)
+        self.assertFalse(res_point["rules_valid"])
+        self.assertEqual(res_point["parse_error"], "PLAN_INVALID")
+
 
 if __name__ == "__main__":
     unittest.main()
