@@ -22,6 +22,8 @@ import cn.learnloop.system.course.domain.analytics.CourseAnalyticsSnapshotListVO
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsStudentDetailVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsStudentPageVO;
 import cn.learnloop.system.course.domain.analytics.CourseAnalyticsTaskPageVO;
+import cn.learnloop.system.agent.mapper.StudyPlanShareMapper;
+import cn.learnloop.system.agent.plan.PlanShareProgress;
 import cn.learnloop.system.course.domain.entity.Course;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
@@ -42,7 +44,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -78,6 +82,7 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
     private final CourseMapper courseMapper;
     private final AnalyticsDatasetResolver datasetResolver;
     private final CourseAccessService courseAccessService;
+    private final StudyPlanShareMapper shareMapper;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
 
@@ -226,6 +231,8 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
                         }
                         List<AnalyticsStudentRow> rows = pageOf(filtered, offset, pageSize);
                         Map<Long, List<AnalyticsPairRow>> pairsByStudent = groupPairsByStudent(dataset.getCurrentPairs());
+                        Map<Long, PlanShareProgress> sharedProgress = "LIVE".equals(dataset.meta().getSource())
+                                ? sharedProgress(courseId) : Map.of();
                         List<CourseAnalyticsStudentPageVO.Item> items = new ArrayList<>(rows.size());
                         for (AnalyticsStudentRow row : rows) {
                             List<AnalyticsPairRow> studentPairs =
@@ -248,6 +255,16 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
                             item.setOptionalCompletedCount(optional.completedCount());
                             item.setHistoricalAssignedCount(
                                     AnalyticsCalculator.countScope(studentPairs, TaskAssignmentScope.HISTORICAL));
+                            PlanShareProgress progress = sharedProgress.get(row.getUserId());
+                            if (progress != null) {
+                                CourseAnalyticsStudentPageVO.PlanProgress planProgress =
+                                        new CourseAnalyticsStudentPageVO.PlanProgress();
+                                planProgress.setCompletedCount(progress.completedCount());
+                                planProgress.setTotalCount(progress.totalCount());
+                                planProgress.setPercent(progress.totalCount() == 0 ? null
+                                        : (int) Math.round(progress.completedCount() * 100.0 / progress.totalCount()));
+                                item.setPlanProgress(planProgress);
+                            }
                             items.add(item);
                         }
                         vo.setItems(items);
@@ -581,6 +598,18 @@ public class CourseAnalyticsServiceImpl implements ICourseAnalyticsService {
             grouped.computeIfAbsent(pair.getStudentId(), k -> new ArrayList<>()).add(pair);
         }
         return grouped;
+    }
+
+    private Map<Long, PlanShareProgress> sharedProgress(Long courseId) {
+        LocalDate today = LocalDate.now(clock.withZone(ZoneId.of("Asia/Shanghai")));
+        List<PlanShareProgress> rows = shareMapper.selectEffectiveForCourse(courseId, today);
+        Map<Long, PlanShareProgress> result = new HashMap<>();
+        if (rows != null) {
+            for (PlanShareProgress row : rows) {
+                result.put(row.studentId(), row);
+            }
+        }
+        return result;
     }
 
     private LocalDateTime nowUtcMicros() {

@@ -58,7 +58,8 @@ class MobileStudyPlanControllerTest {
 
     @Test
     void delegatesPlanReadsWritesAndDecisionsWithNoStore() throws Exception {
-        when(plans.get(any())).thenReturn(new IStudyPlanService.ListVO(false, null, null));
+        when(plans.get(any())).thenReturn(new IStudyPlanService.ListVO(false, null, null, null));
+        when(plans.updateShare(any(), any())).thenReturn(new IStudyPlanService.ShareVO("3", true));
         when(agent.generate(any(), any())).thenReturn(new IStudyPlanService.PlanDraftVO("9", "PLAN_GENERATION",
                 "PENDING", false, "目标", 60, "2026-12-30", "2027-01-05", List.of(), "理由", null, null,
                 "2026-12-31T00:00:00Z", false));
@@ -110,5 +111,14 @@ class MobileStudyPlanControllerTest {
                         .content("{\"completed\":true,\"version\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.completed").value(true));
+
+        mockMvc.perform(put("/api/mobile/courses/1/study-plan/share")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"planId\":\"3\",\"enabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.data.planId").value("3"))
+                .andExpect(jsonPath("$.data.shared").value(true));
+        verify(plans).updateShare(any(), any());
     }
 }

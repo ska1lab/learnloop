@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   updateItem: vi.fn(),
   completeItem: vi.fn(),
   deleteItem: vi.fn(),
+  updateShare: vi.fn(),
   generate: vi.fn(),
   adjust: vi.fn(),
   confirm: vi.fn(),
@@ -109,9 +110,24 @@ it('creates a manual plan, edits items and keeps completed items locked', async 
   await page.savePlan()
   expect(api.create).toHaveBeenCalledWith({ goal: '通过考试', dailyBudgetMinutes: 60, items: [] })
 
-  api.get.mockResolvedValue({ readOnly: false, plan: plan(), pendingDraft: null })
+  api.get.mockResolvedValue({
+    readOnly: false,
+    plan: plan(),
+    pendingDraft: null,
+    share: { planId: '5', shared: false },
+  })
   await page.refresh()
   expect(page.plan.value.id).toBe('5')
+  expect(page.shared.value).toBe(false)
+  api.updateShare.mockResolvedValue({ planId: '5', shared: true })
+  await page.toggleShare()
+  expect(api.updateShare).toHaveBeenCalledWith('5', true)
+  expect(page.shared.value).toBe(true)
+  expect(page.notice.value).toContain('已开启当前计划进度共享')
+  api.updateShare.mockResolvedValue({ planId: '5', shared: false })
+  await page.toggleShare()
+  expect(api.updateShare).toHaveBeenLastCalledWith('5', false)
+  expect(page.shared.value).toBe(false)
   page.openEditItem(page.plan.value.items[0])
   expect(page.itemForm.value.content).toBe('复习知识点')
   page.itemForm.value.content = '编辑后的内容'

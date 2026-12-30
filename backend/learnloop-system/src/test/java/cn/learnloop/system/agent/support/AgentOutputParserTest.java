@@ -116,6 +116,26 @@ class AgentOutputParserTest {
     }
 
     @Test
+    void parsesClassSummaryStrictly() {
+        AgentOutputParser.SummaryResult ok = parser.parseSummary("""
+                {"action":"final","summary":"  统计口径 M2.4-v1。班级整体完成稳定，建议补充练习。  "}
+                """);
+        assertTrue(ok.valid());
+        assertNull(ok.errorCode());
+        assertEquals("统计口径 M2.4-v1。班级整体完成稳定，建议补充练习。", ok.summary());
+
+        assertEquals(AgentOutputParser.ERROR_UNPARSEABLE, parser.parseSummary("not-json").errorCode());
+        assertEquals(AgentOutputParser.ERROR_ACTION_INVALID,
+                parser.parseSummary("{\"action\":\"tool\",\"summary\":\"x\"}").errorCode());
+        assertEquals(AgentOutputParser.ERROR_FIELD_INVALID,
+                parser.parseSummary("{\"action\":\"final\",\"summary\":\"x\",\"score\":90}").errorCode());
+        assertEquals(AgentOutputParser.ERROR_SUMMARY_INVALID,
+                parser.parseSummary("{\"action\":\"final\",\"summary\":\"  \"}").errorCode());
+        assertEquals(AgentOutputParser.ERROR_SUMMARY_INVALID,
+                parser.parseSummary("{\"action\":\"final\",\"summary\":\"" + "x".repeat(5001) + "\"}").errorCode());
+    }
+
+    @Test
     void parsesStudyPlanActionsStrictly() {
         var plan = parser.parsePlan("""
                 {"action":"plan","reason":"按截止安排","noAdjustment":false,

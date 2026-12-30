@@ -1,6 +1,6 @@
 # M2 课程数据模型与迁移
 
-> **M2.1（4 张表）、M2.2（2 张知识点表）、M2.3（6 张任务表）与 M2.4（2 张学情快照表，含 T11 P1 趋势、待关注与受控导出）均已实现**。V007–V022 的迁移与权限见下文（V019 补充教师撤回/进度查询权限，V020 仅补充学情统计/本人概览权限种子，V021 创建快照两表与不可变触发器且不改变权限，V022 仅新增并授予教师 `course:analytics:export` 权限）。M4 MVP-01/02/03/04 追加 V033–V039（Agent 表/权限、任务完成方式与提交/评价两表、Agent 反馈扩展及权限、私有学习记录、七天学习计划与权限）；全量断言当前为 `V001–V039` 39 次迁移，`admin=26`、`teacher=65`、`student=29`（详见 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java)）。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
+> **M2.1（4 张表）、M2.2（2 张知识点表）、M2.3（6 张任务表）与 M2.4（2 张学情快照表，含 T11 P1 趋势、待关注与受控导出）均已实现**。V007–V022 的迁移与权限见下文（V019 补充教师撤回/进度查询权限，V020 仅补充学情统计/本人概览权限种子，V021 创建快照两表与不可变触发器且不改变权限，V022 仅新增并授予教师 `course:analytics:export` 权限）。M4 MVP-01/02/03/04/05 追加 V033–V040（Agent 表/权限、任务完成方式与提交/评价两表、Agent 反馈扩展及权限、私有学习记录、七天学习计划与权限、计划进展共享表/摘要草案扩展及课程 AI 设置权限）；全量断言当前为 `V001–V040` 40 次迁移，`admin=26`、`teacher=67`、`student=29`（详见 [FlywayMigrationPostgresTest](../../backend/learnloop-admin/src/test/java/cn/learnloop/web/FlywayMigrationPostgresTest.java)）。`study_plan_share` 以 `(course_id, plan_id)` 唯一绑定当前计划、学生与成员加入时点，共享选择不写入快照/导出；`agent_draft` 的摘要列与 `CLASS_SUMMARY` 场景仅允许教师摘要草案并保留既有任务/反馈/记录/计划约束。业务定义见[课程总览](course-loop.md)，授权与写入失败见[课程安全](course-security.md)。
 
 ## 关系与存储约定
 

@@ -30,6 +30,9 @@ public class AgentProfileRegistry {
             return new AgentProfile("TeacherAgent", AgentRole.TEACHER, scene,
                     EnumSet.of(AgentToolName.COURSE_EVIDENCE_SEARCH));
         }
+        if ("TEACHER".equals(memberRole) && scene == AgentScene.CLASS_SUMMARY) {
+            return new AgentProfile("TeacherAgent", AgentRole.TEACHER, scene, Set.of());
+        }
         if ("STUDENT".equals(memberRole) && (scene == AgentScene.NOTE_ORGANIZE || scene == AgentScene.MISTAKE_ANALYZE)) {
             return new AgentProfile("StudentAgent", AgentRole.STUDENT, scene, Set.of());
         }

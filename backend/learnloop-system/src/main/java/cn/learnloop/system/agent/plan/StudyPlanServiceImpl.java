@@ -3,12 +3,16 @@ package cn.learnloop.system.agent.plan;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.common.exception.enums.CourseErrorCodeConstants;
 import cn.learnloop.common.exception.enums.GlobalErrorCodeConstants;
+import cn.learnloop.system.agent.domain.entity.StudyPlanShare;
 import cn.learnloop.system.agent.mapper.PlanDraftMapper;
 import cn.learnloop.system.agent.mapper.StudyPlanItemMapper;
 import cn.learnloop.system.agent.mapper.StudyPlanMapper;
+import cn.learnloop.system.agent.mapper.StudyPlanShareMapper;
 import cn.learnloop.system.agent.mapper.StudyPlanSourceMapper;
 import cn.learnloop.system.course.domain.entity.KnowledgePoint;
 import cn.learnloop.system.course.mapper.KnowledgePointMapper;
+import cn.learnloop.system.system.domain.enums.AuditEventType;
+import cn.learnloop.system.system.service.auth.AuditLogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -30,6 +34,8 @@ public class StudyPlanServiceImpl implements IStudyPlanService {
     private final PlanDraftMapper drafts;
     private final PlanDraftDecisions decisions;
     private final PlanViewAssembler views;
+    private final StudyPlanShareMapper shares;
+    private final AuditLogService auditLogService;
     private final Clock clock;
 
     @Override
@@ -40,15 +46,22 @@ public class StudyPlanServiceImpl implements IStudyPlanService {
             Map<Long, KnowledgePoint> pointMap = pointMap(r);
             StudyPlan plan = plans.selectActive(r.courseId(), r.userId());
             PlanVO planVO = null;
+            ShareVO shareVO = null;
             if (plan != null) {
                 List<StudyPlanItem> rows = items.listByPlan(r.courseId(), plan.id());
                 var gap = rules.summarize(plan.startDate(), plan.endDate(), plan.dailyBudgetMinutes(),
                         toDrafts(rows), taskMap);
                 planVO = views.planVO(plan, rows, gap, taskMap, pointMap);
+                StudyPlanShare share = shares.selectByPlan(r.courseId(), plan.id());
+                boolean shared = share != null && share.shared()
+                        && Objects.equals(share.memberJoinedAt(), ctx.member().getJoinedAt())
+                        && "ONGOING".equals(ctx.course().getStatus())
+                        && !rules.today(clock).isAfter(plan.endDate());
+                shareVO = new ShareVO(String.valueOf(plan.id()), shared);
             }
             PlanDraft pending = drafts.selectPending(r);
             return new ListVO(readOnly, planVO,
-                    pending == null ? null : views.draftVO(pending, taskMap, pointMap));
+                    pending == null ? null : views.draftVO(pending, taskMap, pointMap), shareVO);
         });
     }
 
@@ -66,6 +79,7 @@ public class StudyPlanServiceImpl implements IStudyPlanService {
                     toInputDrafts(body.items()), null, Map.of(), taskMap, pointMap, true);
             LocalDateTime now = now();
             decisions.invalidatePending(r, "PLAN_CHANGED");
+            shares.revokeAllForStudent(r.courseId(), r.userId(), now);
             plans.replaceActive(r.courseId(), r.userId(), r.userId().toString(), now);
             Long planId = plans.insert(r.courseId(), r.userId(), validated.goal(), validated.dailyBudgetMinutes(),
                     validated.startDate(), validated.endDate(), "MANUAL", r.userId().toString(), now);
@@ -226,6 +240,37 @@ public class StudyPlanServiceImpl implements IStudyPlanService {
             plans.bumpVersion(r.courseId(), r.userId(), plan.id(), r.userId().toString(), now());
             decisions.invalidatePending(r, "PLAN_CHANGED");
             return true;
+        });
+    }
+
+    @Override
+    public ShareVO updateShare(PlanRequest r, ShareBO body) {
+        if (body == null || body.planId() == null || body.planId() <= 0 || body.enabled() == null) {
+            throw bad("请提供当前计划编号与共享选择");
+        }
+        return access.inCourse(r, true, false, ctx -> {
+            StudyPlan plan = requireActiveForUpdate(r);
+            if (!plan.id().equals(body.planId())) {
+                throw versionConflict();
+            }
+            LocalDateTime now = now();
+            shares.upsert(r.courseId(), plan.id(), r.userId(), ctx.member().getJoinedAt(),
+                    body.enabled(), now);
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("courseId", String.valueOf(r.courseId()));
+            detail.put("planId", String.valueOf(plan.id()));
+            detail.put("decision", body.enabled() ? "SHARED" : "UNSHARED");
+            auditLogService.recordInCurrentTx(
+                    AuditEventType.STUDY_PLAN_SHARE_CHANGED,
+                    r.userId(),
+                    null,
+                    r.actor().getSessionId(),
+                    r.actor().getClientType(),
+                    r.meta() == null ? null : r.meta().clientIp(),
+                    true,
+                    "SUCCESS",
+                    detail);
+            return new ShareVO(String.valueOf(plan.id()), body.enabled());
         });
     }
 

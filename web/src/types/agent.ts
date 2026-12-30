@@ -67,3 +67,57 @@ export interface AgentFeedbackDecision {
   submissionId?: string | null
   evaluation: import('@/types/courseTask').CourseTaskEvaluation | null
 }
+
+export const COURSE_AGENT_SETTING_PERMISSION = 'course:agent:setting:manage'
+export const CLASS_SUMMARY_GENERATE_PERMISSION = 'course:agent:summary:generate'
+
+export interface CourseAgentSetting {
+  enabled: boolean
+  platformAllowed: boolean
+  canManage: boolean
+  version: number
+  updatedAt: string | null
+}
+
+export interface ClassSummaryDraft {
+  id: string
+  courseId: string
+  scene: string
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'INVALIDATED'
+  originalSummary: string
+  finalSummary: string | null
+  modified: boolean
+  asOf: string | null
+  metricVersion: string | null
+  source: string | null
+  basis: Record<string, unknown> | null
+  expiresAt: string
+  createTime: string
+  decidedAt: string | null
+  invalidatedReason: string | null
+  audience: string
+  impact: string
+}
+
+export interface ClassSummaryLatest {
+  draftId: string
+  summary: string
+  modified: boolean
+  decidedAt: string | null
+  asOf: string | null
+  metricVersion: string | null
+  source: string | null
+}
+
+export interface ClassSummaryState {
+  latest: ClassSummaryLatest | null
+  pendingDraft: ClassSummaryDraft | null
+}
+
+export interface ClassSummaryDecision {
+  draftId: string
+  status: 'ACCEPTED' | 'REJECTED'
+  modified: boolean
+  decidedAt: string | null
+  summary: string | null
+}

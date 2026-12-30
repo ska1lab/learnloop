@@ -11,6 +11,7 @@ import {
   formatAnalyticsAccountStatus,
   formatAnalyticsCount,
   formatAnalyticsMemberStatus,
+  type CourseAnalyticsPlanProgress,
   type CourseAnalyticsStudentPage,
   type CourseAnalyticsStudentScope,
 } from '@/types/courseAnalytics'
@@ -66,6 +67,13 @@ function openDetail(userId: string) {
 function onViewModeChange(mode: StudentAnalyticsViewMode) {
   if (props.viewMode === mode) return
   emit('update:viewMode', mode)
+}
+
+function planProgressText(progress: CourseAnalyticsPlanProgress | null | undefined): string {
+  if (!progress) return '未共享'
+  const base = `${progress.completedCount} / ${progress.totalCount}`
+  if (progress.percent === null || progress.percent === undefined) return `${base}（—）`
+  return `${base}（${progress.percent}%）`
 }
 </script>
 
@@ -172,6 +180,7 @@ function onViewModeChange(mode: StudentAnalyticsViewMode) {
                 <th class="px-3 py-2.5 font-medium">学生</th>
                 <th class="px-3 py-2.5 font-medium">成员 / 账号</th>
                 <th class="px-3 py-2.5 font-medium">必做完成率</th>
+                <th class="px-3 py-2.5 font-medium">计划进度（学生自愿共享）</th>
                 <th class="px-3 py-2.5 font-medium">逾期未完成</th>
                 <th class="px-3 py-2.5 font-medium">选做（完成 / 分配）</th>
                 <th class="px-3 py-2.5 font-medium">历史补学 / 已记录</th>
@@ -218,6 +227,15 @@ function onViewModeChange(mode: StudentAnalyticsViewMode) {
                     unit="人次"
                     :test-id="`analytics-student-ratio-${item.userId}`"
                   />
+                  <span v-else class="text-muted-foreground">—</span>
+                </td>
+                <td class="px-3 py-2.5 align-top tabular-nums">
+                  <span
+                    v-if="item.includedInCurrentStats"
+                    :data-testid="`analytics-student-plan-progress-${item.userId}`"
+                  >
+                    {{ planProgressText(item.planProgress) }}
+                  </span>
                   <span v-else class="text-muted-foreground">—</span>
                 </td>
                 <td class="px-3 py-2.5 align-top tabular-nums">

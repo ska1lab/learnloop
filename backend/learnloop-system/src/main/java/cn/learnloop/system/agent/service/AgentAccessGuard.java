@@ -50,6 +50,9 @@ public class AgentAccessGuard {
     public static final String PERMISSION_TASK_CREATE = "course:task:create";
     public static final String PERMISSION_FEEDBACK_GENERATE = "course:agent:feedback:generate";
     public static final String PERMISSION_TASK_GRADE = "course:task:grade";
+    public static final String PERMISSION_SUMMARY_GENERATE = "course:agent:summary:generate";
+    public static final String PERMISSION_SETTING_MANAGE = "course:agent:setting:manage";
+    public static final String PERMISSION_ANALYTICS_QUERY = "course:analytics:query";
     private static final Set<CourseStatus> WRITABLE =
             Set.of(CourseStatus.PREPARING, CourseStatus.ONGOING);
 
@@ -102,6 +105,39 @@ public class AgentAccessGuard {
         return principal;
     }
 
+    /**
+     * 只读教师端访问（允许课程任意未删除状态），复核会话与全部权限。
+     */
+    public AgentPrincipal requireTeacherReader(LoginUser actor,
+                                               Long courseId,
+                                               List<String> permissionCodes,
+                                               String action,
+                                               HttpRequestMeta meta,
+                                               String requestPath) {
+        if (permissionCodes == null || permissionCodes.isEmpty()) {
+            throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+        }
+        CourseAccessContext context = courseAccessService.requireAccess(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.TEACHER, false, null, action),
+                meta,
+                requestPath);
+        verifySessionAndPermission(actor, context.course(), permissionCodes.get(0), action, meta, requestPath);
+        for (int i = 1; i < permissionCodes.size(); i++) {
+            String code = permissionCodes.get(i);
+            if (code != null && !code.isBlank() && !hasPermission(actor.getUserId(), code)) {
+                courseAccessService.recordAccessDenied(new CourseAccessDeniedInTxException(
+                        actor.getUserId(), actor.getSessionId(), actor.getClientType(),
+                        meta != null ? meta.clientIp() : null, courseId, context.course().getCourseNo(),
+                        action, CourseAccessService.REASON_PERMISSION_REVOKED, requestPath, null));
+                throw new ServiceException(GlobalErrorCodeConstants.FORBIDDEN);
+            }
+        }
+        return new AgentPrincipal(actor.getUserId(), courseId, context.member().getMemberRole(),
+                actor.getSessionId(), actor.getClientType(), context.owner(), context.member().getJoinedAt());
+    }
+
     public CourseAccessContext lockTeacherInTx(LoginUser actor,
                                                Long courseId,
                                                String action,
@@ -132,6 +168,31 @@ public class AgentAccessGuard {
                             null);
                 }
             }
+        }
+        return context;
+    }
+
+    /**
+     * 仅当前课程负责人在事务内加锁并复核操作权限（用于课程 AI 总开关）。
+     */
+    public CourseAccessContext lockTeacherOwnerInTx(LoginUser actor,
+                                                    Long courseId,
+                                                    String action,
+                                                    String permissionCode,
+                                                    HttpRequestMeta meta,
+                                                    String requestPath) {
+        CourseAccessContext context = courseAccessService.lockAndRequireAccessInTx(
+                actor,
+                courseId,
+                new CourseAccessRequirement(CourseMemberRole.TEACHER, true, WRITABLE, action),
+                permissionCode,
+                meta,
+                requestPath);
+        if (permissionCode != null && !permissionCode.isBlank() && !hasPermission(actor.getUserId(), permissionCode)) {
+            throw new CourseAccessDeniedInTxException(
+                    actor.getUserId(), actor.getSessionId(), actor.getClientType(),
+                    meta != null ? meta.clientIp() : null, courseId, context.course().getCourseNo(),
+                    action, CourseAccessService.REASON_PERMISSION_REVOKED, requestPath, null);
         }
         return context;
     }

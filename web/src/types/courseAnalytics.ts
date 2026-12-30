@@ -145,6 +145,12 @@ export interface CourseAnalyticsStudentQuery {
   keyword?: string
 }
 
+export interface CourseAnalyticsPlanProgress {
+  completedCount: number
+  totalCount: number
+  percent: number | null
+}
+
 export interface CourseAnalyticsStudentItem {
   userId: string
   username: string | null
@@ -160,6 +166,8 @@ export interface CourseAnalyticsStudentItem {
   historicalAssignedCount: number | null
   recordedTaskCount: number | null
   recordedCompletedCount: number | null
+  /** 仅实时学情的当前有效学生返回；null 表示未共享当前计划，无计划项时 percent 为 null */
+  planProgress?: CourseAnalyticsPlanProgress | null
 }
 
 export interface CourseAnalyticsStudentPage {

@@ -2,12 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   confirmAgentDraftApi,
   confirmAgentFeedbackDraftApi,
+  confirmClassSummaryDraftApi,
+  fetchClassSummaryStateApi,
+  fetchCourseAgentSettingApi,
   generateAgentFeedbackDraftApi,
   generateAgentTaskDraftApi,
+  generateClassSummaryDraftApi,
   regenerateAgentFeedbackDraftApi,
   regenerateAgentTaskDraftApi,
+  regenerateClassSummaryDraftApi,
   rejectAgentDraftApi,
   rejectAgentFeedbackDraftApi,
+  rejectClassSummaryDraftApi,
+  updateCourseAgentSettingApi,
 } from '@/api/agent'
 
 const requestMock = vi.fn()
@@ -73,6 +80,46 @@ describe('agent api', () => {
     await regenerateAgentFeedbackDraftApi('10', '501')
     expect(requestMock).toHaveBeenLastCalledWith({
       url: '/api/web/courses/10/agent/feedback-drafts/501/regenerate',
+      method: 'POST',
+    })
+  })
+
+  it('calls class summary and course AI setting endpoints', async () => {
+    await fetchCourseAgentSettingApi('10')
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/api/web/courses/10/agent/settings',
+      method: 'GET',
+    })
+    await updateCourseAgentSettingApi('10', { enabled: false, version: 0 })
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/api/web/courses/10/agent/settings',
+      method: 'PUT',
+      data: { enabled: false, version: 0 },
+    })
+    await fetchClassSummaryStateApi('10')
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/api/web/courses/10/agent/class-summary',
+      method: 'GET',
+    })
+    await generateClassSummaryDraftApi('10')
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/api/web/courses/10/agent/class-summary-generations',
+      method: 'POST',
+    })
+    await confirmClassSummaryDraftApi('10', '9', { summary: '确认摘要' })
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/api/web/courses/10/agent/class-summary-drafts/9/confirm',
+      method: 'POST',
+      data: { summary: '确认摘要' },
+    })
+    await rejectClassSummaryDraftApi('10', '9')
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/api/web/courses/10/agent/class-summary-drafts/9/reject',
+      method: 'POST',
+    })
+    await regenerateClassSummaryDraftApi('10', '9')
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: '/api/web/courses/10/agent/class-summary-drafts/9/regenerate',
       method: 'POST',
     })
   })

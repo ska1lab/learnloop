@@ -27,6 +27,7 @@ public class AgentOutputParser {
     public static final String ERROR_TOOL_INVALID = "TOOL_ARGUMENTS_INVALID";
     public static final String ERROR_FEEDBACK_INVALID = "FEEDBACK_INVALID";
     public static final String ERROR_PLAN_INVALID = "PLAN_INVALID";
+    public static final String ERROR_SUMMARY_INVALID = "SUMMARY_INVALID";
 
     private static final Pattern SCORE_SUGGESTION_PATTERN = Pattern.compile(
             "(?i)("
@@ -73,6 +74,12 @@ public class AgentOutputParser {
 
     public record PlanResult(String action, ToolAction tool, String reason, boolean noAdjustment,
                              List<PlanItemAction> items, String errorCode) {
+        public boolean valid() {
+            return !"invalid".equals(action);
+        }
+    }
+
+    public record SummaryResult(String action, String summary, String errorCode) {
         public boolean valid() {
             return !"invalid".equals(action);
         }
@@ -277,6 +284,45 @@ public class AgentOutputParser {
 
     private static PlanResult invalidPlan(String errorCode) {
         return new PlanResult("invalid", null, null, false, List.of(), errorCode);
+    }
+
+    public SummaryResult parseSummary(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return invalidSummary(ERROR_UNPARSEABLE);
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(raw.strip());
+        } catch (RuntimeException ex) {
+            return invalidSummary(ERROR_UNPARSEABLE);
+        }
+        if (root == null || !root.isObject()) {
+            return invalidSummary(ERROR_UNPARSEABLE);
+        }
+        JsonNode actionNode = root.get("action");
+        if (actionNode == null || !actionNode.isString()) {
+            return invalidSummary(ERROR_ACTION_INVALID);
+        }
+        String action = actionNode.asString().strip().toLowerCase(Locale.ROOT);
+        if (!"final".equals(action)) {
+            return invalidSummary(ERROR_ACTION_INVALID);
+        }
+        if (!onlyKeys(root, Set.of("action", "summary"))) {
+            return invalidSummary(ERROR_FIELD_INVALID);
+        }
+        JsonNode summaryNode = root.get("summary");
+        if (summaryNode == null || !summaryNode.isString()) {
+            return invalidSummary(ERROR_SUMMARY_INVALID);
+        }
+        String summary = summaryNode.asString().strip();
+        if (summary.isEmpty() || summary.length() > AgentDraftPolicy.MAX_INSTRUCTIONS_LENGTH) {
+            return invalidSummary(ERROR_SUMMARY_INVALID);
+        }
+        return new SummaryResult("final", summary, null);
+    }
+
+    private static SummaryResult invalidSummary(String errorCode) {
+        return new SummaryResult("invalid", null, errorCode);
     }
 
     private ParsedAction parseTool(JsonNode root) {

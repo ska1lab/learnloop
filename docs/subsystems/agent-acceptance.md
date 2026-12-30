@@ -2,7 +2,7 @@
 
 [正式规格](agent-delivery.md) · [测试入口](agent-engineering.md) · [实验](agent-evaluation.md) · [三端检查](../code-standards.md)
 
-**V01–V23 已登记 MVP-01–04 受控验证，MVP-03 已运行 Chromium H5 联调。真实对话模型未运行，V24–V32 未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
+**V01–V28 已登记 MVP-01–05 受控验证，MVP-03 已运行 Chromium H5 联调。真实对话模型未运行，V29–V32 未运行；V24 的真实模型与 V25–V28 的真实浏览器/双端走查未运行。** 按单元交付时记录版本、环境、角色、输入、预期与实测、证据位置和结论。部分通过、失败、阻塞与未运行分别登记。修复后保留原结果及复测。每项可含多个用例，权限、撤权、输出受众和确认重试必须覆盖所有适用入口。PG 表示核对 PostgreSQL 持久化结果。
 
 | 场景 | 单元 | 可观察的通过条件 | 证据 |
 | --- | --- | --- | --- |
@@ -29,7 +29,22 @@
 | V21 | MVP-04 | 学生主动调整可用任务、评价与获准错题，显示理由、差异。无需调整时不强改 | 真实模型 |
 | V22 | MVP-04 | 编辑后整份确认，同时留存依据和差异。拒绝不写计划，业务事件不自动触发 | H5、PG |
 | V23 | MVP-04 | 新进度、任务撤回、评价更正或来源变化后旧建议不能覆盖现状 | API、PG |
-| V24 | MVP-05 | 教师摘要只用 M2 本课聚合，确认后显示最近结果，学生不可见 | Web、真实模型 |
+
+## MVP-05 实施证据（#125）
+
+- **代码版本与基线**：分支 `issue-125`，基于 `main` 的 `b646abc2eaf49ad552b3ba0f6de6127137d759ea`；迁移 `V040`。
+- **环境**：Windows 11 + JDK 21 + Maven Wrapper；PostgreSQL 17.12（pgvector，隔离临时库）；Redis 本地；受控本地 HTTP Chat 替身（非真实供应商）；Web Vitest + Vue TSC；Mobile Vitest + Vue TSC + `build:h5`。真实模型供应商调用与真实浏览器/H5 端到端联调未运行（无已批准模型目标/费用授权与浏览器环境），不得以替身结果替代。
+- **自动化命令**：见本轮交接单（定向与三端完整检查结果）；后端全量含 `AgentClassSummaryPostgresTest`、`StudyPlanPostgresTest`、`AgentTaskPostgresTest`、`CourseAnalyticsPostgresTest`、`FlywayMigrationPostgresTest`、`MigrationResourcesTest` 等。
+
+| 场景 | 结论 | 操作、预期与实测 | 脱敏证据 / 位置 |
+| --- | --- | --- | --- |
+| V24 | 部分通过（受控替身+API/PG/Web 组件；真实模型与真实浏览器未运行） | 摘要提示词与草案依据仅含 M2 本课聚合统计，不含学生用户名/私人记录/共享进度；确认前无已采纳结果，编辑确认后仅本课教师读取 latest；来源统计变化使旧草案 `SOURCE_CHANGED` 失效且不覆盖最近结果；学生/非成员/管理员拒绝；拒绝/重新生成/非法输出/供应商失败分支保留最近结果；停用与迟到结果被 `COURSE_DISABLED` 拦截。 | `AgentClassSummaryPostgresTest#classSummaryUsesOnlyM2AggregatesConfirmsLatestAndStaysTeacherOnly`、`#disablingDuringSummaryGenerationBlocksLateResult`、`CourseAnalyticsSummaryPanel.spec.ts`、`AgentOutputParserTest#parsesClassSummaryStrictly`；未运行原因：无批准真实模型/浏览器环境。 |
+| V25 | 部分通过（API/PG+双端组件自动化；真实 H5 浏览器与双端人工走查未运行） | 默认未共享；开启后仅本课负责人与协作教师看到完成数/总数/百分比，零进度与 `null` 未共享区分；学生/管理员/非本课教师拒绝；共享行不含目标或计划明细。 | `StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility`、`MobileStudyPlanControllerTest`、`CourseAnalyticsView.spec.ts`、Mobile `study-plan.spec.ts` 与 `studyPlan.spec.ts`。 |
+| V26 | 部分通过（API/PG 自动化；真实浏览器非必需） | 撤销、计划窗口结束、手动替换计划、退课/移除及重入 `joined_at` 变化立即切断且重入不恢复；替换时旧共享行撤销；导出的 XLSX 与归档快照明细/摘要不含计划进度或计划项内容。 | `StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility`（含导出工作簿与归档快照断言）、`MigrationResourcesTest`。 |
+| V27 | 部分通过（API/PG+Web 组件；真实浏览器未运行） | 默认开启、负责人可改并递增版本，协作教师/管理员/学生不可改，旧版本 `200901` 不改库，操作写 `COURSE_AI_SETTING_UPDATED` 脱敏审计；设置页仅负责人可操作、协作教师只读、平台停用提示只读。 | `AgentClassSummaryPostgresTest#courseSwitchIsOwnerOnlyAndBlocksSummaryWhileManualPathsStayAvailable`、`WebCourseAgentSettingsControllerTest`、`CourseWorkspace.spec.ts`。 |
+| V28 | 部分通过（API/PG+双端组件；真实模型故障注入与真实浏览器未运行） | 逐一覆盖七场景停用拒绝：任务生成/确认与迟到结果、作业反馈生成/确认、笔记整理生成/确认、错题分析生成、计划生成/调整/确认（与共享选择不受影响）、班级摘要生成/确认与迟到结果；手动任务/记录/计划/共享与 M3 会话列表仍可用。 | `AgentTaskPostgresTest#toolSecurityOutputValidationRuntimeProtectionAndManualPath`、`#submissionFeedbackDraftConfirmPublishAndIsolation`、`#learningRecordsNoteDecisionsKeepOriginal`、`#learningRecordsHideGeneratedAnalysisOnRevocation`；`StudyPlanPostgresTest#staleDraftCannotOverwriteProgressAndSources`、`#planShareLifecycleAndTeacherVisibility`；`AgentClassSummaryPostgresTest` 两方法；组件测试覆盖停用错误提示与手动入口。 |
+
+## MVP-04 实施证据（#124）
 | V25 | MVP-05 | 默认未共享。开启后仅获准教师能看到完成数、总数及百分比，区分零与未共享 | 双端 |
 | V26 | MVP-05 | 撤销、结束、替换及退课立即切断共享，重入不恢复，快照与导出不含进度 | API |
 | V27 | MVP-05 | 仅负责人可改课程开关，协作教师与平台管理员不能越权 | Web、API |

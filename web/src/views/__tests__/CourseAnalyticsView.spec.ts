@@ -253,6 +253,7 @@ function makeStudentPage(
         historicalAssignedCount: 1,
         recordedTaskCount: null,
         recordedCompletedCount: null,
+        planProgress: { completedCount: 1, totalCount: 2, percent: 50 },
       },
       {
         userId: '202',
@@ -269,6 +270,7 @@ function makeStudentPage(
         historicalAssignedCount: 0,
         recordedTaskCount: null,
         recordedCompletedCount: null,
+        planProgress: null,
       },
     ],
     ...overrides,
@@ -616,8 +618,14 @@ describe('CourseAnalyticsView', () => {
     expect(row201?.textContent).toContain('王同学')
     expect(row201?.textContent).toContain('100.0%')
     expect(row201?.textContent).toContain('历史补学 1 项')
+    expect(
+      container.querySelector('[data-testid="analytics-student-plan-progress-201"]')?.textContent,
+    ).toContain('1 / 2（50%）')
     const row202 = container.querySelector('[data-testid="analytics-student-row-202"]')
     expect(row202?.textContent).toContain('暂无数据')
+    expect(
+      container.querySelector('[data-testid="analytics-student-plan-progress-202"]')?.textContent,
+    ).toContain('未共享')
 
     const detailBtn = container.querySelector(
       '[data-testid="analytics-student-detail-201"]',

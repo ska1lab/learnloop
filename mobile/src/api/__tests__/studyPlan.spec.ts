@@ -17,6 +17,7 @@ it('uses plan scoped endpoints and keeps identity and draft edits explicit', asy
     items: [{ ...item, id: '3' }],
   })
   await api.reject('5')
+  await api.updateShare('5', true)
   await api.completeItem('3', 2)
   await api.deleteItem('3', 2)
   const calls = vi.mocked(http).mock.calls.map(([options]) => options)
@@ -48,6 +49,11 @@ it('uses plan scoped endpoints and keeps identity and draft edits explicit', asy
     dailyBudgetMinutes: 80,
     items: [{ id: '3', date: '2026-12-30', content: '复习', estimatedMinutes: 30, type: 'POINT', pointId: '7' }],
   })
-  expect(calls[5]).toMatchObject({ url: '/api/mobile/courses/42/study-plan/items/3/completion', method: 'PUT', data: { completed: true, version: 2 } })
-  expect(calls[6]).toMatchObject({ url: '/api/mobile/courses/42/study-plan/items/3', method: 'DELETE', query: { version: 2 } })
+  expect(calls[5]).toMatchObject({
+    url: '/api/mobile/courses/42/study-plan/share',
+    method: 'PUT',
+    data: { planId: '5', enabled: true },
+  })
+  expect(calls[6]).toMatchObject({ url: '/api/mobile/courses/42/study-plan/items/3/completion', method: 'PUT', data: { completed: true, version: 2 } })
+  expect(calls[7]).toMatchObject({ url: '/api/mobile/courses/42/study-plan/items/3', method: 'DELETE', query: { version: 2 } })
 })
