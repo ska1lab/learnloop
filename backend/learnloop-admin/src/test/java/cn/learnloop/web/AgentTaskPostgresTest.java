@@ -920,6 +920,17 @@ class AgentTaskPostgresTest {
         assertEquals(400410, json(scoreSuggestion).path("code").asInt());
         assertEquals(draftCountBefore, queryLong("SELECT COUNT(*) FROM agent_draft WHERE scene = 'SUBMISSION_FEEDBACK'"));
 
+        // Insufficient evidence on feedback generation uses feedback-specific copy (D-M4-03).
+        CHAT_MODE.set("INSUFFICIENT");
+        HttpResponse<byte[]> feedbackRefused = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionAId + "\"}", Map.of());
+        JsonNode feedbackRefusedJson = json(feedbackRefused);
+        assertEquals(400409, feedbackRefusedJson.path("code").asInt());
+        assertTrue(feedbackRefusedJson.path("msg").asText().contains("反馈草案"));
+        assertFalse(feedbackRefusedJson.path("msg").asText().contains("任务草案"));
+        assertEquals(draftCountBefore, queryLong("SELECT COUNT(*) FROM agent_draft WHERE scene = 'SUBMISSION_FEEDBACK'"));
+
         // Regenerate flow invalidates old draft and creates a fresh one for same target.
         CHAT_MODE.set("FEEDBACK_NORMAL");
         HttpResponse<byte[]> regenSeed = send(teacherToken, WEB_ORIGIN, "POST",

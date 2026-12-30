@@ -323,7 +323,8 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
             }
             if ("insufficient".equals(parsed.action())) {
                 failRun(state, "REFUSED", "INSUFFICIENT_EVIDENCE", null,
-                        new ServiceException(AGENT_INSUFFICIENT_EVIDENCE));
+                        new ServiceException(AGENT_INSUFFICIENT_EVIDENCE,
+                                "当前课程事实依据不足，无法生成学习计划建议"));
             }
             if ("tool".equals(parsed.action())) {
                 var toolAction = parsed.tool();
@@ -1119,10 +1120,13 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
             row.put("content", item.content());
             row.put("estimatedMinutes", item.estimatedMinutes());
             row.put("type", item.itemType());
-            row.put("taskId", item.taskId());
-            row.put("pointId", item.pointId());
+            if (item.taskId() != null) {
+                row.put("taskId", item.taskId());
+            }
+            if (item.pointId() != null) {
+                row.put("pointId", item.pointId());
+            }
             row.put("completed", item.completed());
-            row.put("version", item.version());
             list.add(row);
         }
         root.put("items", list);

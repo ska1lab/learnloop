@@ -343,7 +343,8 @@ public class AgentFeedbackServiceImpl implements IAgentFeedbackService {
             }
             if (evidence.isEmpty()) {
                 failRun(state, AgentRunStatus.REFUSED, "INSUFFICIENT_EVIDENCE", null,
-                        new ServiceException(AgentErrorCodeConstants.AGENT_INSUFFICIENT_EVIDENCE));
+                        new ServiceException(AgentErrorCodeConstants.AGENT_INSUFFICIENT_EVIDENCE,
+                                "当前学生可见资料依据不足，无法生成反馈草案"));
             }
             int maxToolRounds = Math.max(0, properties.getMaxToolRounds());
             int toolRounds = 0;
@@ -380,7 +381,8 @@ public class AgentFeedbackServiceImpl implements IAgentFeedbackService {
                 }
                 if (action.type() == ActionType.INSUFFICIENT_EVIDENCE) {
                     failRun(state, AgentRunStatus.REFUSED, "INSUFFICIENT_EVIDENCE", null,
-                            new ServiceException(AgentErrorCodeConstants.AGENT_INSUFFICIENT_EVIDENCE));
+                            new ServiceException(AgentErrorCodeConstants.AGENT_INSUFFICIENT_EVIDENCE,
+                                    "当前学生可见资料依据不足，无法生成反馈草案"));
                 }
                 if (action.type() == ActionType.FINAL) {
                     ensureNotTimedOut(state, control);
@@ -521,7 +523,8 @@ public class AgentFeedbackServiceImpl implements IAgentFeedbackService {
         switch (outcome.status()) {
             case NO_AVAILABLE_MATERIAL -> failRun(state, AgentRunStatus.REFUSED,
                     "INSUFFICIENT_EVIDENCE", null,
-                    new ServiceException(AgentErrorCodeConstants.AGENT_INSUFFICIENT_EVIDENCE));
+                    new ServiceException(AgentErrorCodeConstants.AGENT_INSUFFICIENT_EVIDENCE,
+                            "当前学生可见资料依据不足，无法生成反馈草案"));
             case INDEX_NOT_READY, INDEX_REBUILD_REQUIRED -> failRun(state, AgentRunStatus.FAILED,
                     "INDEX_NOT_READY", outcome.status().name(),
                     new ServiceException(AgentErrorCodeConstants.AGENT_RUN_FAILED,
