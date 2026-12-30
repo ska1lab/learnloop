@@ -6,6 +6,8 @@
 >
 > **MVP-04 已实现**：学生 H5 新增「学习计划」页（`pages/course/study-plan`），课程概览入口受 `course:plan:manage` 控制；支持手动创建/替换七天单目标计划、维护与完成计划项、查看容量/截止提示，以及「AI 生成」「AI 调整」可编辑草案的整份确认、拒绝、重新生成与来源失效处理。真实模型与真实 H5 浏览器证据待补录，详见[七天学习计划](agent-study-plan.md)。
 >
+> **M5.1 已实现（#150）**：Web 全局「教师助手」（`/agent-teacher`）已替换为按授权课程引导的只读导航页 [TeacherAssistantView.vue](../../web/src/views/TeacherAssistantView.vue)，侧栏与工作台移除集中「人工确认队列」入口，旧直达地址 `/agent-approvals` 受守卫保护重定向至 `/agent-teacher?from=approvals` 并显示说明横幅；所有跳转仅导航至课程内真实操作，不触发生成、采纳或发布（教师确认任务草案仍仅建草稿）。Mobile H5 个人中心三个入口已接入真实选课分流，并支持 `learning-records?courseId=<id>&tab=NOTE|MISTAKE` 与 `study-plan?courseId=<id>`。
+
 > **MVP-05 已实现**：Web 学情新增「班级摘要」页签审核/编辑/确认教师内部摘要，学生分析列表新增授权计划进度列（区分未共享与零进度），课程设置页新增课程 AI 总开关（仅负责人可操作、协作教师只读）；H5 学习计划页新增当前计划进度共享开关。真实模型与真实浏览器证据待补录，详见[agent-engineering.md](agent-engineering.md)。
 
 [交付规格](agent-delivery.md)规定范围。七个入口均由用户主动触发，先确定课程、身份和操作，再走[受控执行](agent-execution.md)与[人工确认](agent-confirmation.md)。AI 不可用时业务表单仍能独立保存。页面展示生成中、可编辑预览、依据、可见对象、拒绝、重新生成和明确的确认动作。

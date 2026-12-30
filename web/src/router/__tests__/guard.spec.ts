@@ -481,4 +481,62 @@ describe('router navigation guard, permissions, and 404 fallback', () => {
     expect(await router.push('/courses/42/materials?allowed=1')).toBeUndefined()
     expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.courseMaterials)
   })
+
+  it('redirects legacy /agent-approvals to /agent-teacher?from=approvals for authorized teacher', async () => {
+    setActivePinia(createPinia())
+    seedAuthenticatedSession(
+      {
+        username: 'T10001',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions: ['course:course:list', 'course:course:query', 'course:task:list'],
+      },
+      'teacher-token',
+    )
+
+    expect(await router.push('/agent-approvals')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.agentTeacher)
+    expect(router.currentRoute.value.query.from).toBe('approvals')
+  })
+
+  it('blocks independent admin from /agent-teacher and /agent-approvals while preserving session', async () => {
+    setActivePinia(createPinia())
+    const auth = seedAuthenticatedSession(
+      {
+        username: 'demo_admin',
+        role: 'admin',
+        userType: 'admin',
+        roles: ['admin'],
+        permissions: ['system:user:list', 'system:ai-monitoring:query'],
+      },
+      'admin-token',
+    )
+
+    expect(await router.push('/agent-teacher?probe=1')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(auth.isAuthenticated).toBe(true)
+
+    expect(await router.push('/agent-approvals?probe=2')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+    expect(auth.isAuthenticated).toBe(true)
+  })
+
+  it('blocks teacher without task/grading/analytics/agent permissions from /agent-teacher and /agent-approvals', async () => {
+    setActivePinia(createPinia())
+    seedAuthenticatedSession(
+      {
+        username: 'T10009',
+        userType: 'teacher',
+        roles: ['teacher'],
+        permissions: ['course:course:list', 'course:course:query'],
+      },
+      'teacher-token',
+    )
+
+    expect(await router.push('/agent-teacher?probe=no-perm')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+
+    expect(await router.push('/agent-approvals?probe=no-perm')).toBeUndefined()
+    expect(router.currentRoute.value.name).toBe(ROUTE_NAMES.forbidden)
+  })
 })

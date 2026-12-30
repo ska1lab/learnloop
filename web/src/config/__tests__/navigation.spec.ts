@@ -45,14 +45,20 @@ describe('multi-role workbench navigation and identity', () => {
       role: 'teacher',
       userType: 'teacher',
       roles: ['teacher'],
-      permissions: ['course:course:list', 'course:course:query', 'course:qa:list'],
+      permissions: [
+        'course:course:list',
+        'course:course:query',
+        'course:task:list',
+        'course:qa:list',
+      ],
     }
 
     const routes = routeNames(getVisibleNavGroups(teacher))
     expect(routes).toContain(ROUTE_NAMES.dashboard)
     expect(routes).toContain(ROUTE_NAMES.courses)
     expect(routes).toContain(ROUTE_NAMES.qa)
-    expect(routes).toContain(ROUTE_NAMES.agentApprovals)
+    expect(routes).toContain(ROUTE_NAMES.agentTeacher)
+    expect(routes).not.toContain(ROUTE_NAMES.agentApprovals)
     expect(routes).not.toContain(ROUTE_NAMES.systemUsers)
     expect(routes).not.toContain(ROUTE_NAMES.systemSessions)
     expect(routes).not.toContain(ROUTE_NAMES.systemAudit)
@@ -61,6 +67,11 @@ describe('multi-role workbench navigation and identity', () => {
 
     const shortcutRoutes = getVisibleWorkbenchShortcuts(teacher).map((s) => s.routeName)
     expect(shortcutRoutes).toContain(ROUTE_NAMES.courses)
+    expect(shortcutRoutes).toContain(ROUTE_NAMES.agentTeacher)
+    expect(shortcutRoutes).not.toContain(ROUTE_NAMES.agentApprovals)
+    expect(
+      WORKBENCH_SHORTCUTS.find((s) => s.routeName === ROUTE_NAMES.agentTeacher)?.implemented,
+    ).toBe(true)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.systemUsers)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.systemSessions)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.systemAudit)
@@ -127,6 +138,7 @@ describe('multi-role workbench navigation and identity', () => {
     expect(routes).toContain(ROUTE_NAMES.systemCourseHandovers)
     expect(routes).not.toContain(ROUTE_NAMES.courses)
     expect(routes).not.toContain(ROUTE_NAMES.agentTeacher)
+    expect(routes).not.toContain(ROUTE_NAMES.agentApprovals)
     expect(formatIdentityLabel(admin)).toBe('独立管理员')
 
     const shortcutRoutes = getVisibleWorkbenchShortcuts(admin).map((s) => s.routeName)
@@ -134,6 +146,8 @@ describe('multi-role workbench navigation and identity', () => {
     expect(shortcutRoutes).toContain(ROUTE_NAMES.systemSessions)
     expect(shortcutRoutes).toContain(ROUTE_NAMES.systemAudit)
     expect(shortcutRoutes).not.toContain(ROUTE_NAMES.courses)
+    expect(shortcutRoutes).not.toContain(ROUTE_NAMES.agentTeacher)
+    expect(shortcutRoutes).not.toContain(ROUTE_NAMES.agentApprovals)
   })
 
   it('synchronizes menus, shortcuts, and identity label across teacher admin role grant and revoke', () => {
@@ -236,5 +250,24 @@ describe('multi-role workbench navigation and identity', () => {
       group.items.some((item) => item.routeName === ROUTE_NAMES.materials),
     )
     expect(materialsGroup?.label).toBe('课程资源与答疑')
+  })
+
+  it('hides teacher assistant entry when teacher lacks all course business or agent permissions', () => {
+    const bareTeacher: UserInfo = {
+      id: '22',
+      username: 'T10022',
+      realName: '吴老师',
+      displayName: '吴老师',
+      role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:list', 'course:course:query'],
+    }
+    const routes = routeNames(getVisibleNavGroups(bareTeacher))
+    expect(routes).not.toContain(ROUTE_NAMES.agentTeacher)
+    expect(routes).not.toContain(ROUTE_NAMES.agentApprovals)
+    expect(getVisibleWorkbenchShortcuts(bareTeacher).map((s) => s.routeName)).not.toContain(
+      ROUTE_NAMES.agentTeacher,
+    )
   })
 })

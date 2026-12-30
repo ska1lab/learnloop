@@ -356,12 +356,20 @@ async function executeDelete() {
   }
 }
 
+function parseTaskStatusQuery(raw: unknown): CourseTaskStatus | '' {
+  if (typeof raw !== 'string') return ''
+  const normalized = raw.trim().toUpperCase()
+  return normalized === 'DRAFT' || normalized === 'PUBLISHED' || normalized === 'WITHDRAWN'
+    ? normalized
+    : ''
+}
+
 watch(
   courseId,
   (nextId) => {
     resetState()
     if (!nextId) return
-    statusTab.value = ''
+    statusTab.value = parseTaskStatusQuery(route.query.status)
     taskTypeFilter.value = ''
     requirementFilter.value = ''
     pointIdFilter.value = ''

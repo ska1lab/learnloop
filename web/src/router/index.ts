@@ -136,13 +136,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: APP_PAGES[ROUTE_NAMES.agentTeacher].path,
         name: ROUTE_NAMES.agentTeacher,
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/TeacherAssistantView.vue'),
         meta: toRouteMeta(ROUTE_NAMES.agentTeacher),
       },
       {
         path: APP_PAGES[ROUTE_NAMES.agentApprovals].path,
         name: ROUTE_NAMES.agentApprovals,
-        component: () => import('@/views/PlaceholderView.vue'),
+        redirect: { name: ROUTE_NAMES.agentTeacher, query: { from: 'approvals' } },
         meta: toRouteMeta(ROUTE_NAMES.agentApprovals),
       },
       {

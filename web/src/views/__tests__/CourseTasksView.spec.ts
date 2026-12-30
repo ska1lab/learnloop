@@ -623,4 +623,48 @@ describe('CourseTasksView', () => {
     await flushAsync()
     expect(document.body.querySelector('[data-testid="task-gen-point-select"]')).not.toBeNull()
   })
+
+  it('initializes statusTab from whitelisted route query status and falls back on invalid value', async () => {
+    vi.mocked(fetchKnowledgeTreeApi).mockResolvedValue({
+      courseId: '10',
+      courseStatus: 'ONGOING',
+      writable: true,
+      totalCount: 0,
+      chapterCount: 0,
+      pointCount: 0,
+      archivedCount: 0,
+      matchedCount: 0,
+      nodes: [],
+    })
+    vi.mocked(fetchCourseTasksApi).mockResolvedValue({ list: [], total: 0 })
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/courses/:courseId/tasks', name: 'course-tasks', component: CourseTasksView },
+      ],
+    })
+    await router.push('/courses/10/tasks?status=PUBLISHED')
+    await router.isReady()
+    app = createApp(CourseTasksView)
+    app.use(pinia)
+    app.use(router)
+    app.mount(container)
+    await flushAsync()
+
+    expect(fetchCourseTasksApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ status: 'PUBLISHED' }),
+      expect.any(AbortSignal),
+    )
+
+    vi.mocked(fetchCourseTasksApi).mockClear()
+    await router.push('/courses/20/tasks?status=INVALID')
+    await flushAsync()
+    expect(fetchCourseTasksApi).toHaveBeenCalledWith(
+      '20',
+      expect.objectContaining({ status: '' }),
+      expect.any(AbortSignal),
+    )
+  })
 })

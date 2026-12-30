@@ -15,14 +15,16 @@ function readId(value: unknown) {
 
 export function useCoursePage(
   idKey: 'taskId' | 'pointId' | null,
-  setTarget: (courseId: string, resourceId: string) => void,
+  setTarget: (courseId: string, resourceId: string, query?: Record<string, unknown>) => void,
   refresh: () => void,
   clear: () => void,
+  options?: { queryKeys?: readonly string[] },
 ) {
   let visible = false
   let backgrounded = false
   let courseId: string
   let resourceId: string
+  let extraSig = ''
   // #ifdef H5
   const route = useRoute()
   const path = route.path
@@ -31,11 +33,15 @@ export function useCoursePage(
   function applyQuery(query: Record<string, unknown>) {
     const course = readId(query.courseId)
     const resource = idKey ? readId(query[idKey]) : ''
-    if (course === courseId && resource === resourceId)
+    const nextExtra = options?.queryKeys
+      ? options.queryKeys.map(key => `${key}=${readId(query[key])}`).join('&')
+      : ''
+    if (course === courseId && resource === resourceId && nextExtra === extraSig)
       return false
     courseId = course
     resourceId = resource
-    setTarget(course, resource)
+    extraSig = nextExtra
+    setTarget(course, resource, query)
     return true
   }
   // uni-h5 通常已将前后台切换转发到栈顶页 onShow，只补未收到 onShow 的恢复。
