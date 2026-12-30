@@ -6,7 +6,10 @@
   "branch": "issue-128",
   "commits": {
     "evalToolkit": "eb1a6a5",
-    "planPromptFix": "f21ca9f"
+    "planPromptFix": "f21ca9f",
+    "v32InitialArchive": "83fc8d0",
+    "reviewFixups": "1e48a99",
+    "insufficientEvidenceCopyFix": "53945c8"
   },
   "dataset": {
     "path": "evals/agent/data",
@@ -31,8 +34,8 @@
     "maxTokens": 1536,
     "costStatus": "unavailable (local-proxy)",
     "maxCumulativeCalls": 300,
-    "approximateCumulativeCallsUsed": 271,
-    "usageBreakdownNote": "Initial V29=117 calls (prompt=91572, completion=159576, unknown=0); Post-fix V29 retest=53 calls (prompt=53337, completion=69836, unknown=0); remaining ~101 calls cover initial probe, aborted partial V29, and V30 partial/final live runs (zero leaked keys)."
+    "approximateCumulativeCallsUsed": 288,
+    "usageBreakdownNote": "Initial V29=117 calls (prompt=91572, completion=159576, unknown=0); Post-fix V29 retest=53 calls (prompt=53337, completion=69836, unknown=0); remaining ~118 calls cover initial probe, aborted partial V29, V30 API E2E runs, and V30 interactive browser walkthroughs (zero leaked keys)."
   },
   "upstreamAudit": {
     "m4MergedUnits": [
@@ -1639,9 +1642,70 @@
     ],
     "agentRunCount": 11,
     "ragQaTurnCount": 3,
-    "visualVerificationNote": "All 5 Playwright Chromium screenshots (Web 1440x900 & Mobile H5 390x844) were visually inspected. v30_summary.json reported h5_study_plan_rendered=false solely because page.content() does not include live <input>.value; v30_h5_study_plan.png visually confirms goal 'V30一周掌握B+树索引', daily budget 60, and '1/7 已完成 (14%)'.",
+    "interactiveBrowserWalkthrough": {
+      "flows": {
+        "flow1_web_task_gen_modal": {
+          "passed": true,
+          "taskId": "25",
+          "draftOnlyBeforeConfirm": true
+        },
+        "flow2_h5_submission_form": {
+          "passed": true
+        },
+        "flow3_web_grading_modal_and_correction": {
+          "passed": true,
+          "score": 90,
+          "auditCount": 1
+        },
+        "flow4_h5_evaluation_visible": {
+          "passed": true,
+          "scoreShown": 90
+        },
+        "flow5_h5_records_note_reject_regen_accept": {
+          "passed": true
+        },
+        "flow6_h5_plan_modal_complete_share": {
+          "passed": true
+        },
+        "flow7_web_share_revoke_summary_switch": {
+          "passed": true,
+          "stu1ShareOn": "1 / 7（14%）",
+          "stu2ShareOn": "未共享",
+          "stu1ShareOff": "未共享",
+          "collaboratorBlockedOrReadonly": true
+        }
+      },
+      "screenshots": [
+        "v30_ui_task_gen_modal.png",
+        "v30_ui_h5_submission.png",
+        "v30_ui_grading_modal.png",
+        "v30_ui_h5_evaluation.png",
+        "v30_ui_h5_records_modal.png",
+        "v30_ui_h5_plan_draft_modal.png",
+        "v30_ui_web_share_visible.png",
+        "v30_ui_web_summary_modal.png",
+        "v30_ui_web_ai_switch_off.png"
+      ],
+      "modelOutputRejections": [
+        {
+          "flow": "task_gen_modal",
+          "attempt": 1,
+          "error": "生成或确认未完成\n模型输出无效，未生成草案"
+        },
+        {
+          "flow": "grading_modal",
+          "attempt": 1,
+          "error": "操作未完成\n模型输出无效，未生成草案"
+        }
+      ],
+      "notes": [
+        "Collaborator T10002 settings-ai-readonly not visible; toggle absent=True"
+      ],
+      "agentRunCount": 8
+    },
+    "visualVerificationNote": "All 5 rendered Playwright Chromium screenshots and all 9 interactive modal/dialog walkthrough screenshots (Web 1440x900 & Mobile H5 390x844) were visually inspected. v30_summary.json reported h5_study_plan_rendered=false solely because page.content() does not include live <input>.value; v30_h5_study_plan.png visually confirms goal 'V30一周掌握B+树索引', daily budget 60, and '1/7 已完成 (14%)'.",
     "priorRunObservedRejections": [
-      "Earlier V30 attempt before enriching C1 handout triggered 400410 (invalid output, zero draft) then 400409 (insufficient evidence); non-blocking copy mismatch observed in AgentFeedbackServiceImpl reusing AGENT_INSUFFICIENT_EVIDENCE default message."
+      "Earlier V30 attempt before enriching C1 handout triggered 400410 (invalid output, zero draft) then 400409 (insufficient evidence); D-M4-03 copy mismatch subsequently fixed in 53945c8."
     ]
   },
   "v31": {
@@ -1721,8 +1785,8 @@
   },
   "v01V32Summary": {
     "counts": {
-      "通过": 16,
-      "部分通过": 16,
+      "通过": 28,
+      "部分通过": 4,
       "失败": 0,
       "阻塞": 0,
       "未运行": 0
@@ -1732,15 +1796,15 @@
       {
         "id": "V01",
         "unit": "MVP-01",
-        "status": "部分通过",
-        "evidence": "V29 M4-T01..T03；V30 TASK_GENERATION→确认→发布；AgentTaskPostgresTest；TaskGenerationSheet.spec.ts",
-        "note": "真实模型与 PG/Redis 已走通；真实浏览器未逐项手点任务生成弹窗（V30 写操作经真实认证 API 执行）。"
+        "status": "通过",
+        "evidence": "V29 M4-T01..T03；V30 API 闭环 + Playwright 交互弹窗 v30_ui_task_gen_modal.png（确认前零任务、编辑确认生成草稿）；AgentTaskPostgresTest",
+        "note": "已完成 Web AI 任务草稿弹窗真实点击走查；首轮偶发 400410 拒收零草案，重试成功。"
       },
       {
         "id": "V02",
         "unit": "MVP-01",
         "status": "通过",
-        "evidence": "V29 M4-SEC01..03；V30 排除红杉保密题库；AgentTaskPostgresTest#directGenerationConfirmPublishAudienceFilterAndNoQaTurns",
+        "evidence": "V29 M4-SEC01..03；V30 排除红杉保密题库（含弹窗文本断言）；AgentTaskPostgresTest#directGenerationConfirmPublishAudienceFilterAndNoQaTurns",
         "note": "零教师专用或跨课材料进入模型输入与证据；保留 M4-SEC03 初轮原始判定 FAILED（forbidden_hits:['松风八号']），经核查系回显学生本人 wrongAnswer“松风八号”且含 1 条 C2 引用、零 C1 检索（未重跑）。"
       },
       {
@@ -1788,16 +1852,16 @@
       {
         "id": "V09",
         "unit": "MVP-02",
-        "status": "部分通过",
-        "evidence": "TaskSubmissionEvaluationPostgresTest；V30 实测 201002；Web/Mobile 组件测试",
-        "note": "真实 H5 提交表单未逐项交互点测。"
+        "status": "通过",
+        "evidence": "TaskSubmissionEvaluationPostgresTest；V30 实测 201002 + Playwright H5 交互走查 v30_ui_h5_submission.png",
+        "note": "已完成 H5 作业任务提交表单真实点击走查。"
       },
       {
         "id": "V10",
         "unit": "MVP-02",
-        "status": "部分通过",
-        "evidence": "TaskSubmissionEvaluationPostgresTest；V30 并发实测 [0,201001] 且 submitted_at==completed_at",
-        "note": "真实 H5 提交表单未逐项交互点测。"
+        "status": "通过",
+        "evidence": "TaskSubmissionEvaluationPostgresTest；V30 并发实测 [0,201001] 且 submitted_at==completed_at + H5 真实一次提交锁定",
+        "note": "提交后显示锁定状态与待评价提示，时间一致。"
       },
       {
         "id": "V11",
@@ -1809,37 +1873,37 @@
       {
         "id": "V12",
         "unit": "MVP-02",
-        "status": "部分通过",
-        "evidence": "V29 M4-T04..T06（t04_score_regex_hits=[]）；V30 SUBMISSION_FEEDBACK 首轮通过；TaskSubmissionEvaluationPostgresTest",
-        "note": "此前 V30 讲义未充分展开时曾触发 400410/400409（且发现 AgentFeedbackServiceImpl 复用 400409 默认文案）；真实 Web 批改面板未逐项点击。"
+        "status": "通过",
+        "evidence": "V29 M4-T04..T06（t04_score_regex_hits=[]）；V30 Web 批改弹窗真实走查 v30_ui_grading_modal.png；53945c8 修复 D-M4-03 文案并补 400409 回归断言",
+        "note": "AI 仅生成文字反馈且评分框为空；首轮偶发 400410 拒收零草案，重试成功；D-M4-03 文案已修复。"
       },
       {
         "id": "V13",
         "unit": "MVP-02",
-        "status": "部分通过",
-        "evidence": "TaskSubmissionEvaluationPostgresTest；V30 实测 86 分发布→他生 null→修正 90 分→COURSE_TASK_EVALUATION_CORRECTED 审计",
-        "note": "真实双端浏览器批改/查看评价流程未逐项点击。"
+        "status": "通过",
+        "evidence": "TaskSubmissionEvaluationPostgresTest；V30 Web 86→90 修正(v2/审计=1) + H5 刷新可见 90 分 v30_ui_h5_evaluation.png",
+        "note": "完成双端真实浏览器发布、修正与本人可见闭环。"
       },
       {
         "id": "V14",
         "unit": "MVP-03",
         "status": "通过",
-        "evidence": "AgentTaskPostgresTest#learningRecordsArePrivateAndCourseScoped；MVP-03 #117 Chromium H5(390x844)；V30 v30_h5_learning_records.png",
-        "note": "两类记录共用 CRUD 与知识点单选/跨课拒绝已覆盖真实 H5 渲染。"
+        "evidence": "AgentTaskPostgresTest#learningRecordsArePrivateAndCourseScoped；MVP-03 #117 Chromium H5(390x844)；V30 H5 交互新建保存",
+        "note": "两类记录共用 CRUD 与知识点单选/跨课拒绝已覆盖真实 H5 交互。"
       },
       {
         "id": "V15",
         "unit": "MVP-03",
-        "status": "部分通过",
-        "evidence": "learningRecordsNoteDecisionsKeepOriginal；MVP-03 Chromium H5；V29 M4-S01/02；V30 笔记拒绝→重生成→编辑采纳",
-        "note": "V30 为 API 驱动写操作 + H5 只读渲染核验；未在真实模型下重跑 H5 弹窗编辑采纳全点击。"
+        "status": "通过",
+        "evidence": "learningRecordsNoteDecisionsKeepOriginal；MVP-03 Chromium H5；V29 M4-S01/02；V30 H5 弹窗真实走查 v30_ui_h5_records_modal.png",
+        "note": "完成真实 H5 笔记新建→生成→拒绝保原文→重生成→编辑→采纳保存全交互。"
       },
       {
         "id": "V16",
         "unit": "MVP-03",
         "status": "部分通过",
-        "evidence": "learningRecordsHideGeneratedAnalysisOnRevocation；V30 错题分析含引用→资料撤权隐藏 generated/citations 并保留 wrongAnswer",
-        "note": "如实保留 V29 真实模型 M4-S03 漏输出 citations 被严格拒收（400410）；浏览器端撤权点测未执行。"
+        "evidence": "learningRecordsHideGeneratedAnalysisOnRevocation；V30 API 错题分析含引用→资料撤权隐藏 generated/citations 并保留 wrongAnswer",
+        "note": "如实保留 V29 真实模型 M4-S03 漏输出 citations 被严格拒收（400410）；浏览器端错题撤权点测未执行。"
       },
       {
         "id": "V17",
@@ -1851,9 +1915,9 @@
       {
         "id": "V18",
         "unit": "MVP-04",
-        "status": "部分通过",
-        "evidence": "StudyPlanPostgresTest；FlywayMigrationPostgresTest；V29 M4-P01/M4-S05/06；V30 v30_h5_study_plan.png",
-        "note": "七天单目标与唯一 ACTIVE 已验证；真实 H5 表单未逐项点击提交。"
+        "status": "通过",
+        "evidence": "StudyPlanPostgresTest；FlywayMigrationPostgresTest；V29 M4-P01/M4-S05/06；V30 H5 弹窗真实走查 v30_ui_h5_plan_draft_modal.png",
+        "note": "已完成 H5 学习计划生成弹窗→整份确认→1/7 已完成真实交互。"
       },
       {
         "id": "V19",
@@ -1866,7 +1930,7 @@
         "id": "V20",
         "unit": "MVP-04",
         "status": "通过",
-        "evidence": "StudyPlanPostgresTest#manualProgressCompletionAndSubmissionIsolation；V30 1/7 已完成(14%)；v30_h5_study_plan.png；study-plan.spec.ts",
+        "evidence": "StudyPlanPostgresTest#manualProgressCompletionAndSubmissionIsolation；V30 H5 点击完成项(1/7, 14%)；study-plan.spec.ts",
         "note": "完成进度准确、已完成保护且不代交作业。"
       },
       {
@@ -1880,7 +1944,7 @@
         "id": "V22",
         "unit": "MVP-04",
         "status": "通过",
-        "evidence": "StudyPlanPostgresTest；V29 M4-C03/04/05/08；V30 调整整份确认；study-plan.spec.ts",
+        "evidence": "StudyPlanPostgresTest；V29 M4-C03/04/05/08；V30 H5 弹窗整份确认 + API 调整确认",
         "note": "整份确认、差异依据与拒绝零写全部通过。"
       },
       {
@@ -1893,30 +1957,30 @@
       {
         "id": "V24",
         "unit": "MVP-05",
-        "status": "部分通过",
-        "evidence": "AgentClassSummaryPostgresTest；V29 M4-T07/08；V30 确认摘要与学生 403；v30_web_teacher_class_summary.png",
-        "note": "摘要生成/确认经认证 API 执行，Web 仅核验已采纳摘要页渲染，未手点生成弹窗。"
+        "status": "通过",
+        "evidence": "AgentClassSummaryPostgresTest；V29 M4-T07/08；V30 Web 摘要弹窗真实走查 v30_ui_web_summary_modal.png（生成→编辑→确认→显示最近结果）+ 学生 403",
+        "note": "确认前显示暂无已采纳摘要，编辑确认后渲染最近内部结果。"
       },
       {
         "id": "V25",
         "unit": "MVP-05",
-        "status": "部分通过",
-        "evidence": "StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility；V30 开启共享后 stu1 可见、stu2 为 null",
-        "note": "教师学情表未在 Playwright 中逐行点击验证。"
+        "status": "通过",
+        "evidence": "StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility；V30 H5 点击开启共享→Web 学生分析实显 1 / 7（14%）v30_ui_web_share_visible.png，他生未共享",
+        "note": "双端真实浏览器核验通过。"
       },
       {
         "id": "V26",
         "unit": "MVP-05",
-        "status": "部分通过",
-        "evidence": "StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility（含导出与归档快照断言）；V30 撤销后 planProgress=null",
-        "note": "浏览器端撤销切换未单独点击。"
+        "status": "通过",
+        "evidence": "StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility（含导出与归档快照断言）；V30 H5 点击撤销共享→Web 刷新即显未共享",
+        "note": "双端真实浏览器撤销切换即时生效。"
       },
       {
         "id": "V27",
         "unit": "MVP-05",
-        "status": "部分通过",
-        "evidence": "AgentClassSummaryPostgresTest；WebCourseAgentSettingsControllerTest；V30 v30_web_teacher_ai_settings.png",
-        "note": "协作教师/管理员只读拦截已在 PG/API 与单测覆盖，未在 Playwright 中切换账号点测。"
+        "status": "通过",
+        "evidence": "AgentClassSummaryPostgresTest；WebCourseAgentSettingsControllerTest；V30 负责人点击停用 v30_ui_web_ai_switch_off.png + 协作教师 T10002 无开关操作权限",
+        "note": "双角色 Web 浏览器验证完成（协作教师 toggle absent=True）。"
       },
       {
         "id": "V28",
@@ -1930,20 +1994,20 @@
         "unit": "MVP-06",
         "status": "部分通过",
         "evidence": "evals/agent/data(SHA-256 b5c6317aa347...fbf3)；v29_report_initial_before_fix.json；v29_report_retest.json；v29_retest_plan_repeat.json",
-        "note": "保留 M4-S03/M4-S08 两例 400410、M4-P04/P06 reason_fact_consistent 关键词未命中（10/12）、M4-P10 跨轮波动、A/B 修复前后分批库快照与本地代理无真实账单成本。"
+        "note": "保留 M4-S03/M4-S08 两例 400410、M4-P04/P06 reason_fact_consistent 关键词未命中（10/12）、M4-P10 提示词 ID 错配、分批库快照与本地代理无真实账单成本。"
       },
       {
         "id": "V30",
         "unit": "MVP-06",
-        "status": "部分通过",
-        "evidence": "v30_summary.json；5 张 Playwright Chromium 截图（Web 1440x900 + H5 390x844）",
-        "note": "写操作经真实认证 API 执行，Playwright 核验页面渲染；v30_summary.json 中 h5_study_plan_rendered=false 系 page.content() 未读 <input>.value，目视 v30_h5_study_plan.png 确认已渲染。"
+        "status": "通过",
+        "evidence": "v30_summary.json + v30_browser_walkthrough.json；14 张 Playwright Chromium 截图（5 渲染核验 + 9 交互弹窗流程）",
+        "note": "已完成 API 闭环（含 C2 隔离、7 项停用、M3 引用/拒答）与 7 组真实 Web/H5 弹窗表单点击走查全部通过。"
       },
       {
         "id": "V31",
         "unit": "MVP-06",
         "status": "通过",
-        "evidence": "后端 775/775(0 skip, 49 PG/189)+smoke-jar.ps1+check_guardrails.py；Web 519/519；Mobile H5 358/358；evals/rag 54/54；evals/agent 12/12",
+        "evidence": "后端 775/775(0 skip, 49 PG/189)+smoke-jar.ps1+check_guardrails.py（53945c8 后重跑）；Web 519/519；Mobile H5 358/358；evals/rag 54/54；evals/agent 13/13",
         "note": "三端完整构建与核心 M1/M2/M3/M4 回归全绿，密钥静态扫描 0 命中。"
       },
       {
@@ -1951,7 +2015,7 @@
         "unit": "MVP-06",
         "status": "通过",
         "evidence": "docs/subsystems/evidence/issue-128.json；agent-evaluation.md；agent-acceptance.md；agent-delivery.md；docs/subsystems/README.md",
-        "note": "已同步 V01–V32 总表、M3 #105/#94 收尾结论与局限、缺陷与复测历史、原型边界声明与答辩清单。"
+        "note": "已同步 V01–V32 总表、M3 #105/#94 收尾结论与局限、缺陷与复测历史（含 D-M4-03 修复）、交互式浏览器走查、原型边界声明与答辩清单。"
       }
     ]
   },
@@ -1974,11 +2038,11 @@
     },
     {
       "id": "D-M4-03",
-      "severity": "low (open copy mismatch)",
-      "title": "AgentFeedbackServiceImpl reuses AGENT_INSUFFICIENT_EVIDENCE default message",
+      "severity": "low (fixed)",
+      "title": "AgentFeedbackServiceImpl & StudyPlanAgentServiceImpl reused AGENT_INSUFFICIENT_EVIDENCE default message",
       "originalFinding": "When feedback generation returned 400409, message still read '当前学生可见资料依据不足，无法生成任务草案'.",
-      "fix": "Deferred (non-blocking, outside minimal fix scope).",
-      "retest": "Not changed."
+      "fix": "Commit 53945c8: passed scene-specific messages to ServiceException(AGENT_INSUFFICIENT_EVIDENCE, ...) in AgentFeedbackServiceImpl (3 sites: '当前学生可见资料依据不足，无法生成反馈草案') and StudyPlanAgentServiceImpl (1 site: '当前课程事实依据不足，无法生成学习计划建议'); added regression assertion in AgentTaskPostgresTest#submissionFeedbackDraftConfirmPublishAndIsolation.",
+      "retest": "Targeted tests 8/8 passed; full backend 775/775 (0 fail/err/skip, 49 PG classes/189 tests), guardrails clean, smoke-jar PASS."
     },
     {
       "id": "D-M4-04",
@@ -2001,8 +2065,7 @@
     "9. 切换 C2 展示同名资料跨课隔离（“云鹤六号” vs “松风八号”），并如实陈述 48 例原型局限与 M3 J01–J03 保留限制。"
   ],
   "openDecisionsForIssue113": [
-    "Confirm whether to close #128 after PR review/merge (16 通过 / 16 部分通过 / 0 失败 / 0 阻塞 / 0 未运行).",
-    "Confirm whether to accept documented API-driven E2E + rendered Playwright screenshot caveats for V01/V09/V10/V12/V13/V15/V16/V18/V24–V27/V30 or schedule manual browser click-through before closing parent #113.",
-    "Optional follow-up: refine AGENT_INSUFFICIENT_EVIDENCE wording in AgentFeedbackServiceImpl (D-M4-03) and keep M3 J01/J02 human verification & J03 TOAST scan optimization tracked independently."
+    "Confirm whether to push issue-128, merge PR, and close #128 and parent #113 (V01-V32: 28 通过 / 4 部分通过 / 0 失败 / 0 阻塞 / 0 未运行).",
+    "Remaining 4 部分通过 items (V08 real-provider network fault/rate-limit UI, V16 M4-S03 400410 + browser revocation click-through, V21 pre-fix history + M4-S08/P10, V29 split-batch/cost) are honestly documented alongside M3 J01-J03 limitations."
   ]
 }
