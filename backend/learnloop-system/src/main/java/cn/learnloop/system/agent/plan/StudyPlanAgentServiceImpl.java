@@ -1119,10 +1119,13 @@ public class StudyPlanAgentServiceImpl implements IStudyPlanAgentService {
             row.put("content", item.content());
             row.put("estimatedMinutes", item.estimatedMinutes());
             row.put("type", item.itemType());
-            row.put("taskId", item.taskId());
-            row.put("pointId", item.pointId());
+            if (item.taskId() != null) {
+                row.put("taskId", item.taskId());
+            }
+            if (item.pointId() != null) {
+                row.put("pointId", item.pointId());
+            }
             row.put("completed", item.completed());
-            row.put("version", item.version());
             list.add(row);
         }
         root.put("items", list);

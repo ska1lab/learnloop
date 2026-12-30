@@ -29,10 +29,11 @@ public class PlanPromptBuilder {
                 2. 输出计划：{"action":"plan","reason":"依据与理由","noAdjustment":false,"items":[{"id":现有计划项编号或省略,"date":"YYYY-MM-DD","content":"内容","estimatedMinutes":30,"type":"TASK或POINT","taskId":仅TASK,"pointId":仅POINT}]}
                 3. 仅调整场景确实无需调整时：{"action":"plan","reason":"不调整理由","noAdjustment":true}
                 规则：
+                - 每个输出 item 对象只允许包含 id（仅保留或修改现有项时填写正整数，新增项省略 id）、date、content、estimatedMinutes、type，以及 taskId 或 pointId 之一：type=TASK 时只填 taskId 并省略 pointId；type=POINT 时只填 pointId 并省略 taskId。严禁在输出 item 中包含 completed、version 或任何值为 null 的字段。
                 - 计划固定连续七天 %s 至 %s（今日 %s），所有 item.date 必须位于该范围内，每日预计分钟数总和不得超过每日预算 %d 分钟。
                 - 每个计划项只能关联一个本课有效对象：TASK 填 taskId，POINT 填 pointId；只能使用目录或工具结果中出现的编号，不得编造。
                 - 任务型计划项日期不得晚于任务截止日期；截止当天安排须在理由中提示准确截止时间风险。
-                - 调整时保留已完成计划项（保持原 id 与全部字段不变），可修改或删除未完成项，也可新增项（省略 id）。
+                - 调整时保留已完成计划项（保持原 id、date、content、estimatedMinutes、type 及对应 taskId 或 pointId 不变，不要复制 completed 或 version 字段），可修改或删除未完成项，也可新增项（省略 id）。
                 - 不凭缺失评价推断学生能力，只使用已提供的任务、进度、本人评价或获准错题事实；reason 中明确说明采用的事实、调整理由与风险。
                 - 集合不足时在 reason 中说明未安排任务与时间缺口，不得虚构时间或修改教师截止。
                 - 只允许调用下列只读工具：%s；arguments 只能包含 query 字符串。authorized_mistake_read 的 query 为学生本次授权的错题编号。
