@@ -1,0 +1,52 @@
+name: Agent workflow CI
+
+on:
+  workflow_call:
+    outputs:
+      verified:
+        value: ${{ jobs.verify.result }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-workflow-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Check documentation, skills and worktree rules
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check PR diff
+        run: git diff --check HEAD^1 HEAD
+      - name: Verify automatic entry points and read-only planner
+        shell: pwsh
+        run: |
+          function Get-AgentHeader($Path, $Name) {
+            $parts = (Get-Content -Raw -LiteralPath $Path) -split '(?m)^---\r?$', 3
+            if ($parts.Count -ne 3 -or $parts[0] -ne '' -or
+                $parts[1] -cnotmatch "(?m)^name: $Name\s*$") {
+              throw "Invalid frontmatter in $Path"
+            }
+            return $parts[1]
+          }
+          foreach ($step in 'dispatch', 'plan', 'implement', 'review', 'integrate') {
+            $name = "learnloop-$step"
+            $header = Get-AgentHeader ".claude/skills/$name/SKILL.md" $name
+            if ($header -match '(?m)^disable-model-invocation:\s*true') {
+              throw "Cannot invoke $name automatically"
+            }
+          }
+          $header = Get-AgentHeader '.claude/agents/learnloop-planner.md' 'learnloop-planner'
+          if ($header -cnotmatch '(?m)^tools: Read, Grep, Glob\s*$') {
+            throw 'Expected a read-only learnloop-planner'
+          }
+      - name: Run offline worktree regression tests
+        shell: pwsh
+        run: ./scripts/test-learnloop-worktree.ps1
