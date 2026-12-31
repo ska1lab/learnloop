@@ -9,6 +9,7 @@ import { createHttpError } from '@/http/tools/enum'
 import CourseDetail from '@/pages/course/detail.vue'
 import KnowledgeDetail from '@/pages/course/knowledge-detail.vue'
 import TaskDetail from '@/pages/course/task-detail.vue'
+import { useAuthStore } from '@/store/auth'
 import { useMobileAnalyticsStore } from '@/store/mobileAnalytics'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileKnowledgeStore } from '@/store/mobileKnowledge'
@@ -381,4 +382,123 @@ it('places the materials tab between knowledge and progress and clears material 
   expect(materialsStore.listCourseId).toBe('')
   expect(materialsStore.items).toEqual([])
   expect(materialsStore.detailCache).toEqual({ '202:m2': { id: 'm2' } })
+})
+
+it('offers evaluation mistake and plan actions only for writable published evaluations and navigates with ids only', async () => {
+  const tasks = useMobileTasksStore()
+  vi.spyOn(tasks, 'openTaskDetail').mockResolvedValue(null)
+  const navigateTo = vi.fn((options?: { url?: string, complete?: () => void }) => options?.complete?.())
+  const request = vi.fn()
+  vi.stubGlobal('uni', { ...uni, navigateTo, request })
+  const auth = useAuthStore()
+  auth.setSession('token', {
+    username: 's',
+    role: 'student',
+    displayName: '学生',
+    permissions: ['course:record:manage', 'course:plan:manage'],
+  })
+  const evaluated = {
+    courseId: '101',
+    id: '7',
+    completionMode: 'SUBMISSION',
+    readOnly: false,
+    updatedAfterPublish: false,
+    submission: { id: 's1', content: 'E2E-ANSWER-2A', submittedAt: '2026-12-30T00:00:00Z' },
+    evaluation: {
+      id: 'e1',
+      score: 88,
+      feedback: 'E2E-FEEDBACK-2A',
+      publishedAt: '2026-12-30T01:00:00Z',
+      updatedAt: '2026-12-30T01:00:00Z',
+    },
+  } as MobileTaskDetail
+  const page = setupPage(TaskDetail, { courseId: '101', taskId: '7' }) as {
+    canCreateMistake: { value: boolean }
+    canOpenStudyPlan: { value: boolean }
+    openMistakeFromEvaluation: () => void
+    openStudyPlan: () => void
+  }
+  tasks.currentDetail = evaluated
+  await nextTick()
+  expect(page.canCreateMistake.value).toBe(true)
+  expect(page.canOpenStudyPlan.value).toBe(true)
+
+  page.openMistakeFromEvaluation()
+  expect(navigateTo).toHaveBeenLastCalledWith(expect.objectContaining({
+    url: '/pages/course/learning-records?courseId=101&tab=MISTAKE&sourceTaskId=7&compose=1',
+  }))
+  const mistakeUrl = navigateTo.mock.calls.at(-1)?.[0]?.url as string
+  expect(mistakeUrl).not.toContain('E2E-ANSWER-2A')
+  expect(mistakeUrl).not.toContain('88')
+  expect(mistakeUrl).not.toContain('E2E-FEEDBACK-2A')
+  expect(request).not.toHaveBeenCalled()
+
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenLastCalledWith(expect.objectContaining({
+    url: '/pages/course/study-plan?courseId=101',
+  }))
+  expect(request).not.toHaveBeenCalled()
+  expect(navigateTo.mock.calls.at(-1)?.[0]?.url).not.toContain('7')
+
+  tasks.currentDetail = { ...evaluated, readOnly: true }
+  await nextTick()
+  expect(page.canCreateMistake.value).toBe(false)
+  expect(page.canOpenStudyPlan.value).toBe(false)
+  navigateTo.mockClear()
+  page.openMistakeFromEvaluation()
+  page.openStudyPlan()
+  expect(navigateTo).not.toHaveBeenCalled()
+
+  tasks.currentDetail = { ...evaluated, evaluation: null }
+  await nextTick()
+  expect(page.canCreateMistake.value).toBe(false)
+  expect(page.canOpenStudyPlan.value).toBe(false)
+
+  tasks.currentDetail = { ...evaluated, updatedAfterPublish: true }
+  await nextTick()
+  expect(page.canCreateMistake.value).toBe(false)
+  expect(page.canOpenStudyPlan.value).toBe(true)
+  navigateTo.mockClear()
+  page.openMistakeFromEvaluation()
+  expect(navigateTo).not.toHaveBeenCalled()
+
+  tasks.currentDetail = { ...evaluated, completionMode: 'SELF_MARK' }
+  await nextTick()
+  expect(page.canCreateMistake.value).toBe(false)
+  expect(page.canOpenStudyPlan.value).toBe(false)
+
+  tasks.currentDetail = evaluated
+  auth.setSession('token', {
+    username: 's',
+    role: 'student',
+    displayName: '学生',
+    permissions: ['course:record:manage'],
+  })
+  await nextTick()
+  expect(page.canCreateMistake.value).toBe(true)
+  expect(page.canOpenStudyPlan.value).toBe(false)
+  navigateTo.mockClear()
+  page.openStudyPlan()
+  expect(navigateTo).not.toHaveBeenCalled()
+
+  auth.setSession('token', {
+    username: 's',
+    role: 'student',
+    displayName: '学生',
+    permissions: ['course:plan:manage'],
+  })
+  await nextTick()
+  expect(page.canCreateMistake.value).toBe(false)
+  expect(page.canOpenStudyPlan.value).toBe(true)
+  navigateTo.mockClear()
+  page.openMistakeFromEvaluation()
+  expect(navigateTo).not.toHaveBeenCalled()
+
+  navigateTo.mockImplementation(() => {})
+  page.openStudyPlan()
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenCalledTimes(1)
+  navigateTo.mock.calls[0][0].complete?.()
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenCalledTimes(2)
 })

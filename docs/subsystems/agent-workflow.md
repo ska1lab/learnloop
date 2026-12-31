@@ -9,6 +9,10 @@
 > **MVP-05 已实现**：Web 学情新增「班级摘要」页签审核/编辑/确认教师内部摘要，学生分析列表新增授权计划进度列（区分未共享与零进度），课程设置页新增课程 AI 总开关（仅负责人可操作、协作教师只读）；H5 学习计划页新增当前计划进度共享开关。真实模型与真实浏览器证据待补录，详见[agent-engineering.md](agent-engineering.md)。
 >
 > **M5.1 已实现（#150）**：Web 全局「教师助手」（`/agent-teacher`）已替换为按授权课程引导的只读导航页 [TeacherAssistantView.vue](../../web/src/views/TeacherAssistantView.vue)，侧栏与工作台移除集中「人工确认队列」入口，旧直达地址 `/agent-approvals` 受守卫保护重定向至 `/agent-teacher?from=approvals` 并显示说明横幅；所有跳转仅导航至课程内真实操作，不触发生成、采纳或发布（教师确认任务草案仍仅建草稿）。Mobile H5 个人中心三个入口已接入真实选课分流，并支持 `learning-records?courseId=<id>&tab=NOTE|MISTAKE` 与 `study-plan?courseId=<id>`。
+>
+> **M5.2 2A 已实现（#152）**：Mobile H5 任务详情在本人可写课程且已发布评价（未在发布后失效）时提供「记为错题」，跳转仅携带课程/任务 ID 与固定标记到学习记录页；进入不保存、不调用模型、不携带作答/分数/反馈，保存后为仅本人可见的独立错题。契约与验证见[统一学习记录](agent-learning-records.md)。
+>
+> **M5.2 2B 已实现（#152）**：任务详情「查看学习计划」与学习记录页「进入学习计划」均只带 `courseId`；学习计划页不默认勾选错题、不发送笔记、不自动调用模型，学生显式授权后可核对理由与差异并确认/拒绝调整，拒绝或来源失效不改原计划。新计划默认不共享，开启后教师 Web 仅见进度，撤销后刷新即不可见。契约与验证见[七天学习计划](agent-study-plan.md)。
 
 [交付规格](agent-delivery.md)规定范围。七个入口均由用户主动触发，先确定课程、身份和操作，再走[受控执行](agent-execution.md)与[人工确认](agent-confirmation.md)。AI 不可用时业务表单仍能独立保存。页面展示生成中、可编辑预览、依据、可见对象、拒绝、重新生成和明确的确认动作。
 

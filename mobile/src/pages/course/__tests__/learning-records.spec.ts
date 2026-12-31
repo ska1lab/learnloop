@@ -1,39 +1,152 @@
 // @vitest-environment node
+import type { MobileTaskDetail } from '@/api/courseTasks'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSSRApp, effectScope, ssrContextKey } from 'vue'
+import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
+import { fetchMobileTaskDetailApi } from '@/api/courseTasks'
 import Records from '@/pages/course/learning-records.vue'
 import { useAuthStore } from '@/store/auth'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), generate: vi.fn(), reject: vi.fn(), confirm: vi.fn() }))
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  get: vi.fn(),
+  save: vi.fn(),
+  remove: vi.fn(),
+  generate: vi.fn(),
+  reject: vi.fn(),
+  confirm: vi.fn(),
+}))
 const routeState = vi.hoisted(() => ({
   courseId: '1',
   tab: undefined as string | undefined,
+  extraQuery: {} as Record<string, unknown>,
   onSet: undefined as undefined | ((courseId: string, resourceId: string, query?: Record<string, unknown>) => void),
 }))
 vi.mock('@/api/learningRecords', () => ({ learningRecords: () => api }))
 vi.mock('@/api/courseKnowledge', () => ({ fetchMobileKnowledgeTreeApi: vi.fn().mockRejectedValue({ code: 403 }) }))
+vi.mock('@/api/courseTasks', () => ({ fetchMobileTaskDetailApi: vi.fn() }))
 vi.mock('@/composables/useCoursePage', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/composables/useCoursePage')>()
   return {
     ...actual,
     useCoursePage: (_key: unknown, set: (id: string, resourceId: string, query?: Record<string, unknown>) => void) => {
       routeState.onSet = set
-      set(routeState.courseId, '', routeState.tab === undefined ? {} : { tab: routeState.tab })
+      set(routeState.courseId, '', {
+        ...(routeState.tab === undefined ? {} : { tab: routeState.tab }),
+        ...routeState.extraQuery,
+      })
       return () => true
     },
   }
 })
 
+const detailApi = vi.mocked(fetchMobileTaskDetailApi)
+const treeApi = vi.mocked(fetchMobileKnowledgeTreeApi)
 let scope: ReturnType<typeof effectScope>
 afterEach(() => {
   routeState.courseId = '1'
   routeState.tab = undefined
+  routeState.extraQuery = {}
   routeState.onSet = undefined
   scope?.stop()
+  detailApi.mockReset()
+  treeApi.mockRejectedValue({ code: 403 })
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
+
+function makeSourceDetail(overrides: Partial<MobileTaskDetail> = {}): MobileTaskDetail {
+  return {
+    id: '7',
+    courseId: '10',
+    title: '需求分析作业',
+    completionMode: 'SUBMISSION',
+    readOnly: false,
+    taskVersion: 3,
+    updatedAfterPublish: false,
+    submission: {
+      id: 's1',
+      content: 'E2E-ANSWER-2A',
+      submittedAt: '2026-12-30T00:00:00Z',
+    },
+    evaluation: {
+      id: 'e1',
+      score: 88,
+      feedback: 'E2E-FEEDBACK-2A',
+      publishedAt: '2026-12-30T01:00:00Z',
+      updatedAt: '2026-12-30T01:00:00Z',
+    },
+    ...overrides,
+  } as MobileTaskDetail
+}
+
+function createRecordsPage(
+  permissions = ['course:record:manage', 'course:knowledge:list', 'course:plan:manage', 'course:agent:record:generate'],
+) {
+  scope = effectScope()
+  setActivePinia(createPinia())
+  useAuthStore().setSession('token', {
+    username: 's',
+    role: 'student',
+    displayName: '学生',
+    permissions,
+  })
+  vi.stubGlobal('definePage', vi.fn())
+  const local = { setItem: vi.fn(), getItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
+  const session = { setItem: vi.fn(), getItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
+  const uniSetStorage = vi.fn()
+  const navigateTo = vi.fn((options?: { url?: string, complete?: () => void }) => options?.complete?.())
+  vi.stubGlobal('localStorage', local)
+  vi.stubGlobal('sessionStorage', session)
+  vi.stubGlobal('uni', {
+    ...uni,
+    showModal: vi.fn(async () => ({ confirm: true })),
+    showToast: vi.fn(),
+    setStorageSync: uniSetStorage,
+    removeStorageSync: vi.fn(),
+    navigateTo,
+  })
+  const app = createSSRApp(Records).provide(ssrContextKey, {})
+  const page = scope.run(() => app.runWithContext(() => (Records as any).setup({}, { expose: vi.fn() })))
+  return { page, local, session, uniSetStorage, navigateTo }
+}
+
+async function openSourcePage(
+  options: {
+    detail?: MobileTaskDetail
+    list?: { items: Array<{ id: string, type: string, title: string, body: string }>, readOnly: boolean }
+    query?: Record<string, unknown>
+    courseId?: string
+    permissions?: string[]
+  } = {},
+) {
+  routeState.courseId = options.courseId ?? '10'
+  routeState.extraQuery = options.query ?? { tab: 'NOTE', sourceTaskId: '7', compose: '1' }
+  api.list.mockResolvedValue(options.list ?? { items: [], readOnly: false })
+  detailApi.mockResolvedValue(options.detail ?? makeSourceDetail())
+  treeApi.mockResolvedValue({
+    nodes: [{ id: 'p1', nodeType: 'POINT', fullPath: '第一章 / 知识点', children: [] }],
+  } as any)
+  const ctx = createRecordsPage(options.permissions)
+  await ctx.page.refresh()
+  return ctx
+}
+
+function savedMistake(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'm9',
+    type: 'MISTAKE',
+    title: '手动错题',
+    body: '题目',
+    pointId: null,
+    wrongAnswer: '错误作答',
+    analysis: '分析',
+    version: 1,
+    citations: [],
+    ...overrides,
+  }
+}
 
 it('applies tab query whitelist, enforces archived read-only, and clears stale course data on switch', async () => {
   scope = effectScope()
@@ -117,4 +230,295 @@ it('keeps the original when rejecting a preview and clears private data on acces
   await page.refresh()
   expect(page.rows.value).toEqual([])
   expect(page.form.value.body).toBe('')
+})
+
+it('opens a source mistake with blank fields, active points and no copied answer, evaluation, log or storage', async () => {
+  const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const)
+    .map(level => vi.spyOn(console, level).mockImplementation(() => {}))
+  const { page, local, session, uniSetStorage } = await openSourcePage()
+
+  expect(detailApi).toHaveBeenCalledWith('10', '7')
+  expect(api.save).not.toHaveBeenCalled()
+  expect(api.generate).not.toHaveBeenCalled()
+  expect(api.confirm).not.toHaveBeenCalled()
+  expect(api.reject).not.toHaveBeenCalled()
+  expect(page.editing.value).toBe(true)
+  expect(page.tab.value).toBe('MISTAKE')
+  expect(page.form.value).toEqual({
+    type: 'MISTAKE',
+    title: '需求分析作业',
+    body: '',
+    pointId: null,
+    wrongAnswer: '',
+    analysis: '',
+  })
+  expect(page.points.value.map((point: { id: string }) => point.id)).toEqual(['p1'])
+  page.choosePoint({ detail: { value: '1' } })
+  expect(page.form.value.pointId).toBe('p1')
+  page.choosePoint({ detail: { value: '0' } })
+  expect(page.form.value.pointId).toBeNull()
+
+  const serialized = JSON.stringify({ form: page.form.value, source: page.source?.value ?? null })
+  expect(serialized).not.toContain('E2E-ANSWER-2A')
+  expect(serialized).not.toContain('E2E-FEEDBACK-2A')
+  expect(serialized).not.toContain('88')
+  expect(local.setItem).not.toHaveBeenCalled()
+  expect(local.getItem).not.toHaveBeenCalled()
+  expect(session.setItem).not.toHaveBeenCalled()
+  expect(session.getItem).not.toHaveBeenCalled()
+  expect(uniSetStorage).not.toHaveBeenCalled()
+  expect(consoleSpies.every(spy => spy.mock.calls.length === 0)).toBe(true)
+  consoleSpies.forEach(spy => spy.mockRestore())
+
+  page.close()
+  expect(page.editing.value).toBe(false)
+  expect(page.source.value).toBeUndefined()
+  expect(api.save).not.toHaveBeenCalled()
+})
+
+it('consumes the source request once so a later refresh does not reopen the editor', async () => {
+  const { page } = await openSourcePage()
+  expect(page.editing.value).toBe(true)
+  expect(detailApi).toHaveBeenCalledTimes(1)
+
+  await page.refresh()
+  expect(detailApi).toHaveBeenCalledTimes(1)
+  expect(page.editing.value).toBe(false)
+  expect(page.source.value).toBeUndefined()
+  expect(api.save).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['archived task', { readOnly: true }],
+  ['task updated after publish', { updatedAfterPublish: true }],
+  ['evaluation missing', { evaluation: null }],
+  ['task from another course', { courseId: '99' }],
+  ['different task id', { id: '99' }],
+  ['non-submission task', { completionMode: 'SELF_MARK' }],
+])('does not open the source editor for %s', async (_label, override) => {
+  const { page } = await openSourcePage({ detail: makeSourceDetail(override as Partial<MobileTaskDetail>) })
+  expect(page.editing.value).toBe(false)
+  expect(page.error.value).toBeTruthy()
+  expect(page.source.value).toBeUndefined()
+  expect(api.save).not.toHaveBeenCalled()
+})
+
+it('rejects malformed or incomplete source query params without requesting task details', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'MISTAKE', sourceTaskId: 'abc', compose: '1' }
+  api.list.mockResolvedValue({ items: [], readOnly: false })
+  treeApi.mockResolvedValue({ nodes: [] } as any)
+  const { page } = createRecordsPage()
+  await page.refresh()
+  expect(detailApi).not.toHaveBeenCalled()
+  expect(page.editing.value).toBe(false)
+  expect(page.error.value).toBeTruthy()
+  expect(api.save).not.toHaveBeenCalled()
+
+  await page.refresh()
+  routeState.extraQuery = { tab: 'MISTAKE', sourceTaskId: '7', compose: '0' }
+  routeState.onSet?.('10', '', { tab: 'MISTAKE', sourceTaskId: '7', compose: '0' })
+  await page.refresh()
+  expect(detailApi).not.toHaveBeenCalled()
+  expect(page.editing.value).toBe(false)
+})
+
+it('clears private records and source state when task access is forbidden', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE', sourceTaskId: '7', compose: '1' }
+  api.list.mockResolvedValue({
+    items: [{ id: 'n1', type: 'NOTE', title: '笔记', body: '正文' }],
+    readOnly: false,
+  })
+  treeApi.mockResolvedValue({ nodes: [] } as any)
+  detailApi.mockRejectedValue({ code: 403, message: '无权访问该任务' })
+  const { page } = createRecordsPage()
+  await page.refresh()
+  expect(page.editing.value).toBe(false)
+  expect(page.rows.value).toEqual([])
+  expect(page.form.value.body).toBe('')
+  expect(page.source.value).toBeUndefined()
+  expect(page.error.value).toBe('无权访问该任务')
+  expect(api.save).not.toHaveBeenCalled()
+})
+
+it('saves a manually filled source mistake once with no source field and confirms private visibility', async () => {
+  const { page } = await openSourcePage()
+  page.form.value.title = '手动错题'
+  page.form.value.body = '题目'
+  page.form.value.wrongAnswer = '错误作答'
+  page.form.value.analysis = '分析'
+
+  let resolveSave!: (value: unknown) => void
+  api.save.mockImplementationOnce(() => new Promise((resolve) => {
+    resolveSave = resolve
+  }))
+  const first = page.save()
+  const second = page.save()
+  await vi.waitFor(() => expect(api.save).toHaveBeenCalledTimes(1))
+  expect(page.busy.value).toBe(true)
+  const [payload, current] = api.save.mock.calls[0]
+  expect(current).toBeUndefined()
+  expect(payload).toEqual({
+    type: 'MISTAKE',
+    title: '手动错题',
+    body: '题目',
+    pointId: null,
+    wrongAnswer: '错误作答',
+    analysis: '分析',
+  })
+  expect(Object.keys(payload).sort()).toEqual(['analysis', 'body', 'pointId', 'title', 'type', 'wrongAnswer'])
+  expect(payload).not.toHaveProperty('sourceTaskId')
+
+  resolveSave(savedMistake())
+  await Promise.all([first, second])
+  expect(api.save).toHaveBeenCalledTimes(1)
+  expect(page.current.value?.id).toBe('m9')
+  expect(page.source.value).toBeUndefined()
+  expect(page.savedNotice.value).toContain('仅本人可见')
+  expect(page.savedNotice.value).toContain('来源')
+})
+
+it.each([
+  ['task version', { taskVersion: 4 }],
+  ['evaluation correction', {
+    evaluation: {
+      id: 'e1',
+      score: 88,
+      feedback: 'E2E-FEEDBACK-2A',
+      publishedAt: '2026-12-30T01:00:00Z',
+      updatedAt: '2026-12-31T01:00:00Z',
+    },
+  }],
+  ['task updated after publish', { updatedAfterPublish: true }],
+  ['evaluation removed', { evaluation: null }],
+])('blocks saving the source mistake when %s changed after entry', async (_label, override) => {
+  const { page } = await openSourcePage()
+  page.form.value.body = '已填写题目'
+  page.form.value.wrongAnswer = '已填写错误作答'
+  detailApi.mockResolvedValueOnce(makeSourceDetail(override as Partial<MobileTaskDetail>))
+
+  await page.save()
+  expect(api.save).not.toHaveBeenCalled()
+  expect(page.source.value).toBeUndefined()
+  expect(page.editing.value).toBe(true)
+  expect(page.form.value.body).toBe('已填写题目')
+  expect(page.error.value).toContain('未保存')
+})
+
+it('clears the form and source state when membership is lost before saving', async () => {
+  const { page } = await openSourcePage()
+  page.form.value.body = '已填写题目'
+  page.form.value.wrongAnswer = '已填写错误作答'
+  detailApi.mockRejectedValueOnce({ code: 403, message: '已不再是该课程成员' })
+
+  await page.save()
+  expect(api.save).not.toHaveBeenCalled()
+  expect(page.editing.value).toBe(false)
+  expect(page.form.value.body).toBe('')
+  expect(page.source.value).toBeUndefined()
+  expect(page.error.value).toBe('已不再是该课程成员')
+})
+
+it('opens the same-course study plan from a saved mistake with only the course id and no AI call', async () => {
+  const { page, navigateTo, local, session, uniSetStorage } = await openSourcePage()
+  page.form.value.body = '题目'
+  page.form.value.wrongAnswer = '错误作答'
+  api.save.mockResolvedValue(savedMistake())
+  await page.save()
+  expect(page.current.value?.type).toBe('MISTAKE')
+  expect(page.canOpenPlanFromMistake.value).toBe(true)
+
+  api.generate.mockClear()
+  api.confirm.mockClear()
+  api.reject.mockClear()
+  page.openStudyPlan()
+
+  expect(navigateTo).toHaveBeenCalledTimes(1)
+  expect(navigateTo).toHaveBeenCalledWith(expect.objectContaining({ url: '/pages/course/study-plan?courseId=10' }))
+  const url = navigateTo.mock.calls[0][0].url as string
+  expect(url).not.toContain('m9')
+  expect(url).not.toContain('手动错题')
+  expect(url).not.toContain('错误作答')
+  expect(api.generate).not.toHaveBeenCalled()
+  expect(api.confirm).not.toHaveBeenCalled()
+  expect(api.reject).not.toHaveBeenCalled()
+  expect(local.setItem).not.toHaveBeenCalled()
+  expect(session.setItem).not.toHaveBeenCalled()
+  expect(uniSetStorage).not.toHaveBeenCalled()
+})
+
+it('hides the study plan entry for notes, missing plan permission, or archived courses', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'MISTAKE' }
+  api.list.mockResolvedValue({
+    items: [{ id: 'm9', type: 'MISTAKE', title: '手动错题', body: '题目' }],
+    readOnly: false,
+  })
+  api.get.mockResolvedValue(savedMistake())
+  treeApi.mockRejectedValue({ code: 403 })
+  const { page, navigateTo } = createRecordsPage(['course:record:manage'])
+  await page.refresh()
+  await page.openRecord(page.rows.value[0])
+  expect(page.current.value?.type).toBe('MISTAKE')
+  expect(page.canOpenPlanFromMistake.value).toBe(false)
+  page.openStudyPlan()
+  expect(navigateTo).not.toHaveBeenCalled()
+
+  useAuthStore().setSession('token', {
+    username: 's',
+    role: 'student',
+    displayName: '学生',
+    permissions: ['course:record:manage', 'course:plan:manage'],
+  })
+  expect(page.canOpenPlanFromMistake.value).toBe(true)
+  page.readOnly.value = true
+  expect(page.canOpenPlanFromMistake.value).toBe(false)
+  page.openStudyPlan()
+  expect(navigateTo).not.toHaveBeenCalled()
+
+  page.readOnly.value = false
+  page.current.value = { ...savedMistake(), id: 'n1', type: 'NOTE' }
+  expect(page.canOpenPlanFromMistake.value).toBe(false)
+  page.openStudyPlan()
+  expect(navigateTo).not.toHaveBeenCalled()
+})
+
+it('ignores repeated study plan navigation taps until the first navigation completes', async () => {
+  const { page, navigateTo } = await openSourcePage()
+  page.form.value.body = '题目'
+  page.form.value.wrongAnswer = '错误作答'
+  api.save.mockResolvedValue(savedMistake())
+  await page.save()
+  navigateTo.mockClear()
+  navigateTo.mockImplementation(() => {})
+
+  page.openStudyPlan()
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenCalledTimes(1)
+  navigateTo.mock.calls[0][0].complete?.()
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenCalledTimes(2)
+})
+
+it('opens the source editor immediately without waiting for the knowledge tree and never overwrites typed input', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE', sourceTaskId: '7', compose: '1' }
+  api.list.mockResolvedValue({ items: [], readOnly: false })
+  detailApi.mockResolvedValue(makeSourceDetail())
+  let resolveTree!: (value: unknown) => void
+  treeApi.mockImplementationOnce(() => new Promise((resolve) => {
+    resolveTree = resolve
+  }))
+  const { page } = createRecordsPage()
+
+  const refreshing = page.refresh()
+  await vi.waitFor(() => expect(page.editing.value).toBe(true))
+  expect(page.form.value.body).toBe('')
+  page.form.value.body = '用户输入不会被覆盖'
+  page.form.value.wrongAnswer = '错误作答'
+  resolveTree({ nodes: [{ id: 'p1', nodeType: 'POINT', fullPath: '第一章 / 知识点', children: [] }] })
+  await refreshing
+  expect(page.form.value.body).toBe('用户输入不会被覆盖')
+  expect(page.points.value.map((point: { id: string }) => point.id)).toEqual(['p1'])
 })

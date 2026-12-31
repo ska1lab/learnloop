@@ -1,0 +1,121 @@
+{
+  "issue": 152,
+  "parentIssue": 149,
+  "date": "2026-12-31",
+  "branch": "issue-152",
+  "baseCommit": "71850c33ac7bf5a8fef41dd6797e4902666f9286",
+  "commits": {
+    "implementation2A": "ef4d989",
+    "implementation2B": "157382a",
+    "docs": "274817b",
+    "verificationStatus": "5a55be2",
+    "reviewFixups": "18e18a8"
+  },
+  "environment": {
+    "note": "Temporary isolated database, synthetic E2E identities/course/tasks, and local dev servers. Test answer, score and feedback values are synthetic markers and are not copied into this file or any committed evidence; no credentials are recorded.",
+    "backend": "Local Spring Boot on :8080 with demo data disabled and agent run timeout PT240S; chat model opencode-go/deepseek-v4.1-flash through a local OpenAI-compatible proxy",
+    "web": "Web Vite dev server on :5173",
+    "mobile": "Mobile H5 Vite dev server on :9000",
+    "browser": "Headless Chrome driven by Playwright",
+    "modelPolicy": "The model was called only after an explicit student authorization modal; no notes were sent and no automatic AI call occurred on page entry or navigation."
+  },
+  "automatedChecks": {
+    "mobile": [
+      { "command": "pnpm build:h5", "result": "PASS", "detail": "uni build DONE" },
+      { "command": "pnpm type-check", "result": "PASS", "detail": "vue-tsc --noEmit" },
+      { "command": "pnpm lint", "result": "PASS", "detail": "eslint" },
+      { "command": "pnpm test:run", "result": "PASS", "detail": "40 test files, 395 tests passed" }
+    ],
+    "backend": {
+      "status": "not-run",
+      "reason": "No backend source, API contract, or Flyway migration changed; V001-V040 untouched."
+    },
+    "web": {
+      "status": "not-run",
+      "reason": "No web source changed; the unchanged teacher Web app was exercised in the browser E2E."
+    }
+  },
+  "acceptance": [
+    {
+      "id": "2A-1",
+      "requirement": "Only writable-course published evaluations show the mistake action; optional valid course knowledge point and manual save without linkage.",
+      "expected": "Action visible only for writable, published, non-stale evaluation with record permission; mistake form allows choosing an ACTIVE course point or leaving it unlinked.",
+      "actual": "Action visible on the evaluated writable task; source entry opened the mistake form; record saved with no point link earlier and with point link during adjustment tests; stale/archived/other-course/non-submission cases rejected by Mobile tests.",
+      "status": "passed",
+      "evidence": ["browser: task_detail_actions_visible", "browser: mistake_form_blank_no_auto_copy", "mobile tests: courseDetail.spec.ts, learning-records.spec.ts"]
+    },
+    {
+      "id": "2A-2",
+      "requirement": "Entry does not save or call a model; no answer, score or feedback in URL, logs or local storage; no automatic copy of the whole answer.",
+      "expected": "Entering shows only identity markers in the URL; body, wrong-answer and analysis fields start empty; no model/save request on entry; no sensitive marker in URLs, console or localStorage/sessionStorage/uni storage.",
+      "actual": "URL hash keys were exactly courseId, tab=MISTAKE, sourceTaskId, compose; submitted form body was blank except allowed title prefill; no model or save call before explicit save; URL/storage/console scans found no synthetic answer, score or feedback markers; saved request body carried manual fields only.",
+      "status": "passed",
+      "evidence": ["browser: mistake_entry_url_whitelist_only", "browser: mistake_form_blank_no_auto_copy", "browser: mistake_save_private_and_no_url_leak", "browser: no_answer_score_feedback_in_url_storage_console", "smoke: smoke_source_entry_race_fixed_and_clean_url"]
+    },
+    {
+      "id": "2A-3",
+      "requirement": "Cancel creates nothing; explicit save makes the mistake readable only by the owner.",
+      "expected": "Cancel leaves the record list unchanged; saving shows a private-only confirmation and the saved mistake remains readable after reload without source-link fields.",
+      "actual": "Cancel produced zero additional learning-record POSTs and no draft row; save returned HTTP 200 with a private-only notice, persisted manually and appeared after reload; save payload omitted source identifiers.",
+      "status": "passed",
+      "evidence": ["browser: mistake_cancel_no_record", "browser: mistake_save_private_and_no_url_leak", "browser: mistake_persisted_own_readable", "smoke: smoke_source_cancel_no_save"]
+    },
+    {
+      "id": "2A-4",
+      "requirement": "Repeated clicks, source invalidation, cross-course params and leaving the course are intercepted.",
+      "expected": "Save cannot double-submit; stale/revoked/updated sources fail closed; cross-course or malformed source params are rejected without task detail reads; access loss clears private state; source editor opens immediately without being overwritten by late knowledge-tree responses; navigation locks ignore duplicate taps.",
+      "actual": "Mobile unit tests cover duplicate save, malformed/cross-course/leave-course/403 cases, updatedAfterPublish/missing evaluation/non-submission/archived task cases, source editor race and duplicate navigation; source entry/cancel also verified in browser smoke.",
+      "status": "passed",
+      "evidence": ["mobile tests: learning-records.spec.ts, courseDetail.spec.ts", "smoke: smoke_source_entry_race_fixed_and_clean_url"]
+    },
+    {
+      "id": "2B-1",
+      "requirement": "Without a plan the student can create manually or generate; with a plan can view or request adjustment. Entry does not preselect mistakes, send notes or auto-call AI.",
+      "expected": "Both entry points navigate with only courseId; plan page lists mistakes unselected; no generation/adjustment call occurs until explicit action; manual plan creation and pending item add/complete work.",
+      "actual": "Task-detail and mistake-record entries landed with only courseId; selected mistake count was 0; AI call delta on entry was 0; manual plan creation, item add and completion passed in browser stage2.",
+      "status": "passed",
+      "evidence": ["browser: task_to_plan_no_sensitive_no_auto_ai", "browser: record_to_plan_no_sensitive_no_auto_ai", "browser: plan_entry_no_auto_ai_no_default_mistake", "browser: manual_plan_add_pending_item", "browser: manual_plan_complete_item", "smoke: smoke_task_to_plan_no_preselect_no_auto_ai"]
+    },
+    {
+      "id": "2B-2",
+      "requirement": "After explicit authorization the student can review reason and diff, edit, confirm while preserving completed items; reject or invalid source leaves the plan unchanged.",
+      "expected": "Authorization modal explains scope and that notes are not sent; cancel makes no call; real model draft shows reason, basis, diff and completed-item lock; edited confirmation persists completed item and changes; reject and stale confirm do not alter the original plan.",
+      "actual": "Modal scope and cancel were verified; real local model returned a PLAN_ADJUSTMENT draft with reason, basis, diff (including minutes/type/linked object in browser smoke), completed item locked; edited confirm persisted 15 items with the completed item preserved and pending draft cleared; reject kept plan version and items unchanged; externally bumped plan made stale confirm return 400402 with visible error and unchanged plan.",
+      "status": "passed",
+      "evidence": ["browser: adjust_modal_scope_and_cancel_no_call", "browser: ai_adjust_basis_diff_and_completed_visible", "browser: draft_completed_locked_editable_editable", "browser: confirm_adjustment_preserves_completed_persisted", "browser: reject_draft_keeps_original_plan", "browser: source_invalid_confirm_no_plan_change", "smoke: smoke_adjust_diff_detail", "smoke: smoke_reject_keeps_plan"]
+    },
+    {
+      "id": "2B-3",
+      "requirement": "H5 and teacher Web complete one submission-to-adjustment flow; new plans are unshared by default; enabling shares progress only; revoking hides it after teacher refresh.",
+      "expected": "Teacher analytics shows unshared before opt-in; after explicit share only completedCount/totalCount/percent are returned and rendered; after revoke teacher refresh shows unshared and planProgress is null.",
+      "actual": "Teacher Web analytics showed 未共享 by default; after enabling share cell showed completed/total/percentage, progress object keys were only completedCount, percent, totalCount and payload had no goal/item/mistake data; after revoke teacher refresh showed 未共享 and API planProgress was null.",
+      "status": "passed",
+      "evidence": ["browser: share_default_unshared_teacher_sees_none", "browser: share_enabled_teacher_sees_progress_only", "browser: share_revoked_teacher_refresh_hides_progress", "browser: stage3_no_sensitive_in_mobile_urls"]
+    }
+  ],
+  "browserScenarios": {
+    "stage1": {
+      "passed": ["student_login", "student_sees_published_evaluation", "task_detail_actions_visible", "task_to_plan_no_sensitive_no_auto_ai", "mistake_entry_url_whitelist_only", "mistake_form_blank_no_auto_copy", "mistake_cancel_no_record", "mistake_save_private_and_no_url_leak", "mistake_persisted_own_readable", "no_answer_score_feedback_in_url_storage_console", "record_to_plan_no_sensitive_no_auto_ai", "manual_plan_create_default_unshared"],
+      "note": "The initial stage1 harness assertion for adding two manual items reported a missing item selector field; manual item add and completion were re-verified in stage2 (manual_plan_add_pending_item, manual_plan_complete_item)."
+    },
+    "stage2": {
+      "passed": ["stage2_student_login", "plan_entry_no_auto_ai_no_default_mistake", "manual_plan_add_pending_item", "manual_plan_complete_item", "stage2_teacher_login", "teacher_progress_unshared_by_default", "adjust_modal_scope_and_cancel_no_call", "ai_adjust_basis_diff_and_completed_visible", "draft_completed_locked_editable_editable"],
+      "note": "The stage2 confirm click persisted successfully; a harness error occurred while logging the response after persistence, so the persisted confirmation and pending-draft clearing were re-verified in stage3."
+    },
+    "stage3": {
+      "passed": ["stage3_student_login", "confirm_adjustment_preserves_completed_persisted", "reject_draft_keeps_original_plan", "source_invalid_confirm_no_plan_change", "stage3_teacher_login", "share_default_unshared_teacher_sees_none", "share_enabled_teacher_sees_progress_only", "share_revoked_teacher_refresh_hides_progress", "stage3_no_sensitive_in_mobile_urls"],
+      "note": "The local model initially returned noAdjustment when the synthetic mistake had no topic/point signal; synthetic test data was then linked to a compiled point and given a topic description to exercise reject and stale-source behavior."
+    },
+    "reviewFixSmoke": {
+      "passed": ["smoke_login", "smoke_source_entry_race_fixed_and_clean_url", "smoke_source_cancel_no_save", "smoke_task_to_plan_no_preselect_no_auto_ai", "smoke_adjust_diff_detail", "smoke_reject_keeps_plan", "smoke_no_sensitive_urls"]
+    }
+  },
+  "notRunOrUncovered": [
+    "Backend Maven test/package was not run because no backend code or migration changed; following #149, it must be rerun in the final M5.6 cross-end regression.",
+    "Web lint/format/type-check/unit/build were not run because no web source changed; teacher Web was exercised only through browser E2E.",
+    "Cross-account read denial, cross-course/leave-course interception, duplicate-save and source-invalidation races were verified in Mobile unit tests with mocked APIs/stores, not by mutating memberships in a second live browser session.",
+    "AI generation for an empty plan was covered by component tests and prior MVP-04 evidence, not repeated in this browser run; browser stage2 covered manual plan creation, recommendation review and real-model adjustment.",
+    "The stale-evaluation action being hidden requires a task updated after publish; this was verified by Mobile unit test, not by mutating the published task in the browser run.",
+    "No screenshots were archived; evidence consists of sanitized DOM/network/API/DB assertions. Temporary raw scripts and redacted response logs remain outside the repository."
+  ]
+}
