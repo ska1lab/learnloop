@@ -16,7 +16,7 @@
 ## 首次准备
 
 - 按 [DeepSeek 接入说明](https://api-docs.deepseek.com/zh-cn/quick_start/agent_integrations/opencode/)在客户端连接提供商，选择对应的 Flash 模型。版本与别名查[官方模型表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。命令不锁定模型，检查 Agent 自身是否另有模型设置。密钥只保存在本机凭据管理中。
-- 确认 OpenCode 可加载 [技能](https://opencode.ai/docs/skills/) `implement`、`tdd`、`code-review`（本机位于 `~/.config/opencode/skills/`），并能使用 Git、已登录的 gh 和 PowerShell。保留 [Claude Code 流程](claude-code.md)独立使用，不串联其规划审批命令。
+- 确认 OpenCode 可加载 [技能](https://opencode.ai/docs/skills/) `implement`、`tdd`、`code-review`（本机位于 `~/.config/opencode/skills/`），并能使用 Git、已登录的 gh 和 PowerShell。保留 [Claude Code 流程](claude-code.md)独立使用，不串联其规划或实现命令。
 - 按[并行规则](parallel-development.md)确认任务和文件归属、迁移号及环境。Worktree 只隔离文件。数据库、Redis、端口和浏览器上下文需独立分配，未分配时仅做安全的本地验证。
 
 ## 工作区与依赖
