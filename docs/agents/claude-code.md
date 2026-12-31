@@ -86,7 +86,7 @@ git status -sb
 claude --name LearnLoop-96
 ~~~
 
-1. 输入 `/learnloop-plan 96`。主控或 Worker 先用 Check 和只读查询核对分支、父规格、讨论、实际主线成果、验收范围与完整基线 SHA，再启动只读子 Agent `learnloop-planner` 产出计划。子 Agent 只读，不执行命令、不改文件；缺失信息必须列为阻塞。本阶段不改仓库。
+1. 输入 `/learnloop-plan 96`。主控或 Worker 先用 Check 和只读查询核对分支、父规格、讨论、实际主线成果、验收范围、Issue 标签与完整基线 SHA；若 Issue 含 `ready-for-human`、`needs-info` 等人工或待补信息标签，先停下报告。通过后启动只读子 Agent `learnloop-planner` 产出计划。子 Agent 只读，不执行命令、不改文件；缺失信息必须列为阻塞。本阶段不改仓库。
 2. 主控或 Worker 自检计划是否覆盖模板、前置已合入、范围与派工单一致、未越界修改共享文件或迁移、验证可执行。自检通过后**直接进入** `/learnloop-implement 96`，无需等待用户批准；若发现阻塞、范围变化或基线/工作区不一致，停止并在交接或 Issue 中报告，不自行扩大范围。
 3. 执行 `/learnloop-implement 96` 前先运行下述 Verify，传入**计划记录的完整 PlanHead SHA**，不要用刚读取的 HEAD 替代。只有计划、工作区、前置和契约都一致才能开始。不要连用全局 `/implement`（可能自动提交）或 `/implement-spec`（可能整批集成）。
 
@@ -112,13 +112,14 @@ Issue / 父规格 / 验收编号 / 计划版次：
 计划通过后由 Worker 与主控自动推进，无需用户逐步批准：
 
 1. **实现与自证**：`/learnloop-implement` 按计划写入，先红后绿补测试，执行涉及端完整检查（见 [编码与验收规范](../code-standards.md#验收清单acceptance-criteria)）、同步契约文档、`deslop` 自清。未通过或证据不足时停在当前步骤。
-2. **提交与 PR**：按派工授权只暂存本任务文件，按 magpie 规范提交并推送功能分支，按 [PR 模板](../../.github/pull_request_template.md) 创建 PR（正文列明实际验证与未运行项）。需并行跨模型审的中等 PR 开 Draft，其余按 orca-flow 规则开 Ready。
-3. **跨模型审查**：按 orca-flow 启动只读轻量 Diff 审（`review-backend` / `review-frontend`；高危 T3 走唯一 `final` 总审），只审 Intent、Diff、边界与自证，禁止在本机复跑无关全仓套件。`BLOCKER` 由原 Worker 补修并复测；1–2 个明确小修由主控核验 Diff 后收口，最多 2 轮，仍未收敛标 `BLOCKED`。
-4. **云端 CI**：等待 PR 检查全部通过；失败按报错定向修复推新 commit。禁止带红合并，禁止 `--no-verify` 或跳过 hooks。
-5. **自动合并门槛**：同时满足以下条件时主控直接执行 `gh pr merge`（沿用仓库既定合并方式）并删除功能分支：
+2. **提交与 PR**：按派工授权只暂存本任务文件，按 magpie 规范提交并推送功能分支，按 [PR 模板](../../.github/pull_request_template.md) 创建 PR（正文列明实际验证与未运行项，并包含正确的 `Closes #<Issue>` 以关联子 Issue）。需并行跨模型审的中等 PR 开 Draft，其余按 orca-flow 规则开 Ready。
+3. **跨模型审查**：按 orca-flow 启动只读轻量 Diff 审（`review-backend` / `review-frontend`；高危 T3 走唯一 `final` 总审），只审 Intent、Diff、边界与自证，禁止在本机复跑无关全仓套件。审查结论必须记录被审的完整 HEAD SHA。`BLOCKER` 由原 Worker 补修并复测；1–2 个明确小修由主控核验 Diff 后收口，最多 2 轮，仍未收敛标 `BLOCKED`。
+4. **云端 CI**：等待 PR 检查全部通过；失败按报错定向修复推新 commit。审查后若新增任何提交（含 CI 修复），必须核验该增量或重新做轻量 Diff 审，确保审查 PASS 覆盖最终 HEAD。禁止带红合并，禁止 `--no-verify` 或跳过 hooks。
+5. **自动合并门槛**：合并前重新 `git fetch origin main`；同时满足以下条件时，主控按需将 Draft 转为 Ready（`gh pr ready`）并直接执行 `gh pr merge`（沿用仓库既定合并方式，禁止 `--admin`、强制推送或绕过分支保护）并删除功能分支：
    - PR 为 Ready 且云端 CI 全绿；
-   - 跨模型审查结论为 PASS 且无未解决 `BLOCKER`；
+   - 跨模型审查结论为 PASS、无未解决 `BLOCKER`，且审查覆盖最终 HEAD（或审查后的增量已由主控核验）；
    - 无冲突，分支包含最新 `origin/main`，前置任务已合入；
+   - PR 正文包含正确的 `Closes #N`，关联子 Issue 目标正确；
    - 变更未超出派工范围与授权边界，无密钥、凭据或私人数据，契约与验收证据已同步。
    任一条件不满足、出现权限/安全红线、范围扩大或需要付费业务模型调用时停止并标 `BLOCKED`，不合并。
 6. **合并后**：确认合并提交进入 `main`，同步主线并按 Worktree 生命周期规则收尾（Orca 自动树留 24 小时冷静期后清理，人工树永不自动删除）。子 Issue 由 PR 的 `Closes #N` 关闭；父规格不自动关闭，最终验收归档后仍按单独授权关闭。
