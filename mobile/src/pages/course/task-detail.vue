@@ -12,6 +12,7 @@ import {
   taskProgressBadgeClass,
 } from '@/api/courseTasks'
 import { useCoursePage } from '@/composables/useCoursePage'
+import { useAuthStore } from '@/store/auth'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 import { formatBeijingDateTime, formatBeijingDateTimeSeconds } from '@/utils/beijingTime'
 
@@ -22,6 +23,7 @@ definePage({
 })
 
 const tasksStore = useMobileTasksStore()
+const auth = useAuthStore()
 const courseId = ref('')
 const taskId = ref('')
 const eventsOpen = ref(false)
@@ -46,6 +48,11 @@ const detail = computed(() => {
 
 const busy = computed(() => tasksStore.submittingCompletion || tasksStore.submittingSubmission)
 const isSubmissionMode = computed(() => detail.value?.completionMode === 'SUBMISSION')
+const canManageRecords = computed(() => auth.user?.permissions?.includes('course:record:manage') ?? false)
+const canManageStudyPlan = computed(() => auth.user?.permissions?.includes('course:plan:manage') ?? false)
+const canUseEvaluationActions = computed(() => isSubmissionMode.value && !!detail.value?.evaluation && !detail.value.readOnly)
+const canCreateMistake = computed(() => canUseEvaluationActions.value && canManageRecords.value)
+const canOpenStudyPlan = computed(() => canUseEvaluationActions.value && canManageStudyPlan.value)
 
 async function refreshDetail() {
   const token = ++loadToken
@@ -79,6 +86,23 @@ function openKnowledgePoint(point: MobileTaskKnowledgeRef) {
     return
   uni.navigateTo({
     url: `/pages/course/knowledge-detail?courseId=${encodeURIComponent(courseId.value)}&pointId=${encodeURIComponent(point.id)}`,
+  })
+}
+
+function openMistakeFromEvaluation() {
+  const current = detail.value
+  if (!canCreateMistake.value || !current?.evaluation)
+    return
+  uni.navigateTo({
+    url: `/pages/course/learning-records?courseId=${encodeURIComponent(current.courseId)}&tab=MISTAKE&sourceTaskId=${encodeURIComponent(current.id)}&compose=1`,
+  })
+}
+
+function openStudyPlan() {
+  if (!canOpenStudyPlan.value)
+    return
+  uni.navigateTo({
+    url: `/pages/course/study-plan?courseId=${encodeURIComponent(courseId.value)}`,
   })
 }
 
@@ -467,6 +491,26 @@ function loadEvents() {
           <template v-if="detail.evaluation.updatedAt && detail.evaluation.updatedAt !== detail.evaluation.publishedAt">
             · 修正时间：{{ formatBeijingDateTime(detail.evaluation.updatedAt) }}
           </template>
+        </view>
+        <view v-if="canCreateMistake || canOpenStudyPlan" class="mt-3 flex gap-2 border-t border-[#eef2f0] pt-3">
+          <button
+            v-if="canCreateMistake"
+            class="m-0 h-36px flex-1 border border-[#b7d6d0] rounded-10px bg-white text-12px text-[#1f5e5b] font-500 leading-36px"
+            :disabled="busy"
+            data-testid="task-create-mistake"
+            @click="openMistakeFromEvaluation"
+          >
+            记为错题
+          </button>
+          <button
+            v-if="canOpenStudyPlan"
+            class="m-0 h-36px flex-1 rounded-10px border-none bg-[#1f5e5b] text-12px text-white font-500 leading-36px"
+            :disabled="busy"
+            data-testid="task-open-study-plan"
+            @click="openStudyPlan"
+          >
+            查看学习计划
+          </button>
         </view>
       </view>
 

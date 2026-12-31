@@ -9,6 +9,8 @@
 > **MVP-05 已实现**：Web 学情新增「班级摘要」页签审核/编辑/确认教师内部摘要，学生分析列表新增授权计划进度列（区分未共享与零进度），课程设置页新增课程 AI 总开关（仅负责人可操作、协作教师只读）；H5 学习计划页新增当前计划进度共享开关。真实模型与真实浏览器证据待补录，详见[agent-engineering.md](agent-engineering.md)。
 >
 > **M5.1 已实现（#150）**：Web 全局「教师助手」（`/agent-teacher`）已替换为按授权课程引导的只读导航页 [TeacherAssistantView.vue](../../web/src/views/TeacherAssistantView.vue)，侧栏与工作台移除集中「人工确认队列」入口，旧直达地址 `/agent-approvals` 受守卫保护重定向至 `/agent-teacher?from=approvals` 并显示说明横幅；所有跳转仅导航至课程内真实操作，不触发生成、采纳或发布（教师确认任务草案仍仅建草稿）。Mobile H5 个人中心三个入口已接入真实选课分流，并支持 `learning-records?courseId=<id>&tab=NOTE|MISTAKE` 与 `study-plan?courseId=<id>`。
+>
+> **M5.2 2A 已实现（#152）**：Mobile H5 任务详情仅在本人可写课程且已发布评价时显示「记为错题」（受 `course:record:manage` 控制）；点击仅携带课程/任务 ID 与固定标记跳转学习记录页，学习记录页在任何写操作或模型调用前只读复核任务详情，仅以内存快照记录任务版本与评价时间戳，不复制作答、分数或反馈，不写入 URL、日志或本地存储。错题仍为仅本人可见的独立私人记录，不新增来源表或修改既有迁移，进入、取消与跨课/来源失效/退权边界均由前端复核与后端既有权限共同拦截。
 
 [交付规格](agent-delivery.md)规定范围。七个入口均由用户主动触发，先确定课程、身份和操作，再走[受控执行](agent-execution.md)与[人工确认](agent-confirmation.md)。AI 不可用时业务表单仍能独立保存。页面展示生成中、可编辑预览、依据、可见对象、拒绝、重新生成和明确的确认动作。
 

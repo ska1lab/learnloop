@@ -1,13 +1,26 @@
 <script setup lang="ts">
 import type { MobileKnowledgeTreeNode } from '@/api/courseKnowledge'
+import type { MobileTaskDetail } from '@/api/courseTasks'
 import type { LearningRecord, RecordDraft, RecordForm, RecordSummary } from '@/api/learningRecords'
 import { computed, ref, watch } from 'vue'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
+import { fetchMobileTaskDetailApi } from '@/api/courseTasks'
 import { learningRecords } from '@/api/learningRecords'
 import { readId, useCoursePage } from '@/composables/useCoursePage'
 import { useAuthStore } from '@/store/auth'
 
 definePage({ style: { navigationBarTitleText: '学习记录' } })
+
+interface EvaluationSource {
+  taskId: string
+  taskVersion: number
+  publishedAt: string | null
+  updatedAt: string | null
+}
+
+const SOURCE_INVALID_MESSAGE = '来源评价已失效、已撤回或任务已更新，本次未创建错题'
+const SOURCE_CHANGED_MESSAGE = '来源评价已失效或任务已更新，本次未保存'
+const SOURCE_SAVED_MESSAGE = '错题已保存，仅本人可见；不保存评价来源关联'
 
 const auth = useAuthStore()
 const courseId = ref('')
@@ -24,11 +37,14 @@ const busy = ref(false)
 const loaded = ref(false)
 const readOnly = ref(true)
 const error = ref('')
+const savedNotice = ref('')
+const source = ref<EvaluationSource>()
 const form = ref<RecordForm>(empty())
 const mistake = computed(() => tab.value === 'MISTAKE')
 const citations = computed(() => draft.value?.citations ?? current.value?.citations ?? [])
 const api = computed(() => learningRecords(courseId.value))
 let epoch = 0
+let pendingSourceTaskId: string | null = null
 
 function parseRecordTab(value: unknown): RecordForm['type'] {
   return readId(value).toUpperCase() === 'MISTAKE' ? 'MISTAKE' : 'NOTE'
@@ -43,6 +59,8 @@ function close() {
   draft.value = undefined
   form.value = empty()
   editing.value = false
+  source.value = undefined
+  savedNotice.value = ''
 }
 
 function clear() {
@@ -54,6 +72,7 @@ function clear() {
   points.value = []
   readOnly.value = true
   error.value = ''
+  pendingSourceTaskId = null
   close()
 }
 
@@ -62,7 +81,12 @@ const visible = useCoursePage(null, (id, _resource, query) => {
   courseId.value = id
   tab.value = parseRecordTab(query?.tab)
   form.value = empty()
-}, refresh, clear, { queryKeys: ['tab'] })
+  if (readId(query?.compose) === '1') {
+    pendingSourceTaskId = readId(query?.sourceTaskId)
+    tab.value = 'MISTAKE'
+    form.value = empty()
+  }
+}, refresh, clear, { queryKeys: ['tab', 'sourceTaskId', 'compose'] })
 watch([() => auth.sessionId, () => auth.user?.id, () => auth.isAuthenticated], clear, { flush: 'sync' })
 
 function flatten(nodes: MobileKnowledgeTreeNode[]): MobileKnowledgeTreeNode[] {
@@ -80,27 +104,114 @@ function fail(e: unknown) {
       current.value.citations = []
     }
   }
-  error.value = e instanceof Error ? e.message : '操作失败，请刷新重试'
+  error.value = e instanceof Error
+    ? e.message
+    : (e as { message?: string })?.message || '操作失败，请刷新重试'
+}
+
+function isAccessLoss(e: unknown) {
+  const code = (e as { code?: number })?.code
+  return code === 401 || code === 403 || code === 404
+}
+
+function isUsableSourceDetail(detail: MobileTaskDetail, taskId: string) {
+  return detail.courseId === courseId.value
+    && detail.id === taskId
+    && detail.readOnly === false
+    && detail.completionMode === 'SUBMISSION'
+    && !detail.updatedAfterPublish
+    && !!detail.evaluation
+}
+
+function sourceSnapshot(detail: MobileTaskDetail): EvaluationSource {
+  return {
+    taskId: detail.id,
+    taskVersion: detail.taskVersion,
+    publishedAt: detail.evaluation?.publishedAt ?? null,
+    updatedAt: detail.evaluation?.updatedAt ?? null,
+  }
+}
+
+function sourceStillValid(detail: MobileTaskDetail, snapshot: EvaluationSource) {
+  return isUsableSourceDetail(detail, snapshot.taskId)
+    && detail.taskVersion === snapshot.taskVersion
+    && detail.evaluation?.publishedAt === snapshot.publishedAt
+    && detail.evaluation?.updatedAt === snapshot.updatedAt
+}
+
+async function openSourceMistake(taskId: string) {
+  if (!/^[1-9]\d*$/.test(taskId) || !auth.user?.permissions?.includes('course:record:manage') || readOnly.value) {
+    if (!error.value)
+      error.value = SOURCE_INVALID_MESSAGE
+    return
+  }
+  if (busy.value)
+    return
+  busy.value = true
+  error.value = ''
+  const token = epoch
+  try {
+    const detail = await fetchMobileTaskDetailApi(courseId.value, taskId)
+    if (token !== epoch || !visible())
+      return
+    if (!isUsableSourceDetail(detail, taskId)) {
+      error.value = SOURCE_INVALID_MESSAGE
+      return
+    }
+    source.value = sourceSnapshot(detail)
+    tab.value = 'MISTAKE'
+    current.value = undefined
+    draft.value = undefined
+    savedNotice.value = ''
+    form.value = {
+      type: 'MISTAKE',
+      title: detail.title.slice(0, 120),
+      body: '',
+      pointId: null,
+      wrongAnswer: '',
+      analysis: '',
+    }
+    editing.value = true
+  }
+  catch (e) {
+    if (token !== epoch)
+      return
+    if (isAccessLoss(e))
+      fail(e)
+    else
+      error.value = SOURCE_INVALID_MESSAGE
+  }
+  finally {
+    if (token === epoch)
+      busy.value = false
+  }
 }
 
 async function refresh() {
+  const requestedSource = pendingSourceTaskId
+  pendingSourceTaskId = null
   clear()
+  const token = epoch
   await run(() => api.value.list(), (records) => {
     rows.value = records.items
     readOnly.value = records.readOnly
     loaded.value = true
   }, true)
-  if (error.value || !auth.user?.permissions?.includes('course:knowledge:list'))
+  if (token !== epoch || error.value || !visible())
     return
-  const token = epoch
-  const tree = await fetchMobileKnowledgeTreeApi(courseId.value).catch(() => undefined)
-  if (tree && token === epoch && visible())
-    points.value = flatten(tree.nodes)
+  if (auth.user?.permissions?.includes('course:knowledge:list')) {
+    const tree = await fetchMobileKnowledgeTreeApi(courseId.value).catch(() => undefined)
+    if (tree && token === epoch && visible())
+      points.value = flatten(tree.nodes)
+  }
+  if (requestedSource !== null && token === epoch && visible())
+    await openSourceMistake(requestedSource)
 }
 
 async function openRecord(row?: RecordSummary) {
   if (busy.value)
     return
+  savedNotice.value = ''
   if (!row) {
     if (!readOnly.value)
       populate()
@@ -145,15 +256,60 @@ async function run<T>(action: () => Promise<T>, apply: (result: T) => void, read
   }
 }
 
+async function verifySourceBeforeSave(snapshot: EvaluationSource) {
+  busy.value = true
+  error.value = ''
+  const token = epoch
+  try {
+    const detail = await fetchMobileTaskDetailApi(courseId.value, snapshot.taskId)
+    if (token !== epoch || !visible())
+      return false
+    if (!sourceStillValid(detail, snapshot)) {
+      source.value = undefined
+      error.value = SOURCE_CHANGED_MESSAGE
+      return false
+    }
+    return true
+  }
+  catch (e) {
+    if (token !== epoch)
+      return false
+    if (isAccessLoss(e)) {
+      fail(e)
+    }
+    else {
+      source.value = undefined
+      error.value = SOURCE_CHANGED_MESSAGE
+    }
+    return false
+  }
+  finally {
+    if (token === epoch)
+      busy.value = false
+  }
+}
+
 async function save() {
+  if (busy.value || readOnly.value)
+    return
   if (!form.value.title.trim() || !form.value.body.trim() || (mistake.value && !form.value.wrongAnswer?.trim())) {
     error.value = '请填写标题、正文和错题的错误作答'
     return
   }
+  const activeSource = source.value
+  if (activeSource && !(await verifySourceBeforeSave(activeSource)))
+    return
   await run(() => api.value.save(form.value, current.value), (row) => {
     const { id, type, title, body } = row
     rows.value = [{ id, type, title, body: body.slice(0, 80) }, ...rows.value.filter(item => item.id !== id)]
-    populate(row)
+    if (activeSource) {
+      source.value = undefined
+      populate(row)
+      savedNotice.value = SOURCE_SAVED_MESSAGE
+    }
+    else {
+      populate(row)
+    }
   })
 }
 
@@ -217,6 +373,9 @@ function choosePoint(event: { detail: { value: string | number } }) {
     <view v-if="error" class="mb-3 text-[#a23c26]" role="alert" data-testid="records-error">
       {{ error }}
     </view>
+    <view v-if="savedNotice" class="mb-3 rounded-10px bg-[#edf7f2] p-3 text-12px text-[#1f5e5b]" role="status" data-testid="record-saved-notice">
+      {{ savedNotice }}
+    </view>
     <view v-if="loaded && readOnly && !busy && !error" class="mb-3 rounded-10px bg-[#f7f8f6] p-3 text-12px text-[#5a6663]" data-testid="records-readonly">
       当前课程已归档或不可编辑，学习记录仅可查看。
     </view>
@@ -251,8 +410,16 @@ function choosePoint(event: { detail: { value: string | number } }) {
       <view class="flex items-center justify-between">
         <text class="font-600">{{ mistake ? '错题' : '笔记' }} · 仅自己可见</text>
         <button size="mini" :disabled="busy" data-testid="record-close" @click="close">
-          返回列表
+          {{ source && !current ? '取消' : '返回列表' }}
         </button>
+      </view>
+      <view v-if="source && !current" class="rounded-10px bg-[#edf7f2] p-3 text-12px" data-testid="record-source-banner">
+        <view class="text-[#1f5e5b] font-600">
+          来自本人已发布评价
+        </view>
+        <view class="mt-1 text-[#5a6663] leading-relaxed">
+          请自行填写题目、错误作答和分析；不会复制作答或评价内容，保存后仅本人可见，不建立评价来源关联。
+        </view>
       </view>
       <wd-input v-model="form.title" placeholder="标题" :maxlength="120" :readonly="readOnly || !!draft || busy" data-testid="record-title" />
       <picker :disabled="readOnly || !!draft || busy" :range="['不关联知识点', ...points.map(p => p.fullPath)]" :value="points.findIndex(p => p.id === form.pointId) + 1" data-testid="record-point" @change="choosePoint">
@@ -287,10 +454,10 @@ function choosePoint(event: { detail: { value: string | number } }) {
             已采纳的 AI 内容
           </view>{{ current.generated }}
         </view>
-        <view v-for="(source, index) in citations" :key="index" class="border-l-3 border-[#67a996] pl-3 text-13px text-[#465851]">
+        <view v-for="(citation, index) in citations" :key="index" class="border-l-3 border-[#67a996] pl-3 text-13px text-[#465851]">
           <view class="font-600">
-            {{ source.materialName }} · {{ source.location }}
-          </view>{{ source.snippet }}
+            {{ citation.materialName }} · {{ citation.location }}
+          </view>{{ citation.snippet }}
         </view>
         <template v-if="!readOnly">
           <template v-if="draft">
