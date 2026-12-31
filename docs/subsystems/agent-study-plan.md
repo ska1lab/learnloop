@@ -41,3 +41,14 @@
 ## 计划进展共享（MVP-05 #125 已实现）
 
 `V040__class_summary_and_plan_share.sql` 创建 `study_plan_share`：学生通过 `PUT /api/mobile/courses/{courseId}/study-plan/share` 严格提交 `{planId, enabled}`（基础权限 `course:plan:manage`，仅 `ONGOING` 当前有效学生、`ACTIVE` 且仍在七天有效期内的计划且 `planId` 匹配可修改，已过计划窗口返回 `400` 且不写入共享），绑定计划与成员 `joined_at`；`GET /study-plan` 返回 `share:{planId, shared}`（无当前计划时为 `null`），默认不共享。教师学情学生列表实时接口 `GET W/analytics/students` 仅为当前有效学生追加 `planProgress`（完整数/总数/百分比；`null` 为未共享，共享但无计划项时 `totalCount=0, percent=null`），不返回目标、计划项或明细。撤销、计划窗口结束（北京时间超过 `end_date`）、课程归档、手动/AI 替换计划、退课/移除及重入（`joined_at` 变化）立即切断共享且重入不恢复；共享选择不受课程 AI 总开关影响，共享数据不进入班级摘要、归档快照、M2 导出或移动端其他字段。审计事件 `STUDY_PLAN_SHARE_CHANGED` 仅记录课程、计划与共享决定。验证见 `StudyPlanPostgresTest#planShareLifecycleAndTeacherVisibility`、`MobileStudyPlanControllerTest` 与 Mobile/Web 组件测试。
+
+## M5.2 2B 实现（#152）
+
+Mobile H5 评价到计划的入口分流与调整闭环复用上述 MVP-04/05 接口，不新增后端接口、表或迁移，也不修改 Web 或 V001–V040：
+
+- 入口：任务详情评价卡片在本人可写课程、已发布评价且具备 `course:plan:manage` 时显示「查看学习计划」，跳转 `study-plan?courseId=<id>`；学习记录页仅在已保存/保存后的 `MISTAKE` 记录、非只读课程且具备 `course:plan:manage` 时显示「进入学习计划」，同样只带 `courseId`。两个跳转不携带错题选择、笔记、作答、分数或反馈，不触发保存、生成或调整接口。
+- 进入计划页：无计划时可手动创建，或在用户显式确认授权弹窗后调用 `POST /generations`（弹窗说明发送学习目标、每日可用时间及本课任务/知识点目录，并注明“笔记不会发送给模型”）；已有计划时可查看进度、手动维护/完成计划项，或发起 AI 调整。进入页面不默认勾选错题（`selectedMistakes` 初始为空，仅列出本课 MISTAKE 且必须本次手动选择）、不发送笔记、不调用 `GET` 之外的记录/模型接口；列表与记录内容不写入 URL 或本地存储。
+- 授权调整：点击「AI 调整」先弹窗说明将发送当前计划、进度、本课任务、本人已发布评价及本次选中的错题，明确“笔记不会发送给模型”且确认前不改当前计划；取消弹窗不调用任何接口。同意后仅对本次选中的错题读取版本并发 `POST /adjustments` `{authorized:true, planVersion, mistakes:[{id,version}]}`（未选错题发送空集合并省略错题读取），错题正文由后端 `AuthorizedMistakeTool.Selection.read` 按授权读取；从未选错题时不会读取、发送笔记记录。
+- 草案核对与确认：草案展示调整理由、依据（含本次授权错题数量）与增删改差异；已完成项在编辑器中锁定为“已完成（保留）”，未完成项可编辑，确认载荷保留全部已完成项原字段（含 `id`、`content`、`completed:true`）。确认成功后按既有整份计划替换规则落盘；选择拒绝不修改原计划。草案过期或来源失效时显示后端返回的具体原因（含对象型 `message`，如 `400402`）并清空草案，原计划保持不变。
+- 共享：新计划与替换后的计划共享状态默认 `false`，进入页面、刷新、生成或调整均不自动调用 `PUT /share`；仅学生显式点击「开启共享/撤销共享」才调用 `PUT /study-plan/share`。开启后仅本课获准教师在 Web 学情列表看到 `planProgress` 的完成数、总数与百分比，不展示目标/计划项/笔记；撤销后教师刷新学情列表即不可见。共享状态与提示复用 MVP-05 既有行为。
+- 验证：Mobile `study-plan.spec.ts` 与 `learning-records.spec.ts` 覆盖不默认勾选、无自动模型/写调用、授权弹窗文案、未选错题不读取记录、编辑后确认保留已完成项、拒绝与 `400402` 来源失效不改原计划、默认不共享及仅进度共享提示；`courseDetail.spec.ts` 覆盖评价入口可见条件与无敏感参数跳转。
