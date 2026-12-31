@@ -254,3 +254,217 @@ it('keeps archived plans read-only and clears private state on access loss', asy
   expect(page.tasks.value).toEqual([])
   expect(page.mistakes.value).toEqual([])
 })
+
+it('lets an empty plan be created manually or generated only after explicit consent', async () => {
+  api.get.mockResolvedValue({ readOnly: false, plan: null, pendingDraft: null })
+  records.list.mockResolvedValue({ items: [], readOnly: false })
+  const page = await setupPage()
+  expect(page.plan.value).toBeUndefined()
+  expect(api.create).not.toHaveBeenCalled()
+  expect(api.generate).not.toHaveBeenCalled()
+  expect(uni.showModal).not.toHaveBeenCalled()
+
+  page.goal.value = '七天目标'
+  page.budget.value = '45'
+  api.generate.mockResolvedValue({
+    id: '12',
+    scene: 'PLAN_GENERATION',
+    status: 'PENDING',
+    noAdjustment: false,
+    goal: '七天目标',
+    dailyBudgetMinutes: 45,
+    startDate: '2026-12-30',
+    endDate: '2027-01-05',
+    items: [{ id: null, date: '2026-12-30', content: 'AI 安排', estimatedMinutes: 30, type: 'POINT', pointId: 'p1', taskId: null, completed: false, completedAt: null, version: 0, sourceAvailable: true }],
+    reason: '依据目标安排',
+    basis: null,
+    diff: { added: [{}], removed: [], changed: [], completedPreserved: 0 },
+    expiresAt: '2026-12-31T00:00:00Z',
+    modified: false,
+  })
+  await page.generateAi()
+  const modal = vi.mocked(uni.showModal).mock.calls.at(-1)?.[0] as { content?: string }
+  expect(modal.content).toContain('笔记不会发送')
+  expect(api.generate).toHaveBeenCalledWith('七天目标', 45)
+  expect(page.draft.value.id).toBe('12')
+})
+
+it('does not preselect mistakes, send notes, or invoke the model without explicit consent', async () => {
+  const base = plan()
+  api.get.mockResolvedValue({ readOnly: false, plan: base, pendingDraft: null, share: { planId: '5', shared: false } })
+  records.list.mockResolvedValue({
+    items: [
+      { id: 'n1', type: 'NOTE', title: '私人笔记', body: 'E2E-NOTE-NEVER-SEND' },
+      { id: 'm1', type: 'MISTAKE', title: '错题', body: 'E2E-MISTAKE-BODY' },
+    ],
+    readOnly: false,
+  })
+  records.get.mockResolvedValue({ id: 'm1', type: 'MISTAKE', title: '错题', body: 'E2E-MISTAKE-BODY', version: 3, citations: [] })
+  const page = await setupPage()
+  expect(page.selectedMistakes.value).toEqual([])
+  expect(page.mistakes.value).toEqual([{ id: 'm1', title: '错题' }])
+  expect(api.generate).not.toHaveBeenCalled()
+  expect(api.adjust).not.toHaveBeenCalled()
+  expect(api.create).not.toHaveBeenCalled()
+  expect(api.updateShare).not.toHaveBeenCalled()
+  expect(records.get).not.toHaveBeenCalled()
+  expect(uni.showModal).not.toHaveBeenCalled()
+
+  page.toggleMistake('m1')
+  expect(page.selectedMistakes.value).toEqual(['m1'])
+  vi.mocked(uni.showModal).mockResolvedValueOnce({ confirm: false } as any)
+  await page.adjustAi()
+  expect(records.get).not.toHaveBeenCalled()
+  expect(api.adjust).not.toHaveBeenCalled()
+  expect(page.draft.value).toBeUndefined()
+  expect(page.plan.value.id).toBe('5')
+
+  page.selectedMistakes.value = []
+  api.adjust.mockResolvedValue({
+    id: '10',
+    scene: 'PLAN_ADJUSTMENT',
+    status: 'PENDING',
+    noAdjustment: true,
+    reason: '暂无调整',
+    goal: '初始目标',
+    dailyBudgetMinutes: 60,
+    startDate: '2026-12-30',
+    endDate: '2027-01-05',
+    items: [],
+    basis: null,
+    diff: null,
+    expiresAt: '2026-12-31T00:00:00Z',
+    modified: false,
+  })
+  await page.adjustAi()
+  const consent = vi.mocked(uni.showModal).mock.calls.at(-1)?.[0] as { content?: string }
+  expect(consent.content).toContain('笔记不会发送')
+  expect(records.get).not.toHaveBeenCalled()
+  expect(api.adjust).toHaveBeenCalledWith(2, [])
+  const sent = JSON.stringify([api.adjust.mock.calls, records.get.mock.calls, api.generate.mock.calls])
+  expect(sent).not.toContain('E2E-NOTE-NEVER-SEND')
+  expect(sent).not.toContain('E2E-MISTAKE-BODY')
+})
+
+it('keeps completed draft items when editing and confirming an authorized adjustment', async () => {
+  const base = plan({
+    items: [
+      { id: '8', date: '2026-12-30', content: '已完成项', estimatedMinutes: 25, type: 'POINT', taskId: null, pointId: 'p1', completed: true, completedAt: '2026-12-30T02:00:00Z', version: 1, sourceAvailable: true },
+      { id: '9', date: '2026-12-31', content: '待调整项', estimatedMinutes: 30, type: 'POINT', taskId: null, pointId: 'p1', completed: false, completedAt: null, version: 1, sourceAvailable: true },
+    ],
+    completedCount: 1,
+    totalCount: 2,
+    completionPercent: 50,
+  })
+  api.get.mockResolvedValue({ readOnly: false, plan: base, pendingDraft: null, share: { planId: '5', shared: false } })
+  records.list.mockResolvedValue({ items: [{ id: 'm1', type: 'MISTAKE', title: '错题', body: '题目' }], readOnly: false })
+  records.get.mockResolvedValue({ id: 'm1', type: 'MISTAKE', title: '错题', body: '题目', version: 3, citations: [] })
+  const page = await setupPage()
+  api.adjust.mockResolvedValue({
+    id: '10',
+    scene: 'PLAN_ADJUSTMENT',
+    status: 'PENDING',
+    noAdjustment: false,
+    goal: '初始目标',
+    dailyBudgetMinutes: 60,
+    startDate: '2026-12-30',
+    endDate: '2027-01-05',
+    items: base.items.map(item => ({ ...item })),
+    reason: '依据错题调整未完成项',
+    basis: { selectedMistakes: [{ id: 'm1', version: 3 }], snapshot: { tasks: [], evaluations: [], points: [], mistakes: [{ id: 'm1' }] } },
+    diff: { added: [], removed: [], changed: [{ id: '9', before: { content: '待调整项' }, after: { content: '调整后的内容' } }], completedPreserved: 1 },
+    expiresAt: '2026-12-31T00:00:00Z',
+    modified: false,
+  })
+  page.toggleMistake('m1')
+  await page.adjustAi()
+  expect(api.adjust).toHaveBeenCalledWith(2, [{ id: 'm1', version: 3 }])
+  expect(page.draft.value.id).toBe('10')
+  expect(page.basisSummary.value).toContain('授权错题 1 条')
+  expect(page.draft.value.diff.completedPreserved).toBe(1)
+
+  page.draft.value.items[1].content = '调整后的内容'
+  expect(page.draft.value.items[0]).toMatchObject({
+    id: '8',
+    content: '已完成项',
+    completed: true,
+    completedAt: '2026-12-30T02:00:00Z',
+  })
+  api.confirm.mockResolvedValue({ draftId: '10', status: 'ACCEPTED', modified: true, planId: '5', planVersion: 3, decidedAt: '2026-12-30T03:00:00Z' })
+  await page.confirmDraft()
+  expect(api.confirm).toHaveBeenCalledTimes(1)
+  const [draftId, payload] = api.confirm.mock.calls[0]
+  expect(draftId).toBe('10')
+  expect(payload).toEqual({
+    goal: '初始目标',
+    dailyBudgetMinutes: 60,
+    items: [
+      { id: '8', date: '2026-12-30', content: '已完成项', estimatedMinutes: 25, type: 'POINT', taskId: null, pointId: 'p1' },
+      { id: '9', date: '2026-12-31', content: '调整后的内容', estimatedMinutes: 30, type: 'POINT', taskId: null, pointId: 'p1' },
+    ],
+  })
+  expect(page.draft.value).toBeUndefined()
+})
+
+it('leaves the plan unchanged when an adjustment is rejected or its source becomes invalid', async () => {
+  const base = plan()
+  api.get.mockResolvedValue({ readOnly: false, plan: base, pendingDraft: null, share: { planId: '5', shared: false } })
+  records.list.mockResolvedValue({ items: [{ id: 'm1', type: 'MISTAKE', title: '错题', body: '题目' }], readOnly: false })
+  records.get.mockResolvedValue({ id: 'm1', type: 'MISTAKE', title: '错题', body: '题目', version: 3, citations: [] })
+  const page = await setupPage()
+  const adjustment = {
+    id: '10',
+    scene: 'PLAN_ADJUSTMENT',
+    status: 'PENDING',
+    noAdjustment: false,
+    goal: '初始目标',
+    dailyBudgetMinutes: 60,
+    startDate: '2026-12-30',
+    endDate: '2027-01-05',
+    items: base.items.map(item => ({ ...item })),
+    reason: '依据错题调整',
+    basis: { selectedMistakes: [{ id: 'm1', version: 3 }], snapshot: { tasks: [], evaluations: [], points: [], mistakes: [{ id: 'm1' }] } },
+    diff: { added: [], removed: [], changed: [], completedPreserved: 0 },
+    expiresAt: '2026-12-31T00:00:00Z',
+    modified: false,
+  }
+  api.adjust.mockResolvedValue(adjustment)
+  await page.adjustAi()
+  expect(page.draft.value.id).toBe('10')
+  api.reject.mockResolvedValue({ draftId: '10', status: 'REJECTED', modified: false, planId: '5', planVersion: 2, decidedAt: '2026-12-30T03:00:00Z' })
+  await page.rejectDraft()
+  expect(api.reject).toHaveBeenCalledWith('10')
+  expect(page.draft.value).toBeUndefined()
+  await vi.waitFor(() => expect(page.plan.value).toEqual(base))
+
+  api.adjust.mockResolvedValue({ ...adjustment, id: '11' })
+  await page.adjustAi()
+  expect(page.draft.value.id).toBe('11')
+  api.confirm.mockRejectedValueOnce({ code: 400402, message: '草案来源已失效' })
+  await page.confirmDraft()
+  expect(page.draft.value).toBeUndefined()
+  expect(page.error.value).toContain('失效')
+  expect(page.plan.value).toEqual(base)
+  expect(api.confirm).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a new plan unshared until explicitly enabled and explains progress-only sharing', async () => {
+  const base = plan({ items: [] })
+  api.get.mockResolvedValue({ readOnly: false, plan: base, pendingDraft: null })
+  records.list.mockResolvedValue({ items: [], readOnly: false })
+  const page = await setupPage()
+  expect(page.shared.value).toBe(false)
+  expect(api.updateShare).not.toHaveBeenCalled()
+  api.updateShare.mockResolvedValueOnce({ planId: '5', shared: true })
+  await page.toggleShare()
+  expect(api.updateShare).toHaveBeenCalledWith('5', true)
+  expect(page.shared.value).toBe(true)
+  expect(page.notice.value).toContain('仅本课获准教师')
+  expect(page.notice.value).toContain('完成数、总数与百分比')
+  expect(page.notice.value).not.toContain('学习目标')
+  api.updateShare.mockResolvedValueOnce({ planId: '5', shared: false })
+  await page.toggleShare()
+  expect(api.updateShare).toHaveBeenLastCalledWith('5', false)
+  expect(page.shared.value).toBe(false)
+  expect(page.notice.value).toContain('已撤销当前计划进度共享')
+})

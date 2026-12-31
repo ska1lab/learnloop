@@ -96,6 +96,7 @@ function createRecordsPage(
   const local = { setItem: vi.fn(), getItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
   const session = { setItem: vi.fn(), getItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
   const uniSetStorage = vi.fn()
+  const navigateTo = vi.fn()
   vi.stubGlobal('localStorage', local)
   vi.stubGlobal('sessionStorage', session)
   vi.stubGlobal('uni', {
@@ -104,10 +105,11 @@ function createRecordsPage(
     showToast: vi.fn(),
     setStorageSync: uniSetStorage,
     removeStorageSync: vi.fn(),
+    navigateTo,
   })
   const app = createSSRApp(Records).provide(ssrContextKey, {})
   const page = scope.run(() => app.runWithContext(() => (Records as any).setup({}, { expose: vi.fn() })))
-  return { page, local, session, uniSetStorage }
+  return { page, local, session, uniSetStorage, navigateTo }
 }
 
 async function openSourcePage(
@@ -416,4 +418,68 @@ it('clears the form and source state when membership is lost before saving', asy
   expect(page.form.value.body).toBe('')
   expect(page.source.value).toBeUndefined()
   expect(page.error.value).toBe('已不再是该课程成员')
+})
+
+it('opens the same-course study plan from a saved mistake with only the course id and no AI call', async () => {
+  const { page, navigateTo, local, session, uniSetStorage } = await openSourcePage()
+  page.form.value.body = '题目'
+  page.form.value.wrongAnswer = '错误作答'
+  api.save.mockResolvedValue(savedMistake())
+  await page.save()
+  expect(page.current.value?.type).toBe('MISTAKE')
+  expect(page.canOpenPlanFromMistake.value).toBe(true)
+
+  api.generate.mockClear()
+  api.confirm.mockClear()
+  api.reject.mockClear()
+  page.openStudyPlan()
+
+  expect(navigateTo).toHaveBeenCalledTimes(1)
+  expect(navigateTo).toHaveBeenCalledWith({ url: '/pages/course/study-plan?courseId=10' })
+  const url = navigateTo.mock.calls[0][0].url as string
+  expect(url).not.toContain('m9')
+  expect(url).not.toContain('手动错题')
+  expect(url).not.toContain('错误作答')
+  expect(api.generate).not.toHaveBeenCalled()
+  expect(api.confirm).not.toHaveBeenCalled()
+  expect(api.reject).not.toHaveBeenCalled()
+  expect(local.setItem).not.toHaveBeenCalled()
+  expect(session.setItem).not.toHaveBeenCalled()
+  expect(uniSetStorage).not.toHaveBeenCalled()
+})
+
+it('hides the study plan entry for notes, missing plan permission, or archived courses', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'MISTAKE' }
+  api.list.mockResolvedValue({
+    items: [{ id: 'm9', type: 'MISTAKE', title: '手动错题', body: '题目' }],
+    readOnly: false,
+  })
+  api.get.mockResolvedValue(savedMistake())
+  treeApi.mockRejectedValue({ code: 403 })
+  const { page, navigateTo } = createRecordsPage(['course:record:manage'])
+  await page.refresh()
+  await page.openRecord(page.rows.value[0])
+  expect(page.current.value?.type).toBe('MISTAKE')
+  expect(page.canOpenPlanFromMistake.value).toBe(false)
+  page.openStudyPlan()
+  expect(navigateTo).not.toHaveBeenCalled()
+
+  useAuthStore().setSession('token', {
+    username: 's',
+    role: 'student',
+    displayName: '学生',
+    permissions: ['course:record:manage', 'course:plan:manage'],
+  })
+  expect(page.canOpenPlanFromMistake.value).toBe(true)
+  page.readOnly.value = true
+  expect(page.canOpenPlanFromMistake.value).toBe(false)
+  page.openStudyPlan()
+  expect(navigateTo).not.toHaveBeenCalled()
+
+  page.readOnly.value = false
+  page.current.value = { ...savedMistake(), id: 'n1', type: 'NOTE' }
+  expect(page.canOpenPlanFromMistake.value).toBe(false)
+  page.openStudyPlan()
+  expect(navigateTo).not.toHaveBeenCalled()
 })

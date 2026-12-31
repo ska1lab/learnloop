@@ -132,7 +132,9 @@ function fail(e: unknown) {
   else if (code && ((code >= 400401 && code <= 400405) || code === 400407 || code === 400409 || code === 400410 || code === 400413 || code === 400416)) {
     draft.value = undefined
   }
-  error.value = e instanceof Error ? e.message : '操作失败，请刷新重试'
+  error.value = e instanceof Error
+    ? e.message
+    : (e as { message?: string })?.message || '操作失败，请刷新重试'
 }
 
 async function run<T>(action: () => Promise<T>, apply: (result: T) => void, read = false) {
@@ -374,7 +376,7 @@ async function generateAi() {
   const token = epoch
   const consent = await uni.showModal({
     title: '授权本次 AI 处理？',
-    content: '将学习目标、每日可用时间和本课任务与知识点目录发送给模型，生成可编辑草案；确认前不会改动当前计划。',
+    content: '将学习目标、每日可用时间和本课任务与知识点目录发送给模型（笔记不会发送给模型），生成可编辑草案；确认前不会改动当前计划。',
     confirmText: '授权生成',
   })
   if (!consent.confirm || token !== epoch || !visible() || busy.value || generating.value)
@@ -400,7 +402,7 @@ async function adjustAi() {
   const token = epoch
   const consent = await uni.showModal({
     title: '授权本次 AI 调整？',
-    content: '将当前计划、进度、本课任务、本人已发布评价及本次选中的错题发送给模型；确认前不会改动当前计划。',
+    content: '将当前计划、进度、本课任务、本人已发布评价及本次选中的错题发送给模型；笔记不会发送给模型；确认前不会改动当前计划。',
     confirmText: '授权调整',
   })
   if (!consent.confirm || token !== epoch || !visible() || busy.value || generating.value || plan.value !== target)

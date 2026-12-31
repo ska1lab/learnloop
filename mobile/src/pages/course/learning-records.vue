@@ -43,6 +43,8 @@ const form = ref<RecordForm>(empty())
 const mistake = computed(() => tab.value === 'MISTAKE')
 const citations = computed(() => draft.value?.citations ?? current.value?.citations ?? [])
 const api = computed(() => learningRecords(courseId.value))
+const canManagePlan = computed(() => auth.user?.permissions?.includes('course:plan:manage') ?? false)
+const canOpenPlanFromMistake = computed(() => !!current.value && current.value.type === 'MISTAKE' && !readOnly.value && canManagePlan.value)
 let epoch = 0
 let pendingSourceTaskId: string | null = null
 
@@ -324,6 +326,12 @@ async function remove() {
   })
 }
 
+function openStudyPlan() {
+  if (!canOpenPlanFromMistake.value)
+    return
+  uni.navigateTo({ url: `/pages/course/study-plan?courseId=${encodeURIComponent(courseId.value)}` })
+}
+
 async function generate() {
   const row = current.value
   if (!row || dirty.value)
@@ -477,6 +485,9 @@ function choosePoint(event: { detail: { value: string | number } }) {
               删除记录
             </button>
           </template>
+          <button v-if="canOpenPlanFromMistake" :disabled="busy" data-testid="record-open-study-plan" @click="openStudyPlan">
+            进入学习计划
+          </button>
           <button v-if="current && auth.user?.permissions?.includes('course:agent:record:generate')" :disabled="busy || dirty" data-testid="record-generate" @click="generate">
             {{ generating ? '正在生成…' : draft ? '重新生成' : mistake ? 'AI 分析错题' : 'AI 整理笔记' }}
           </button>
