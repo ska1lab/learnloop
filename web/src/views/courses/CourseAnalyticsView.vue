@@ -437,6 +437,21 @@ function onExportForbidden(message: string) {
   courseContext.markForbidden(message || '无权导出该课程学情数据')
 }
 
+function parseAnalyticsTabQuery(raw: unknown): AnalyticsTab {
+  if (typeof raw !== 'string') return 'overview'
+  const normalized = raw.trim().toLowerCase()
+  if (
+    normalized === 'overview' ||
+    normalized === 'tasks' ||
+    normalized === 'students' ||
+    normalized === 'knowledge' ||
+    normalized === 'summary'
+  ) {
+    return normalized
+  }
+  return 'overview'
+}
+
 watch(
   courseId,
   (nextCid, prevCid) => {
@@ -446,6 +461,7 @@ watch(
     exportDialogOpen.value = false
     studentViewMode.value = 'list'
     if (nextCid === prevCid) return
+    activeTab.value = parseAnalyticsTabQuery(route.query.tab)
     taskRequirement.value = ''
     taskKeyword.value = ''
     taskPageNo.value = 1
@@ -456,6 +472,16 @@ watch(
     void initialize()
   },
   { immediate: true },
+)
+
+watch(
+  () => route.query.tab,
+  (raw) => {
+    if (!courseId.value || raw === undefined) return
+    const nextTab = parseAnalyticsTabQuery(raw)
+    if (nextTab === activeTab.value) return
+    switchTab(nextTab)
+  },
 )
 
 onBeforeUnmount(() => {

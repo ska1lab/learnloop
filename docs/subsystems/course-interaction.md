@@ -2,6 +2,8 @@
 
 > **M2.1 课程与成员界面、M2.2（#75–#76）Web/H5 知识点管理/导入/学习导航、M2.3 T07–T09（#77–#79）Web 任务管理/已发布任务跟踪与 H5 学习首页/任务执行/更新同步、M2.4 T10（#80）Web 学情四视图与 H5 本人学习概览、T11（#81）P0 归档快照展示与升级补建标注及 P1 趋势、待关注线索与受控导出均已实现**。对应位置不展示占位结果或虚构数字。
 >
+> **M5.1 已实现（#150）**：Mobile H5 个人中心（「我的」）移除“暂未开放/待开发”占位，将「课程笔记」「错题本」「学习计划」接入权限过滤与实时选课分流（单门可访问课程直达、多门显式选课并区分进行中与已归档只读、无课程引导前往课程页加入、失权/失败不残留旧课数据且丢弃迟到响应）；`learning-records.vue` 支持白名单 `?tab=NOTE|MISTAKE` 查询参数与归档只读横幅。Web 侧栏与工作台移除集中「人工确认队列」入口，`/agent-teacher` 接入授权课程引导页 [TeacherAssistantView.vue](../../web/src/views/TeacherAssistantView.vue)（只读导航至课程任务、已发布任务批改与班级摘要，显式说明无课、无权、归档与 AI 停用且手动路径可达，仅对教师开放并拦截独立管理员），旧地址 `/agent-approvals` 重定向至 `/agent-teacher?from=approvals` 并展示收敛说明，`PlaceholderView.vue` 已清理；`CourseTasksView.vue` 与 `CourseAnalyticsView.vue` 支持白名单 `?status=` / `?tab=` 初始视图参数。
+>
 > **M4 MVP-02 已实现（#115）**：Web 任务编辑器增加完成方式选择（已发布冻结）与「批改作业」入口，`TaskGradingSheet` 支持按未提交/已提交/已评价筛选分页、逐份查看作答、手写反馈或 AI 反馈草案（生成/重新生成/拒绝/编辑后人工填分确认）、评分越界前端拦截及已发布评价修正提示；任务列表展示完成方式标签、发布预览展示完成方式。Mobile H5 任务详情对作业型任务展示一次文本提交确认弹窗、不可修改提示、提交后只读作答与完成时间、教师已发布评价（发布前不展示），底部固定按钮在作业提交后不可撤销，自主完成任务原按钮与撤销流程保持不变；待办/课程概览/知识点关联任务入口按完成方式显示“去完成/去提交”。真实浏览器/H5 端到端联调未运行，组件与页面逻辑由 Vitest 覆盖；源码 [TaskGradingSheet.vue](../../web/src/components/courses/TaskGradingSheet.vue)、[task-detail.vue](../../mobile/src/pages/course/task-detail.vue)。
 
 ## Web 教师与管理员端

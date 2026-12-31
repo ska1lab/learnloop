@@ -1741,4 +1741,97 @@ describe('CourseAnalyticsView', () => {
       download.restore()
     }
   })
+
+  it('initializes active tab from whitelisted route query tab and falls back to overview on invalid value', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.setSession('token', {
+      id: '1',
+      username: 'T10001',
+      realName: '张老师',
+      displayName: '张老师',
+      role: 'teacher',
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:query', 'course:analytics:query'],
+    })
+    const courseContext = useCourseContextStore()
+    courseContext.currentCourse = {
+      id: '10',
+      courseNo: 'C10',
+      name: '数据结构',
+      className: '计科1班',
+      academicYear: 2026,
+      term: 'FIRST',
+      coverKey: 'preset-emerald',
+      startDate: null,
+      endDate: null,
+      owner: { userId: '1', realName: '张老师', username: 'T10001' },
+      status: 'ONGOING',
+      version: 1,
+      myCourseRole: 'OWNER',
+      studentCount: 10,
+      teacherCount: 1,
+      dateReminder: null,
+      allowedActions: { edit: true, open: false, archive: true, restore: false, delete: false },
+      updateTime: '2026-12-28T00:00:00Z',
+      description: null,
+      objective: null,
+      openedAt: null,
+      archivedAt: null,
+      createTime: '2026-12-01T00:00:00Z',
+      lifecycleHistory: [],
+    }
+    vi.mocked(fetchCourseAnalyticsSnapshotsApi).mockResolvedValue(emptySnapshots())
+    vi.mocked(fetchCourseAnalyticsOverviewApi).mockResolvedValue(makeOverview())
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        {
+          path: '/courses/:courseId/analytics',
+          name: ROUTE_NAMES.courseAnalytics,
+          component: CourseAnalyticsView,
+        },
+      ],
+    })
+    await router.push('/courses/10/analytics?tab=summary')
+    await router.isReady()
+    app = createApp(CourseAnalyticsView)
+    app.use(pinia)
+    app.use(router)
+    app.mount(container)
+    await flushAsync()
+
+    const summaryTab = container.querySelector(
+      '[data-testid="analytics-tab-summary"]',
+    ) as HTMLButtonElement | null
+    expect(summaryTab?.getAttribute('aria-selected')).toBe('true')
+    expect(fetchCourseAnalyticsOverviewApi).not.toHaveBeenCalled()
+
+    vi.mocked(fetchCourseAnalyticsTasksApi).mockResolvedValue(makeTaskPage())
+    await router.push('/courses/10/analytics?tab=tasks')
+    await flushAsync()
+    const tasksTab = container.querySelector(
+      '[data-testid="analytics-tab-tasks"]',
+    ) as HTMLButtonElement | null
+    expect(tasksTab?.getAttribute('aria-selected')).toBe('true')
+    expect(fetchCourseAnalyticsTasksApi).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({ pageNo: 1 }),
+      expect.objectContaining({ snapshotId: null }),
+    )
+
+    await router.push('/courses/20/analytics?tab=invalid')
+    await flushAsync()
+    const overviewTab = container.querySelector(
+      '[data-testid="analytics-tab-overview"]',
+    ) as HTMLButtonElement | null
+    expect(overviewTab?.getAttribute('aria-selected')).toBe('true')
+    expect(fetchCourseAnalyticsOverviewApi).toHaveBeenCalledWith(
+      '20',
+      expect.objectContaining({ snapshotId: null }),
+    )
+  })
 })

@@ -4,7 +4,6 @@ import {
   ArrowLeftRight,
   BookOpen,
   Bot,
-  ClipboardCheck,
   Cpu,
   FileSearch,
   FileText,
@@ -118,10 +117,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: '智能体工作流',
-    items: [
-      createNavItem(ROUTE_NAMES.agentTeacher, Bot),
-      createNavItem(ROUTE_NAMES.agentApprovals, ClipboardCheck),
-    ],
+    items: [createNavItem(ROUTE_NAMES.agentTeacher, Bot)],
   },
   {
     label: '系统管理',
@@ -152,10 +148,11 @@ export const WORKBENCH_SHORTCUTS: WorkbenchShortcut[] = [
     true,
   ),
   createShortcut(
-    ROUTE_NAMES.agentApprovals,
-    '智能体工作流',
-    '教师助手草稿与人工确认状态流转队列。',
+    ROUTE_NAMES.agentTeacher,
+    '教师助手',
+    '按授权课程进入任务起草、作业批改与班级学情摘要（均在课程内人工确认）。',
     Bot,
+    true,
   ),
   createShortcut(
     ROUTE_NAMES.systemUsers,

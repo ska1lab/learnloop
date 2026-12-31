@@ -40,6 +40,16 @@ const QA_ENTRY_PERMISSIONS = [
   'course:qa:quality',
 ] as const
 
+const TEACHER_ASSISTANT_PERMISSIONS = [
+  'course:task:list',
+  'course:task:create',
+  'course:task:grade',
+  'course:analytics:query',
+  'course:agent:task:generate',
+  'course:agent:feedback:generate',
+  'course:agent:summary:generate',
+] as const
+
 export interface AppPageDefinition {
   /** 相对于父路由（或根路径）的路由 path */
   path: string
@@ -257,18 +267,19 @@ export const APP_PAGES = {
     title: '教师助手',
     group: '智能体工作流',
     allowedUserTypes: ['teacher'],
-    apiPrefix: '/api/web/agent/teacher',
-    constraint: '与 StudentAgent 工具集物理隔离，写入操作不可直接落库',
-    summary: '基于课程资料协助起草教学任务、反馈建议与阶段学情摘要草稿。',
+    allPermissions: ['course:course:list', 'course:course:query'],
+    anyPermission: TEACHER_ASSISTANT_PERMISSIONS,
+    apiPrefix: '/api/web/courses/:courseId/agent',
+    constraint: '按课程引导至任务起草、作业批改与班级摘要；确认任务仅建草稿，发布与评分需人工确认',
+    summary: '先选择授权课程，再进入课程内完成任务起草、作业批改与班级学情摘要的人工确认。',
   },
   [ROUTE_NAMES.agentApprovals]: {
     path: 'agent-approvals',
-    title: '人工确认队列',
+    title: '教师助手',
     group: '智能体工作流',
     allowedUserTypes: ['teacher'],
-    apiPrefix: '/api/web/agent/approvals',
-    constraint: '教师任务/反馈/摘要须经教师确认或修改后方才生效',
-    summary: '集中审阅智能体生成的草稿建议，支持编辑、通过或驳回操作。',
+    allPermissions: ['course:course:list', 'course:course:query'],
+    anyPermission: TEACHER_ASSISTANT_PERMISSIONS,
   },
   [ROUTE_NAMES.systemUsers]: {
     path: 'system/users',

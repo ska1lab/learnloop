@@ -4,7 +4,7 @@ import type { LearningRecord, RecordDraft, RecordForm, RecordSummary } from '@/a
 import { computed, ref, watch } from 'vue'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { learningRecords } from '@/api/learningRecords'
-import { useCoursePage } from '@/composables/useCoursePage'
+import { readId, useCoursePage } from '@/composables/useCoursePage'
 import { useAuthStore } from '@/store/auth'
 
 definePage({ style: { navigationBarTitleText: '学习记录' } })
@@ -21,6 +21,7 @@ const current = ref<LearningRecord>()
 const draft = ref<RecordDraft>()
 const editing = ref(false)
 const busy = ref(false)
+const loaded = ref(false)
 const readOnly = ref(true)
 const error = ref('')
 const form = ref<RecordForm>(empty())
@@ -28,6 +29,10 @@ const mistake = computed(() => tab.value === 'MISTAKE')
 const citations = computed(() => draft.value?.citations ?? current.value?.citations ?? [])
 const api = computed(() => learningRecords(courseId.value))
 let epoch = 0
+
+function parseRecordTab(value: unknown): RecordForm['type'] {
+  return readId(value).toUpperCase() === 'MISTAKE' ? 'MISTAKE' : 'NOTE'
+}
 
 function empty(): RecordForm {
   return { type: tab.value, title: '', body: '', pointId: null, wrongAnswer: '', analysis: '' }
@@ -44,16 +49,20 @@ function clear() {
   epoch++
   generating.value = false
   busy.value = false
+  loaded.value = false
   rows.value = []
   points.value = []
   readOnly.value = true
+  error.value = ''
   close()
 }
 
-const visible = useCoursePage(null, (id) => {
+const visible = useCoursePage(null, (id, _resource, query) => {
   clear()
   courseId.value = id
-}, refresh, clear)
+  tab.value = parseRecordTab(query?.tab)
+  form.value = empty()
+}, refresh, clear, { queryKeys: ['tab'] })
 watch([() => auth.sessionId, () => auth.user?.id, () => auth.isAuthenticated], clear, { flush: 'sync' })
 
 function flatten(nodes: MobileKnowledgeTreeNode[]): MobileKnowledgeTreeNode[] {
@@ -79,6 +88,7 @@ async function refresh() {
   await run(() => api.value.list(), (records) => {
     rows.value = records.items
     readOnly.value = records.readOnly
+    loaded.value = true
   }, true)
   if (error.value || !auth.user?.permissions?.includes('course:knowledge:list'))
     return
@@ -204,8 +214,11 @@ function choosePoint(event: { detail: { value: string | number } }) {
 
 <template>
   <view class="p-4 text-14px text-[#17211f]">
-    <view v-if="error" class="mb-3 text-[#a23c26]" role="alert">
+    <view v-if="error" class="mb-3 text-[#a23c26]" role="alert" data-testid="records-error">
       {{ error }}
+    </view>
+    <view v-if="loaded && readOnly && !busy && !error" class="mb-3 rounded-10px bg-[#f7f8f6] p-3 text-12px text-[#5a6663]" data-testid="records-readonly">
+      当前课程已归档或不可编辑，学习记录仅可查看。
     </view>
     <template v-if="!editing">
       <view class="mb-4 flex gap-2">
@@ -215,14 +228,14 @@ function choosePoint(event: { detail: { value: string | number } }) {
       </view>
       <view class="mb-4 flex items-center justify-between">
         <text class="text-[#5a6663]">仅自己可见 · {{ visibleRows.length }} 条</text>
-        <button v-if="error" size="mini" @click="refresh">
+        <button v-if="error" size="mini" data-testid="records-refresh" @click="refresh">
           刷新
         </button>
         <button v-if="!readOnly" size="mini" class="selected" data-testid="record-new" @click="openRecord()">
           ＋ 新建{{ mistake ? '错题' : '笔记' }}
         </button>
       </view>
-      <view v-if="!visibleRows.length && !error" class="ll-card p-6 text-center text-[#5a6663]">
+      <view v-if="!visibleRows.length && !error" class="ll-card p-6 text-center text-[#5a6663]" data-testid="records-empty">
         {{ busy ? '加载中…' : '暂无记录' }}
       </view>
       <button v-for="row in visibleRows" :key="row.id" class="ll-card mb-3 w-full p-4 text-left" :data-testid="`record-${row.id}`" @click="openRecord(row)">
