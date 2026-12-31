@@ -27,6 +27,7 @@ const auth = useAuthStore()
 const courseId = ref('')
 const taskId = ref('')
 const eventsOpen = ref(false)
+const navigating = ref(false)
 const submissionText = ref('')
 let loadToken = 0
 
@@ -50,8 +51,11 @@ const busy = computed(() => tasksStore.submittingCompletion || tasksStore.submit
 const isSubmissionMode = computed(() => detail.value?.completionMode === 'SUBMISSION')
 const canManageRecords = computed(() => auth.user?.permissions?.includes('course:record:manage') ?? false)
 const canManageStudyPlan = computed(() => auth.user?.permissions?.includes('course:plan:manage') ?? false)
-const canUseEvaluationActions = computed(() => isSubmissionMode.value && !!detail.value?.evaluation && !detail.value.readOnly)
-const canCreateMistake = computed(() => canUseEvaluationActions.value && canManageRecords.value)
+const canUseEvaluationActions = computed(() => {
+  const current = detail.value
+  return !!current && isSubmissionMode.value && !!current.evaluation && !current.readOnly
+})
+const canCreateMistake = computed(() => canUseEvaluationActions.value && !detail.value?.updatedAfterPublish && canManageRecords.value)
 const canOpenStudyPlan = computed(() => canUseEvaluationActions.value && canManageStudyPlan.value)
 
 async function refreshDetail() {
@@ -89,21 +93,29 @@ function openKnowledgePoint(point: MobileTaskKnowledgeRef) {
   })
 }
 
+function navigateWithGuard(url: string) {
+  if (navigating.value)
+    return
+  navigating.value = true
+  uni.navigateTo({
+    url,
+    complete: () => {
+      navigating.value = false
+    },
+  })
+}
+
 function openMistakeFromEvaluation() {
   const current = detail.value
   if (!canCreateMistake.value || !current?.evaluation)
     return
-  uni.navigateTo({
-    url: `/pages/course/learning-records?courseId=${encodeURIComponent(current.courseId)}&tab=MISTAKE&sourceTaskId=${encodeURIComponent(current.id)}&compose=1`,
-  })
+  navigateWithGuard(`/pages/course/learning-records?courseId=${encodeURIComponent(current.courseId)}&tab=MISTAKE&sourceTaskId=${encodeURIComponent(current.id)}&compose=1`)
 }
 
 function openStudyPlan() {
   if (!canOpenStudyPlan.value)
     return
-  uni.navigateTo({
-    url: `/pages/course/study-plan?courseId=${encodeURIComponent(courseId.value)}`,
-  })
+  navigateWithGuard(`/pages/course/study-plan?courseId=${encodeURIComponent(courseId.value)}`)
 }
 
 async function handleComplete() {

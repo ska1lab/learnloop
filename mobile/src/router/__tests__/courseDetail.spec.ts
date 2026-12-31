@@ -387,7 +387,7 @@ it('places the materials tab between knowledge and progress and clears material 
 it('offers evaluation mistake and plan actions only for writable published evaluations and navigates with ids only', async () => {
   const tasks = useMobileTasksStore()
   vi.spyOn(tasks, 'openTaskDetail').mockResolvedValue(null)
-  const navigateTo = vi.fn()
+  const navigateTo = vi.fn((options?: { url?: string, complete?: () => void }) => options?.complete?.())
   const request = vi.fn()
   vi.stubGlobal('uni', { ...uni, navigateTo, request })
   const auth = useAuthStore()
@@ -424,9 +424,9 @@ it('offers evaluation mistake and plan actions only for writable published evalu
   expect(page.canOpenStudyPlan.value).toBe(true)
 
   page.openMistakeFromEvaluation()
-  expect(navigateTo).toHaveBeenLastCalledWith({
+  expect(navigateTo).toHaveBeenLastCalledWith(expect.objectContaining({
     url: '/pages/course/learning-records?courseId=101&tab=MISTAKE&sourceTaskId=7&compose=1',
-  })
+  }))
   const mistakeUrl = navigateTo.mock.calls.at(-1)?.[0]?.url as string
   expect(mistakeUrl).not.toContain('E2E-ANSWER-2A')
   expect(mistakeUrl).not.toContain('88')
@@ -434,9 +434,9 @@ it('offers evaluation mistake and plan actions only for writable published evalu
   expect(request).not.toHaveBeenCalled()
 
   page.openStudyPlan()
-  expect(navigateTo).toHaveBeenLastCalledWith({
+  expect(navigateTo).toHaveBeenLastCalledWith(expect.objectContaining({
     url: '/pages/course/study-plan?courseId=101',
-  })
+  }))
   expect(request).not.toHaveBeenCalled()
   expect(navigateTo.mock.calls.at(-1)?.[0]?.url).not.toContain('7')
 
@@ -453,6 +453,14 @@ it('offers evaluation mistake and plan actions only for writable published evalu
   await nextTick()
   expect(page.canCreateMistake.value).toBe(false)
   expect(page.canOpenStudyPlan.value).toBe(false)
+
+  tasks.currentDetail = { ...evaluated, updatedAfterPublish: true }
+  await nextTick()
+  expect(page.canCreateMistake.value).toBe(false)
+  expect(page.canOpenStudyPlan.value).toBe(true)
+  navigateTo.mockClear()
+  page.openMistakeFromEvaluation()
+  expect(navigateTo).not.toHaveBeenCalled()
 
   tasks.currentDetail = { ...evaluated, completionMode: 'SELF_MARK' }
   await nextTick()
@@ -485,4 +493,12 @@ it('offers evaluation mistake and plan actions only for writable published evalu
   navigateTo.mockClear()
   page.openMistakeFromEvaluation()
   expect(navigateTo).not.toHaveBeenCalled()
+
+  navigateTo.mockImplementation(() => {})
+  page.openStudyPlan()
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenCalledTimes(1)
+  navigateTo.mock.calls[0][0].complete?.()
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenCalledTimes(2)
 })

@@ -8,10 +8,11 @@ import { fetchMobileTaskDetailApi } from '@/api/courseTasks'
 import { learningRecords } from '@/api/learningRecords'
 import { readId, useCoursePage } from '@/composables/useCoursePage'
 import { useAuthStore } from '@/store/auth'
+import { errorMessage } from '@/utils/errorMessage'
 
 definePage({ style: { navigationBarTitleText: '学习记录' } })
 
-interface EvaluationSource {
+interface EvaluationSourceSnapshot {
   taskId: string
   taskVersion: number
   publishedAt: string | null
@@ -34,11 +35,12 @@ const current = ref<LearningRecord>()
 const draft = ref<RecordDraft>()
 const editing = ref(false)
 const busy = ref(false)
+const navigating = ref(false)
 const loaded = ref(false)
 const readOnly = ref(true)
 const error = ref('')
 const savedNotice = ref('')
-const source = ref<EvaluationSource>()
+const source = ref<EvaluationSourceSnapshot>()
 const form = ref<RecordForm>(empty())
 const mistake = computed(() => tab.value === 'MISTAKE')
 const citations = computed(() => draft.value?.citations ?? current.value?.citations ?? [])
@@ -95,9 +97,14 @@ function flatten(nodes: MobileKnowledgeTreeNode[]): MobileKnowledgeTreeNode[] {
   return nodes.flatMap(node => node.nodeType === 'POINT' ? [node] : flatten(node.children))
 }
 
+function isAccessLoss(e: unknown) {
+  const code = (e as { code?: number })?.code
+  return code === 401 || code === 403 || code === 404
+}
+
 function fail(e: unknown) {
   const code = (e as { code?: number })?.code
-  if (code === 401 || code === 403 || code === 404)
+  if (isAccessLoss(e))
     clear()
   if (code && code >= 400401 && code <= 400405) {
     draft.value = undefined
@@ -106,14 +113,7 @@ function fail(e: unknown) {
       current.value.citations = []
     }
   }
-  error.value = e instanceof Error
-    ? e.message
-    : (e as { message?: string })?.message || '操作失败，请刷新重试'
-}
-
-function isAccessLoss(e: unknown) {
-  const code = (e as { code?: number })?.code
-  return code === 401 || code === 403 || code === 404
+  error.value = errorMessage(e)
 }
 
 function isUsableSourceDetail(detail: MobileTaskDetail, taskId: string) {
@@ -125,7 +125,7 @@ function isUsableSourceDetail(detail: MobileTaskDetail, taskId: string) {
     && !!detail.evaluation
 }
 
-function sourceSnapshot(detail: MobileTaskDetail): EvaluationSource {
+function takeSourceSnapshot(detail: MobileTaskDetail): EvaluationSourceSnapshot {
   return {
     taskId: detail.id,
     taskVersion: detail.taskVersion,
@@ -134,7 +134,7 @@ function sourceSnapshot(detail: MobileTaskDetail): EvaluationSource {
   }
 }
 
-function sourceStillValid(detail: MobileTaskDetail, snapshot: EvaluationSource) {
+function sourceStillValid(detail: MobileTaskDetail, snapshot: EvaluationSourceSnapshot) {
   return isUsableSourceDetail(detail, snapshot.taskId)
     && detail.taskVersion === snapshot.taskVersion
     && detail.evaluation?.publishedAt === snapshot.publishedAt
@@ -147,7 +147,7 @@ async function openSourceMistake(taskId: string) {
       error.value = SOURCE_INVALID_MESSAGE
     return
   }
-  if (busy.value)
+  if (busy.value || editing.value || current.value)
     return
   busy.value = true
   error.value = ''
@@ -160,7 +160,7 @@ async function openSourceMistake(taskId: string) {
       error.value = SOURCE_INVALID_MESSAGE
       return
     }
-    source.value = sourceSnapshot(detail)
+    source.value = takeSourceSnapshot(detail)
     tab.value = 'MISTAKE'
     current.value = undefined
     draft.value = undefined
@@ -201,13 +201,14 @@ async function refresh() {
   }, true)
   if (token !== epoch || error.value || !visible())
     return
-  if (auth.user?.permissions?.includes('course:knowledge:list')) {
-    const tree = await fetchMobileKnowledgeTreeApi(courseId.value).catch(() => undefined)
-    if (tree && token === epoch && visible())
-      points.value = flatten(tree.nodes)
-  }
+  const treeRequest = auth.user?.permissions?.includes('course:knowledge:list')
+    ? fetchMobileKnowledgeTreeApi(courseId.value).catch(() => undefined)
+    : Promise.resolve(undefined)
   if (requestedSource !== null && token === epoch && visible())
     await openSourceMistake(requestedSource)
+  const tree = await treeRequest
+  if (tree && token === epoch && visible())
+    points.value = flatten(tree.nodes)
 }
 
 async function openRecord(row?: RecordSummary) {
@@ -258,7 +259,7 @@ async function run<T>(action: () => Promise<T>, apply: (result: T) => void, read
   }
 }
 
-async function verifySourceBeforeSave(snapshot: EvaluationSource) {
+async function verifySourceBeforeSave(snapshot: EvaluationSourceSnapshot) {
   busy.value = true
   error.value = ''
   const token = epoch
@@ -304,13 +305,10 @@ async function save() {
   await run(() => api.value.save(form.value, current.value), (row) => {
     const { id, type, title, body } = row
     rows.value = [{ id, type, title, body: body.slice(0, 80) }, ...rows.value.filter(item => item.id !== id)]
+    populate(row)
     if (activeSource) {
       source.value = undefined
-      populate(row)
       savedNotice.value = SOURCE_SAVED_MESSAGE
-    }
-    else {
-      populate(row)
     }
   })
 }
@@ -327,9 +325,15 @@ async function remove() {
 }
 
 function openStudyPlan() {
-  if (!canOpenPlanFromMistake.value)
+  if (!canOpenPlanFromMistake.value || navigating.value)
     return
-  uni.navigateTo({ url: `/pages/course/study-plan?courseId=${encodeURIComponent(courseId.value)}` })
+  navigating.value = true
+  uni.navigateTo({
+    url: `/pages/course/study-plan?courseId=${encodeURIComponent(courseId.value)}`,
+    complete: () => {
+      navigating.value = false
+    },
+  })
 }
 
 async function generate() {

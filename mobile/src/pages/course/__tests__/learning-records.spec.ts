@@ -96,7 +96,7 @@ function createRecordsPage(
   const local = { setItem: vi.fn(), getItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
   const session = { setItem: vi.fn(), getItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
   const uniSetStorage = vi.fn()
-  const navigateTo = vi.fn()
+  const navigateTo = vi.fn((options?: { url?: string, complete?: () => void }) => options?.complete?.())
   vi.stubGlobal('localStorage', local)
   vi.stubGlobal('sessionStorage', session)
   vi.stubGlobal('uni', {
@@ -435,7 +435,7 @@ it('opens the same-course study plan from a saved mistake with only the course i
   page.openStudyPlan()
 
   expect(navigateTo).toHaveBeenCalledTimes(1)
-  expect(navigateTo).toHaveBeenCalledWith({ url: '/pages/course/study-plan?courseId=10' })
+  expect(navigateTo).toHaveBeenCalledWith(expect.objectContaining({ url: '/pages/course/study-plan?courseId=10' }))
   const url = navigateTo.mock.calls[0][0].url as string
   expect(url).not.toContain('m9')
   expect(url).not.toContain('手动错题')
@@ -482,4 +482,43 @@ it('hides the study plan entry for notes, missing plan permission, or archived c
   expect(page.canOpenPlanFromMistake.value).toBe(false)
   page.openStudyPlan()
   expect(navigateTo).not.toHaveBeenCalled()
+})
+
+it('ignores repeated study plan navigation taps until the first navigation completes', async () => {
+  const { page, navigateTo } = await openSourcePage()
+  page.form.value.body = '题目'
+  page.form.value.wrongAnswer = '错误作答'
+  api.save.mockResolvedValue(savedMistake())
+  await page.save()
+  navigateTo.mockClear()
+  navigateTo.mockImplementation(() => {})
+
+  page.openStudyPlan()
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenCalledTimes(1)
+  navigateTo.mock.calls[0][0].complete?.()
+  page.openStudyPlan()
+  expect(navigateTo).toHaveBeenCalledTimes(2)
+})
+
+it('opens the source editor immediately without waiting for the knowledge tree and never overwrites typed input', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE', sourceTaskId: '7', compose: '1' }
+  api.list.mockResolvedValue({ items: [], readOnly: false })
+  detailApi.mockResolvedValue(makeSourceDetail())
+  let resolveTree!: (value: unknown) => void
+  treeApi.mockImplementationOnce(() => new Promise((resolve) => {
+    resolveTree = resolve
+  }))
+  const { page } = createRecordsPage()
+
+  const refreshing = page.refresh()
+  await vi.waitFor(() => expect(page.editing.value).toBe(true))
+  expect(page.form.value.body).toBe('')
+  page.form.value.body = '用户输入不会被覆盖'
+  page.form.value.wrongAnswer = '错误作答'
+  resolveTree({ nodes: [{ id: 'p1', nodeType: 'POINT', fullPath: '第一章 / 知识点', children: [] }] })
+  await refreshing
+  expect(page.form.value.body).toBe('用户输入不会被覆盖')
+  expect(page.points.value.map((point: { id: string }) => point.id)).toEqual(['p1'])
 })

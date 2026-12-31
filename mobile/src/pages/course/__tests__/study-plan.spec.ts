@@ -255,7 +255,7 @@ it('keeps archived plans read-only and clears private state on access loss', asy
   expect(page.mistakes.value).toEqual([])
 })
 
-it('lets an empty plan be created manually or generated only after explicit consent', async () => {
+it('generates an empty plan only after explicit consent and before any write', async () => {
   api.get.mockResolvedValue({ readOnly: false, plan: null, pendingDraft: null })
   records.list.mockResolvedValue({ items: [], readOnly: false })
   const page = await setupPage()
@@ -467,4 +467,16 @@ it('keeps a new plan unshared until explicitly enabled and explains progress-onl
   expect(api.updateShare).toHaveBeenLastCalledWith('5', false)
   expect(page.shared.value).toBe(false)
   expect(page.notice.value).toContain('已撤销当前计划进度共享')
+})
+
+it('renders adjustment diff details for minutes, type and linked task or knowledge point changes', async () => {
+  api.get.mockResolvedValue({ readOnly: false, plan: plan(), pendingDraft: null })
+  records.list.mockResolvedValue({ items: [], readOnly: false })
+  const page = await setupPage()
+  const pointText = page.diffItemText({ date: '2026-12-30', content: '复习知识点', estimatedMinutes: 45, type: 'POINT', pointId: 'p1' })
+  expect(pointText).toContain('45 分钟')
+  expect(pointText).toContain('知识点：第一章 / 知识点')
+  const taskText = page.diffItemText({ date: '2026-12-31', content: '完成作业', estimatedMinutes: 30, type: 'TASK', taskId: 't1' })
+  expect(taskText).toContain('任务：必做任务')
+  expect(taskText).not.toBe(page.diffItemText({ date: '2026-12-30', content: '复习知识点', estimatedMinutes: 30, type: 'POINT', pointId: 'p1' }))
 })

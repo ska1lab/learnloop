@@ -10,6 +10,7 @@ import { studyPlan } from '@/api/studyPlan'
 import { useCoursePage } from '@/composables/useCoursePage'
 import { useAuthStore } from '@/store/auth'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
+import { errorMessage } from '@/utils/errorMessage'
 
 definePage({ style: { navigationBarTitleText: '学习计划' } })
 
@@ -81,6 +82,17 @@ function itemRefLabel(item: { type: string, taskId?: string | null, pointId?: st
   return item.type === 'TASK' ? taskLabel(item.taskId) : pointLabel(item.pointId)
 }
 
+function diffItemText(item: PlanDiffItem) {
+  const typeLabel = item.type === 'TASK' ? '任务' : item.type === 'POINT' ? '知识点' : ''
+  const refLabel = itemRefLabel({ type: item.type ?? '', taskId: item.taskId, pointId: item.pointId })
+  return [
+    item.date,
+    item.content,
+    item.estimatedMinutes != null ? `${item.estimatedMinutes} 分钟` : '',
+    typeLabel && refLabel ? `${typeLabel}：${refLabel}` : typeLabel || refLabel,
+  ].map(part => (part ?? '').trim()).filter(Boolean).join(' · ')
+}
+
 function riskDue(dueAt?: string | null) {
   return dueAt ? formatBeijingDateTime(dueAt) : ''
 }
@@ -132,9 +144,7 @@ function fail(e: unknown) {
   else if (code && ((code >= 400401 && code <= 400405) || code === 400407 || code === 400409 || code === 400410 || code === 400413 || code === 400416)) {
     draft.value = undefined
   }
-  error.value = e instanceof Error
-    ? e.message
-    : (e as { message?: string })?.message || '操作失败，请刷新重试'
+  error.value = errorMessage(e)
 }
 
 async function run<T>(action: () => Promise<T>, apply: (result: T) => void, read = false) {
@@ -764,13 +774,13 @@ function closeNotice() {
       </view>
       <view v-if="diffAdded.length || diffRemoved.length || diffChanged.length" class="text-12px text-[#5a6663]" data-testid="plan-draft-diff-detail">
         <view v-for="(entry, index) in diffAdded" :key="`add-${index}`">
-          ＋ {{ entry.date }} {{ entry.content }}（{{ entry.estimatedMinutes }} 分钟）
+          ＋ {{ diffItemText(entry) }}
         </view>
         <view v-for="entry in diffChanged" :key="`change-${entry.id}`">
-          ~ {{ entry.before.date }} {{ entry.before.content }} → {{ entry.after.date }} {{ entry.after.content }}
+          ~ {{ diffItemText(entry.before) }} → {{ diffItemText(entry.after) }}
         </view>
         <view v-for="(entry, index) in diffRemoved" :key="`remove-${index}`">
-          － {{ entry.date }} {{ entry.content }}（{{ entry.estimatedMinutes }} 分钟）
+          － {{ diffItemText(entry) }}
         </view>
       </view>
       <view v-if="draft.basis?.selectedMistakes?.length" class="text-12px text-[#5a6663]">
