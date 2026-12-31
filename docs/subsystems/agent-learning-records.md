@@ -21,12 +21,16 @@ H5 在课程概览进入 `pages/course/learning-records`。学生先保存手写
 
 ## M5.2 2A 实现（#152）
 
-H5 任务详情仅对本人可写课程中已发布的评价显示「记为错题」，受 `course:record:manage` 控制；归档、未发布、非提交模式或无权限时不显示且处理函数再次校验。点击只导航到 `learning-records?courseId=<id>&tab=MISTAKE&sourceTaskId=<taskId>&compose=1`，URL 只有 ID 与固定标记。学习记录页将 `sourceTaskId`、`compose` 纳入查询白名单并一次性消费，刷新或 `onShow` 不重复打开编辑器。
+H5 [task-detail.vue](../../mobile/src/pages/course/task-detail.vue) 仅对本人可写课程中已发布的评价显示「记为错题」，受 `course:record:manage` 控制；归档、未发布、非提交模式、发布后任务已更新或无权限时不显示且处理函数再次校验；入口按钮在页面内导航完成前忽略重复点击。点击只导航到 `learning-records?courseId=<id>&tab=MISTAKE&sourceTaskId=<taskId>&compose=1`，URL 只有 ID 与固定标记。[learning-records.vue](../../mobile/src/pages/course/learning-records.vue) 将 `sourceTaskId`、`compose` 纳入查询白名单并一次性消费，刷新或 `onShow` 不重复打开编辑器；列表成功后立即打开来源编辑器，知识点目录并行加载，不等待或覆盖用户输入。
 
-进入时重新读取既有 Mobile 任务详情（沿用 `course:task:query`），复核课程、任务、提交模式、未归档、未在发布后更新、评价存在。来源只以页面内存保存任务版本与评价 `publishedAt`/`updatedAt` 时间戳；不复制或持久化作答正文、分数、反馈，不写入 URL、日志、localStorage/sessionStorage、`uni.setStorage` 或 Pinia 持久化状态，不调用保存或模型接口。错题表单的题目、错误作答、分析默认为空，标题可由任务标题预填；知识点仅来自本课 ACTIVE 列表且可保持“不关联”直接保存。
+进入时重新读取既有 Mobile 任务详情（沿用 `course:task:query`），复核课程、任务、提交模式、未归档、未在发布后更新、评价存在。来源只以页面内存保存任务版本与评价 `publishedAt`/`updatedAt` 时间戳；不复制或持久化作答正文、分数、反馈，不写入 URL、日志、localStorage/sessionStorage、`uni.setStorage` 或 Pinia 持久化状态，不调用保存或模型接口。错题表单的题目、错误作答、分析默认为空，标题可由任务标题预填；知识点仅来自本课 ACTIVE 列表且可保持“不关联”直接保存。该入口在导航完成前忽略重复点击，进入学习计划入口同样受导航锁保护。
 
 保存前再次读取任务详情核对任务版本与评价时间戳；来源失效、任务撤回、课程归档或退课/移出时不写入记录，其中 401/403/404 清空页面私有状态，来源变更则清除来源标记并保留手填输入等待用户明确改走普通错题保存。新建保存请求继续只提交既有手写字段，不提交来源标识；成功后提示仅本人可见且不建立评价来源关联。该流程不新增来源关联表，不修改 V001–V040，也不改变学习记录 API 契约。
 
 ## M5.2 2B 实现（#152）
 
-学习记录页在已保存或保存后的 `MISTAKE` 记录、非只读课程且学生具备 `course:plan:manage` 时显示「进入学习计划」；`NOTE`、只读/归档课程、无权限或尚未保存的记录不显示，处理函数再次校验后 no-op。点击仅导航到 `study-plan?courseId=<id>`，URL 不带错题 ID、标题、错误作答或分析，也不自动勾选该错题或调用任何生成/调整/保存接口；错题数据与哪些错题可授权给模型仍由学习计划页本次手动选择、后端授权读取。该入口不改变学习记录 API、表结构或迁移；计划侧行为见[七天学习计划](agent-study-plan.md)。
+学习记录页在已保存或保存后的 `MISTAKE` 记录、非只读课程且学生具备 `course:plan:manage` 时显示「进入学习计划」；`NOTE`、只读/归档课程、无权限或尚未保存的记录不显示，处理函数再次校验后 no-op。点击仅导航到 `study-plan?courseId=<id>`，URL 不带错题 ID、标题、错误作答或分析，也不自动勾选该错题或调用任何生成/调整/保存接口；错题数据与哪些错题可授权给模型仍由学习计划页本次手动选择、后端授权读取。该入口在页面内导航完成前忽略重复点击，不改变学习记录 API、表结构或迁移；计划侧行为见[七天学习计划](agent-study-plan.md)。
+
+## 验证（M5.2 #152）
+
+Mobile [learning-records.spec.ts](../../mobile/src/pages/course/__tests__/learning-records.spec.ts)、[courseDetail.spec.ts](../../mobile/src/router/__tests__/courseDetail.spec.ts) 与 [study-plan.spec.ts](../../mobile/src/pages/course/__tests__/study-plan.spec.ts) 覆盖入口条件、无敏感参数、空白表单、取消不保存、重复点击与导航锁、来源失效/跨课/退课拦截、并行加载不覆盖输入；真实双端浏览器联调脱敏记录见 [issue-152.json](evidence/issue-152.json)。
