@@ -7,12 +7,10 @@ on:
       - "mobile/**"
       - ".github/workflows/mobile-ci.yml"
       - ".editorconfig"
-  pull_request:
-    branches: [main]
-    paths:
-      - "mobile/**"
-      - ".github/workflows/mobile-ci.yml"
-      - ".editorconfig"
+  workflow_call:
+    outputs:
+      verified:
+        value: ${{ jobs.verify.result }}
   workflow_dispatch:
 
 permissions:

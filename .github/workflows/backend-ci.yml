@@ -7,12 +7,10 @@ on:
       - "backend/**"
       - "sql/**"
       - ".github/workflows/backend-ci.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "backend/**"
-      - "sql/**"
-      - ".github/workflows/backend-ci.yml"
+  workflow_call:
+    outputs:
+      verified:
+        value: ${{ jobs.guardrails.result == 'success' && jobs.build-and-test.result || 'failure' }}
   workflow_dispatch:
 
 permissions:

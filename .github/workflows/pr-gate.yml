@@ -1,0 +1,63 @@
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      selected: ${{ steps.paths.outputs.selected }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s .github/scripts -p test_pr_gate.py
+      - id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/pr_gate.py route
+
+  backend:
+    needs: route
+    if: contains(fromJSON(needs.route.outputs.selected), 'backend')
+    uses: ./.github/workflows/backend-ci.yml
+
+  web:
+    needs: route
+    if: contains(fromJSON(needs.route.outputs.selected), 'web')
+    uses: ./.github/workflows/web-ci.yml
+
+  mobile:
+    needs: route
+    if: contains(fromJSON(needs.route.outputs.selected), 'mobile')
+    uses: ./.github/workflows/mobile-ci.yml
+
+  agent:
+    needs: route
+    if: contains(fromJSON(needs.route.outputs.selected), 'agent')
+    uses: ./.github/workflows/agent-workflow-ci.yml
+
+  gate:
+    name: PR Gate
+    needs: [route, backend, web, mobile, agent]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/pr_gate.py verify

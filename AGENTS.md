@@ -10,6 +10,7 @@
 - **编码与验收规范**：编写、验证和审查代码遵循 [docs/code-standards.md](docs/code-standards.md)（含三端完整检查命令与 Git 提交规范）。
 - **踩坑记录**：修改后端/PG/Redis、Web、Mobile H5 或编写 Windows 验收脚本前，按需阅读 [LESSONS.md](LESSONS.md) 对应分区。
 - **并行开发**：分配并行 Issue、使用 Git Worktree、在同一任务内分派子 Agent 或集成并行成果前，先读 [并行开发规则](docs/agents/parallel-development.md)。
+- **Orca 自动开发**：处理已授权的 Issue 队列、接收 Worker 任务或恢复 PR 时，先读[主控与执行分工](docs/agents/claude-code.md#2-主控与开发终端)和[自动交付与合并门槛](docs/agents/claude-code.md#自动交付与合并门槛)。主控派只读子 Agent 规划，执行者接计划跑 `learnloop-implement`，主控负责审查、CI 与合入。仅审查或仅规划保持只读。
 
 ## Agent skills
 
@@ -44,7 +45,7 @@
 
 - **环境变量与本地启动**：见 [README.md](README.md)。
 - **三端检查命令与验收清单**：见 [docs/code-standards.md](docs/code-standards.md#验收清单acceptance-criteria)。
-- **CI 门禁**：[.github/workflows/backend-ci.yml](.github/workflows/backend-ci.yml)、[.github/workflows/web-ci.yml](.github/workflows/web-ci.yml)、[.github/workflows/mobile-ci.yml](.github/workflows/mobile-ci.yml)。
+- **CI 门禁**：[PR Gate](.github/workflows/pr-gate.yml) 按[改动路径](.github/scripts/pr_gate.py)调用[后端](.github/workflows/backend-ci.yml)、[Web](.github/workflows/web-ci.yml)、[Mobile H5](.github/workflows/mobile-ci.yml)、[文档与 Agent 工作流](.github/workflows/agent-workflow-ci.yml)。
 - **本地忽略项**：`paper/` 目录存放开题报告与文献综述，已被 `.gitignore` 忽略，不要提交。
 
 ## Git 提交规范
