@@ -16,6 +16,7 @@
     "mobile": "665a4d7",
     "docs": "9cce86b"
   },
+  "mainIntegrationMerge": "9347bb531f583a25c5c43cf724105fe205b04f25",
   "scopeStatus": {
     "5B": "delivered-verified",
     "5C": "delivered-verified",
@@ -28,7 +29,8 @@
     "web": "Web Vite dev server on :15172 with temporary untracked local E2E proxy config (removed before commit)",
     "mobile": "Mobile H5 Vite dev server on :19002",
     "browser": "Headless system Chrome driven by Playwright with isolated browser contexts",
-    "constraints": "V001-V040 unchanged; no new permission codes or business error codes; no retrieval pipeline or index precision changes; #157 and parent #149 untouched"
+    "constraints": "V001-V040 unchanged; no new permission codes or business error codes; no retrieval pipeline or index precision changes; #157 and parent #149 untouched",
+    "mainIntegration": "Merged origin/main 9347bb531f583a25c5c43cf724105fe205b04f25 (after #154/PR #175) into issue-163-slot-2 only to resolve the docs/subsystems/README.md M5 row conflict by retaining both #154 M5.3 and #163 M5.5/5A statements; no #163 code, tests, existing recorded check results, or evidence conclusions were changed or newly verified by this docs-only integration merge."
   },
   "automatedChecks": {
     "backend": [

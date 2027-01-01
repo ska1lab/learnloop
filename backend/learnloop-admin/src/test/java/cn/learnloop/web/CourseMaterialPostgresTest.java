@@ -2,6 +2,7 @@ package cn.learnloop.web;
 
 import cn.learnloop.system.ai.material.maintenance.MaterialMaintenanceResult;
 import cn.learnloop.system.ai.material.maintenance.MaterialMaintenanceService;
+import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.web.support.TestRedisClientFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -82,6 +83,9 @@ class CourseMaterialPostgresTest {
     @Autowired
     private MaterialMaintenanceService materialMaintenanceService;
 
+    @Autowired
+    private AuditLogService auditLogService;
+
     private final HttpClient http = HttpClient.newHttpClient();
 
     @DynamicPropertySource
@@ -113,6 +117,7 @@ class CourseMaterialPostgresTest {
         registry.add("learnloop.demo.enabled", () -> "false");
         registry.add("learnloop.material.storage-dir", () -> STORAGE_DIR.toString());
         registry.add("learnloop.material.maintenance.enabled", () -> "false");
+        registry.add("learnloop.audit.outbox-enabled", () -> "false");
         // E03 测试只验证任务登记为 PENDING；E06 调度器由索引集成测试显式关闭后手动驱动。
         registry.add("learnloop.indexing.enabled", () -> "false");
     }
@@ -736,6 +741,138 @@ class CourseMaterialPostgresTest {
         assertEquals(403, send(studentToken, MOBILE_ORIGIN, "GET", mobileDetail, null, Map.of()).statusCode());
         assertEquals(403, getBytes(studentToken, MOBILE_ORIGIN,
                 mobileDetail + "/versions/" + versionId + "/original", null).statusCode());
+    }
+
+    @Test
+    void materialAuditFailuresRollBackMetadataAndKeepRevocationOutboxCompensation() throws Exception {
+        long teacherId = seedUser("mat_t8", "审计教师", "teacher", "teacher");
+        long studentId = seedUser("20269008", "审计学生", "student", "student");
+        seedUser("20269009", "越权学生", "student", "student");
+        String teacherToken = login("/api/web/auth/login", WEB_ORIGIN, "mat_t8");
+        String studentToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "20269008");
+        String outsiderToken = login("/api/mobile/auth/login", MOBILE_ORIGIN, "20269009");
+        long courseId = createCourse(teacherToken, "审计事务课程", "软件3班");
+        insertStudentMember(courseId, studentId);
+        assertOk(postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/open",
+                "{\"version\":1}", null));
+        String base = "/api/web/courses/" + courseId + "/materials";
+        String mobileBase = "/api/mobile/courses/" + courseId;
+
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("name", "审计回滚讲义");
+        fields.put("category", "HANDOUT");
+        HttpResponse<byte[]> uploaded = multipart(teacherToken, WEB_ORIGIN, base, fields,
+                new FilePart("audit.txt", "text/plain", "audit rollback content\n".getBytes(StandardCharsets.UTF_8)),
+                Map.of("Idempotency-Key", "audit-up-1"));
+        assertOk(uploaded);
+        String materialId = json(uploaded).get("data").get("materialId").asText();
+        String detailPath = base + "/" + materialId;
+        assertOk(patchJson(teacherToken, WEB_ORIGIN, detailPath,
+                "{\"expectedVersion\":1,\"visibility\":\"ALL_COURSE\"}"));
+        assertEquals(1, countAudit("MATERIAL_VISIBILITY_GRANTED"));
+        JsonNode visible = getJson(studentToken, MOBILE_ORIGIN, mobileBase + "/materials/" + materialId);
+        assertFalse(visible.get("data").get("currentVersionId").isNull());
+
+        // H29: audit-log insert failure rolls back metadata edit (recordInCurrentTx) -> 503, no partial write.
+        exec("CREATE OR REPLACE FUNCTION fail_material_audit() RETURNS trigger AS $$ "
+                + "BEGIN RAISE EXCEPTION 'injected material audit failure'; END; $$ LANGUAGE plpgsql");
+        exec("CREATE TRIGGER trg_fail_material_audit BEFORE INSERT ON sys_audit_log "
+                + "FOR EACH ROW EXECUTE FUNCTION fail_material_audit()");
+        try {
+            // Unauthorized denial remains 403 even when the independent denial audit insert fails.
+            assertEquals(403, send(outsiderToken, MOBILE_ORIGIN, "GET",
+                    mobileBase + "/materials/" + materialId, null, Map.of()).statusCode());
+            assertEquals(0, countAudit("COURSE_ACCESS_DENIED"));
+
+            HttpResponse<byte[]> failedMeta = patchJson(teacherToken, WEB_ORIGIN, detailPath,
+                    "{\"expectedVersion\":2,\"name\":\"审计失败改名\"}");
+            assertEquals(503, failedMeta.statusCode());
+            assertEquals(503, json(failedMeta).get("code").asInt());
+            assertEquals("审计回滚讲义", queryString("SELECT name FROM course_material WHERE id = " + materialId));
+            assertEquals(2, queryInt("SELECT version FROM course_material WHERE id = " + materialId));
+            assertEquals(0, countAudit("MATERIAL_UPDATED"));
+
+            // Revocation commits with outbox row when only the post-commit audit write fails.
+            HttpResponse<byte[]> revoked = patchJson(teacherToken, WEB_ORIGIN, detailPath,
+                    "{\"expectedVersion\":2,\"visibility\":\"TEACHER_ONLY\"}");
+            assertOk(revoked);
+            assertEquals("TEACHER_ONLY", queryString("SELECT visibility FROM course_material WHERE id = " + materialId));
+            assertEquals(3, queryInt("SELECT version FROM course_material WHERE id = " + materialId));
+            assertEquals(1, queryInt("SELECT COUNT(*) FROM sys_audit_outbox "
+                    + "WHERE event_type = 'MATERIAL_VISIBILITY_REVOKED' AND retry_count >= 1"));
+            assertEquals(0, countAudit("MATERIAL_VISIBILITY_REVOKED"));
+            assertEquals(403, send(studentToken, MOBILE_ORIGIN, "GET",
+                    mobileBase + "/materials/" + materialId, null, Map.of()).statusCode());
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_fail_material_audit ON sys_audit_log");
+            exec("DROP FUNCTION IF EXISTS fail_material_audit()");
+        }
+        // Recovery: outbox retry writes the audit event once and clears the compensation row.
+        exec("UPDATE sys_audit_outbox SET next_retry_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 second' "
+                + "WHERE event_type = 'MATERIAL_VISIBILITY_REVOKED'");
+        assertEquals(1, auditLogService.flushOutboxBatch(10));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM sys_audit_outbox WHERE event_type = 'MATERIAL_VISIBILITY_REVOKED'"));
+        assertEquals(1, countAudit("MATERIAL_VISIBILITY_REVOKED"));
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type = 'MATERIAL_VISIBILITY_REVOKED' "
+                + "AND detail->>'scope' = 'MATERIAL:" + materialId + "' AND actor_user_id = " + teacherId));
+        assertEquals(0, auditLogService.flushOutboxBatch(10));
+        assertEquals(1, countAudit("MATERIAL_VISIBILITY_REVOKED"));
+
+        assertOk(patchJson(teacherToken, WEB_ORIGIN, detailPath,
+                "{\"expectedVersion\":3,\"visibility\":\"ALL_COURSE\"}"));
+        assertEquals(4, queryInt("SELECT version FROM course_material WHERE id = " + materialId));
+        getJson(studentToken, MOBILE_ORIGIN, mobileBase + "/materials/" + materialId);
+
+        // H29: outbox enqueue failure rolls back revocation and delete atomically (never silent success).
+        exec("CREATE OR REPLACE FUNCTION fail_material_outbox() RETURNS trigger AS $$ "
+                + "BEGIN RAISE EXCEPTION 'injected material outbox failure'; END; $$ LANGUAGE plpgsql");
+        exec("CREATE TRIGGER trg_fail_material_outbox BEFORE INSERT ON sys_audit_outbox "
+                + "FOR EACH ROW EXECUTE FUNCTION fail_material_outbox()");
+        try {
+            HttpResponse<byte[]> failedRevoke = patchJson(teacherToken, WEB_ORIGIN, detailPath,
+                    "{\"expectedVersion\":4,\"visibility\":\"TEACHER_ONLY\"}");
+            assertEquals(503, failedRevoke.statusCode());
+            assertEquals(503, json(failedRevoke).get("code").asInt());
+            assertEquals("ALL_COURSE", queryString("SELECT visibility FROM course_material WHERE id = " + materialId));
+            assertEquals(4, queryInt("SELECT version FROM course_material WHERE id = " + materialId));
+            assertEquals(1, countAudit("MATERIAL_VISIBILITY_REVOKED"));
+            assertEquals(0, queryInt("SELECT COUNT(*) FROM sys_audit_outbox"));
+
+            HttpResponse<byte[]> failedDelete = deleteJson(teacherToken, WEB_ORIGIN,
+                    detailPath + "?expectedVersion=4");
+            assertEquals(503, failedDelete.statusCode());
+            assertEquals(503, json(failedDelete).get("code").asInt());
+            assertEquals("false", queryString("SELECT deleted::text FROM course_material WHERE id = " + materialId));
+            assertEquals(0, countAudit("MATERIAL_DELETED"));
+            getJson(studentToken, MOBILE_ORIGIN, mobileBase + "/materials/" + materialId);
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_fail_material_outbox ON sys_audit_outbox");
+            exec("DROP FUNCTION IF EXISTS fail_material_outbox()");
+        }
+
+        // Delete still commits with outbox compensation when only audit-log insert fails, then replays.
+        exec("CREATE OR REPLACE FUNCTION fail_material_audit() RETURNS trigger AS $$ "
+                + "BEGIN RAISE EXCEPTION 'injected material audit failure'; END; $$ LANGUAGE plpgsql");
+        exec("CREATE TRIGGER trg_fail_material_audit BEFORE INSERT ON sys_audit_log "
+                + "FOR EACH ROW EXECUTE FUNCTION fail_material_audit()");
+        try {
+            HttpResponse<byte[]> deleted = deleteJson(teacherToken, WEB_ORIGIN, detailPath + "?expectedVersion=4");
+            assertOk(deleted);
+            assertEquals("true", queryString("SELECT deleted::text FROM course_material WHERE id = " + materialId));
+            assertEquals(1, queryInt("SELECT COUNT(*) FROM sys_audit_outbox "
+                    + "WHERE event_type = 'MATERIAL_DELETED' AND retry_count >= 1"));
+            assertEquals(0, countAudit("MATERIAL_DELETED"));
+            assertEquals(403, send(studentToken, MOBILE_ORIGIN, "GET",
+                    mobileBase + "/materials/" + materialId, null, Map.of()).statusCode());
+        } finally {
+            exec("DROP TRIGGER IF EXISTS trg_fail_material_audit ON sys_audit_log");
+            exec("DROP FUNCTION IF EXISTS fail_material_audit()");
+        }
+        exec("UPDATE sys_audit_outbox SET next_retry_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 second' "
+                + "WHERE event_type = 'MATERIAL_DELETED'");
+        assertEquals(1, auditLogService.flushOutboxBatch(10));
+        assertEquals(1, countAudit("MATERIAL_DELETED"));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM sys_audit_outbox"));
     }
 
     private long countRegularFiles(Path dir) throws IOException {
