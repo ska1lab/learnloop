@@ -608,6 +608,193 @@ class TaskSubmissionEvaluationPostgresTest {
         assertTrue(teacherId > 0);
     }
 
+    /**
+     * M5.5 5C：学生首页近期反馈按评价更新时间倒序、修正更新同一条、归档课程可见并带 courseStatus，草稿/他人/撤回/退课不可见且不泄露作答。
+     */
+    @Test
+    void recentFeedbackIsOwnUpdatedAndContentFree() throws Exception {
+        insertUser("T90101", "反馈教师", "teacher", "ENABLED");
+        long studentA = insertUser("20260101", "反馈甲", "student", "ENABLED");
+        long studentB = insertUser("20260102", "反馈乙", "student", "ENABLED");
+        long studentC = insertUser("20260103", "反馈丙", "student", "ENABLED");
+        String teacherToken = loginWeb("T90101");
+        String tokenA = loginMobile("20260101");
+        String tokenB = loginMobile("20260102");
+        String tokenC = loginMobile("20260103");
+
+        long c1 = createOpenCourse(teacherToken, "反馈课程一", "1班");
+        addStudent(teacherToken, c1, studentA, "20260101");
+        addStudent(teacherToken, c1, studentB, "20260102");
+        addStudent(teacherToken, c1, studentC, "20260103");
+        long p1 = createPoint(teacherToken, c1, "反馈点一");
+        long t1 = createAndPublishSubmission(teacherToken, c1, p1, "同名作业", null);
+        long t5 = createAndPublishSubmission(teacherToken, c1, p1, "丙的作业", null);
+
+        long c2 = createOpenCourse(teacherToken, "反馈课程二", "2班");
+        addStudent(teacherToken, c2, studentA, "20260101");
+        long p2 = createPoint(teacherToken, c2, "反馈点二");
+        long t2 = createAndPublishSubmission(teacherToken, c2, p2, "同名作业", null);
+        long t4 = createAndPublishSubmission(teacherToken, c2, p2, "将撤回作业", null);
+
+        long c3 = createOpenCourse(teacherToken, "归档反馈课程", "3班");
+        addStudent(teacherToken, c3, studentA, "20260101");
+        long p3 = createPoint(teacherToken, c3, "归档反馈点");
+        long t3 = createAndPublishSubmission(teacherToken, c3, p3, "归档同名作业", null);
+
+        long subA1 = postJson(tokenA, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + c1 + "/tasks/" + t1 + "/submissions",
+                "{\"content\":\"ANSWER_SECRET_A1\"}").path("data").path("submission").path("id").asLong();
+        long subB1 = postJson(tokenB, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + c1 + "/tasks/" + t1 + "/submissions",
+                "{\"content\":\"ANSWER_SECRET_B1\"}").path("data").path("submission").path("id").asLong();
+        long subC5 = postJson(tokenC, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + c1 + "/tasks/" + t5 + "/submissions",
+                "{\"content\":\"ANSWER_SECRET_C5\"}").path("data").path("submission").path("id").asLong();
+        long subA2 = postJson(tokenA, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + c2 + "/tasks/" + t2 + "/submissions",
+                "{\"content\":\"ANSWER_SECRET_A2\"}").path("data").path("submission").path("id").asLong();
+        long subA4 = postJson(tokenA, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + c2 + "/tasks/" + t4 + "/submissions",
+                "{\"content\":\"ANSWER_SECRET_A4\"}").path("data").path("submission").path("id").asLong();
+        long subA3 = postJson(tokenA, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + c3 + "/tasks/" + t3 + "/submissions",
+                "{\"content\":\"ANSWER_SECRET_A3\"}").path("data").path("submission").path("id").asLong();
+
+        FIXED_NOW = Instant.parse("2026-12-28T02:00:00Z");
+        long evalA1 = publishEvaluation(teacherToken, c1, t1, subA1, 80, "首次反馈A1");
+        FIXED_NOW = Instant.parse("2026-12-28T02:05:00Z");
+        publishEvaluation(teacherToken, c1, t5, subC5, 60, "反馈C5");
+        FIXED_NOW = Instant.parse("2026-12-28T02:10:00Z");
+        publishEvaluation(teacherToken, c1, t1, subB1, 70, "他人反馈B1");
+        FIXED_NOW = Instant.parse("2026-12-28T02:20:00Z");
+        publishEvaluation(teacherToken, c3, t3, subA3, 75, "归档反馈A3");
+        FIXED_NOW = Instant.parse("2026-12-28T02:30:00Z");
+        publishEvaluation(teacherToken, c2, t2, subA2, 85, "同名反馈A2");
+        FIXED_NOW = Instant.parse("2026-12-28T02:40:00Z");
+        publishEvaluation(teacherToken, c2, t4, subA4, 65, "撤回前反馈A4");
+
+        // 已评价任务撤回后不应再出现在近期反馈
+        JsonNode withdrawn = postJson(teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + c2 + "/tasks/" + t4 + "/withdraw",
+                "{\"version\":2,\"reason\":\"近期反馈排除\"}");
+        assertEquals(0, withdrawn.path("code").asInt(), withdrawn.toString());
+        // 归档课程仍保留近期反馈并带 courseStatus=ARCHIVED
+        JsonNode course3 = ok(get(teacherToken, WEB_ORIGIN, "/api/web/courses/" + c3));
+        JsonNode archived = postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + c3 + "/archive",
+                "{\"version\":" + course3.path("version").asInt() + "}");
+        assertEquals(0, archived.path("code").asInt(), archived.toString());
+        // 修正更新原评价：不新增条目，更新 updatedAt 与排序
+        FIXED_NOW = Instant.parse("2026-12-28T03:00:00Z");
+        JsonNode corrected = patchJson(teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + c1 + "/tasks/" + t1 + "/submissions/" + subA1
+                        + "/evaluations/" + evalA1,
+                "{\"version\":1,\"score\":95,\"feedback\":\"修正反馈A1\"}");
+        assertEquals(0, corrected.path("code").asInt(), corrected.toString());
+
+        HttpResponse<String> respA = get(tokenA, MOBILE_ORIGIN,
+                "/api/mobile/feedback/recent?studentId=" + studentB);
+        assertEquals(200, respA.statusCode(), respA.body());
+        assertTrue(respA.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+        JsonNode itemsA = ok(respA).path("items");
+        assertEquals(3, itemsA.size(), itemsA.toString());
+        JsonNode first = itemsA.get(0);
+        assertEquals(String.valueOf(evalA1), first.path("evaluationId").asText());
+        assertEquals(String.valueOf(c1), first.path("courseId").asText());
+        assertEquals("反馈课程一", first.path("courseName").asText());
+        assertEquals("1班", first.path("className").asText());
+        assertEquals("ONGOING", first.path("courseStatus").asText());
+        assertEquals(String.valueOf(t1), first.path("taskId").asText());
+        assertEquals("同名作业", first.path("taskTitle").asText());
+        assertEquals(95, first.path("score").asInt());
+        assertEquals("修正反馈A1", first.path("feedback").asText());
+        assertEquals(2, first.path("version").asInt());
+        assertEquals("2026-12-28T02:00:00Z", first.path("publishedAt").asText());
+        assertEquals("2026-12-28T03:00:00Z", first.path("updatedAt").asText());
+        assertFalse(first.has("content"));
+        assertFalse(first.has("submission"));
+        assertFalse(first.has("agentDraft"));
+        assertFalse(first.has("agent_draft"));
+
+        JsonNode second = itemsA.get(1);
+        assertEquals(String.valueOf(t2), second.path("taskId").asText());
+        assertEquals("反馈课程二", second.path("courseName").asText());
+        assertEquals("同名作业", second.path("taskTitle").asText());
+        assertEquals("ONGOING", second.path("courseStatus").asText());
+        assertEquals(85, second.path("score").asInt());
+        JsonNode third = itemsA.get(2);
+        assertEquals(String.valueOf(t3), third.path("taskId").asText());
+        assertEquals("归档反馈课程", third.path("courseName").asText());
+        assertEquals("ARCHIVED", third.path("courseStatus").asText());
+        assertEquals(75, third.path("score").asInt());
+
+        // 不返回作答内容、评价草稿或他人反馈；被撤回任务评价不出现
+        assertFalse(respA.body().contains("ANSWER_SECRET"));
+        assertFalse(respA.body().contains("他人反馈B1"));
+        assertFalse(respA.body().contains("撤回前反馈A4"));
+        assertFalse(respA.body().contains("反馈C5"));
+        for (JsonNode item : itemsA) {
+            assertFalse(item.has("content"));
+            assertFalse(item.has("answer"));
+            assertFalse(item.has("agentDraft"));
+        }
+
+        // 与任务详情一致（含归档课程只读详情）
+        JsonNode detail = ok(get(tokenA, MOBILE_ORIGIN, "/api/mobile/courses/" + c1 + "/tasks/" + t1));
+        assertEquals(first.path("evaluationId").asText(), detail.path("evaluation").path("id").asText());
+        assertEquals(first.path("score").asInt(), detail.path("evaluation").path("score").asInt());
+        assertEquals(first.path("feedback").asText(), detail.path("evaluation").path("feedback").asText());
+        assertEquals(first.path("updatedAt").asText(), detail.path("evaluation").path("updatedAt").asText());
+        JsonNode archivedDetail = ok(get(tokenA, MOBILE_ORIGIN, "/api/mobile/courses/" + c3 + "/tasks/" + t3));
+        assertEquals(third.path("score").asInt(), archivedDetail.path("evaluation").path("score").asInt());
+
+        // 他人反馈互不可见
+        JsonNode itemsB = ok(get(tokenB, MOBILE_ORIGIN, "/api/mobile/feedback/recent")).path("items");
+        assertEquals(1, itemsB.size(), itemsB.toString());
+        assertEquals("他人反馈B1", itemsB.get(0).path("feedback").asText());
+
+        // 退课后已发布评价立即不可见
+        JsonNode itemsCBefore = ok(get(tokenC, MOBILE_ORIGIN, "/api/mobile/feedback/recent")).path("items");
+        assertEquals(1, itemsCBefore.size());
+        assertEquals("反馈C5", itemsCBefore.get(0).path("feedback").asText());
+        HttpResponse<String> removed = send("DELETE", teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + c1 + "/members/" + studentC, null);
+        assertEquals(200, removed.statusCode(), removed.body());
+        JsonNode itemsCAfter = ok(get(tokenC, MOBILE_ORIGIN, "/api/mobile/feedback/recent")).path("items");
+        assertEquals(0, itemsCAfter.size(), itemsCAfter.toString());
+        assertEquals(403, get(tokenC, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + c1 + "/tasks/" + t5).statusCode());
+
+        // 无评价学生为空；教师会话/WEB 通道与无权限角色被拒绝
+        insertUser("20260104", "无反馈学生", "student", "ENABLED");
+        String tokenD = loginMobile("20260104");
+        JsonNode empty = ok(get(tokenD, MOBILE_ORIGIN, "/api/mobile/feedback/recent"));
+        assertTrue(empty.path("items").isArray());
+        assertEquals(0, empty.path("items").size());
+        assertEquals(403, get(teacherToken, WEB_ORIGIN, "/api/mobile/feedback/recent").statusCode());
+        try {
+            exec("DELETE FROM sys_role_permission rp USING sys_role r, sys_permission p "
+                    + "WHERE rp.role_id = r.id AND rp.permission_id = p.id "
+                    + "AND r.role_code = 'student' AND p.permission_code = 'course:task:query'");
+            // 新会话从数据库读取最新权限：撤销 course:task:query 后拒绝访问
+            String freshTokenA = loginMobile("20260101");
+            assertEquals(403, get(freshTokenA, MOBILE_ORIGIN, "/api/mobile/feedback/recent").statusCode());
+        } finally {
+            exec("INSERT INTO sys_role_permission (role_id, permission_id) "
+                    + "SELECT r.id, p.id FROM sys_role r, sys_permission p "
+                    + "WHERE r.role_code = 'student' AND p.permission_code = 'course:task:query' "
+                    + "ON CONFLICT DO NOTHING");
+        }
+    }
+
+    private long publishEvaluation(String teacherToken, long courseId, long taskId, long submissionId,
+                                   int score, String feedback) throws Exception {
+        JsonNode res = postJson(teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskId + "/submissions/" + submissionId + "/evaluations",
+                "{\"score\":" + score + ",\"feedback\":\"" + feedback + "\"}");
+        assertEquals(0, res.path("code").asInt(), res.toString());
+        return res.path("data").path("id").asLong();
+    }
+
     @Test
     void evaluationPublishAndCorrectionAuditFailureRollBack() throws Exception {
         insertUser("T90005", "回滚教师", "teacher", "ENABLED");

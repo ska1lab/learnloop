@@ -461,6 +461,133 @@ class AgentTaskPostgresTest {
     }
 
     @Test
+    void learningRecordsPointFilterKeepsOwnScopeAndValidatesPoint() throws Exception {
+        seedUser("lr_teacher", "Teacher", "teacher", "teacher");
+        long owner = seedUser("lr_owner", "Owner", "student", "student");
+        long peer = seedUser("lr_peer", "Peer", "student", "student");
+        String teacher = login(WEB_ORIGIN, "lr_teacher", "/api/web/auth/login");
+        String student = login(MOBILE_ORIGIN, "lr_owner", "/api/mobile/auth/login");
+        String other = login(MOBILE_ORIGIN, "lr_peer", "/api/mobile/auth/login");
+        long course = createOpenCourse(teacher, "Filter", "A", owner);
+        insertStudentMember(course, peer);
+        long second = createOpenCourse(teacher, "SecondFilter", "B", owner);
+        long point1 = createPoint(teacher, course, "同名知识点");
+        long point2 = createPoint(teacher, course, "其他知识点");
+        long pointArchived = createPoint(teacher, course, "已归档知识点");
+        long pointDeleted = createPoint(teacher, course, "已删除知识点");
+        long pointChapter = createPoint(teacher, course, "章节节点");
+        long pointOther = createPoint(teacher, second, "同名知识点");
+        String path = "/api/mobile/courses/" + course + "/learning-records";
+        String path2 = "/api/mobile/courses/" + second + "/learning-records";
+
+        okData(send(student, MOBILE_ORIGIN, "POST", path,
+                "{\"type\":\"NOTE\",\"title\":\"P1笔记\",\"body\":\"正文一\",\"pointId\":" + point1 + "}", Map.of()));
+        okData(send(student, MOBILE_ORIGIN, "POST", path,
+                "{\"type\":\"MISTAKE\",\"title\":\"P1错题\",\"body\":\"错题正文\",\"wrongAnswer\":\"错误答案\",\"analysis\":\"分析\",\"pointId\":"
+                        + point1 + "}", Map.of()));
+        okData(send(student, MOBILE_ORIGIN, "POST", path,
+                "{\"type\":\"NOTE\",\"title\":\"P2笔记\",\"body\":\"正文二\",\"pointId\":" + point2 + "}", Map.of()));
+        okData(send(student, MOBILE_ORIGIN, "POST", path,
+                "{\"type\":\"NOTE\",\"title\":\"无点笔记\",\"body\":\"无点正文\"}", Map.of()));
+        okData(send(student, MOBILE_ORIGIN, "POST", path2,
+                "{\"type\":\"NOTE\",\"title\":\"他课笔记\",\"body\":\"他课正文\",\"pointId\":" + pointOther + "}", Map.of()));
+        okData(send(other, MOBILE_ORIGIN, "POST", path,
+                "{\"type\":\"NOTE\",\"title\":\"同伴笔记\",\"body\":\"同伴正文\",\"pointId\":" + point1 + "}", Map.of()));
+        okData(send(student, MOBILE_ORIGIN, "POST", path,
+                "{\"type\":\"NOTE\",\"title\":\"归档点笔记\",\"body\":\"归档点正文\",\"pointId\":" + pointArchived + "}", Map.of()));
+        okData(send(student, MOBILE_ORIGIN, "POST", path,
+                "{\"type\":\"NOTE\",\"title\":\"删除点笔记\",\"body\":\"删除点正文\",\"pointId\":" + pointDeleted + "}", Map.of()));
+        okData(send(student, MOBILE_ORIGIN, "POST", path,
+                "{\"type\":\"NOTE\",\"title\":\"章节点笔记\",\"body\":\"章节点正文\",\"pointId\":" + pointChapter + "}", Map.of()));
+        assertEquals(1, exec("UPDATE knowledge_point SET status='ARCHIVED' WHERE id=" + pointArchived));
+        assertEquals(1, exec("UPDATE knowledge_point SET deleted=TRUE WHERE id=" + pointDeleted));
+        assertEquals(1, exec("UPDATE knowledge_point SET node_type='CHAPTER', learning_objective=NULL, difficulty=NULL, "
+                + "estimated_minutes=NULL, is_key_point=FALSE, status='ACTIVE' WHERE id=" + pointChapter));
+
+        // 缺省行为不变：本人本课全部记录，不含同伴与他课
+        JsonNode all = okData(send(student, MOBILE_ORIGIN, "GET", path, null, Map.of()));
+        assertFalse(all.path("readOnly").asBoolean());
+        assertEquals(7, all.path("items").size(), all.toString());
+        assertFalse(all.toString().contains("同伴笔记"));
+        assertFalse(all.toString().contains("他课笔记"));
+
+        // 仅返回本人 + 本课 + 知识点匹配记录，NOTE/MISTAKE 均保留
+        JsonNode filtered = okData(send(student, MOBILE_ORIGIN, "GET", path + "?pointId=" + point1, null, Map.of()));
+        assertEquals(2, filtered.path("items").size(), filtered.toString());
+        List<String> titles = new ArrayList<>();
+        for (JsonNode item : filtered.path("items")) {
+            titles.add(item.path("title").asString());
+        }
+        assertTrue(titles.contains("P1笔记"));
+        assertTrue(titles.contains("P1错题"));
+        assertFalse(filtered.toString().contains("P2笔记"));
+        assertFalse(filtered.toString().contains("无点笔记"));
+        assertFalse(filtered.toString().contains("同伴笔记"));
+        // 同名知识点跨课程按课程隔离
+        JsonNode otherFiltered = okData(send(student, MOBILE_ORIGIN, "GET", path2 + "?pointId=" + pointOther, null, Map.of()));
+        assertEquals(1, otherFiltered.path("items").size());
+        assertEquals("他课笔记", otherFiltered.path("items").get(0).path("title").asString());
+
+        // 列表筛选只读校验不得对知识点行加锁：持有点行 FOR UPDATE 时 GET 仍应立即返回
+        try (Connection rowLock = jdbc()) {
+            rowLock.setAutoCommit(false);
+            try (PreparedStatement lockPoint = rowLock.prepareStatement(
+                    "SELECT id FROM knowledge_point WHERE id = ? FOR UPDATE")) {
+                lockPoint.setLong(1, point1);
+                try (ResultSet rs = lockPoint.executeQuery()) {
+                    assertTrue(rs.next());
+                }
+            }
+            ExecutorService probe = Executors.newSingleThreadExecutor();
+            try {
+                Future<HttpResponse<byte[]>> pending = probe.submit(
+                        () -> send(student, MOBILE_ORIGIN, "GET", path + "?pointId=" + point1, null, Map.of()));
+                JsonNode nonBlocking = okData(pending.get(5, TimeUnit.SECONDS));
+                assertEquals(2, nonBlocking.path("items").size(), nonBlocking.toString());
+            } finally {
+                rowLock.rollback();
+                probe.shutdownNow();
+            }
+        }
+
+        // 跨课知识点/不存在知识点 -> 403 + COURSE_ACCESS_DENIED 审计；无课权限账号先被课程授权拦截
+        int auditBefore = queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type='COURSE_ACCESS_DENIED'");
+        HttpResponse<byte[]> cross = send(student, MOBILE_ORIGIN, "GET", path + "?pointId=" + pointOther, null, Map.of());
+        assertEquals(403, cross.statusCode(), new String(cross.body(), StandardCharsets.UTF_8));
+        assertNotEquals(0, json(cross).path("code").asInt());
+        assertFalse(new String(cross.body(), StandardCharsets.UTF_8).contains("P1笔记"));
+        HttpResponse<byte[]> missing = send(student, MOBILE_ORIGIN, "GET", path + "?pointId=999999999", null, Map.of());
+        assertEquals(403, missing.statusCode(), new String(missing.body(), StandardCharsets.UTF_8));
+        assertFalse(new String(missing.body(), StandardCharsets.UTF_8).contains("P1笔记"));
+        HttpResponse<byte[]> outsider = send(other, MOBILE_ORIGIN, "GET", path2 + "?pointId=" + pointOther, null, Map.of());
+        assertEquals(403, outsider.statusCode(), new String(outsider.body(), StandardCharsets.UTF_8));
+        assertTrue(queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type='COURSE_ACCESS_DENIED'") >= auditBefore + 3);
+
+        // 归档/删除/非 POINT/格式非法 -> 既有 400 文案，且不泄露记录
+        for (String raw : List.of(String.valueOf(pointArchived), String.valueOf(pointDeleted),
+                String.valueOf(pointChapter), "abc", "0", "-1", "")) {
+            HttpResponse<byte[]> bad = send(student, MOBILE_ORIGIN, "GET", path + "?pointId=" + raw, null, Map.of());
+            String body = new String(bad.body(), StandardCharsets.UTF_8);
+            assertEquals(200, bad.statusCode(), "pointId=" + raw + " body=" + body);
+            assertEquals(400, json(bad).path("code").asInt());
+            assertEquals("请选择有效的本课知识点", json(bad).path("msg").asString());
+            assertFalse(body.contains("笔记"));
+        }
+
+        // 归档课程仍可只读查看与按知识点筛选
+        JsonNode secondDetail = okData(send(teacher, WEB_ORIGIN, "GET", "/api/web/courses/" + second, null, Map.of()));
+        assertOk(send(teacher, WEB_ORIGIN, "POST", "/api/web/courses/" + second + "/archive",
+                "{\"version\":" + secondDetail.path("version").asInt() + "}", Map.of()));
+        JsonNode archivedAll = okData(send(student, MOBILE_ORIGIN, "GET", path2, null, Map.of()));
+        assertTrue(archivedAll.path("readOnly").asBoolean());
+        assertEquals(1, archivedAll.path("items").size());
+        JsonNode archivedFiltered = okData(send(student, MOBILE_ORIGIN, "GET", path2 + "?pointId=" + pointOther, null, Map.of()));
+        assertTrue(archivedFiltered.path("readOnly").asBoolean());
+        assertEquals(1, archivedFiltered.path("items").size());
+        assertEquals("他课笔记", archivedFiltered.path("items").get(0).path("title").asString());
+    }
+
+    @Test
     void learningRecordsNoteDecisionsKeepOriginal() throws Exception {
         seedUser("lr_admin", "Admin", "admin", "admin");
         seedUser("lr_teacher", "Teacher", "teacher", "teacher");

@@ -24,6 +24,9 @@ const authStore = useAuthStore()
 const canAskQuestion = computed(() =>
   (authStore.user?.permissions ?? []).includes('course:qa:ask'),
 )
+const canManageRecords = computed(() =>
+  (authStore.user?.permissions ?? []).includes('course:record:manage'),
+)
 const courseId = ref('')
 const pointId = ref('')
 
@@ -59,6 +62,14 @@ function askAboutKnowledge() {
     return
   uni.navigateTo({
     url: `/pages/qa/chat?courseId=${encodeURIComponent(courseId.value)}&scopeType=KNOWLEDGE_POINT&knowledgePointId=${encodeURIComponent(pointId.value)}&knowledgePointName=${encodeURIComponent(current.name)}&fresh=1`,
+  })
+}
+
+function openRecords() {
+  if (!courseId.value || !pointId.value || !canManageRecords.value)
+    return
+  uni.navigateTo({
+    url: `/pages/course/learning-records?courseId=${encodeURIComponent(courseId.value)}&pointId=${encodeURIComponent(pointId.value)}`,
   })
 }
 
@@ -162,6 +173,7 @@ useCoursePage('pointId', (course, point) => {
       <view
         v-if="detail.readOnly"
         class="mb-3 rounded-12px bg-[#eef2f0] px-4 py-2.5 text-12px text-[#5a6663]"
+        data-testid="archived-readonly"
       >
         该课程已归档，当前处于只读状态。
       </view>
@@ -201,6 +213,14 @@ useCoursePage('pointId', (course, point) => {
           @click="askAboutKnowledge"
         >
           针对本知识点提问
+        </button>
+        <button
+          v-if="canManageRecords"
+          class="m-0 mt-2.5 h-38px w-full border border-[#1f5e5b] rounded-10px bg-white text-13px text-[#1f5e5b] font-500"
+          data-testid="knowledge-records-btn"
+          @click="openRecords"
+        >
+          查看本知识点学习记录
         </button>
       </view>
 

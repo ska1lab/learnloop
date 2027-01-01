@@ -267,6 +267,7 @@ onBeforeUnmount(() => {
           variant="outline"
           size="sm"
           :disabled="loading"
+          data-testid="dashboard-refresh-btn"
           @click="loadOverview"
         >
           <RefreshCw :class="loading ? 'animate-spin' : ''" />
@@ -427,6 +428,109 @@ onBeforeUnmount(() => {
             <span class="text-[11px] text-muted-foreground">{{ card.hint }}</span>
           </CardContent>
         </Card>
+      </section>
+
+      <!-- Pending Grading -->
+      <section v-if="overview" class="flex flex-col gap-3" data-testid="pending-grading-section">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <ClipboardList class="size-4 text-primary" aria-hidden="true" />
+            <h2 class="text-base font-semibold tracking-tight text-foreground">待批改作业</h2>
+            <Badge
+              v-if="overview.capabilities.gradingReady && overview.pendingGradingCount !== null"
+              :variant="overview.pendingGradingCount > 0 ? 'destructive' : 'outline'"
+              class="px-1.5 py-0 text-[11px]"
+            >
+              待批改 {{ overview.pendingGradingCount }}
+            </Badge>
+          </div>
+          <span
+            v-if="overview.capabilities.gradingReady && overview.pendingGradingCount !== null"
+            class="text-xs text-muted-foreground"
+          >
+            共 {{ overview.pendingGradingTasks.length }} 项任务
+          </span>
+        </div>
+
+        <Card
+          v-if="!overview.capabilities.gradingReady"
+          data-testid="pending-grading-no-permission"
+        >
+          <CardContent class="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
+            <p class="text-sm font-medium text-muted-foreground">当前账号暂无批改权限</p>
+            <p class="text-xs text-muted-foreground">
+              缺少作业批改权限，无法查看待批改作业数量；如需批改请联系课程负责人或管理员授权。
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card
+          v-else-if="overview.pendingGradingCount === null"
+          data-testid="pending-grading-unavailable"
+        >
+          <CardContent class="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
+            <p class="text-sm font-medium text-muted-foreground">待批改数量暂不可用</p>
+            <p class="text-xs text-muted-foreground">请稍后点击刷新重新加载工作台概览。</p>
+          </CardContent>
+        </Card>
+
+        <Card v-else-if="overview.pendingGradingCount === 0" data-testid="pending-grading-empty">
+          <CardContent class="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
+            <p class="text-sm font-medium text-muted-foreground">暂无待批改作业</p>
+            <p class="text-xs text-muted-foreground">
+              进行中课程已发布的作业任务中，没有待评价的学生提交。
+            </p>
+          </CardContent>
+        </Card>
+
+        <div
+          v-else
+          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          data-testid="pending-grading-list"
+        >
+          <RouterLink
+            v-for="item in overview.pendingGradingTasks"
+            :key="`${item.courseId}-${item.taskId}`"
+            :to="{
+              name: ROUTE_NAMES.courseTaskEdit,
+              params: { courseId: item.courseId, taskId: item.taskId },
+              query: { grading: '1' },
+            }"
+            :data-testid="`pending-grading-task-${item.taskId}`"
+            class="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <Badge variant="destructive" class="px-1.5 py-0 text-[11px]">
+                {{ item.pendingCount }} 份待批改
+              </Badge>
+              <span class="line-clamp-1 text-[11px] text-muted-foreground">
+                {{ item.courseName }}
+              </span>
+            </div>
+            <h3 class="line-clamp-2 text-sm font-semibold text-foreground">
+              {{ item.title || '未命名任务' }}
+            </h3>
+            <p class="line-clamp-1 text-xs text-muted-foreground">
+              {{ item.className }}
+              <template v-if="item.taskType">
+                · {{ formatTaskType(item.taskType as CourseTaskType | null) }}
+              </template>
+            </p>
+            <div
+              class="mt-auto flex items-center justify-between gap-2 text-xs text-muted-foreground"
+            >
+              <span v-if="item.dueAt" class="inline-flex items-center gap-1.5">
+                <CalendarClock class="size-3.5 shrink-0" aria-hidden="true" />
+                截止 {{ formatUtcToBeijingMinute(item.dueAt) }}
+              </span>
+              <span v-else class="text-[11px]">未设置截止时间</span>
+              <span class="inline-flex items-center gap-1 text-primary">
+                进入批改
+                <ArrowRight class="size-3.5" aria-hidden="true" />
+              </span>
+            </div>
+          </RouterLink>
+        </div>
       </section>
 
       <!-- Recent Courses -->

@@ -22,6 +22,21 @@ vi.mock('@/api/courseKnowledge', () => ({
   fetchKnowledgeTreeApi: vi.fn(),
 }))
 
+vi.mock('@/components/courses/TaskGradingSheet.vue', () => ({
+  default: {
+    name: 'TaskGradingSheet',
+    props: {
+      open: Boolean,
+      courseId: String,
+      taskId: String,
+      initialStatus: { type: String, default: '' },
+    },
+    emits: ['update:open'],
+    template:
+      '<div data-testid="grading-sheet-stub" :data-open="String(open)" :data-task-id="taskId" :data-initial-status="initialStatus"><button type="button" data-testid="grading-sheet-close-stub" @click="$emit(\'update:open\', false)">关闭</button></div>',
+  },
+}))
+
 const publishedDetail: CourseTaskDetail = {
   id: '100',
   courseId: '10',
@@ -145,7 +160,7 @@ describe('CourseTaskEditorView', () => {
     container.remove()
   })
 
-  async function mountEditor() {
+  async function mountEditor(query?: Record<string, string>) {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -166,16 +181,18 @@ describe('CourseTaskEditorView', () => {
         },
       ],
     })
+    app = createApp({ template: '<router-view />' })
+    app.use(pinia)
+    app.use(router)
     await router.push({
       name: ROUTE_NAMES.courseTaskEdit,
       params: { courseId: '10', taskId: '100' },
+      query,
     })
     await router.isReady()
-    app = createApp(CourseTaskEditorView)
-    app.use(pinia)
-    app.use(router)
     app.mount(container)
     await flushAsync()
+    return { router }
   }
 
   it('freezes published fields, rejects shorter/cleared due date and PATCHes only whitelist fields', async () => {
@@ -313,6 +330,107 @@ describe('CourseTaskEditorView', () => {
     expect(modeSelect.value).toBe('SUBMISSION')
     expect(modeSelect.disabled).toBe(true)
     expect(container.querySelector('[data-testid="editor-grading-btn"]')).not.toBeNull()
+  })
+
+  it('auto-opens grading sheet from grading query when permitted and strips query', async () => {
+    const auth = useAuthStore()
+    auth.user = {
+      ...auth.user!,
+      permissions: [
+        'course:task:list',
+        'course:task:update',
+        'course:task:create',
+        'course:task:grade',
+      ],
+    }
+    vi.mocked(fetchCourseTaskDetailApi).mockResolvedValue({
+      ...publishedDetail,
+      completionMode: 'SUBMISSION',
+    })
+    const { router } = await mountEditor({ grading: '1' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flushAsync()
+
+    const stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub).not.toBeNull()
+    expect(stub?.getAttribute('data-open')).toBe('true')
+    expect(stub?.getAttribute('data-task-id')).toBe('100')
+    expect(stub?.getAttribute('data-initial-status')).toBe('SUBMITTED')
+    expect(router.currentRoute.value.query.grading).toBeUndefined()
+  })
+
+  it('opens manual grading with the all-status default and resets after closing the pending-grading entry', async () => {
+    const auth = useAuthStore()
+    auth.user = {
+      ...auth.user!,
+      permissions: [
+        'course:task:list',
+        'course:task:update',
+        'course:task:create',
+        'course:task:grade',
+      ],
+    }
+    vi.mocked(fetchCourseTaskDetailApi).mockResolvedValue({
+      ...publishedDetail,
+      completionMode: 'SUBMISSION',
+    })
+    await mountEditor({ grading: '1' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flushAsync()
+
+    let stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub?.getAttribute('data-open')).toBe('true')
+    expect(stub?.getAttribute('data-initial-status')).toBe('SUBMITTED')
+
+    ;(
+      container.querySelector('[data-testid="grading-sheet-close-stub"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub?.getAttribute('data-open')).toBe('false')
+
+    ;(container.querySelector('[data-testid="editor-grading-btn"]') as HTMLButtonElement).click()
+    await flushAsync()
+    stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub?.getAttribute('data-open')).toBe('true')
+    expect(stub?.getAttribute('data-initial-status')).toBe('')
+  })
+
+  it('ignores grading query when teacher lacks grade permission and keeps query', async () => {
+    vi.mocked(fetchCourseTaskDetailApi).mockResolvedValue({
+      ...publishedDetail,
+      completionMode: 'SUBMISSION',
+    })
+    const { router } = await mountEditor({ grading: '1' })
+
+    const stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub).not.toBeNull()
+    expect(stub?.getAttribute('data-open')).toBe('false')
+    expect(stub?.getAttribute('data-initial-status')).toBe('')
+    expect(router.currentRoute.value.query.grading).toBe('1')
+  })
+
+  it('does not auto-open grading sheet for non-submission task query', async () => {
+    const auth = useAuthStore()
+    auth.user = {
+      ...auth.user!,
+      permissions: [
+        'course:task:list',
+        'course:task:update',
+        'course:task:create',
+        'course:task:grade',
+      ],
+    }
+    vi.mocked(fetchCourseTaskDetailApi).mockResolvedValue({
+      ...publishedDetail,
+      completionMode: 'SELF_MARK',
+    })
+    const { router } = await mountEditor({ grading: '1' })
+
+    const stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub).not.toBeNull()
+    expect(stub?.getAttribute('data-open')).toBe('false')
+    expect(router.currentRoute.value.query.grading).toBe('1')
   })
 
   it('renders withdrawn task read-only with withdrawn time and no save button', async () => {

@@ -166,19 +166,66 @@ describe('TaskGradingSheet', () => {
     document.body.innerHTML = ''
   })
 
-  async function mountSheet() {
+  async function mountSheet(
+    options: { initialStatus?: '' | 'UNSUBMITTED' | 'SUBMITTED' | 'EVALUATED' } = {},
+  ) {
     vi.mocked(fetchTaskSubmissionsApi).mockResolvedValue(pageData)
     vi.mocked(fetchTaskSubmissionDetailApi).mockResolvedValue(detailData)
     app = createApp(TaskGradingSheet, {
       open: true,
       courseId: '10',
       taskId: '20',
+      initialStatus: options.initialStatus ?? '',
       'onUpdate:open': () => {},
     })
     app.use(pinia)
     app.mount(container)
     await flushAsync()
   }
+
+  it('starts with the provided initial status filter and allows switching to another status', async () => {
+    await mountSheet({ initialStatus: 'SUBMITTED' })
+
+    expect(fetchTaskSubmissionsApi).toHaveBeenCalledTimes(1)
+    expect(fetchTaskSubmissionsApi).toHaveBeenCalledWith('10', '20', {
+      pageNo: 1,
+      pageSize: 10,
+      status: 'SUBMITTED',
+    })
+    expect(document.body.querySelector('[data-testid="grading-counts"]')?.textContent).toContain(
+      '已提交 1',
+    )
+    const submittedTab = document.body.querySelector(
+      '[data-testid="grading-filter-SUBMITTED"]',
+    ) as HTMLButtonElement
+    const allTab = document.body.querySelector(
+      '[data-testid="grading-filter-ALL"]',
+    ) as HTMLButtonElement
+    const evaluatedTab = document.body.querySelector(
+      '[data-testid="grading-filter-EVALUATED"]',
+    ) as HTMLButtonElement
+    expect(submittedTab.className).toContain('bg-primary')
+    expect(allTab.className).not.toContain('bg-primary')
+    expect(evaluatedTab.className).not.toContain('bg-primary')
+
+    vi.mocked(fetchTaskSubmissionsApi).mockClear()
+    evaluatedTab.click()
+    await flushAsync()
+
+    expect(fetchTaskSubmissionsApi).toHaveBeenCalledWith('10', '20', {
+      pageNo: 1,
+      pageSize: 10,
+      status: 'EVALUATED',
+    })
+    const activeEvaluated = document.body.querySelector(
+      '[data-testid="grading-filter-EVALUATED"]',
+    ) as HTMLButtonElement
+    const inactiveSubmitted = document.body.querySelector(
+      '[data-testid="grading-filter-SUBMITTED"]',
+    ) as HTMLButtonElement
+    expect(activeEvaluated.className).toContain('bg-primary')
+    expect(inactiveSubmitted.className).not.toContain('bg-primary')
+  })
 
   it('lists submissions, validates manual score bounds and supports publish then correction', async () => {
     vi.mocked(publishTaskEvaluationApi).mockResolvedValue({
@@ -207,6 +254,10 @@ describe('TaskGradingSheet', () => {
       pageSize: 10,
       status: '',
     })
+    expect(
+      (document.body.querySelector('[data-testid="grading-filter-ALL"]') as HTMLButtonElement)
+        .className,
+    ).toContain('bg-primary')
     expect(document.body.textContent).toContain('未提交 1')
     expect(document.body.textContent).toContain('学生甲')
 

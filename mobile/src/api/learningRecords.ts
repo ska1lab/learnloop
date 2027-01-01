@@ -34,7 +34,11 @@ export type RecordSummary = Pick<LearningRecord, 'id' | 'type' | 'title' | 'body
 export function learningRecords(courseId: string) {
   const base = `/api/mobile/courses/${encodeURIComponent(courseId)}/learning-records`
   return {
-    list: () => http<{ items: RecordSummary[], readOnly: boolean }>({ url: base, method: 'GET' }),
+    list: (pointId?: string) => http<{ items: RecordSummary[], readOnly: boolean }>({
+      url: base,
+      method: 'GET',
+      ...(pointId !== undefined ? { query: { pointId } } : {}),
+    }),
     get: (id: string) => http<LearningRecord>({ url: `${base}/${id}`, method: 'GET' }),
     save(form: RecordForm, current?: LearningRecord) {
       const { type, title, body, pointId, wrongAnswer, analysis } = form
