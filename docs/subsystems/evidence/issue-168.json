@@ -64,7 +64,7 @@
       "mobileEnv": {
         "VITE_APP_PORT": "19005",
         "VITE_APP_PROXY_ENABLE": "true",
-        "VITE_APP_PROXY_TARGET": "http://127.0.0.1:18090"
+        "VITE_API_PROXY_TARGET": "http://127.0.0.1:18090"
       },
       "storageDirs": "%TEMP%\\learnloop-168-e2e\\storage\\materials 与 avatars",
       "smokeIsolation": "scripts/smoke-jar.ps1 自建临时库 learnloop_smoke_*、使用端口 18084–18086 与 Redis DB 15，结束后删除临时库",
@@ -239,7 +239,7 @@
         ],
         "students": [
           "2023001001（同时属于 C1 与 C2）",
-          "2023001002（仅属于 C1）"
+          "2023001002（属于 C1 与 C3、不在 C2）"
         ],
         "realLoginCheck": "演示管理员/教师经 Web 真实登录、学生经 Mobile H5 真实登录均成功；令牌未写入证据。"
       },
@@ -254,7 +254,7 @@
           "code": "LL-DEMO-C2",
           "owner": "T10003"
         },
-        "isolation": "2023001001 在 C1/C2 均为有效成员；2023001002 仅在 C1；无跨课成员关系。"
+        "isolation": "2023001001 在 C1/C2 均为有效成员；2023001002 在 C1 与 C3、不在 C2；跨课访问按成员关系逐课校验。"
       },
       "materials": {
         "C1": {
@@ -286,7 +286,7 @@
         "refusal": "与课程资料无关问题：COMPLETED/INSUFFICIENT_EVIDENCE，返回标准拒答，citations=0，DB 证据为空，CHAT 调用增量=0。",
         "postMergeReverification": "合入 #176 后重跑 C1/C2 问答与拒答，结果与上述一致，attempts=1。"
       },
-      "authorizationBoundaries": "C1-only 学生访问 C2 会话 POST/GET 403；C1 教师访问 C2 资料/课程 403；管理员 demo_admin 访问 C1 教学资料/分析 403；无受限数据返回。"
+      "authorizationBoundaries": "非 C2 成员学生 2023001002（属于 C1 与 C3）访问 C2 会话 POST/GET 403；C1 教师访问 C2 资料/课程 403；管理员 demo_admin 访问 C1 教学资料/分析 403；无受限数据返回。"
     },
     "smokeJar": {
       "result": "PASS",
@@ -611,7 +611,7 @@
           {
             "id": "sanitized_demo_courses_and_members",
             "passed": true,
-            "detail": "C1 id=1, C2 id=2; shared student 2023001001 active in both; 2023001002 active only in C1 (C2 member rows=0)"
+            "detail": "C1 id=1, C2 id=2; shared student 2023001001 active in both; 2023001002 active in C1 and C3 (not in C2; C2 member rows=0)"
           },
           {
             "id": "admin_denied_course_teaching_data",
@@ -651,7 +651,7 @@
           {
             "id": "cross_course_api_denied",
             "passed": true,
-            "detail": "C1-only student POST C2 conversation -> HTTP 403 (code=403); C1 teacher GET C2 materials -> HTTP 403; C1 teacher GET C2 detail -> HTTP 403; no data returned"
+            "detail": "非 C2 成员学生 2023001002（属于 C1 与 C3）POST C2 conversation -> HTTP 403 (code=403); C1 teacher GET C2 materials -> HTTP 403; C1 teacher GET C2 detail -> HTTP 403; no data returned"
           }
         ]
       },
@@ -697,7 +697,7 @@
           {
             "id": "cross_course_and_admin_denied",
             "status": "PASS",
-            "detail": "C1-only student POST C2 conversation HTTP 403, GET C2 conversations HTTP 403; C1 teacher GET C2 materials HTTP 403, GET C2 course HTTP 403; admin GET C1 materials HTTP 403"
+            "detail": "非 C2 成员学生 2023001002（属于 C1 与 C3）POST C2 conversation HTTP 403, GET C2 conversations HTTP 403; C1 teacher GET C2 materials HTTP 403, GET C2 course HTTP 403; admin GET C1 materials HTTP 403"
           },
           {
             "id": "admin_sees_keyless_local_models_without_secrets",

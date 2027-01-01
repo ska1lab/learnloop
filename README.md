@@ -190,7 +190,7 @@ docker compose up -d
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `web/` | Axios 请求基础地址；留空时走 Vite 开发代理 `/api -> http://127.0.0.1:8080` |
 | `VITE_APP_PORT` | `mobile/` | H5 开发服务端口（默认 `9000`）；隔离验收可使用独立端口 |
-| `VITE_APP_PROXY_ENABLE` / `VITE_APP_PROXY_TARGET` | `mobile/` | H5 开发态是否启用 `/api` 代理与目标后端（默认 `http://127.0.0.1:8080`） |
+| `VITE_APP_PROXY_ENABLE` / `VITE_API_PROXY_TARGET` | `mobile/` | H5 开发态是否启用 `/api` 代理与目标后端（默认 `http://127.0.0.1:8080`） |
 | `VITE_SERVER_BASEURL` | `mobile/` | 关闭代理或非 H5 端时的后端基础地址 |
 | `VITE_APP_TITLE` / `VITE_APP_PROXY_PREFIX` / `VITE_DELETE_CONSOLE` / `VITE_SHOW_SOURCEMAP` | `mobile/` | 标题、代理前缀与构建开关 |
 
@@ -279,7 +279,7 @@ java -jar backend\learnloop-admin\target\learnloop-admin-1.0.0-SNAPSHOT.jar --se
 
 1. 以管理员登录 Web（`/login`），进入 `/system/ai-models`，分别创建并按“测试 → 激活”流程启用 Embedding 与 Chat 配置（字段见上节“模型配置与本地演示模型”）。无主密钥时请使用 `CLEAR` 免密配置；`REPLACE + apiKey` 预期返回业务码 `300306` 且不落库。
 2. 教师账号准备两门隔离课程资料：本次 6A 使用演示数据自带 `LL-DEMO-C1`（C1，负责教师 `T10001`）与 `LL-DEMO-C2`（C2，负责教师 `T10003`），分别上传**同名但内容不同**的脱敏资料（如 `[168脱敏] 数据库原理隔离演示资料`），将可见性设为全课程并等待索引完成。预期两条 `rag_index_job` 为 `SUCCEEDED`，两门课各自产生 2560 维 `rag_chunk_embedding`，且 `material_id` 不同。
-3. 真实登录验证：管理员 `demo_admin`（不应能访问 C1/C2 教学数据）；教师 `T10001`/`T10003`；学生 `2023001001`（同时属于 C1 与 C2）与 `2023001002`（仅属于 C1）。演示密码由部署时的 `LEARNLOOP_DEMO_PASSWORD` 指定，无默认密码，禁止写入仓库或证据。演示数据中的其他账号与课程（含归档课程 C4）以实际演示初始化结果为准。
+3. 真实登录验证：管理员 `demo_admin`（不应能访问 C1/C2 教学数据）；教师 `T10001`/`T10003`；学生 `2023001001`（同时属于 C1 与 C2）与 `2023001002`（属于 C1 与 C3、不在 C2）。演示密码由部署时的 `LEARNLOOP_DEMO_PASSWORD` 指定，无默认密码，禁止写入仓库或证据。演示数据中的其他账号与课程（含归档课程 C4）以实际演示初始化结果为准。
 4. 学生登录 Mobile H5（`/pages/qa/chat?courseId=1` 与 `?courseId=2`）：分别提出可由本课资料回答的问题，核对回答只包含本课标记、引用按钮指向本课资料，引用原文显示资料名、当前位置与原文片段；提出与资料无关的问题，预期返回 `当前课程资料依据不足`、不产生引用、不调用 Chat 模型。
 
 ### 6. 启动 Web 与 Mobile H5
@@ -382,10 +382,6 @@ cd mobile
 pnpm install
 
 # 2. 启动 H5 开发服务（独立终端；默认 http://localhost:9000，代理 /api -> http://127.0.0.1:8080）
-#    隔离验收可覆盖 VITE_APP_PORT / VITE_APP_PROXY_ENABLE / VITE_API_PROXY_TARGET
-$env:VITE_APP_PORT = '19005'
-$env:VITE_APP_PROXY_ENABLE = 'true'
-$env:VITE_API_PROXY_TARGET = 'http://127.0.0.1:18090'
 pnpm dev:h5
 
 # 3. H5 生产构建（首次检出代码后须先执行一次以生成 src/types/*.d.ts、src/pages.json 与 src/manifest.json）
@@ -397,6 +393,15 @@ pnpm lint
 
 # 5. 单元测试（H5）
 pnpm test:run
+```
+
+**隔离验收可选覆盖**（仅当后端运行在 `http://127.0.0.1:18090` 时使用；若后端为默认 `8080`，不要设置以下变量，避免误连）：
+
+```powershell
+$env:VITE_APP_PORT = '19005'
+$env:VITE_APP_PROXY_ENABLE = 'true'
+$env:VITE_API_PROXY_TARGET = 'http://127.0.0.1:18090'
+pnpm dev:h5
 ```
 
 > **真实认证说明**：后端已实现 `/api/mobile/auth/{login,refresh,logout,logout-all,me,change-required-password,cancel-password-change}`。学生端已随 **#53** 移除全部本地预览登录与 `VITE_ENABLE_DEV_AUTH`，启动时无条件清理遗留的 `learnloop_mobile_access_token` 与 `learnloop_mobile_user`，仅使用内存态访问令牌与 HttpOnly Refresh Cookie 真实认证。
