@@ -17,7 +17,7 @@
 ## 在线问答流程
 
 1. **检索前授权**。校验操作权限和目标课程的有效成员资格，计算当前可见范围。
-2. **受控检索**。按[精确检索规则](../adr/0007-custom-pgvector-table-over-spring-ai-vectorstore.md)在 SQL 中强制限定课程、成员、资料、可见性、当前就绪版本、切片集合与向量空间。
+2. **受控检索**。按[精确检索规则](../adr/0007-custom-pgvector-table-over-spring-ai-vectorstore.md)在 SQL 中强制限定课程、成员、资料、可见性、当前就绪版本、切片集合与向量空间；内层仅投影标识与一次余弦距离取有序 Top-K，再按切片主键回连输出引用字段（#176，等价性与隔离证据见 [issue-176.json](evidence/issue-176.json)）。
 3. **检索后复核**。再次校验命中切片对应资料仍有效且当前用户有权访问。使用前文时同时复核[历史证据依赖](../adr/0009-atomic-material-version-switch-and-masked-historical-citations.md)。
 4. **拒答判定**。检索正常但无合格命中时直接返回“当前课程资料依据不足”，跳过对话模型。无可用资料、索引待重建及调用异常分别提示。
 5. **生成与引用映射**。按本轮编号生成回答，[校验引用并复核全部证据](../adr/0017-validate-citations-before-answer-delivery.md)后一次性交付。服务端映射引用序号、资料标识、资料名、版本、原文位置和片段。

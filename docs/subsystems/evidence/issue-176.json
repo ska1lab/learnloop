@@ -1,0 +1,659 @@
+{
+  "issue": 176,
+  "parentIssue": 149,
+  "stage": "M5.5A / 5A",
+  "title": "优化 J03 课程检索性能并复核召回与权限隔离",
+  "date": "2027-01-01",
+  "branch": "issue-176-slot-1",
+  "baseCommit": "7974277539c3dbc35f91c8f114c06a773d0461dc",
+  "status": "delivered-verified-with-historical-j03-gap",
+  "summary": "在保留课程级权限过滤与精确余弦检索语义的前提下，将 searchTopK 改为内层窄行有序 Top-K 后按主键回连引用列，并交付排序/单次距离计算/隔离集成测试。30 个 guard 场景 30/30 通过，全部 30 个查询的有序 Top-12 与引用字段逐字节一致，34 项跨课/撤权/教师专用/状态隔离基线对照全部一致。本机当前页缓存状态下原流程候选 P95 为 513.33–518.35 ms（低于 1,500 ms），但同环境基线 P95 也仅 443.31–781.74 ms，未复现 #157 4E 的 2,761.76 ms；生产完整投影查询的配对热态 P50/P95 由 538.43/550.18 ms 降至 401.70/408.59 ms（约 -25%），缓冲区命中 599,243→349,274。保留 #157 4E 历史未达标记录，不改写为达标。",
+  "scope": {
+    "productionCodeChanged": [
+      "backend/learnloop-system/src/main/resources/mapper/ai/retrieval/RetrievalMapper.xml (仅 searchTopK)"
+    ],
+    "testsAdded": [
+      "backend/learnloop-admin/src/test/java/cn/learnloop/web/RetrievalOrderingPostgresTest.java"
+    ],
+    "migrationsChanged": false,
+    "indexStrategyOrApproximateSearchChanged": false,
+    "precisionOrModelChanged": false,
+    "webOrMobileChanged": false,
+    "configFilesChanged": false,
+    "sharedContainerChanged": false
+  },
+  "environment": {
+    "postgres": {
+      "version": "17.12 (Debian 17.12-1.pgdg13+1)",
+      "vector": "1.0.0",
+      "shared_buffers": "128MB (16384 x 8kB)",
+      "effective_cache_size": "4GB (524288 x 8kB)",
+      "work_mem": "4MB (4096 kB)",
+      "maintenance_work_mem": "64MB",
+      "random_page_cost": 4,
+      "seq_page_cost": 1,
+      "jit": "on",
+      "jit_above_cost": 100000,
+      "max_parallel_workers": 8,
+      "max_parallel_workers_per_gather": 2,
+      "effective_io_concurrency": 1,
+      "checkpoint_completion_target": 0.9,
+      "temp_buffers": "8MB",
+      "fsync": "on",
+      "synchronous_commit": "on"
+    },
+    "container": {
+      "name": "learnloop-postgres",
+      "image": "pgvector/pgvector:pg17",
+      "startedAt": "2026-12-29T16:43:57.5957875Z",
+      "hostPort": 5434,
+      "dockerMemoryLimitBytes": 2056454144,
+      "dockerMemoryLimit": "1.915 GiB",
+      "cgroupMemoryMax": "max",
+      "hostConfigMemory": 0,
+      "hostConfigNanoCpus": 0,
+      "hostConfigCpuQuota": 0,
+      "hostConfigCpuShares": 0,
+      "hostConfigMemorySwap": 0,
+      "restartPolicy": "unless-stopped",
+      "note": "共享容器未停止、未重启、未修改配置；采样期间存在其他任务会话（pgSettings 采样 active_other_sessions=20）。"
+    },
+    "host": {
+      "platform": "win32",
+      "cpu": "12th Gen Intel(R) Core(TM) i5-12500H",
+      "physicalCores": 12,
+      "logicalCpus": 16,
+      "ramTotalBytes": 33962053632,
+      "sampledCpuPercent1sRange": [
+        7.3,
+        48.5
+      ],
+      "sampledHostRamAvailableBytesRange": [
+        9116647424,
+        11492323328
+      ],
+      "sampledDiskCFreeBytesRange": [
+        252739497984,
+        253603127296
+      ],
+      "sampledContainerLoadavg1mRange": [
+        0.34,
+        1.07
+      ],
+      "sampledContainerCgroupMemoryCurrentBytesRange": [
+        723644416,
+        1341763584
+      ],
+      "sampledContainerCgroupFileCacheBytesRange": [
+        286265344,
+        1085833216
+      ],
+      "sampledContainerCgroupAnonBytesRange": [
+        11444224,
+        54026240
+      ],
+      "sampledContainerFreeM": "Mem total 1961 MB, used 619–780 MB, free 68–571 MB, shared 56–156 MB, buff/cache 969–1492 MB, available 1180–1341 MB; Swap total 1023 MB, used 89–247 MB, free 776–934 MB",
+      "note": "环境快照来自 12 个采样点（baseline_r1/r2、candidate_c1/c2 各 pre/mid/post，本地 gitignored evals/rag/work/issue176/env_*.json）。当前环境页缓存较热，容器内文件缓存常驻约 1 GB，覆盖约 604 MB 向量数据。"
+    },
+    "redis": {
+      "sharedContainer": "learnloop-redis:6379",
+      "logicalDatabase": 3,
+      "testKeyPrefix": "ll:176:test:",
+      "note": "未停止、未重启或修改共享 Redis 容器。"
+    },
+    "databases": {
+      "benchmarkDb": "learnloop_176",
+      "tempTestDb": "自建 learnloop_176_tmp* 临时库，用后删除；未触碰 learnloop 主库及其他任务库。"
+    }
+  },
+  "baseline4eCheck": {
+    "evidenceFile": "docs/subsystems/evidence/issue-157-4e.json",
+    "schemaFingerprintSha256": "27f87a8628f932764113d2c5326de5ef92cd047d5dd3f6fdfa8771edcdd8cb61",
+    "schemaFingerprintMatches4e": true,
+    "schemaFilesApplied": 41,
+    "flywayMigrationCount": 40,
+    "schemaFilesNote": "40 个 V001–V040 迁移 + 00_init_extensions.sql；schema 指纹与 4E 一致",
+    "migrationManifestSha256": "d20c592f1f0b4c4e3a06b3beb4d94a4f47555b766d93962258cbd2cc615187d6",
+    "logicalData": {
+      "chunkCount": 50000,
+      "chunkRowsSha256": "2525f70c891aff9b2ed6da5c9d1eb98ef1076b2ef93e10bbc21b775f03357ff3",
+      "embeddingCount": 50000,
+      "embeddingMetaSha256": "1e31debc3d145cae27711f7a83bc8a87d2e8b6a0c2e176412fa98eb5b1712856",
+      "embeddingSampleSha256": "0d4eb8fe96399e39472b61dea0762b9db1a2144eec172dbc451b3caf16a8afca",
+      "embeddingSampleLines": 200,
+      "embeddingTotalBytes": 633847808,
+      "embeddingTotalBytesInitialFingerprint": 633815040,
+      "embeddingTotalBytes4e": 633847808,
+      "embeddingTotalBytesDelta": 0,
+      "embeddingTotalBytesNote": "初次指纹采样为 633,815,040 字节（主表+TOAST+主键，尚未生成 FSM/VM 分叉）；后续 autovacuum 生成 _fsm=24,576、_vm=8,192 字节后最终总字节 633,847,808，与 4E 精确一致；主表 5,857,280 + TOAST 614,400,000 + 主键/FSM/VM 等，所有逻辑哈希不变。",
+      "embeddingPretty": "604 MB",
+      "materialCount": 20,
+      "chunkSetCount": 20,
+      "analysisState": null,
+      "distinctQueryVectors": 30,
+      "queryVectorRowsSha256": "9268cb658e7fb00de404db9fe08ccf5fe0423b47a792f362c090c8caad813c1a",
+      "basisVectorRowsSha256": "ec08ec638d9b6c06b2cf0b84014769cac141fd1980bdfe97ebdf29345ba2a068",
+      "basisVectorLines": 100,
+      "generator": "bench_vec(1000 + q_id) q_id=1..30; 100 个基向量按 id % 100 分配；2560 维确定归一化 float 向量"
+    },
+    "logicalHashesExactMatch4e": [
+      "chunkRowsSha256",
+      "embeddingMetaSha256",
+      "embeddingSampleSha256",
+      "queryVectorRowsSha256",
+      "basisVectorRowsSha256"
+    ],
+    "mapper": {
+      "path": "backend/learnloop-system/src/main/resources/mapper/ai/retrieval/RetrievalMapper.xml",
+      "baselineSha256": "320536334f219c101c61dd8db5ca8ff66fe8b2e21dec9bd09a2eb7e97fd9d06e",
+      "baselineMatches4e": true,
+      "candidateSha256": "6a906ee1080bfc4e079d4fde10a51f295387ec31c1b693d14970d0a4c8b8127b",
+      "candidateEqualsCandidateA3File": true
+    },
+    "comparableSummary": "数据库 schema 指纹与 4E 一致；切片/向量/查询集/基向量逻辑哈希逐项与 4E 精确一致；embedding 总字节最终 633,847,808 与 4E 精确一致（初次指纹采样 633,815,040 系尚未生成 FSM/VM 分叉，差 32,768 字节，逻辑哈希不变）；mapper 基线 SHA 与 4E 一致；4E 参考脚本 j03_pgvector_bench_opt_only.sql 与 j03_guard_equivalence.sql 保持原 SHA。",
+    "comparabilityLimitations": [
+      "4E 未记录采样时主机负载与页缓存驻留率；本轮容器页缓存约 1 GB 常驻，环境状态与 4E 原流程不同。",
+      "本轮原流程 P95（候选 513.33–518.35 ms）与 4E 历史 2,761.76 ms 不可直接作为同一冷/热状态对比；4E 历史数字保持原归档口径。"
+    ]
+  },
+  "method": {
+    "scriptBase": "复用 #157 4E 的 j03_pgvector_bench_opt_only.sql 同口径：单会话串行、写入后 ANALYZE、1 万切片预热 3 次后采样查询 q_id=1..30、5 万切片预热 2 次后采样查询 q_id=1..20、percentile_cont(0.50/0.95)、ON_ERROR_STOP。",
+    "originalFlowWrapper": "pg_temp.search_new 以 SELECT count(*) FROM (<生产查询形状>) q 计时；PostgreSQL 会剪枝 count(*) 不需要的输出投影列，因此该口径主要测量过滤、距离计算与排序，不测量完整引用列投影。",
+    "roundsPolicy": "基线 R0 出现单个 2,050.16 ms 抖动样本后追加 R1/R2 漂移复测；候选 C1/C2 两轮确认；全部轮次保存，不择优挑轮。",
+    "pairedWarmDiagnostics": "同库同批交替执行基线/候选 SQL，分别测 count(*) 包装与完整引用列投影；仅作诊断，不替代原流程判定。",
+    "oneFactorExplain": "EXPLAIN (ANALYZE, BUFFERS) 逐项对照；会话级配置诊断均使用 BEGIN/SET/RESET ALL/ROLLBACK，未持久化修改。"
+  },
+  "originalFlow": {
+    "targetMs": 1500,
+    "sqlErrorRate": "0/250（5 轮各 50 个样本，rc=0，ON_ERROR_STOP；未测应用 API 错误率）",
+    "baseline": {
+      "rounds": [
+        {
+          "round": "R0",
+          "wallSeconds": 28.783,
+          "10k": {
+            "samples": 30,
+            "minMs": 71.23,
+            "p50Ms": 84.44,
+            "p95Ms": 112.03,
+            "maxMs": 121.45,
+            "avgMs": 87.63
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 503.66,
+            "p50Ms": 583.22,
+            "p95Ms": 781.74,
+            "maxMs": 2050.16,
+            "avgMs": 670.22
+          }
+        },
+        {
+          "round": "R1",
+          "wallSeconds": 16.416,
+          "10k": {
+            "samples": 30,
+            "minMs": 64.32,
+            "p50Ms": 69.87,
+            "p95Ms": 85.87,
+            "maxMs": 90.5,
+            "avgMs": 72.81
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 404.21,
+            "p50Ms": 416.78,
+            "p95Ms": 443.31,
+            "maxMs": 447.82,
+            "avgMs": 419.16
+          }
+        },
+        {
+          "round": "R2",
+          "wallSeconds": 17.209,
+          "10k": {
+            "samples": 30,
+            "minMs": 57.34,
+            "p50Ms": 63.24,
+            "p95Ms": 89.27,
+            "maxMs": 98.69,
+            "avgMs": 68.64
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 421.34,
+            "p50Ms": 450.81,
+            "p95Ms": 552.55,
+            "maxMs": 585.91,
+            "avgMs": 460.66
+          }
+        }
+      ],
+      "50kP50RangeMs": [
+        416.78,
+        583.22
+      ],
+      "50kP95RangeMs": [
+        443.31,
+        781.74
+      ]
+    },
+    "candidate": {
+      "rounds": [
+        {
+          "round": "C1",
+          "wallSeconds": 18.444,
+          "10k": {
+            "samples": 30,
+            "minMs": 66.48,
+            "p50Ms": 72.49,
+            "p95Ms": 82.2,
+            "maxMs": 94.53,
+            "avgMs": 73.19
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 441.75,
+            "p50Ms": 466.27,
+            "p95Ms": 518.35,
+            "maxMs": 519.21,
+            "avgMs": 474.33
+          }
+        },
+        {
+          "round": "C2",
+          "wallSeconds": 17.508,
+          "10k": {
+            "samples": 30,
+            "minMs": 60.65,
+            "p50Ms": 70.14,
+            "p95Ms": 79.16,
+            "maxMs": 95.4,
+            "avgMs": 71.17
+          },
+          "50k": {
+            "samples": 20,
+            "minMs": 445.44,
+            "p50Ms": 466.88,
+            "p95Ms": 513.33,
+            "maxMs": 518.76,
+            "avgMs": 470.38
+          }
+        }
+      ],
+      "50kP50RangeMs": [
+        466.27,
+        466.88
+      ],
+      "50kP95RangeMs": [
+        513.33,
+        518.35
+      ]
+    },
+    "verdict": "当前环境候选原流程 5 万切片 P95=513.33–518.35 ms，直接 ≤1,500 ms；但同环境基线 P95=443.31–781.74 ms 也低于目标，且 4E 历史 2,761.76 ms 未复现。原流程 count(*) 包装会剪枝 uncited 投影列，候选在该口径下无稳定分离度（候选 P50 466.27/466.88 vs 基线 R1/R2 416.78/450.81）。因此不把本机结果写成 J03 历史达标；J03 保留 #157 4E 未达标记录与差距，当前环境仅作为可重复基线证据与采用门槛依据。"
+  },
+  "pairedWarmDiagnostics": {
+    "note": "独立热缓存配对，仅作诊断，不替代原流程；同驻留 50k 数据集上基线与候选交替各采样查询 1–20。",
+    "countStarWrapper": {
+      "baseline": {
+        "samples": 20,
+        "minMs": 382.63,
+        "p50Ms": 400.21,
+        "p95Ms": 416.91,
+        "maxMs": 424.69,
+        "avgMs": 402.01
+      },
+      "candidate": {
+        "samples": 20,
+        "minMs": 383.08,
+        "p50Ms": 403.7,
+        "p95Ms": 415.94,
+        "maxMs": 416.86,
+        "avgMs": 403.31
+      },
+      "wallSeconds": 18.006,
+      "interpretation": "count(*) 剪枝投影列后两者距离计算与过滤路径几乎相同，符合 EXPLAIN 与 wrapper pruning 诊断。"
+    },
+    "fullRowProjection": {
+      "baseline": {
+        "samples": 20,
+        "minMs": 517.05,
+        "p50Ms": 538.43,
+        "p95Ms": 550.18,
+        "maxMs": 550.98,
+        "avgMs": 538.27
+      },
+      "candidate": {
+        "samples": 20,
+        "minMs": 381.38,
+        "p50Ms": 401.7,
+        "p95Ms": 408.59,
+        "maxMs": 412.14,
+        "avgMs": 399.39
+      },
+      "wallSeconds": 20.956,
+      "deltaPercent": {
+        "p50": -25.39,
+        "p95": -25.74,
+        "avg": -25.8
+      },
+      "interpretation": "生产查询返回完整引用列时，候选把距离计算与宽行投影从 50k 行降至一次窄行 Top-K + 12 行回连，P50/P95 稳定下降约 25%。"
+    }
+  },
+  "wrapperPruningCheck": {
+    "script": "evals/rag/work/issue176/check_wrapper_pruning.sql (本地 gitignored)",
+    "singleRunMs": {
+      "baselineCountStar": 426.865,
+      "baselineSumCols": 561.739,
+      "candidateCountStar": 420.061,
+      "candidateSumCols": 422.437
+    },
+    "topSharedHit": {
+      "baselineCountStar": 349243,
+      "baselineSumCols": 599211,
+      "candidateCountStar": 349230,
+      "candidateSumCols": 349242
+    },
+    "interpretation": "证明原流程 count(*) 包装下基线只剩一次距离计算；旧 SQL 的额外开销（两次 detoast/宽投影）仅在完整列查询时显现，候选在两种形态下都只计算一次距离。"
+  },
+  "explain": {
+    "note": "同库 5 万切片单次 EXPLAIN (ANALYZE, BUFFERS)，仅用于观察连接顺序/缓冲区/资源开销，不代表 P50/P95。",
+    "baseline": {
+      "planningTimeMs": 11.962,
+      "executionTimeMs": 607.191,
+      "rootNode": "Limit (cost=66.76..66.76 rows=1 width=622) (actual time=607.043..607.053 rows=12 loops=1)",
+      "topBuffers": "shared hit=599243 read=75639 written=1423",
+      "joinPath": "Limit -> Sort (top-N heapsort, 12 rows, 29 kB) -> Nested Loop (50,000 rows, width=622) -> authorized_chunk_set -> rag_document_chunk idx_rag_document_chunk_version (loops=20, rows=2500) -> rag_chunk_embedding uk_rag_chunk_embedding_chunk_space (loops=50000, rows=1/loop); 投影与排序各计算一次余弦距离，内层 Nested Loop 实际 593.077 ms。",
+      "vectorLookupLoops": 50000,
+      "vectorIndexBuffers": "shared hit=150000",
+      "innerNestedLoopMs": 593.077,
+      "innerNestedLoopBuffers": "shared hit=599237 read=75639 written=1423",
+      "chunkScanBuffers": "shared hit=24207 read=629 written=7"
+    },
+    "candidate": {
+      "planningTimeMs": 8.383,
+      "executionTimeMs": 438.924,
+      "rootNode": "Nested Loop (cost=67.04..75.08 rows=1 width=622) (actual time=438.732..438.768 rows=12 loops=1)",
+      "topBuffers": "shared hit=349274 read=75644",
+      "joinPath": "Nested Loop -> inner Limit (438.703..438.706 ms, 12 rows) -> Sort (top-N heapsort, 12 rows, 27 kB, width=486) -> Nested Loop (50,000 rows narrow width=486, distance 只算一次, 429.412 ms) -> authorized_chunk_set -> rag_document_chunk idx_rag_document_chunk_version (loops=20, rows=2500) -> rag_chunk_embedding uk_rag_chunk_embedding_chunk_space (loops=50000); outer Index Scan rag_document_chunk_pkey (loops=12, hit=31, read=5) 仅对 12 个胜出切片回连引用列。",
+      "vectorLookupLoops": 50000,
+      "vectorIndexBuffers": "shared hit=150000",
+      "innerNestedLoopMs": 429.412,
+      "innerNestedLoopBuffers": "shared hit=349237 read=75639",
+      "chunkScanBuffers": "shared hit=24207 read=629",
+      "outerJoinBuffers": "shared hit=31 read=5"
+    },
+    "comparison": {
+      "executionTimeChangePercent": -27.71,
+      "topSharedHitChangePercent": -41.71,
+      "sharedReadDelta": 5,
+      "joinOrderChanged": "是：由宽行 50k Nested Loop + Sort 改为窄行 Top-K Limit 后按主键回连 12 行；向量行查找仍为 50,000 次，4E 指出的约 5 万次向量行查找瓶颈未改变。",
+      "cacheAndPhysicalReads": "shared hit 由 599,243 降至 349,274（-41.7%）；物理 read 75,639→75,644 基本不变（约 75.6k 页，即 2560 维 TOAST 向量全量扫描的物理读）。",
+      "resourceCost": "规划时间 11.962→8.383 ms，执行时间 607.191→438.924 ms；排序仍为 top-N heapsort（29 kB→27 kB）；无临时文件/磁盘溢出，无并行 Gather（受 ORDER BY/LIMIT 路径限制）。"
+    }
+  },
+  "oneFactorConfigDiagnostics": {
+    "note": "全部为单会话 BEGIN/SET/EXPLAIN/RESET ALL/ROLLBACK 诊断，未修改任何持久配置、未写仓库配置、未重启共享容器。每轮仅改变一个因素；会话结束后均已 RESET/ROLLBACK。",
+    "singleRunExecutionMs": [
+      {
+        "label": "B0_baseline_default",
+        "variant": "baseline",
+        "change": "默认配置",
+        "ms": 581.817
+      },
+      {
+        "label": "B1_nestloop_off",
+        "variant": "baseline",
+        "change": "SET enable_nestloop=off",
+        "ms": 1228.494,
+        "note": "成本估算膨胀触发 JIT，未采用"
+      },
+      {
+        "label": "B2_nestloop_off_seqscan",
+        "variant": "baseline",
+        "change": "SET enable_nestloop=off; enable_indexscan=off; enable_bitmapscan=off",
+        "ms": 969.513
+      },
+      {
+        "label": "B3_parallel_forced",
+        "variant": "baseline",
+        "change": "SET debug_parallel_query=on",
+        "ms": 560.572
+      },
+      {
+        "label": "B4_parallel_knobs",
+        "variant": "baseline",
+        "change": "SET debug_parallel_query=on, parallel_setup_cost=0, parallel_tuple_cost=0, min_parallel_table_scan_size=0",
+        "ms": 557.955
+      },
+      {
+        "label": "B5_parallel_knobs_nestloop_off",
+        "variant": "baseline",
+        "change": "B4 + enable_nestloop=off",
+        "ms": 1011.306
+      },
+      {
+        "label": "B6_rpc_effective_cache",
+        "variant": "baseline",
+        "change": "SET random_page_cost=1.1; effective_cache_size='4GB'",
+        "ms": 560.795
+      },
+      {
+        "label": "B7_work_mem",
+        "variant": "baseline",
+        "change": "SET work_mem='64MB'",
+        "ms": 549.975
+      },
+      {
+        "label": "B8_candidate_parallel_knobs",
+        "variant": "candidate",
+        "change": "SET debug_parallel_query=on, parallel_setup_cost=0, parallel_tuple_cost=0, min_parallel_table_scan_size=0",
+        "ms": 419.032
+      },
+      {
+        "label": "B9_candidate_default",
+        "variant": "candidate",
+        "change": "默认配置",
+        "ms": 429.499
+      }
+    ],
+    "additionalVariants": {
+      "candidateNestloopOffJitOffMs": 356.855,
+      "baselineNestloopOffJitOffMs": 480.339,
+      "candidateNestloopIndexOffJitOffMs": 378.662,
+      "baselineNestloopIndexOffJitOffMs": 486.662,
+      "candidateMatCtesRemovedMs": 452.723,
+      "baselineMatCtesRemovedMs": 623.089,
+      "note": "关闭 nestloop 叠加关闭 JIT 虽单次更快，但强制顺序扫描/关闭索引后成本失控（约 12–13 s）；关闭 MATERIALIZED 会削弱权限守卫一次求值语义且未带来收益。均未采用。"
+    },
+    "recommendationsForDeployer": [
+      "建议部署方评估提高 PostgreSQL shared_buffers（如 ≥1–2 GB）与容器内存上限（当前 Docker 限制约 1.915 GiB、shared_buffers=128MB），仅作为环境建议，本轮未在本机实施、未写入仓库配置。",
+      "如需进一步提升 5 万切片大规模检索，可在另行评审后评估 halfvec/HNSW 等索引或近似方案与过滤后召回率；本轮明确未引入迁移、未改精确检索、向量维度或排序口径。"
+    ]
+  },
+  "recallAndIsolation": {
+    "orderedTop12": {
+      "queries": "全部 30 个查询（q_id 1–30）",
+      "limit": 12,
+      "rowCountPerQuery": 12,
+      "totalRows": 360,
+      "baselineDigest": "3122b1dc32d45e2176f89d1d8a33044db110eace1c833dc783f61965422889d2",
+      "candidateDigest": "3122b1dc32d45e2176f89d1d8a33044db110eace1c833dc783f61965422889d2",
+      "rowsExactlyEqual": true,
+      "fieldsCompared": [
+        "q_id",
+        "ord",
+        "embedding_id",
+        "chunk_id",
+        "course_id",
+        "material_id",
+        "version_id",
+        "chunk_set_id",
+        "space_id",
+        "material_name",
+        "version_no",
+        "chunk_index",
+        "unit_index",
+        "display_location",
+        "location",
+        "content",
+        "similarity"
+      ],
+      "differences": "无差异；全部 360 行有序切片、距离/相似度与引用来源字段逐字节一致，无需逐项处理。",
+      "note": "该检查覆盖精确检索排序与引用来源；未调用真实生成模型，语义召回率不在本轮改动范围。"
+    },
+    "guardEquivalence": {
+      "script": "j03_guard_equivalence.sql（复用 #157 原脚本，SHA 未变）",
+      "total": 30,
+      "pass": 30,
+      "fail": 0,
+      "log": "evals/rag/work/issue176/log_guard_candidate.txt（本地 gitignored，rc=0）",
+      "scenarios": [
+        "baseline student all (50000)",
+        "teacher all (50000)",
+        "non-member (0)",
+        "wrong role (0)",
+        "scope materials 1,2 (5000)",
+        "scope materials empty (0)",
+        "space mismatch (0)",
+        "dims mismatch (0)",
+        "member removed (0)",
+        "user disabled (0)",
+        "user deleted (0)",
+        "course preparing student (0)",
+        "course preparing teacher (50000)",
+        "course archived student (50000)",
+        "course deleted (0)",
+        "space retired (0)",
+        "space dims mismatch (0)",
+        "rebuild required (0)",
+        "one material teacher-only student (47500)",
+        "one material teacher-only teacher (50000)",
+        "all materials teacher-only student (0)",
+        "hidden unconfirmed excluded (47500)",
+        "hidden confirmed visible (50000)",
+        "version not ready (47500)",
+        "version not current (47500)",
+        "chunk set inactive (47500)",
+        "material deleted (47500)",
+        "material purged (47500)",
+        "knowledge point linked (2500)",
+        "knowledge point archived (0)"
+      ]
+    },
+    "isolationChecks": {
+      "totalChecks": 34,
+      "rowsEqualTrue": 34,
+      "baselineVsCandidate": "所有检查基线与候选返回行集合/顺序完全一致（iso_check.py，本地 gitignored isolation_results.json）。",
+      "coverage": [
+        "普通学生/教师 q1/q2/q15 各 12 行一致",
+        "成员被移除（撤权）q1/q2/q15 均返回 0 行",
+        "错误角色（教师按学生受众）返回 0 行；账号停用返回 0 行",
+        "全教师专用资料学生返回 0 行、教师 12 行；单资料教师专用（material19）学生 12 行且探针资料计数 0，教师 12 行且探针 12",
+        "隐藏内容未确认/已确认、版本未就绪/非当前、切片集未激活、rebuild_required、跨课（course2 学生仅见本课 [90001,90002]，非成员 0 行，course1 查询 0 行 course2 数据）"
+      ],
+      "rbacAndMembershipPreserved": "检索 SQL 保留 retrieval_guard/authorized_material_version/authorized_chunk_set 与 visibility/scope/course_id/成员角色/账号状态过滤，候选改动仅重排 searchTopK 投影与回连。"
+    }
+  },
+  "automatedTests": {
+    "newTestFile": "backend/learnloop-admin/src/test/java/cn/learnloop/web/RetrievalOrderingPostgresTest.java",
+    "newTestMethods": [
+      "searchTopKOrdersByExactDistanceThenEmbeddingIdAndProjectsCitationFields",
+      "searchTopKEvaluatesVectorDistanceOnceInNarrowTopKProjection",
+      "searchTopKPreservesMembershipVisibilityAndCrossCourseIsolation"
+    ],
+    "redGreenProof": {
+      "redBeforeMapperEdit": "定向运行 3 项：Tests run: 3, Failures: 1, Errors: 0, Skipped: 0；仅结构断言失败（searchTopK SQL 中 `<=>` 出现次数 expected 1 but was 2），排序/引用与隔离两项已通过。",
+      "greenAfterMapperEdit": "定向运行 3 项：Tests run: 3, Failures: 0, Errors: 0, Skipped: 0；BUILD SUCCESS。"
+    },
+    "fullBackendTestPackage": {
+      "status": "passed",
+      "command": ".\\backend\\mvnw.cmd -f backend\\pom.xml test package（隔离 DB_URL=learnloop_176_tmp_mvn 空临时库 / DB_PASSWORD / REDIS_DATABASE=3 / REDIS_KEY_PREFIX=ll:176:test:）",
+      "result": "BUILD SUCCESS；learnloop-common 4、learnloop-framework 11、learnloop-system 458、learnloop-admin 312，总计 785 项，Failures 0、Errors 0、Skipped 0；50 个 *PostgresTest 类共 199 项全部通过（含新增 RetrievalOrderingPostgresTest 3/3）。",
+      "initialFailedRun": "首次以非空基准库 learnloop_176 作为 DB_URL 全量运行时，既有 CourseTeacherTeamHandoverPostgresTest 5 项因该库无 Flyway history 失败（环境不匹配，与本次代码改动无关）；其余用例通过。随后新建空临时库 learnloop_176_tmp_mvn（仅启用 vector 扩展）重跑，全量通过。",
+      "logArtifact": "evals/rag/work/issue176/log_backend_test_package_clean.txt（本地 gitignored，未提交）",
+      "tempDbDroppedAfterRun": true
+    }
+  },
+  "decision": {
+    "adoptOrRevert": "adopt-candidate-A3",
+    "gateCheck": {
+      "guardEquivalence30of30": true,
+      "orderedTop12All30Identical": true,
+      "isolation34of34NoRegression": true,
+      "originalFlowCandidateP95Within1500msInCurrentEnv": true,
+      "productionFullRowQueryReproducibleImprovement": "P50 -25.39% / P95 -25.74%，shared hit 599,243→349,274",
+      "noUnexpectedRisk": "未改权限/过滤/排序语义/迁移/索引/近似/精度/向量维度/模型/配置，红绿测试与全量回归约束内。"
+    },
+    "rationale": "主控采用门槛允许“原流程 5 万切片 P95 有可重复改善（或直接 ≤1,500 ms）+ 等价性/隔离一致 + 无非预期风险”。本机原流程候选 P95 513.33–518.35 ms 直接 ≤1,500 ms，且完整投影生产查询配对热态 P50/P95 约 -25%、缓冲区命中减少 41.7%，故保留候选 A；同时如实记录原流程 count(*) 口径不体现投影收益、同环境基线也低于 1,500 ms、4E 历史 2,761.76 ms 未复现，J03 历史未达标结论不改写为达标。",
+    "notClaimed": [
+      "未声称跨环境 J03 历史未达标已被翻案或替换口径达标",
+      "未声称解决 4E 指出的 50,000 次向量行查找/604 MB TOAST 全量扫描瓶颈",
+      "未改变 shared_buffers/容器配置，未引入索引/迁移"
+    ]
+  },
+  "rollback": {
+    "productionSql": "回退单个提交或恢复 RetrievalMapper.xml 至基线 SHA-256 320536334f219c101c61dd8db5ca8ff66fe8b2e21dec9bd09a2eb7e97fd9d06e；searchTopK 恢复原宽行投影/排序写法，其余 guard CTE 与配置未变。",
+    "testFile": "如回退生产 SQL，同时移除/回退 RetrievalOrderingPostgresTest 中强依赖单次距离计算的结构断言（或完整回退测试文件）。",
+    "config": "本轮无持久配置变更；任何会话级 SET 均可 RESET ALL/ROLLBACK；容器未修改。",
+    "database": "无迁移变更；仅需清理自建 learnloop_176_tmp* 临时库，learnloop_176 基准库可由主控按留存策略决定保留或删除。"
+  },
+  "reproduction": {
+    "repoScriptsNote": "以下脚本均为本地 gitignored evals/rag/work/issue176/ 资产，不提交仓库；证据只保留 SHA/摘要与脱敏结果。",
+    "steps": [
+      "在隔离 worktree 以 DB_PASSWORD 仅注入进程环境方式连接 shared learnloop-postgres:5434；核对 PG/pgvector 版本、docker inspect、GUC、容器/主机负载与磁盘。",
+      "重建/核对 learnloop_176 的 40 个 V001–V040 迁移与 00_init_extensions.sql schema 及 50k 基准数据集，核对 fingerprint_baseline.json 与 4E 逻辑哈希；执行 ANALYZE。",
+      "用 bench_baseline_176.sql 跑基线原流程多轮；将候选 A3 写入 mapper（或从 work 目录复制候选 XML）后跑 bench_candidate_176.sql；每轮保留 rc/样本/统计。",
+      "运行 collect_top12.py 对比 30 个查询有序 Top-12 全字段 SHA；运行 j03_guard_equivalence.sql 与 iso_check.py 验证 30/30 guard 与 34/34 隔离。",
+      "运行 EXPLAIN (ANALYZE, BUFFERS) 前后对比、paired warm 诊断和单因素会话配置诊断；所有 SET 以 RESET ALL/ROLLBACK 回退。",
+      "先跑 RetrievalOrderingPostgresTest 红测再应用 mapper 得绿测；最后在新建空临时库上运行全量 test package 并清理临时库。"
+    ],
+    "managedScripts": {
+      "evals/rag/work/issue176/bench_baseline_176.sql": "5ed270fb39de1d17576281eb740d062d3f43d20e312a1088b84a1c35d2ff10c6",
+      "evals/rag/work/issue176/bench_candidate_176.sql": "6a87f8c3973f8d57eaa676f85ce5062d9dfbb7abdd3cb75dd0e99fc5e3b7d224",
+      "evals/rag/work/issue176/bench_pair_176.sql": "c276933e3b6e9d4c450774a49fdfb0347ea60667471b6b78784528160854c4f1",
+      "evals/rag/work/issue176/bench_pair_full_176.sql": "b313fd37fb381ecabcb9bc198a900bb3174a9348f9aeb867b53344e0e95ebb75",
+      "evals/rag/work/issue176/search_baseline_qv.sql": "82ffc6334e847be937312cbb0c2b853a5ad04ddafec7d3741e52b86a75a48a89",
+      "evals/rag/work/issue176/search_candidate_a3_qv.sql": "196c95aa41c39b520bdf1fbe5ad053a1e237871d1404397add20da5ca0a12c59",
+      "evals/rag/work/issue176/fingerprint.py": "0de34d774a5c8863486557746ecbf57094d80116529b246f81cb1650eec5f188",
+      "evals/rag/work/issue176/collect_top12.py": "ee90e23f54fe4706870cc6699e681d9ee740dc2522460b1f7eb3899bca0077bf",
+      "evals/rag/work/issue176/iso_check.py": "61652817a395b51e87fb9d3be8770aa4180a67a549afe66c51f1184547aa10eb",
+      "evals/rag/work/issue176/explore_config.py": "345a879b2f9d0dafa55dfc4c35816f386e1471c195ec713209096d8582bb9dfc"
+    },
+    "reused4eScripts": {
+      "j03_pgvector_bench_opt_only.sql": "9a599e670067811a52e43f13708ebcaa92984f15417ae0f1e679559a2c4c70e6",
+      "j03_guard_equivalence.sql": "916bc922fdd4ddd76b30db6e24f8eaaa7c14e0b81dba1a3f37e439a5224ed199"
+    }
+  },
+  "notRunOrLimitations": [
+    "未调用任何真实/付费 LLM 或 Embedding 模型；本轮为 SQL/DB 检索基准与 PostgreSQL 集成测试。",
+    "未清空主机/容器页缓存（共享容器禁止重启/修改），因此未能复现 4E 冷/低页缓存状态下的 2,761.76 ms；当前结果仅代表本机热页缓存条件。",
+    "未测试应用层 API 错误率（只测 SQL 错误率 0/250 与测试进程失败率）。",
+    "未实施索引策略/近似搜索/精度/维度/模型变更，未新增 Flyway 迁移，未修改 shared_buffers/容器配置；仅记录部署建议。",
+    "未修改/验证 Web、Mobile、#168 或其他模块。",
+    "语义召回率/生成质量不在本轮范围；引用来源等价性仅覆盖检索 SQL 返回字段与排序。"
+  ],
+  "datasetRetention": {
+    "benchmarkDatabase": "learnloop_176",
+    "retained": true,
+    "reason": "仅保留一份 50,000 切片等价基准数据集供复现与复核；所有 learnloop_176_tmp* 临时库已清理。",
+    "chunkCount": 50000,
+    "embeddingCount": 50000,
+    "materialCount": 20,
+    "chunkSetCount": 20,
+    "embeddingTotalBytes": 633847808,
+    "embeddingMainBytes": 5857280,
+    "embeddingToastBytes": 614400000,
+    "embeddingFsmBytes": 24576,
+    "embeddingVmBytes": 8192,
+    "databaseSizeBytes": 664827571,
+    "diskCFreeBytes": 249377611776,
+    "ownDatabasesRemaining": [
+      "learnloop_176"
+    ],
+    "tempDatabasesRemaining": [],
+    "tempCleanupNote": "早期定向测试遗留的 5 个 learnloop_176_tmp_ord_* 已手动 DROP；shutdown hook 改为 DROP DATABASE ... WITH (FORCE) 后最终全量/定向运行无残留；learnloop_176_tmp_mvn 已于全量构建结束后 DROP；未触碰 learnloop 主库或其他任务库。",
+    "redisTestKeysRemaining": 0,
+    "redisCleanupNote": "逻辑库 3 的 ll:176:test:* 扫描结果为 0 个 key；共享容器未停止、未重启或修改。"
+  }
+}

@@ -832,3 +832,27 @@ E10 24 份 `source.md` 原文长度为 243–389 字（均值 313 字），因�
 | H30 | 通过：本地 TCP 边界代理断开 Redis/PG 验证鉴权 fail-closed 503、已有会话受限回退、持久撤销及恢复重试；共享容器未停止。 |
 
 - **3A/3B/3C 实测**：API/DB/真实模型/故障注入共 `19+9+7+18+5=58` 项、真实浏览器 `21+7=28` 项全部通过；自动化新增/更新 4 个 Postgres 测试方法（H29、退课重入与停用问答、注入分区、学习记录收权）。边界与未运行项（Web/Mobile 全量检查、H5 3C UI 未单独点测、故障用本地代理注入）见证据 JSON。
+
+## M5.5A J03 检索性能优化与召回/权限复核（#176）
+
+> 2027-01-01，分支 `issue-176-slot-1`（基线 `7974277539c3dbc35f91c8f114c06a773d0461dc`）；脱敏证据见 [evidence/issue-176.json](evidence/issue-176.json)。保留 #157 4E 历史记录与结论不改写。
+
+- **改动与回滚**：`backend/learnloop-system/src/main/resources/mapper/ai/retrieval/RetrievalMapper.xml` 的 `searchTopK` 由宽行 `Limit -> Sort -> Nested Loop` 改为内层窄行有序 `distance` Top-K 后按 `rag_document_chunk` 主键回连 12 行输出引用字段，仍精确保持 `ORDER BY ... ASC, e.id ASC LIMIT` 与全部课程/成员/角色/可见性/当前就绪版本/活跃切片集/空间过滤；`countReadyChunks`、`selectAuthorizedChunkIds`、Flyway 迁移、索引/近似/精度策略与配置均未变。回滚：恢复 mapper 至基线 SHA-256 `320536334f219c101c61dd8db5ca8ff66fe8b2e21dec9bd09a2eb7e97fd9d06e` 或回退提交；无迁移/配置需要回滚。
+- **指纹与基线**：schema 指纹 `27f87a...` 与 4E 一致；切片/向量/查询集/基向量逻辑 SHA 逐项与 4E 一致（5 万切片、5 万向量、30 查询、100 基向量、20 资料/切片集）；embedding 总字节最终 633,847,808 与 4E 精确一致（初次采样 633,815,040，差 32,768 字节系随后 autovacuum 生成 `_fsm`/`_vm` 分叉，逻辑哈希不变）；mapper 基线 SHA 与 4E 一致；4E 参考脚本保持原 SHA。
+- **环境**：PostgreSQL 17.12 + pgvector 1.0.0，`shared_buffers=128MB`、`work_mem=4MB`、`max_parallel_workers_per_gather=2`、`jit=on`；共享容器 `pgvector/pgvector:pg17` 未重启/未修改（Docker 内存上限 1.915 GiB、cgroup `memory.max=max`）；主机 i5-12500H 12 核 16 线程、RAM 33.96 GB；12 个采样点：CPU 7.3–48.5%，容器 load1 0.34–1.07，cgroup memory.current 0.72–1.34 GB、file cache 0.29–1.09 GB；C 盘剩余 252.7–253.6 GB；共享容器采样时有 20 个其他任务会话。
+- **原流程复测（同机串行，写入后 ANALYZE，percentile_cont，4E 同口径）**：基线 R0 出现单个 2,050.16 ms 抖动样本后追加 R1/R2，候选 C1/C2；全部轮次与样本保留，不择优，SQL 错误 0/250。
+
+| 规模/轮次 | 基线 P50 / P95 (ms) | 候选 P50 / P95 (ms) |
+| --- | ---: | ---: |
+| 10k R0 / R1 / R2 | 84.44/112.03；69.87/85.87；63.24/89.27 | — |
+| 10k C1 / C2 | — | 72.49/82.20；70.14/79.16 |
+| 50k R0 / R1 / R2 | 583.22/781.74；416.78/443.31；450.81/552.55 | — |
+| 50k C1 / C2 | — | 466.27/518.35；466.88/513.33 |
+
+  - 候选 5 万原流程 P95 为 **513.33–518.35 ms**（直接 ≤1,500 ms），但同环境基线 P95 也仅 443.31–781.74 ms，**未复现 #157 4E 的 2,761.76 ms**（当前容器页缓存热；共享容器禁止重启/修改，未清缓存）；且原流程 `SELECT count(*) FROM (<query>)` 会剪枝未被引用投影列，不能体现候选对完整引用列投影的收益。因此**不改写 #157 4E 历史“J03 未达标”记录，不宣称跨环境达标**，当前环境结果、可比性限制与剩余瓶颈如实登记于证据。
+- **EXPLAIN (ANALYZE, BUFFERS)（同库 5 万切片单次）**：基线 `Limit -> Sort(top-N heapsort) -> Nested Loop 50,000 行(width 622)` 执行 607.191 ms、根 buffers `shared hit=599243 read=75639 written=1423`、向量行查找 50,000 次（`hit=150000`）；候选外层 `Nested Loop -> inner Limit(12 行) -> Sort(top-N) -> Nested Loop 50,000 行(width 486)` 执行 438.924 ms、`shared hit=349274 read=75644`、向量查找仍 50,000 次、外层主键回连 12 行(`hit=31 read=5`)；执行时间 -27.7%、shared hit -41.7%、物理读基本不变（约 75.6k 页 TOAST 全量扫描与 5 万次向量行查找瓶颈仍在）。
+- **完整投影配对热态（仅诊断，不替代原流程）**：5 万 20 样本，基线 P50/P95 538.43/550.18 ms → 候选 401.70/408.59 ms（-25.4% / -25.7%）；`count(*)` 包装诊断 400.21/416.91 vs 403.70/415.94 ms（几乎相同，印证投影剪枝）；单次检查基线 `count(*)` 426.865 ms / 全列 561.739 ms，候选 420.061 / 422.437 ms。
+- **单因素诊断（会话级 `BEGIN/SET/RESET ALL/ROLLBACK`，无持久变更）**：默认基线 581.817 ms；关 nestloop 1,228.494（触发 JIT）、再关 index/bitmap scan 969.513、强制并行 560.572、并行参数 557.955、并行+关 nestloop 1,011.306、`random_page_cost=1.1/effective_cache_size=4GB` 560.795、`work_mem=64MB` 549.975；候选默认 429.499、并行参数 419.032；候选+关 nestloop 且关 JIT 356.855 ms 但强制关索引扫描退化至约 12 s，未采用。部署建议（仅“建议部署方确认”，未在本机或仓库实施）：评估提高 `shared_buffers`（≥1–2 GB）与容器内存；更大规模另行评审 `halfvec`/HNSW 与过滤后召回。
+- **召回、引用与权限隔离**：全部 30 条查询有序 Top-12 共 360 行、全部引用字段与相似度基线与候选逐字节一致（SHA-256 `3122b1dc32d45e2176f89d1d8a33044db110eace1c833dc783f61965422889d2`）；`j03_guard_equivalence.sql` **30/30 通过**；34 项隔离对照（普通学生/教师、撤权成员、错误角色、停用账号、全/单资料教师专用、隐藏内容确认、版本就绪/当前、切片集状态、`rebuild_required`、跨课）基线与候选返回完全一致。
+- **自动化**：新增 `RetrievalOrderingPostgresTest` 3 项（精确距离排序与 embedding id 并列序、完整引用字段；`searchTopK` SQL 单次 `<=>` 结构断言；成员资格/可见性/撤权/教师专用/跨课隔离）。红测 3 项 1 失败（仅 `<=>` 出现次数 expected 1 but was 2），改后绿测 3/3 通过；全量后端 `.\backend\mvnw.cmd -f backend\pom.xml test package`（隔离空临时库 + Redis DB 3）`BUILD SUCCESS`：common 4、framework 11、system 458、admin 312，总计 785 项、0 失败/错误/跳过，50 个 `*PostgresTest` 类 199 项（含新增 3 项）全部通过；首轮直接连非空基准库时既有 `CourseTeacherTeamHandoverPostgresTest` 因无 Flyway history 5 项失败，属环境不匹配，已在空库复跑通过；临时库用后已清理，详情见证据 JSON。
+- **判断与边界**：按主控采用门槛（30/30 guard + 全部 30 查询有序 Top-12/引用一致 + 隔离无回归 + 原流程 P95 可重复改善或直接 ≤1,500 ms + 无预期外风险）保留候选 A；未调用真实/付费模型，未改索引/近似/精度/维度/模型/迁移/配置/Web/Mobile，未处理 #168 或修改主工作区/其他 worktree。
