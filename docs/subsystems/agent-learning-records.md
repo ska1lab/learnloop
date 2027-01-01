@@ -31,6 +31,10 @@ H5 [task-detail.vue](../../mobile/src/pages/course/task-detail.vue) 仅对本人
 
 学习记录页在已保存或保存后的 `MISTAKE` 记录、非只读课程且学生具备 `course:plan:manage` 时显示「进入学习计划」；`NOTE`、只读/归档课程、无权限或尚未保存的记录不显示，处理函数再次校验后 no-op。点击仅导航到 `study-plan?courseId=<id>`，URL 不带错题 ID、标题、错误作答或分析，也不自动勾选该错题或调用任何生成/调整/保存接口；错题数据与哪些错题可授权给模型仍由学习计划页本次手动选择、后端授权读取。该入口在页面内导航完成前忽略重复点击，不改变学习记录 API、表结构或迁移；计划侧行为见[七天学习计划](agent-study-plan.md)。
 
+## M5.5 5D 实现（#163）
+
+知识点详情页 [knowledge-detail.vue](../../mobile/src/pages/course/knowledge-detail.vue) 仅对持有 `course:record:manage` 的学生显示「查看本知识点学习记录」入口，导航到 `learning-records?courseId=<id>&pointId=<pointId>`；归档课程仍可进入只读列表但隐藏新建与预选写入入口。列表接口 `GET /api/mobile/courses/{courseId}/learning-records` 新增可选查询参数 `pointId`：缺省时保持原契约；提供时先完成课程访问校验，再仅返回本课本人且 `point_id` 匹配的记录。跨课或不存在知识点返回既有 `403` 并写 `COURSE_ACCESS_DENIED` 审计；停用、已删除或非 `POINT` 节点以及空值、非法值、溢出值返回既有 `400`「请选择有效的本课知识点」。列表页切换 NOTE/MISTAKE 标签保留当前筛选与已加载结果；清除筛选移除 URL 中的 `pointId` 并按当前标签恢复本课全部记录。筛选生效且课程可写时，新建记录预选当前有效知识点；归档课程保持只读且不预选可写表单；筛选失效或错误时清空记录行、保留可清除筛选的状态且不串用他课知识点。M5.2 来源错题（`sourceTaskId`/`compose`）流程保持显式空知识点与保存前复核不变。未新增迁移、权限码或业务错误码，详见[工程契约](agent-engineering.md#mvp-03-学习记录117)与[交互说明](course-interaction.md#知识点管理)。
+
 ## 验证（M5.2 #152）
 
 Mobile [learning-records.spec.ts](../../mobile/src/pages/course/__tests__/learning-records.spec.ts)、[courseDetail.spec.ts](../../mobile/src/router/__tests__/courseDetail.spec.ts) 与 [study-plan.spec.ts](../../mobile/src/pages/course/__tests__/study-plan.spec.ts) 覆盖入口条件、无敏感参数、空白表单、取消不保存、重复点击与导航锁、来源失效/跨课/退课拦截、并行加载不覆盖输入；真实双端浏览器联调脱敏记录见 [issue-152.json](evidence/issue-152.json)。

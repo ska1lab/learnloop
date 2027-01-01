@@ -89,4 +89,7 @@ public interface CourseTaskEvaluationMapper {
                                                        @Param("status") String status,
                                                        @Param("offset") long offset,
                                                        @Param("limit") int limit);
+
+    List<cn.learnloop.system.course.domain.task.MobileRecentFeedbackVO> selectRecentFeedbackByStudent(
+            @Param("studentId") Long studentId);
 }

@@ -84,17 +84,32 @@ export interface UpcomingArrangement {
   date: string | null
 }
 
+export interface PendingGradingTask {
+  courseId: string
+  courseName: string
+  className: string
+  taskId: string
+  title: string
+  taskType: string | null
+  priority: string | null
+  dueAt: string | null
+  pendingCount: number
+}
+
 export interface TeachingOverview {
   ongoingCourseCount: number
   preparingCourseCount: number
   archivedCourseCount: number
   pendingDraftTaskCount: number | null
   upcomingDueTaskCount: number | null
+  pendingGradingCount: number | null
+  pendingGradingTasks: PendingGradingTask[]
   recentCourses: CourseCard[]
   upcomingArrangements: UpcomingArrangement[]
   capabilities: {
     tasksReady: boolean
     analyticsReady: boolean
+    gradingReady: boolean
   }
 }
 

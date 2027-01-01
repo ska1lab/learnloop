@@ -23,6 +23,15 @@ const routeState = vi.hoisted(() => ({
   extraQuery: {} as Record<string, unknown>,
   onSet: undefined as undefined | ((courseId: string, resourceId: string, query?: Record<string, unknown>) => void),
 }))
+const routerState = vi.hoisted(() => ({
+  path: '/pages/course/learning-records',
+  query: {} as Record<string, unknown>,
+  replace: vi.fn(),
+}))
+vi.mock('vue-router', () => ({
+  useRoute: () => routerState,
+  useRouter: () => ({ replace: routerState.replace }),
+}))
 vi.mock('@/api/learningRecords', () => ({ learningRecords: () => api }))
 vi.mock('@/api/courseKnowledge', () => ({ fetchMobileKnowledgeTreeApi: vi.fn().mockRejectedValue({ code: 403 }) }))
 vi.mock('@/api/courseTasks', () => ({ fetchMobileTaskDetailApi: vi.fn() }))
@@ -49,6 +58,9 @@ afterEach(() => {
   routeState.tab = undefined
   routeState.extraQuery = {}
   routeState.onSet = undefined
+  routerState.path = '/pages/course/learning-records'
+  routerState.query = {}
+  routerState.replace.mockReset()
   scope?.stop()
   detailApi.mockReset()
   treeApi.mockRejectedValue({ code: 403 })
@@ -142,6 +154,19 @@ function savedMistake(overrides: Record<string, unknown> = {}) {
     pointId: null,
     wrongAnswer: '错误作答',
     analysis: '分析',
+    version: 1,
+    citations: [],
+    ...overrides,
+  }
+}
+
+function savedNote(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'n9',
+    type: 'NOTE',
+    title: '新笔记',
+    body: '新正文',
+    pointId: null,
     version: 1,
     citations: [],
     ...overrides,
@@ -499,6 +524,287 @@ it('ignores repeated study plan navigation taps until the first navigation compl
   navigateTo.mock.calls[0][0].complete?.()
   page.openStudyPlan()
   expect(navigateTo).toHaveBeenCalledTimes(2)
+})
+
+it('filters by point, preserves the filter across tabs, preselects the point on create and clears back to all records while keeping the tab', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE', pointId: '5' }
+  api.list
+    .mockResolvedValueOnce({
+      items: [
+        { id: 'n1', type: 'NOTE', title: '索引笔记', body: '仅本知识点' },
+        { id: 'm1', type: 'MISTAKE', title: '索引错题', body: '仅本知识点' },
+      ],
+      readOnly: false,
+    })
+    .mockResolvedValueOnce({
+      items: [
+        { id: 'n1', type: 'NOTE', title: '索引笔记', body: '仅本知识点' },
+        { id: 'm1', type: 'MISTAKE', title: '索引错题', body: '仅本知识点' },
+        { id: 'n2', type: 'NOTE', title: '其他笔记', body: '其他知识点' },
+        { id: 'm2', type: 'MISTAKE', title: '其他错题', body: '其他知识点' },
+      ],
+      readOnly: false,
+    })
+  treeApi.mockResolvedValue({
+    nodes: [
+      { id: '5', nodeType: 'POINT', name: '索引', fullPath: '第一章 / 索引', children: [] },
+      { id: '6', nodeType: 'POINT', name: '事务', fullPath: '第二章 / 事务', children: [] },
+    ],
+  } as any)
+  const { page } = createRecordsPage()
+  await page.refresh()
+
+  expect(api.list).toHaveBeenLastCalledWith('5')
+  expect(page.pointIdFilter.value).toBe('5')
+  expect(page.activePointName.value).toBe('第一章 / 索引')
+  expect(page.visibleRows.value.map((row: { id: string }) => row.id)).toEqual(['n1'])
+
+  page.tab.value = 'MISTAKE'
+  expect(page.pointIdFilter.value).toBe('5')
+  expect(page.visibleRows.value.map((row: { id: string }) => row.id)).toEqual(['m1'])
+
+  await page.openRecord()
+  expect(page.editing.value).toBe(true)
+  expect(page.form.value.type).toBe('MISTAKE')
+  expect(page.form.value.pointId).toBe('5')
+  page.close()
+
+  routerState.query = { courseId: '10', tab: 'NOTE', pointId: '5' }
+  routerState.replace.mockClear()
+  await page.clearPointFilter()
+
+  expect(routerState.replace).toHaveBeenCalledTimes(1)
+  const replaced = routerState.replace.mock.calls[0]?.[0] as {
+    path: string
+    query: Record<string, unknown>
+  }
+  expect(replaced.path).toBe('/pages/course/learning-records')
+  expect(replaced.query).not.toHaveProperty('pointId')
+  expect(replaced.query.tab).toBe('MISTAKE')
+  expect(api.list).toHaveBeenLastCalledWith(undefined)
+  expect(page.pointIdFilter.value).toBeUndefined()
+  expect(page.tab.value).toBe('MISTAKE')
+  expect(page.visibleRows.value.map((row: { id: string }) => row.id)).toEqual(['m1', 'm2'])
+})
+
+it.each([
+  ['rebound to another point', '6'],
+  ['unbound from its point', null],
+])('removes the edited row from a point-filtered list when %s', async (_label, savedPointId) => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE', pointId: '5' }
+  api.list.mockResolvedValueOnce({
+    items: [
+      { id: 'n1', type: 'NOTE', title: '索引笔记', body: '旧正文', pointId: '5' },
+      { id: 'n2', type: 'NOTE', title: '索引笔记二', body: '保留', pointId: '5' },
+    ],
+    readOnly: false,
+  })
+  treeApi.mockResolvedValue({
+    nodes: [
+      { id: '5', nodeType: 'POINT', name: '索引', fullPath: '第一章 / 索引', children: [] },
+      { id: '6', nodeType: 'POINT', name: '事务', fullPath: '第二章 / 事务', children: [] },
+    ],
+  } as any)
+  api.get.mockResolvedValue({
+    id: 'n1',
+    type: 'NOTE',
+    title: '索引笔记',
+    body: '旧正文',
+    pointId: '5',
+    version: 1,
+    citations: [],
+  })
+  api.save.mockResolvedValue(savedNote({
+    id: 'n1',
+    title: '已改绑笔记',
+    body: '新正文',
+    pointId: savedPointId,
+    version: 2,
+  }))
+  const { page } = createRecordsPage()
+  await page.refresh()
+  expect(page.rows.value.map((row: { id: string }) => row.id)).toEqual(['n1', 'n2'])
+
+  await page.openRecord(page.rows.value[0])
+  page.form.value.title = '已改绑笔记'
+  page.form.value.body = '新正文'
+  page.form.value.pointId = savedPointId
+  await page.save()
+
+  expect(page.error.value).toBe('')
+  expect(page.rows.value.map((row: { id: string }) => row.id)).toEqual(['n2'])
+  expect(page.visibleRows.value.map((row: { id: string }) => row.id)).toEqual(['n2'])
+  expect(page.current.value?.id).toBe('n1')
+  expect(page.current.value?.pointId).toBe(savedPointId)
+})
+
+it('keeps matching saves in a point-filtered list for edits and new records and excludes mismatch creates', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE', pointId: '5' }
+  api.list.mockResolvedValueOnce({
+    items: [{ id: 'n1', type: 'NOTE', title: '索引笔记', body: '旧正文', pointId: '5' }],
+    readOnly: false,
+  })
+  treeApi.mockResolvedValue({
+    nodes: [
+      { id: '5', nodeType: 'POINT', name: '索引', fullPath: '第一章 / 索引', children: [] },
+      { id: '6', nodeType: 'POINT', name: '事务', fullPath: '第二章 / 事务', children: [] },
+    ],
+  } as any)
+  api.get.mockResolvedValue({
+    id: 'n1',
+    type: 'NOTE',
+    title: '索引笔记',
+    body: '旧正文',
+    pointId: '5',
+    version: 1,
+    citations: [],
+  })
+  api.save.mockResolvedValueOnce(savedNote({
+    id: 'n1',
+    title: '索引笔记更新',
+    body: '更新正文',
+    pointId: '5',
+    version: 2,
+  }))
+  const { page } = createRecordsPage()
+  await page.refresh()
+
+  await page.openRecord(page.rows.value[0])
+  page.form.value.title = '索引笔记更新'
+  page.form.value.body = '更新正文'
+  await page.save()
+  expect(page.rows.value.map((row: { id: string }) => row.id)).toEqual(['n1'])
+  expect(page.rows.value[0]?.title).toBe('索引笔记更新')
+
+  api.save.mockResolvedValueOnce(savedNote({
+    id: 'n9',
+    title: '新索引笔记',
+    body: '新正文',
+    pointId: '5',
+  }))
+  await page.openRecord()
+  expect(page.form.value.pointId).toBe('5')
+  page.form.value.title = '新索引笔记'
+  page.form.value.body = '新正文'
+  await page.save()
+  expect(page.rows.value.map((row: { id: string }) => row.id)).toEqual(['n9', 'n1'])
+  expect(page.visibleRows.value.map((row: { id: string }) => row.id)).toEqual(['n9', 'n1'])
+
+  api.save.mockResolvedValueOnce(savedNote({
+    id: 'n10',
+    title: '其他知识点新笔记',
+    body: '新正文',
+    pointId: '6',
+  }))
+  await page.openRecord()
+  page.form.value.pointId = '6'
+  page.form.value.title = '其他知识点新笔记'
+  page.form.value.body = '新正文'
+  await page.save()
+  expect(page.rows.value.map((row: { id: string }) => row.id)).toEqual(['n9', 'n1'])
+  expect(page.current.value?.id).toBe('n10')
+  expect(page.current.value?.pointId).toBe('6')
+})
+
+it('reinserts an edited row regardless of its point when no point filter is active', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE' }
+  api.list.mockResolvedValueOnce({
+    items: [
+      { id: 'n1', type: 'NOTE', title: '无筛选笔记', body: '旧正文', pointId: '5' },
+      { id: 'n2', type: 'NOTE', title: '另一笔记', body: '正文', pointId: null },
+    ],
+    readOnly: false,
+  })
+  api.get.mockResolvedValue({
+    id: 'n1',
+    type: 'NOTE',
+    title: '无筛选笔记',
+    body: '旧正文',
+    pointId: '5',
+    version: 1,
+    citations: [],
+  })
+  api.save.mockResolvedValue(savedNote({
+    id: 'n1',
+    title: '无筛选改绑',
+    body: '新正文',
+    pointId: '6',
+    version: 2,
+  }))
+  const { page } = createRecordsPage()
+  await page.refresh()
+
+  await page.openRecord(page.rows.value[0])
+  page.form.value.title = '无筛选改绑'
+  page.form.value.body = '新正文'
+  page.form.value.pointId = '6'
+  await page.save()
+
+  expect(page.pointIdFilter.value).toBeUndefined()
+  expect(page.rows.value.map((row: { id: string }) => row.id)).toEqual(['n1', 'n2'])
+  expect(page.rows.value[0]?.title).toBe('无筛选改绑')
+  expect(page.visibleRows.value.map((row: { id: string }) => row.id)).toEqual(['n1', 'n2'])
+  expect(page.current.value?.pointId).toBe('6')
+})
+
+it('shows backend validation or access errors for invalid, deleted or cross-course points without leaking rows and stays clearable', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE', pointId: 'abc' }
+  api.list.mockRejectedValueOnce({ code: 400, message: '请选择有效的本课知识点' })
+  const { page } = createRecordsPage()
+  await page.refresh()
+
+  expect(api.list).toHaveBeenLastCalledWith('abc')
+  expect(page.rows.value).toEqual([])
+  expect(page.visibleRows.value).toEqual([])
+  expect(page.error.value).toContain('请选择有效的本课知识点')
+  expect(page.pointIdFilter.value).toBe('abc')
+
+  api.list.mockReset()
+  api.list.mockResolvedValueOnce({
+    items: [{ id: 'n1', type: 'NOTE', title: '恢复全部', body: '正文' }],
+    readOnly: false,
+  })
+  routerState.query = { courseId: '10', tab: 'NOTE', pointId: 'abc' }
+  routerState.replace.mockClear()
+  await page.clearPointFilter()
+  expect(page.error.value).toBe('')
+  expect(page.rows.value.map((row: { id: string }) => row.id)).toEqual(['n1'])
+  expect(routerState.replace).toHaveBeenCalledTimes(1)
+
+  routeState.extraQuery = { tab: 'NOTE', pointId: '999' }
+  api.list.mockReset()
+  api.list.mockRejectedValueOnce({ code: 403, message: '无权访问该课程或知识点' })
+  const other = createRecordsPage()
+  await other.page.refresh()
+  expect(api.list).toHaveBeenLastCalledWith('999')
+  expect(other.page.rows.value).toEqual([])
+  expect(other.page.error.value).toContain('无权访问该课程或知识点')
+})
+
+it('keeps archived filtered view read-only without preselecting a writable create form', async () => {
+  routeState.courseId = '10'
+  routeState.extraQuery = { tab: 'NOTE', pointId: '5' }
+  api.list.mockResolvedValueOnce({
+    items: [{ id: 'n1', type: 'NOTE', title: '归档笔记', body: '正文' }],
+    readOnly: true,
+  })
+  treeApi.mockResolvedValue({
+    nodes: [{ id: '5', nodeType: 'POINT', name: '索引', fullPath: '第一章 / 索引', children: [] }],
+  } as any)
+  const { page } = createRecordsPage()
+  await page.refresh()
+
+  expect(api.list).toHaveBeenLastCalledWith('5')
+  expect(page.readOnly.value).toBe(true)
+  expect(page.visibleRows.value.map((row: { id: string }) => row.id)).toEqual(['n1'])
+  await page.openRecord()
+  expect(page.editing.value).toBe(false)
+  expect(page.form.value.pointId).toBeNull()
 })
 
 it('opens the source editor immediately without waiting for the knowledge tree and never overwrites typed input', async () => {

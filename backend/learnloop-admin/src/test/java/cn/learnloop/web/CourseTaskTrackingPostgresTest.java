@@ -770,6 +770,200 @@ class CourseTaskTrackingPostgresTest {
     }
 
     /**
+     * M5.5 5B：教师工作台待批改作业计数与批改列表 submittedCount 同口径，覆盖协作教师、移除教师、归档/草稿/撤回任务与无权限形状。
+     */
+    @Test
+    void pendingGradingOverviewMatchesGradingCountsAndScopes() throws Exception {
+        long ownerId = insertUser("T79501", "批改总览教师", "teacher", "ENABLED");
+        long collabId = insertUser("T79502", "协作批改教师", "teacher", "ENABLED");
+        long outsiderId = insertUser("T79503", "无关批改教师", "teacher", "ENABLED");
+        long s1 = insertUser("2023079501", "批改学生一", "student", "ENABLED");
+        long s2 = insertUser("2023079502", "批改学生二", "student", "ENABLED");
+        long s3 = insertUser("2023079503", "批改学生三", "student", "ENABLED");
+        String ownerToken = loginWeb("T79501");
+        String collabToken = loginWeb("T79502");
+        String outsiderToken = loginWeb("T79503");
+        String s1Token = loginMobile("2023079501");
+        String s2Token = loginMobile("2023079502");
+        String s3Token = loginMobile("2023079503");
+
+        long courseId = createOpenCourse(ownerToken, "批改总览课程", "总览1班");
+        addTeacher(ownerToken, courseId, collabId, "T79502");
+        addStudent(ownerToken, courseId, s1, "2023079501");
+        addStudent(ownerToken, courseId, s2, "2023079502");
+        addStudent(ownerToken, courseId, s3, "2023079503");
+        long pointId = createPoint(ownerToken, courseId, "批改知识点");
+        long taskA1 = createAndPublishSubmissionTask(ownerToken, courseId, pointId,
+                "待批改作业一", "NORMAL", "2026-12-29T15:59:00Z");
+        long taskA2 = createAndPublishSubmissionTask(ownerToken, courseId, pointId,
+                "待批改作业二", "URGENT", "2026-12-28T15:59:00Z");
+        long withdrawnTask = createAndPublishSubmissionTask(ownerToken, courseId, pointId,
+                "待撤回作业", "NORMAL", "2026-12-30T15:59:00Z");
+        JsonNode draft = ok(postJson(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/tasks", """
+                {"title":"草稿作业","taskType":"STUDY","instructions":"草稿说明","requirement":"REQUIRED",
+                 "priority":"NORMAL","completionMode":"SUBMISSION","pointIds":["%d"]}
+                """.formatted(pointId)));
+        long draftTask = draft.path("id").asLong();
+
+        // A1：s1/s2 已提交待批改，s3 已提交且已评价并修正；A2：仅 s1 已提交；撤回任务提交后撤回
+        JsonNode subS1A1 = rawJson("POST", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskA1 + "/submissions",
+                "{\"content\":\"S1_A1\"}", 0);
+        assertEquals("S1_A1", subS1A1.path("data").path("submission").path("content").asText());
+        rawJson("POST", s2Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskA1 + "/submissions",
+                "{\"content\":\"S2_A1\"}", 0);
+        JsonNode subS3A1 = rawJson("POST", s3Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskA1 + "/submissions",
+                "{\"content\":\"S3_A1\"}", 0);
+        long subS3A1Id = subS3A1.path("data").path("submission").path("id").asLong();
+        rawJson("POST", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + taskA2 + "/submissions",
+                "{\"content\":\"S1_A2\"}", 0);
+        rawJson("POST", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + courseId + "/tasks/" + withdrawnTask + "/submissions",
+                "{\"content\":\"S1_WITHDRAWN\"}", 0);
+        ok(postJson(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + withdrawnTask + "/withdraw",
+                "{\"version\":2,\"reason\":\"待批改排除\"}"));
+
+        // 归档课程仍存在待批改提交：不计入工作台，但原批改读路径仍可访问
+        long archivedCourse = createOpenCourse(ownerToken, "归档批改课程", "归档1班");
+        addStudent(ownerToken, archivedCourse, s1, "2023079501");
+        long archivedPoint = createPoint(ownerToken, archivedCourse, "归档知识点");
+        long archivedTask = createAndPublishSubmissionTask(ownerToken, archivedCourse, archivedPoint,
+                "归档作业", "NORMAL", "2026-12-29T15:59:00Z");
+        rawJson("POST", s1Token, MOBILE_ORIGIN,
+                "/api/mobile/courses/" + archivedCourse + "/tasks/" + archivedTask + "/submissions",
+                "{\"content\":\"S1_ARCHIVED\"}", 0);
+        JsonNode archivedCourseDetail = ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + archivedCourse));
+        ok(postJson(ownerToken, WEB_ORIGIN, "/api/web/courses/" + archivedCourse + "/archive",
+                "{\"version\":" + archivedCourseDetail.path("version").asInt() + "}"));
+
+        JsonNode published = postJson(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskA1 + "/submissions/" + subS3A1Id + "/evaluations",
+                "{\"score\":80,\"feedback\":\"首次评价\"}");
+        assertEquals(0, published.path("code").asInt(), published.toString());
+        long evalS3 = published.path("data").path("id").asLong();
+        FIXED_NOW = Instant.parse("2026-12-28T02:10:00Z");
+        JsonNode corrected = rawJson("PATCH", ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskA1 + "/submissions/" + subS3A1Id
+                        + "/evaluations/" + evalS3,
+                "{\"version\":1,\"score\":85,\"feedback\":\"修正评价\"}", 0);
+        assertEquals(2, corrected.path("data").path("version").asInt());
+
+        JsonNode overview = ok(get(ownerToken, WEB_ORIGIN, "/api/web/teaching-overview"));
+        assertTrue(overview.path("capabilities").path("gradingReady").asBoolean());
+        assertEquals(3, overview.path("pendingGradingCount").asInt());
+        JsonNode pending = overview.path("pendingGradingTasks");
+        assertEquals(2, pending.size(), pending.toString());
+        JsonNode first = pending.get(0);
+        assertEquals(String.valueOf(taskA2), first.path("taskId").asText());
+        assertEquals(String.valueOf(courseId), first.path("courseId").asText());
+        assertEquals("批改总览课程", first.path("courseName").asText());
+        assertEquals("总览1班", first.path("className").asText());
+        assertEquals("待批改作业二", first.path("title").asText());
+        assertEquals("STUDY", first.path("taskType").asText());
+        assertEquals("URGENT", first.path("priority").asText());
+        assertEquals("2026-12-28T15:59:00Z", first.path("dueAt").asText());
+        assertEquals(1, first.path("pendingCount").asInt());
+        JsonNode second = pending.get(1);
+        assertEquals(String.valueOf(taskA1), second.path("taskId").asText());
+        assertEquals(2, second.path("pendingCount").asInt());
+        assertEquals("2026-12-29T15:59:00Z", second.path("dueAt").asText());
+
+        // 与批改 Sheet 的 submittedCount 完全一致
+        JsonNode listA1 = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskA1 + "/submissions?pageNo=1&pageSize=10"));
+        assertEquals(2, listA1.path("submittedCount").asInt());
+        assertEquals(second.path("pendingCount").asInt(), listA1.path("submittedCount").asInt());
+        JsonNode submittedA1 = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskA1 + "/submissions?status=SUBMITTED&pageNo=1&pageSize=10"));
+        assertEquals(2, submittedA1.path("items").size());
+        JsonNode listA2 = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskA2 + "/submissions?pageNo=1&pageSize=10"));
+        assertEquals(1, listA2.path("submittedCount").asInt());
+        assertEquals(first.path("pendingCount").asInt(), listA2.path("submittedCount").asInt());
+
+        // 协作教师课程范围一致
+        JsonNode collabOverview = ok(get(collabToken, WEB_ORIGIN, "/api/web/teaching-overview"));
+        assertEquals(3, collabOverview.path("pendingGradingCount").asInt());
+        assertEquals(2, collabOverview.path("pendingGradingTasks").size());
+        JsonNode collabListA1 = ok(get(collabToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskA1 + "/submissions?pageNo=1&pageSize=10"));
+        assertEquals(2, collabListA1.path("submittedCount").asInt());
+
+        // 归档课程与草稿/撤回任务排除在待批改计数外，但原读路径仍可访问
+        JsonNode archivedGrading = ok(get(ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + archivedCourse + "/tasks/" + archivedTask + "/submissions?pageNo=1&pageSize=10"));
+        assertTrue(archivedGrading.path("readOnly").asBoolean());
+        assertEquals(1, archivedGrading.path("submittedCount").asInt());
+        ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/tasks/" + draftTask));
+        ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/tasks/" + withdrawnTask));
+        ok(get(ownerToken, WEB_ORIGIN, "/api/web/courses/" + archivedCourse + "/tasks/" + archivedTask));
+
+        // 学生离课后，既有提交记录仍按同一口径计为待批改（不按当前成员状态额外过滤）
+        rawJson("DELETE", ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/members/" + s2, null, 0);
+        JsonNode afterStudentRemoved = ok(get(ownerToken, WEB_ORIGIN, "/api/web/teaching-overview"));
+        assertEquals(3, afterStudentRemoved.path("pendingGradingCount").asInt());
+        assertEquals(2, afterStudentRemoved.path("pendingGradingTasks").get(1).path("pendingCount").asInt());
+
+        // 移除协作教师后不可见；无关教师与学生不可见
+        rawJson("DELETE", ownerToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/members/" + collabId, null, 0);
+        JsonNode collabAfterRemoval = ok(get(collabToken, WEB_ORIGIN, "/api/web/teaching-overview"));
+        assertEquals(0, collabAfterRemoval.path("pendingGradingCount").asInt());
+        assertTrue(collabAfterRemoval.path("pendingGradingTasks").isArray());
+        assertEquals(0, collabAfterRemoval.path("pendingGradingTasks").size());
+        assertEquals(403, get(collabToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskA1 + "/submissions").statusCode());
+
+        JsonNode outsiderOverview = ok(get(outsiderToken, WEB_ORIGIN, "/api/web/teaching-overview"));
+        assertEquals(0, outsiderOverview.path("pendingGradingCount").asInt());
+        assertEquals(0, outsiderOverview.path("pendingGradingTasks").size());
+        assertEquals(403, get(outsiderToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskA1 + "/submissions").statusCode());
+        assertEquals(403, get(s1Token, WEB_ORIGIN, "/api/web/teaching-overview").statusCode());
+
+        // 无 course:task:grade：明确返回无权限形状而非 0
+        try {
+            execSql("DELETE FROM sys_role_permission rp USING sys_role r, sys_permission p "
+                    + "WHERE rp.role_id = r.id AND rp.permission_id = p.id "
+                    + "AND r.role_code = 'teacher' AND p.permission_code = 'course:task:grade'");
+            JsonNode noPermission = ok(get(ownerToken, WEB_ORIGIN, "/api/web/teaching-overview"));
+            assertFalse(noPermission.path("capabilities").path("gradingReady").asBoolean());
+            assertTrue(noPermission.path("pendingGradingCount").isNull(), noPermission.toString());
+            assertTrue(noPermission.path("pendingGradingTasks").isArray());
+            assertEquals(0, noPermission.path("pendingGradingTasks").size());
+            assertEquals(403, get(ownerToken, WEB_ORIGIN,
+                    "/api/web/courses/" + courseId + "/tasks/" + taskA1 + "/submissions").statusCode());
+        } finally {
+            execSql("INSERT INTO sys_role_permission (role_id, permission_id) "
+                    + "SELECT r.id, p.id FROM sys_role r, sys_permission p "
+                    + "WHERE r.role_code = 'teacher' AND p.permission_code = 'course:task:grade' "
+                    + "ON CONFLICT DO NOTHING");
+        }
+        JsonNode restored = ok(get(ownerToken, WEB_ORIGIN, "/api/web/teaching-overview"));
+        assertTrue(restored.path("capabilities").path("gradingReady").asBoolean());
+        assertEquals(3, restored.path("pendingGradingCount").asInt());
+
+        // 工作台待批改聚合查询失败时明确 503，不伪造 0
+        try {
+            execSql("ALTER TABLE course_task_submission RENAME TO course_task_submission_bak_163");
+            HttpResponse<String> failed = get(ownerToken, WEB_ORIGIN, "/api/web/teaching-overview");
+            assertEquals(503, failed.statusCode(), failed.body());
+            assertNotEquals(0, objectMapper.readTree(failed.body()).path("code").asInt());
+        } finally {
+            execSql("ALTER TABLE course_task_submission_bak_163 RENAME TO course_task_submission");
+        }
+        JsonNode afterFailure = ok(get(ownerToken, WEB_ORIGIN, "/api/web/teaching-overview"));
+        assertEquals(3, afterFailure.path("pendingGradingCount").asInt());
+        assertNotNull(ownerId);
+        assertNotNull(outsiderId);
+    }
+
+    /**
      * G05/A04：撤回、延期、复制与学生完成/撤销分别同课程归档/撤回以课程行锁串行，任一提交顺序结果自洽、无部分写入与审计残留。
      */
     @Test
@@ -1120,6 +1314,24 @@ class CourseTaskTrackingPostgresTest {
         return taskId;
     }
 
+    private long createAndPublishSubmissionTask(String teacherToken,
+                                                long courseId,
+                                                long kpId,
+                                                String title,
+                                                String priority,
+                                                String dueAtIso) throws Exception {
+        String dueField = dueAtIso == null ? "" : ",\"dueAt\":\"" + dueAtIso + "\"";
+        JsonNode created = ok(postJson(teacherToken, WEB_ORIGIN, "/api/web/courses/" + courseId + "/tasks", """
+                {"title":"%s","taskType":"STUDY","instructions":"作业说明","requirement":"REQUIRED","priority":"%s",
+                 "completionMode":"SUBMISSION","estimatedMinutes":20,"pointIds":["%d"]%s}
+                """.formatted(title, priority, kpId, dueField)));
+        long taskId = created.path("id").asLong();
+        ok(postJson(teacherToken, WEB_ORIGIN,
+                "/api/web/courses/" + courseId + "/tasks/" + taskId + "/publish",
+                "{\"version\":" + created.path("version").asInt() + "}"));
+        return taskId;
+    }
+
     private long countTaskProgressEvents(long taskId) throws Exception {
         try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
              Statement stmt = conn.createStatement()) {
@@ -1303,6 +1515,13 @@ class CourseTaskTrackingPostgresTest {
             }
         }
         return null;
+    }
+
+    private static void execSql(String sql) throws Exception {
+        try (Connection conn = DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+             Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate(sql);
+        }
     }
 
     private static int queryInt(Statement stmt, String sql) throws Exception {

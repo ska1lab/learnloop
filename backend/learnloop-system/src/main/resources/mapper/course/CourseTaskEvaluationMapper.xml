@@ -70,4 +70,35 @@
         LIMIT #{limit} OFFSET #{offset}
     </select>
 
+    <select id="selectRecentFeedbackByStudent"
+            resultType="cn.learnloop.system.course.domain.task.MobileRecentFeedbackVO"
+            flushCache="true">
+        SELECT CAST(e.id AS VARCHAR) AS evaluation_id,
+               CAST(c.id AS VARCHAR) AS course_id,
+               c.name AS course_name,
+               c.class_name,
+               c.status AS course_status,
+               CAST(t.id AS VARCHAR) AS task_id,
+               t.title AS task_title,
+               e.score,
+               e.feedback,
+               e.version,
+               to_char(e.published_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS published_at,
+               to_char(e.updated_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS updated_at
+        FROM course_task_evaluation e
+        INNER JOIN course_task t ON t.course_id = e.course_id
+            AND t.id = e.task_id
+            AND t.deleted = FALSE
+            AND t.status = 'PUBLISHED'
+        INNER JOIN course c ON c.id = e.course_id
+            AND c.deleted = FALSE
+            AND c.status IN ('ONGOING', 'ARCHIVED')
+        INNER JOIN course_member cm ON cm.course_id = e.course_id
+            AND cm.user_id = e.student_id
+            AND cm.member_role = 'STUDENT'
+            AND cm.member_status = 'ACTIVE'
+        WHERE e.student_id = #{studentId}
+        ORDER BY e.updated_at DESC, e.id DESC
+    </select>
+
 </mapper>

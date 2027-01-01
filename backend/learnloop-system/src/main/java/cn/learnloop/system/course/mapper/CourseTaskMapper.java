@@ -134,6 +134,9 @@ public interface CourseTaskMapper extends BaseMapper<CourseTask> {
             @Param("windowEnd") LocalDateTime windowEnd,
             @Param("limit") int limit);
 
+    List<cn.learnloop.system.course.domain.vo.TeachingOverviewVO.PendingGradingTask> selectPendingGradingTasks(
+            @Param("teacherId") Long teacherId);
+
     int softDeleteDraft(@Param("courseId") Long courseId,
                         @Param("taskId") Long taskId,
                         @Param("expectedVersion") int expectedVersion,

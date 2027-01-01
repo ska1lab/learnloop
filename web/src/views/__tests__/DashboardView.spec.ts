@@ -30,6 +30,20 @@ const sampleOverview: TeachingOverview = {
   archivedCourseCount: 3,
   pendingDraftTaskCount: 4,
   upcomingDueTaskCount: 2,
+  pendingGradingCount: 3,
+  pendingGradingTasks: [
+    {
+      courseId: '11',
+      courseName: '编译原理',
+      className: '计科 2024 级 1班',
+      taskId: '88',
+      title: '词法分析练习',
+      taskType: 'PRACTICE',
+      priority: 'URGENT',
+      dueAt: '2026-12-28T15:59:00Z',
+      pendingCount: 3,
+    },
+  ],
   recentCourses: [
     {
       id: '11',
@@ -82,7 +96,7 @@ const sampleOverview: TeachingOverview = {
       date: '2026-12-31',
     },
   ],
-  capabilities: { tasksReady: true, analyticsReady: true },
+  capabilities: { tasksReady: true, analyticsReady: true, gradingReady: true },
 }
 
 async function flushAsync() {
@@ -101,6 +115,11 @@ function makeTestRouter() {
       {
         path: '/courses/:courseId/tasks',
         name: ROUTE_NAMES.courseTasks,
+        component: { template: '<div />' },
+      },
+      {
+        path: '/courses/:courseId/tasks/:taskId',
+        name: ROUTE_NAMES.courseTaskEdit,
         component: { template: '<div />' },
       },
       {
@@ -201,6 +220,18 @@ describe('DashboardView', () => {
     const endCard = container!.querySelector('[data-testid="upcoming-arrangement-COURSE_END-11"]')
     expect(endCard?.textContent).toContain('课程结束')
     expect(endCard?.textContent).toContain('2026-12-31（北京时间）')
+    const gradingSection = container!.querySelector('[data-testid="pending-grading-section"]')
+    expect(gradingSection).not.toBeNull()
+    expect(gradingSection?.textContent).toContain('待批改 3')
+    const gradingItem = container!.querySelector(
+      '[data-testid="pending-grading-task-88"]',
+    ) as HTMLElement
+    expect(gradingItem).not.toBeNull()
+    expect(gradingItem.textContent).toContain('词法分析练习')
+    expect(gradingItem.textContent).toContain('编译原理')
+    expect(gradingItem.textContent).toContain('3 份待批改')
+    expect(gradingItem.textContent).toContain('2026-12-28 23:59（北京时间）')
+    expect(gradingItem.getAttribute('href')).toBe('/courses/11/tasks/88?grading=1')
     // Must NOT include old engineering placeholders
     expect(text).not.toContain('Spring Boot')
     expect(text).not.toContain('GET /api/health')
@@ -278,6 +309,90 @@ describe('DashboardView', () => {
     expect(container!.textContent).not.toContain('GET /api/health')
   })
 
+  it('shows explicit pending grading empty state when ready and count is zero', async () => {
+    mockedOverview.mockResolvedValueOnce({
+      ...sampleOverview,
+      pendingGradingCount: 0,
+      pendingGradingTasks: [],
+    })
+    await mountDashboard({
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:overview', 'course:task:grade'],
+    })
+
+    const section = container!.querySelector('[data-testid="pending-grading-section"]')
+    expect(section?.textContent).toContain('待批改 0')
+    expect(
+      container!.querySelector('[data-testid="pending-grading-empty"]')?.textContent,
+    ).toContain('暂无待批改作业')
+    expect(container!.querySelector('[data-testid="pending-grading-no-permission"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="pending-grading-list"]')).toBeNull()
+  })
+
+  it('shows no-permission hint instead of zero when grading capability is unavailable', async () => {
+    mockedOverview.mockResolvedValueOnce({
+      ...sampleOverview,
+      pendingGradingCount: null,
+      pendingGradingTasks: [],
+      capabilities: { tasksReady: true, analyticsReady: true, gradingReady: false },
+    })
+    await mountDashboard({
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:overview'],
+    })
+
+    const section = container!.querySelector('[data-testid="pending-grading-section"]')
+    expect(section).not.toBeNull()
+    expect(
+      container!.querySelector('[data-testid="pending-grading-no-permission"]')?.textContent,
+    ).toContain('暂无批改权限')
+    expect(section?.textContent).not.toContain('待批改 0')
+    expect(section?.textContent).not.toContain('暂无待批改作业')
+    expect(container!.querySelector('[data-testid="pending-grading-empty"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="pending-grading-list"]')).toBeNull()
+  })
+
+  it('refreshes pending grading counts and list after returning to workbench', async () => {
+    mockedOverview.mockResolvedValueOnce(sampleOverview).mockResolvedValueOnce({
+      ...sampleOverview,
+      pendingGradingCount: 1,
+      pendingGradingTasks: [
+        {
+          ...sampleOverview.pendingGradingTasks[0]!,
+          taskId: '99',
+          title: '语法分析作业',
+          pendingCount: 1,
+        },
+      ],
+    })
+    await mountDashboard({
+      userType: 'teacher',
+      roles: ['teacher'],
+      permissions: ['course:course:overview', 'course:task:grade'],
+    })
+
+    expect(
+      container!.querySelector('[data-testid="pending-grading-section"]')?.textContent,
+    ).toContain('待批改 3')
+    const refreshBtn = container!.querySelector(
+      'button[data-testid="dashboard-refresh-btn"]',
+    ) as HTMLButtonElement | null
+    expect(refreshBtn).not.toBeNull()
+    refreshBtn!.click()
+    await flushAsync()
+
+    expect(mockedOverview).toHaveBeenCalledTimes(2)
+    expect(
+      container!.querySelector('[data-testid="pending-grading-section"]')?.textContent,
+    ).toContain('待批改 1')
+    expect(
+      container!.querySelector('[data-testid="pending-grading-task-99"]')?.textContent,
+    ).toContain('语法分析作业')
+    expect(container!.querySelector('[data-testid="pending-grading-task-88"]')).toBeNull()
+  })
+
   it('shows retryable error alert on 503 instead of fake zeros', async () => {
     mockedOverview
       .mockRejectedValueOnce(
@@ -298,6 +413,7 @@ describe('DashboardView', () => {
 
     expect(container!.querySelector('[data-testid="dashboard-error-alert"]')).not.toBeNull()
     expect(container!.querySelector('[data-testid="teacher-stats-grid"]')).toBeNull()
+    expect(container!.querySelector('[data-testid="pending-grading-section"]')).toBeNull()
 
     const retryBtn = container!.querySelector(
       '[data-testid="dashboard-retry-btn"]',
