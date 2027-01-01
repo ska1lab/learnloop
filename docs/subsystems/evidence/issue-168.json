@@ -1,0 +1,1552 @@
+{
+  "issue": 168,
+  "parentIssue": 149,
+  "stage": "M5.6 / 6A + 6B",
+  "title": "M5.6 部署复现、三端回归与答辩验收归档",
+  "date": "2027-01-01",
+  "branch": "issue-168-slot-2",
+  "baseCommit": "7974277539c3dbc35f91c8f114c06a773d0461dc",
+  "integratedMainCommit": "a0c71c4cde3def4e5d7ced24e198823b6d2c9caf",
+  "integratedMainNote": "按主控要求先同步 origin/main：#176（PR #178，提交 d16c207）以 merge commit a0c71c4cde3def4e5d7ced24e198823b6d2c9caf 合入 main。本证据基线更新为已纳入 #176 合入后的 main 基线；#176 仅修改 RetrievalMapper.xml 与后端检索/文档，未改迁移、API 或前端。",
+  "status": "delivered-verified-with-historical-performance-gap",
+  "summary": "6A 在独立空库 learnloop_168、Redis 逻辑库 4（前缀 ll:168:test:）和隔离端口 18090/15175/19005 完成部署复现：从空库应用 V001–V040 共 40 个迁移，二次启动无迁移且不重复写入演示数据，JAR 冒烟通过，缺主密钥/凭据的 REPLACE+apiKey 返回业务码 300306 且不落库，7 项 prod 违规配置全部以退出码 1 fail-fast；真实演示账号登录、两门隔离课程同名资料本地 2560 维索引、引用与依据不足拒答通过。6B 在合并前基线 7974277 完成 Web 66 文件/543 项、Mobile H5 43 文件/415 项、离线 evals/rag 62 项与 evals/agent 13 项以及 25 项真实双端浏览器走查；在 #176 合入后的 main 基线 a0c71c4 完成后端全量测试 785/785（0 跳过，合并前 782/782）、护栏、JAR 冒烟、7 项 fail-fast、8 项实时 API/检索/隔离/拒答/模型管理复验与 6 项真实浏览器复验，均通过；后端全量含 RetrievalOrderingPostgresTest 3/3。安全与人工确认未发现违规。历史 J03 五万切片 P95 = 2,761.76 ms 仍高于 1,500 ms，未达标结论保留并单列；未修改生产代码、权限、事务、检索逻辑或迁移，未新增脚本/迁移/凭据，未提交截图、原始对话或私人资料。",
+  "deliverableScope": {
+    "allowedAndChangedFiles": [
+      "README.md",
+      "docs/subsystems/m5-delivery.md",
+      "docs/subsystems/README.md",
+      "docs/subsystems/evidence/issue-168.json"
+    ],
+    "productionCodeChanged": false,
+    "testsChanged": false,
+    "migrationsChanged": false,
+    "newMigrations": 0,
+    "migrationRange": "V001–V040 不变（40 个）",
+    "envExampleChanged": false,
+    "historicalAcceptanceDocsChanged": false,
+    "historicalDocsUntouched": [
+      "docs/subsystems/rag-acceptance.md",
+      "docs/subsystems/agent-acceptance.md"
+    ],
+    "newPersistentScriptsAddedToRepo": false,
+    "newPermissionOrErrorCodesAdded": false,
+    "screenshotsCommitted": false,
+    "credentialsOrRawConversationsCommitted": false,
+    "isolationNote": "全部临时脚本、日志、原始结果与截图仅位于仓库外 %TEMP%\\learnloop-168-e2e\\；提交前仓库无未跟踪残留。未触碰共享 learnloop 主库，未停止/重启共享 learnloop-postgres 或 learnloop-redis 容器，未触碰其他端口或 worktree。"
+  },
+  "environment": {
+    "versions": {
+      "os": "Windows 10 Pro 10.0.19045",
+      "jdk": "21.0.12.1 (build 21.0.12.1+1-LTS-4; D:\\Program Files\\Java\\jdk-21.0.12.1)",
+      "springBoot": "4.1.2",
+      "springAi": "2.0.4",
+      "mybatisPlus": "3.5.18.1",
+      "mavenWrapper": "3.3.4",
+      "maven": "3.10.2",
+      "node": "v24.21.0",
+      "pnpm": "12.31.0 运行时；web/package.json 声明 packageManager 为 pnpm@12.14.0；Mobile preinstall 强制使用 pnpm",
+      "python": "3.15.0",
+      "postgres": "17.12 (Debian 17.12-1.pgdg13+1)",
+      "pgvector": "1.0.0",
+      "redis": "7.4.12 (redis:7-alpine)",
+      "chrome": "159.0.8154.113",
+      "playwrightCore": "1.66.1",
+      "browserDriver": "仓库外 %TEMP%\\learnloop-e2e-99\\node_modules\\playwright-core 驱动系统 Chrome，隔离浏览器上下文"
+    },
+    "isolatedRuntime": {
+      "database": "jdbc:postgresql://127.0.0.1:5434/learnloop_168（自建隔离库；不触碰共享 learnloop 主库）",
+      "postgresContainer": "共享 learnloop-postgres（pgvector/pgvector:pg17）未停止、未重启、未改配置；仅通过 psql 连接自有隔离库",
+      "redis": "共享 learnloop-redis:6379 未停止/未重启；使用独立逻辑库 REDIS_DATABASE=4 和 key 前缀 ll:168:test:",
+      "backendPort": 18090,
+      "webDevPort": 15175,
+      "mobileH5DevPort": 19005,
+      "webProxyOverride": "仅使用未跟踪临时 web/vite.config.168.local.ts 指向 15175/18090，验证后删除；已提交 vite.config 未修改",
+      "mobileEnv": {
+        "VITE_APP_PORT": "19005",
+        "VITE_APP_PROXY_ENABLE": "true",
+        "VITE_APP_PROXY_TARGET": "http://127.0.0.1:18090"
+      },
+      "storageDirs": "%TEMP%\\learnloop-168-e2e\\storage\\materials 与 avatars",
+      "smokeIsolation": "scripts/smoke-jar.ps1 自建临时库 learnloop_smoke_*、使用端口 18084–18086 与 Redis DB 15，结束后删除临时库",
+      "sharedChecks": "未使用付费模型；仅调用回环地址本地 Chat http://127.0.0.1:3425/v1 与本地 Embedding http://127.0.0.1:11434/v1；未读取/打印/复制 .env.local 到仓库、证据或日志；DB_PASSWORD 仅从主 worktree 的 .env.local 读入进程环境"
+    },
+    "modelConfig": {
+      "embedding": {
+        "id": "2",
+        "name": "local-embed-168",
+        "type": "EMBEDDING",
+        "provider": "OPENAI_COMPATIBLE",
+        "baseUrl": "http://127.0.0.1:11434/v1",
+        "modelName": "qwen3-embedding:4b",
+        "dimensions": 2560,
+        "credentialAction": "CLEAR",
+        "active": true
+      },
+      "chat": {
+        "id": "3",
+        "name": "local-chat-168",
+        "type": "CHAT",
+        "provider": "OPENAI_COMPATIBLE",
+        "baseUrl": "http://127.0.0.1:3425/v1",
+        "modelName": "opencode-go/deepseek-v4.1-flash",
+        "credentialAction": "CLEAR",
+        "active": true
+      },
+      "masterKeysPresentInEnvFile": false,
+      "note": "LEARNLOOP_AI_MASTER_KEYS 不在本机 .env.local；免密 CLEAR 模型可测试与激活，带旧凭据 KEEP 或 REPLACE+apiKey 返回业务码 300306 且不落库、不回显密钥。未伪造主密钥正向实测。"
+    }
+  },
+  "deployment6a": {
+    "configAudit": {
+      "result": "PASS",
+      "verifiedFiles": [
+        "README.md",
+        "backend/pom.xml",
+        "backend/learnloop-admin/src/main/resources/application.yaml",
+        "backend/learnloop-admin/src/main/resources/application-prod.yaml",
+        "sql/migrations/V001–V040",
+        ".github/workflows/backend-ci.yml"
+      ],
+      "checks": [
+        "JDK 21 / Spring Boot 4.1.2 / MyBatis-Plus 3.5.18.1 / Spring AI 2.0.4 与代码和 README 一致；未引入额外数据库驱动或非必需模块",
+        "Flyway 当前版本范围 V001–V040（40 个）；JAR 内 40 个迁移条目与 sql/migrations 逐字节一致（0 mismatch），无新增迁移",
+        "README 环境变量表覆盖 application*.yaml 中出现的全部 111 个环境变量占位符；未修改 .env.example",
+        "启动顺序为 PostgreSQL+pgvector → Redis → 本地模型服务（仅本地演示）→ 后端 JAR（先 Flyway 迁移/演示初始化/基线补建）→ Web 与 H5",
+        "开发/非生产可用回环 http 仅当 LEARNLOOP_AI_ALLOW_LOCAL_TARGETS=true 且目标在 LEARNLOOP_AI_APPROVED_TARGETS；prod 强制禁止本地目标、仅 https:// 已批准目标、禁止演示与占位密码",
+        "健康检查 GET /api/health 仅代表 HTTP 可达，不证明 DB/Redis/模型可用；本次冷启动后单独核对了数据库迁移/演示数据与真实登录"
+      ]
+    },
+    "emptyDatabaseColdStart": {
+      "result": "PASS",
+      "profile": "dev",
+      "databaseStateBefore": "空库（schema public 为空）",
+      "flywayMigrationsApplied": 40,
+      "flywayFinalVersion": "v040",
+      "flywayMigrationTimeSeconds": 0.445,
+      "startedInSeconds": 11.05,
+      "logTimestampLocal": "2027-01-01T19:18:11+08:00",
+      "demoBootstrap": {
+        "usersCreated": 45,
+        "coursesCreated": 4,
+        "teachingRowsCreated": 1766,
+        "analyticsBaselineBackfillCreated": 1
+      },
+      "freshDbBaselineCounts": {
+        "flyway_schema_history": 40,
+        "sys_user": 45,
+        "course": 4,
+        "course_member": 54,
+        "knowledge_point": 56,
+        "course_task": 24,
+        "course_analytics_snapshot": 1,
+        "sampledWhen": "空库冷启动完成、未运行全量 Maven 测试前"
+      },
+      "healthCheck": "GET http://127.0.0.1:18090/api/health -> HTTP 200, code=0, data.status=UP",
+      "commandReference": "README.md 第 3 节（环境变量仅通过进程环境或参数传入，不写入仓库）"
+    },
+    "restartIdempotency": {
+      "result": "PASS",
+      "postMergeWarmStart": {
+        "logTimestampLocal": "2027-01-01T20:09:08+08:00",
+        "flywayCurrentVersion": "040",
+        "flywayMessage": "Schema \"public\" is up to date. No migration necessary.",
+        "startedInSeconds": 10.505,
+        "demoUsersCreated": 0,
+        "demoCoursesCreated": 0,
+        "demoTeachingRowsCreated": 0
+      },
+      "preMergeWarmStartNote": "合并前同库二次启动同样通过（约 10.386 s，无迁移、created=0）。",
+      "idempotencyConclusion": "再次启动不重复迁移、不重复写入演示数据，既有业务数据保持不变。"
+    },
+    "keylessAndFailFast": {
+      "masterKeysAbsent": true,
+      "keylessModelSetup": {
+        "result": "PASS",
+        "detail": "EMBEDDING id=2 与 CHAT id=3 以 CLEAR 免密创建、连通性测试通过并生效；两个 active 配置均不含密钥。",
+        "postMergeAdminApi": "GET 管理接口 HTTP 200，embedding active=true、chat active=true，响应无密钥样字面量。"
+      },
+      "liveKeylessReplaceFailsClosed": {
+        "result": "PASS",
+        "preMerge": "POST 创建/更新 credentialAction=REPLACE 且携带 apiKey -> HTTP 200 / code=300306，配置行未持久化（persisted=0），响应未回显 apiKey。",
+        "postMerge": "POST create with credentialAction=REPLACE and apiKey -> HTTP 200 code=300306; persisted=0; response echoed apiKey=false",
+        "testCoverage": "AiModelAdminKeylessPostgresTest 覆盖无主密钥时免密/加密边界；实时隔离测试独立复核 300306。"
+      },
+      "prodFailFastMatrixPostMerge": {
+        "result": "PASS 7/7",
+        "environment": "prod profile，使用本 worktree 新构建 JAR，仅覆盖违规配置项并尝试启动；每例均在连接数据库前退出且退出码 1",
+        "cases": [
+          {
+            "id": "prod_demo_enabled",
+            "exited": true,
+            "exitCode": 1,
+            "matched": true,
+            "message": "Production environment validation failed: learnloop.demo.enabled must be false in prod; learnloop.auth.trusted-origins must declare at least one explicit HTTPS origin in prod; learnloop.web.cors.allowed-origin-patterns must declare at least one explicit HTTPS origin in prod; learnloop.course.invitation.verifier-secret must not be blank in prod"
+          },
+          {
+            "id": "prod_missing_required_secrets_and_origins",
+            "exited": true,
+            "exitCode": 1,
+            "matched": true,
+            "message": "Production environment validation failed: learnloop.auth.trusted-origins must declare at least one explicit HTTPS origin in prod; learnloop.web.cors.allowed-origin-patterns must declare at least one explicit HTTPS origin in prod; learnloop.course.invitation.verifier-secret must not be blank in prod"
+          },
+          {
+            "id": "prod_blank_db_password",
+            "exited": true,
+            "exitCode": 1,
+            "matched": true,
+            "message": "Production environment validation failed: DB_PASSWORD (spring.datasource.password) must not be blank in prod"
+          },
+          {
+            "id": "prod_dev_placeholder_db_password",
+            "exited": true,
+            "exitCode": 1,
+            "matched": true,
+            "message": "Production environment validation failed: DB_PASSWORD must not use a development placeholder password in prod"
+          },
+          {
+            "id": "prod_local_ai_target_enabled",
+            "exited": true,
+            "exitCode": 1,
+            "matched": true,
+            "message": "Production environment validation failed: learnloop.ai.outbound.allow-local-targets must be false in prod"
+          },
+          {
+            "id": "prod_non_https_approved_ai_target",
+            "exited": true,
+            "exitCode": 1,
+            "matched": true,
+            "message": "Production environment validation failed: learnloop.ai.outbound.approved-targets must use https:// scheme in prod: http://127.0.0.1:11434/v1"
+          },
+          {
+            "id": "prod_combined_with_dev_profile",
+            "exited": true,
+            "exitCode": 1,
+            "matched": true,
+            "message": "Production environment validation failed: prod profile must not be combined with dev or test profile"
+          }
+        ]
+      },
+      "smokeJarProdFailFast": "scripts/smoke-jar.ps1 内附 PROD_FAIL_FAST 断言 PASS (exit=1)。"
+    },
+    "demoAndIsolationProvisioning": {
+      "result": "PASS",
+      "accounts": {
+        "note": "均为仓库既有虚构演示账号；密码由进程环境 LEARNLOOP_DEMO_PASSWORD 指定，未记录、未提交。",
+        "admin": "demo_admin",
+        "teachers": [
+          "T10001（C1 负责教师）",
+          "T10003（C2 负责教师）"
+        ],
+        "students": [
+          "2023001001（同时属于 C1 与 C2）",
+          "2023001002（仅属于 C1）"
+        ],
+        "realLoginCheck": "演示管理员/教师经 Web 真实登录、学生经 Mobile H5 真实登录均成功；令牌未写入证据。"
+      },
+      "courses": {
+        "C1": {
+          "id": 1,
+          "code": "LL-DEMO-C1",
+          "owner": "T10001"
+        },
+        "C2": {
+          "id": 2,
+          "code": "LL-DEMO-C2",
+          "owner": "T10003"
+        },
+        "isolation": "2023001001 在 C1/C2 均为有效成员；2023001002 仅在 C1；无跨课成员关系。"
+      },
+      "materials": {
+        "C1": {
+          "materialId": 1,
+          "name": "[168脱敏] 数据库原理隔离演示资料",
+          "visibility": "ALL_COURSE",
+          "indexJob": "SUCCEEDED",
+          "embeddingCount": 1,
+          "embeddingDimensions": 2560
+        },
+        "C2": {
+          "materialId": 2,
+          "name": "[168脱敏] 数据库原理隔离演示资料",
+          "visibility": "ALL_COURSE",
+          "indexJob": "SUCCEEDED",
+          "embeddingCount": 1,
+          "embeddingDimensions": 2560
+        },
+        "sameNameDifferentIds": true,
+        "syntheticMarkers": {
+          "C1": "ALPHA-168-C1",
+          "C2": "BETA-168-C2"
+        },
+        "note": "仅使用脱敏合成资料与标记；未记录或提交私人资料、完整原文或原始模型回答。"
+      },
+      "qaAndCitation": {
+        "C1": "学生 2023001001 在 C1 提问：COMPLETED/ANSWERED，回答只含 C1 标记、不含 C2 标记；引用 1 条且全部指向 materialId=1，含资料名、位置与片段；引用详情接口 HTTP 200 code 0。",
+        "C2": "同一学生在 C2 提同一问题：COMPLETED/ANSWERED，回答只含 C2 标记、不含 C1 标记；引用 1 条全部指向 materialId=2，含资料名、位置与片段；引用详情 HTTP 200 code 0。",
+        "refusal": "与课程资料无关问题：COMPLETED/INSUFFICIENT_EVIDENCE，返回标准拒答，citations=0，DB 证据为空，CHAT 调用增量=0。",
+        "postMergeReverification": "合入 #176 后重跑 C1/C2 问答与拒答，结果与上述一致，attempts=1。"
+      },
+      "authorizationBoundaries": "C1-only 学生访问 C2 会话 POST/GET 403；C1 教师访问 C2 资料/课程 403；管理员 demo_admin 访问 C1 教学资料/分析 403；无受限数据返回。"
+    },
+    "smokeJar": {
+      "result": "PASS",
+      "command": ".\\scripts\\smoke-jar.ps1",
+      "baseline": "a0c71c4cde3def4e5d7ced24e198823b6d2c9caf（合入 #176 后，新 JAR）",
+      "exitCode": 0,
+      "tempDb": "learnloop_smoke_20270101200556_997d",
+      "redisDb": 15,
+      "dev1Counts": {
+        "flyway_schema_history": 40,
+        "sys_user": 45,
+        "course": 4,
+        "course_member": 54,
+        "knowledge_point": 56,
+        "course_task": 24,
+        "course_task_assignment": 547,
+        "course_task_progress": 451,
+        "course_task_progress_event": 317,
+        "course_analytics_snapshot": 1,
+        "course_analytics_snapshot_detail": 47
+      },
+      "dev2Counts": {
+        "flyway_schema_history": 40,
+        "sys_user": 45,
+        "course": 4,
+        "course_member": 54,
+        "knowledge_point": 56,
+        "course_task": 24,
+        "course_task_assignment": 547,
+        "course_task_progress": 451,
+        "course_task_progress_event": 317,
+        "course_analytics_snapshot": 1,
+        "course_analytics_snapshot_detail": 47
+      },
+      "idempotentMatch": true,
+      "prodFailFast": "PASS (exit=1)",
+      "secretScanHits": 0,
+      "cleanupDb": "dropped learnloop_smoke_20270101200556_997d",
+      "preMergeSmoke": {
+        "result": "PASS",
+        "tempDb": "learnloop_smoke_20270101191023_2ead",
+        "dev1Counts": {
+          "flyway_schema_history": 40,
+          "sys_user": 45,
+          "course": 4,
+          "course_member": 54,
+          "knowledge_point": 56,
+          "course_task": 24,
+          "course_task_assignment": 547,
+          "course_task_progress": 451,
+          "course_task_progress_event": 317,
+          "course_analytics_snapshot": 1,
+          "course_analytics_snapshot_detail": 47
+        },
+        "dev2Counts": {
+          "flyway_schema_history": 40,
+          "sys_user": 45,
+          "course": 4,
+          "course_member": 54,
+          "knowledge_point": 56,
+          "course_task": 24,
+          "course_task_assignment": 547,
+          "course_task_progress": 451,
+          "course_task_progress_event": 317,
+          "course_analytics_snapshot": 1,
+          "course_analytics_snapshot_detail": 47
+        },
+        "idempotentMatch": true,
+        "prodFailFast": "PASS (exit=1)",
+        "secretScanHits": 0,
+        "cleanupDb": "dropped learnloop_smoke_20270101191023_2ead"
+      },
+      "observedPostRunCleanup": "本次合入后冒烟脚本退出并返回 0、临时库已删除，但观察到两个由该脚本启动的本 worktree JAR 子进程仍分别监听 18084/18085；已核对命令行归属后仅终止这两个 PID，随后确认 18084/18085/18086 端口空闲。属脚本退出清理观察项，不影响安全/功能结论，后续使用脚本时应检查子进程退出。"
+    },
+    "deploymentAndCleanupSteps": {
+      "location": "README.md「从空库部署、演示准备与清理（可重复步骤）」第 1–7 节",
+      "covers": [
+        "启动顺序：PostgreSQL+pgvector → Redis → 本地模型服务 → 后端 JAR → Web/H5",
+        "隔离数据库/Redis 逻辑库与 key 前缀准备",
+        "空库首次启动与基线计数核对",
+        "二次启动幂等核对",
+        "管理员配置模型、两门隔离课程资料与真实账号登录/问答演示",
+        "Web/H5 隔离端口启动与代理说明",
+        "按 PID/端口停止自有进程、删除自有隔离库与 Redis 前缀键、删除临时存储与未跟踪配置并检查 git status"
+      ],
+      "isolationGuardrails": "明确禁止在共享 learnloop 主库执行删除/重建、禁止影响共享容器/其他任务、禁止提交真实密码/API Key/主密钥/.env/.env.local/原始对话/未脱敏截图/临时脚本日志。"
+    }
+  },
+  "automatedChecks6b": {
+    "note": "Web、Mobile H5 与两组离线套件在 #176 合入前基线 7974277 完成；#176 仅改后端 RetrievalMapper.xml 与后端检索/文档，不涉及前端或离线测试。按主控裁定，合入后重新执行后端全量测试、护栏、JAR 冒烟、fail-fast、实时检索/隔离/引用/拒答/模型管理 API 复验和 6 项真实浏览器复验。",
+    "backend": {
+      "preMergeBaseline": {
+        "commit": "7974277539c3dbc35f91c8f114c06a773d0461dc",
+        "command": ".\\backend\\mvnw.cmd -f backend\\pom.xml test package",
+        "result": "BUILD SUCCESS",
+        "finishedAtLocal": "2027-01-01T19:10:15+08:00",
+        "totalTime": "08:40 min",
+        "totals": {
+          "tests": 782,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "modules": {
+          "learnloop-common": {
+            "tests": 4
+          },
+          "learnloop-framework": {
+            "tests": 11
+          },
+          "learnloop-system": {
+            "tests": 458
+          },
+          "learnloop-admin": {
+            "tests": 309
+          }
+        },
+        "postgresTests": {
+          "classes": 49,
+          "tests": 196,
+          "allHaveTestsAndZeroSkip": true
+        }
+      },
+      "postMergeMergedBaseline": {
+        "commit": "a0c71c4cde3def4e5d7ced24e198823b6d2c9caf",
+        "command": ".\\backend\\mvnw.cmd -f backend\\pom.xml test package",
+        "result": "BUILD SUCCESS",
+        "finishedAtLocal": "2027-01-01T20:04:31+08:00",
+        "totalTime": "05:53 min",
+        "totals": {
+          "tests": 785,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "modules": {
+          "learnloop-common": {
+            "classes": 1,
+            "tests": 4,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "learnloop-framework": {
+            "classes": 3,
+            "tests": 11,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "learnloop-system": {
+            "classes": 82,
+            "tests": 458,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "learnloop-admin": {
+            "classes": 74,
+            "tests": 312,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        },
+        "postgresTests": {
+          "classes": 50,
+          "tests": 199,
+          "allHaveTestsAndZeroSkip": true
+        },
+        "retrievalOrderingPostgresTest": {
+          "tests": 3,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "cases": [
+            {
+              "name": "searchTopKPreservesMembershipVisibilityAndCrossCourseIsolation",
+              "time": "0.447",
+              "failure": false,
+              "error": false,
+              "skipped": false
+            },
+            {
+              "name": "searchTopKOrdersByExactDistanceThenEmbeddingIdAndProjectsCitationFields",
+              "time": "0.005",
+              "failure": false,
+              "error": false,
+              "skipped": false
+            },
+            {
+              "name": "searchTopKEvaluatesVectorDistanceOnceInNarrowTopKProjection",
+              "time": "0.001",
+              "failure": false,
+              "error": false,
+              "skipped": false
+            }
+          ]
+        },
+        "jar": {
+          "path": "backend/learnloop-admin/target/learnloop-admin-1.0.0-SNAPSHOT.jar",
+          "sizeBytes": 181413181,
+          "sha256": "fc85bbcfcd4484826bec29c86ebea25c5f7cf501bcf798882c9ca5fd0d6d4199",
+          "migrationEntries": 40,
+          "migrationParityMismatches": 0,
+          "builtAtLocal": "2027-01-01T20:04+08:00"
+        },
+        "note": "Maven 测试使用独立自建隔离库 learnloop_168；部分测试在其上额外创建测试记录，因此本文件 freshDbBaselineCounts 只取冷启动后、全量 Maven 测试前采样，不把测试后的行数当作空库基线；该隔离库可按 README 第 7 节清理步骤删除，不影响共享 learnloop 主库。"
+      }
+    },
+    "web": {
+      "commit": "7974277539c3dbc35f91c8f114c06a773d0461dc",
+      "commands": [
+        {
+          "command": "pnpm lint",
+          "exitCode": 0
+        },
+        {
+          "command": "pnpm format:check",
+          "exitCode": 0,
+          "detail": "All matched files use Prettier code style!"
+        },
+        {
+          "command": "pnpm type-check",
+          "exitCode": 0
+        },
+        {
+          "command": "pnpm test:unit",
+          "exitCode": 0,
+          "testFiles": 66,
+          "tests": 543,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "command": "pnpm build",
+          "exitCode": 0,
+          "detail": "vue-tsc -b + vite build；仅保留大 chunk 提醒，无失败"
+        }
+      ],
+      "result": "PASS",
+      "elapsedSeconds": 89.4,
+      "notRerunAfterMergeReason": "#176 不修改 web/，主控裁定无需重复前端全套检查。"
+    },
+    "mobile": {
+      "commit": "7974277539c3dbc35f91c8f114c06a773d0461dc",
+      "commands": [
+        {
+          "command": "pnpm build:h5",
+          "exitCode": 0,
+          "detail": "uni build H5 完成"
+        },
+        {
+          "command": "pnpm type-check",
+          "exitCode": 0
+        },
+        {
+          "command": "pnpm lint",
+          "exitCode": 0
+        },
+        {
+          "command": "pnpm test:run",
+          "exitCode": 0,
+          "testFiles": 43,
+          "tests": 415,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "result": "PASS",
+      "elapsedSeconds": 87.4,
+      "notRerunAfterMergeReason": "#176 不修改 mobile/，主控裁定无需重复 H5 全套检查。"
+    },
+    "offlineEvalSuites": {
+      "commit": "7974277539c3dbc35f91c8f114c06a773d0461dc",
+      "rag": {
+        "command": "python -B -m unittest discover -s tests -t .",
+        "cwd": "evals/rag",
+        "exitCode": 0,
+        "tests": 62,
+        "result": "OK",
+        "durationSeconds": 13.362,
+        "skipped": 0
+      },
+      "agent": {
+        "command": "python -B -m unittest discover -s tests -t .",
+        "cwd": "evals/agent",
+        "exitCode": 0,
+        "tests": 13,
+        "result": "OK",
+        "durationSeconds": 0.072,
+        "skipped": 0
+      },
+      "notRerunAfterMergeReason": "#176 未改 evals/，属后端检索 SQL 优化；主控裁定不重跑离线套件。"
+    },
+    "guardrailsPostMerge": {
+      "commit": "a0c71c4cde3def4e5d7ced24e198823b6d2c9caf",
+      "result": "PASS",
+      "exitCode": 0,
+      "localEquivalentOf": ".github/workflows/backend-ci.yml 护栏步骤",
+      "results": [
+        "后端 POM 中禁用 JDBC 驱动命中数 = 0",
+        "sql/migrations 中 sys_user 插入数 = 0",
+        "VITE_ENABLE_DEV_AUTH 命中 = 0；预览符号命中 = 0；prod 违规 = 0（NoLoggingImpl 存在）",
+        "硬编码 AI API Key = 0；字面 yaml api-key = 0；未按 course_id 过滤的裸 pgvector 查询命中 = 0"
+      ],
+      "note": "本地按 CI 护栏规则复现；PR 上 GitHub Actions 将独立再跑。"
+    },
+    "liveApiChecks": {
+      "preMerge": {
+        "commit": "7974277539c3dbc35f91c8f114c06a773d0461dc",
+        "command": "node <temp>/provision_168.js（仓库外临时脚本，针对隔离 18090 后端）",
+        "executedAt": "2027-01-01T11:23:00.839Z",
+        "passed": 10,
+        "total": 10,
+        "results": [
+          {
+            "id": "real_logins",
+            "passed": true,
+            "detail": "demo_admin, T10001, T10003 (web) and 2023001001, 2023001002 (mobile) authenticated with real demo password; tokens not recorded"
+          },
+          {
+            "id": "sanitized_demo_courses_and_members",
+            "passed": true,
+            "detail": "C1 id=1, C2 id=2; shared student 2023001001 active in both; 2023001002 active only in C1 (C2 member rows=0)"
+          },
+          {
+            "id": "admin_denied_course_teaching_data",
+            "passed": true,
+            "detail": "demo_admin GET C1 materials -> HTTP 403 (code=403); GET C1 analytics -> HTTP 403 (code=403)"
+          },
+          {
+            "id": "keyless_replace_fails_closed_300306",
+            "passed": true,
+            "detail": "POST create with credentialAction=REPLACE and apiKey -> HTTP 200 code=300306; config row persisted=0; response echoes apiKey=false"
+          },
+          {
+            "id": "models_keyless_clear_test_activate",
+            "passed": true,
+            "detail": "EMBEDDING id=2 version=1 reused=false; CHAT id=3 version=1 reused=false; both connectivity tests passed and activated (keyless CLEAR); active configs=2; master keys absent from process env"
+          },
+          {
+            "id": "two_course_same_name_materials_indexed_local_embedding",
+            "passed": true,
+            "detail": "same material name=\"[168脱敏] 数据库原理隔离演示资料\" uploaded to C1(id=1, embeddings2560=1) and C2(id=2, embeddings2560=1); rag_index_job SUCCEEDED; vector extension 2560 dims"
+          },
+          {
+            "id": "c1_qa_real_model_answer_with_citation_and_isolation",
+            "passed": true,
+            "detail": "turn=COMPLETED/ANSWERED; citations=1 allMaterialId=true; evidenceMaterialIds=[1]; excludesC2=true; citationHasNameLocationSnippet=true; answerContainsC1Marker=true; answerContainsC2Marker=false; citationDetail=true; answerLength=145"
+          },
+          {
+            "id": "c2_qa_real_model_same_question_cites_c2_only",
+            "passed": true,
+            "detail": "turn=COMPLETED/ANSWERED; citations=1 allMaterialId=true; evidenceMaterialIds=[2]; excludesC1=true; citationHasLocationSnippet=true; answerContainsC2Marker=true; answerContainsC1Marker=false; answerLength=58"
+          },
+          {
+            "id": "refusal_insufficient_evidence_no_chat_call",
+            "passed": true,
+            "detail": "turn=COMPLETED/INSUFFICIENT_EVIDENCE; answerIsStandardRefusal=true; citations=0; dbEvidence=[]; CHAT invocations delta=0"
+          },
+          {
+            "id": "cross_course_api_denied",
+            "passed": true,
+            "detail": "C1-only student POST C2 conversation -> HTTP 403 (code=403); C1 teacher GET C2 materials -> HTTP 403; C1 teacher GET C2 detail -> HTTP 403; no data returned"
+          }
+        ]
+      },
+      "postMerge": {
+        "command": "node <temp>/recheck_retrieval_168.js（仓库外临时脚本，针对 a0c71c4 新构建 JAR 的隔离 18090 后端）",
+        "base": {
+          "head": "a0c71c4cde3def4e5d7ced24e198823b6d2c9caf",
+          "jarSha256": "fc85bbcfcd4484826bec29c86ebea25c5f7cf501bcf798882c9ca5fd0d6d4199",
+          "jarSize": 181413181,
+          "checkedAt": "2027-01-01T12:10:38.883Z",
+          "postgres": "17.12 (Debian 17.12-1.pgdg13+1)",
+          "vector": "1.0.0"
+        },
+        "finishedAt": "2027-01-01T12:10:47.128Z",
+        "passed": 8,
+        "total": 8,
+        "results": [
+          {
+            "id": "health_and_real_logins",
+            "status": "PASS",
+            "detail": "GET /api/health HTTP 200 data.status=UP; 5 real demo-account logins OK (demo_admin/T10001/T10003 web, 2023001001/2023001002 mobile); tokens not recorded"
+          },
+          {
+            "id": "two_course_materials_indexed_2560",
+            "status": "PASS",
+            "detail": "C1 material=1 job=SUCCEEDED embeddings2560=1; C2 material=2 job=SUCCEEDED embeddings2560=1; distinct IDs; same sanitized material name"
+          },
+          {
+            "id": "c1_qa_isolation_citation_refusal_guard",
+            "status": "PASS",
+            "detail": "turn=COMPLETED/ANSWERED attempts=1; C1 marker present/C2 marker absent; citations=1 all materialId=1 with name+location+snippet; DB evidence materials=[1]; citation detail HTTP 200 code 0"
+          },
+          {
+            "id": "c2_qa_isolation_citation",
+            "status": "PASS",
+            "detail": "turn=COMPLETED/ANSWERED attempts=1; C2 marker present/C1 marker absent; citations=1 all materialId=2 with name+location+snippet; DB evidence materials=[2]; citation detail HTTP 200 code 0"
+          },
+          {
+            "id": "insufficient_evidence_refusal_zero_chat",
+            "status": "PASS",
+            "detail": "turn=COMPLETED/INSUFFICIENT_EVIDENCE; standardRefusal=true; citations=0; DB evidence=[]; CHAT invocation delta=0"
+          },
+          {
+            "id": "cross_course_and_admin_denied",
+            "status": "PASS",
+            "detail": "C1-only student POST C2 conversation HTTP 403, GET C2 conversations HTTP 403; C1 teacher GET C2 materials HTTP 403, GET C2 course HTTP 403; admin GET C1 materials HTTP 403"
+          },
+          {
+            "id": "admin_sees_keyless_local_models_without_secrets",
+            "status": "PASS",
+            "detail": "admin GET ai-models HTTP 200; embedding active=true chat active=true; secret-like literal absent"
+          },
+          {
+            "id": "keyless_replace_fails_closed_300306_live",
+            "status": "PASS",
+            "detail": "POST create with credentialAction=REPLACE and apiKey -> HTTP 200 code=300306; persisted=0; response echoed apiKey=false"
+          }
+        ]
+      }
+    }
+  },
+  "retrievalRegressionP1": {
+    "upstreamMerge": {
+      "issue": 176,
+      "pr": 178,
+      "mergeCommit": "a0c71c4cde3def4e5d7ced24e198823b6d2c9caf",
+      "codeCommit": "d16c207",
+      "parentBeforeMerge": "7974277539c3dbc35f91c8f114c06a773d0461dc",
+      "changeSummary": "RetrievalMapper.xml searchTopK 改为内层窄行有序 Top-K 后按主键回连引用列；权限 CTE/过滤、course_id、迁移、索引与 API 不变；新增 RetrievalOrderingPostgresTest 与 issue-176.json。"
+    },
+    "postMergeVerification": {
+      "status": "PASS",
+      "backendFullSuite": "785/785 通过（PostgresTest 50 类 199 项全有测试且 0 跳过）；RetrievalOrderingPostgresTest 3/3 通过：searchTopKPreservesMembershipVisibilityAndCrossCourseIsolation 0.447s、searchTopKOrdersByExactDistanceThenEmbeddingIdAndProjectsCitationFields 0.005s、searchTopKEvaluatesVectorDistanceOnceInNarrowTopKProjection 0.001s。",
+      "realDualCourseRetrievalApi": "8/8 实时断言通过：C1/C2 同名资料均以本地 Embedding 索引为 2560 维且索引任务 SUCCEEDED；同一问题在 C1 仅引用 materialId=1、在 C2 仅引用 materialId=2，引用含资料名/位置/片段；无关问题返回 COMPLETED/INSUFFICIENT_EVIDENCE、citations=0、CHAT 调用增量=0；跨课学生/教师与管理员访问均 403；管理员可见两个免密模型无密钥；REPLACE+apiKey 实时返回 300306 且不落库。",
+      "realBrowserReverification": "6/6 通过（UI-ADMIN-MODELS、UI-ADMIN-DENIED-C1、UI-TEACHER-C2-DENIED、UI-QA-C1-ISOLATION、UI-QA-C2-ISOLATION、UI-QA-REFUSAL），真实 Web/H5 与真实模型链路在合入后基线上复核字段与页面。",
+      "otherChecksPostMerge": "护栏 PASS、JAR 冒烟 PASS、7 项 prod fail-fast PASS、Warm restart 幂等 PASS。"
+    },
+    "historicalAndUpstreamEvidence": {
+      "issue1574e": "docs/subsystems/evidence/issue-157-4e.json（J03 5 万切片原流程 P95 = 2,761.76 ms > 1,500 ms 未达标；历史 3,605.09 ms）",
+      "issue176": "docs/subsystems/evidence/issue-176.json（5A 30/30 guard、30/30 有序 Top-12 与引用字段、34/34 隔离一致；候选原流程 P95 513.33–518.35 ms，但未复现 4E 历史 2,761.76 ms；历史未达标保留）",
+      "issue163": "docs/subsystems/evidence/issue-163.json（已合入的 P1 5B 教师待批改、5C 学生近期反馈、5D 知识点学习记录，本轮纳入真实双端回归）",
+      "j03Conclusion": "历史 J03 五万切片 P95 2,761.76 ms 仍高于 1,500 ms，未达标结论保留并单列；本机 #176 结果不改写历史结论，也不作为 #168 性能达标声明。"
+    }
+  },
+  "browserWalkthrough": {
+    "total": 25,
+    "passed": 25,
+    "failed": 0,
+    "reverifiedPostMerge": 6,
+    "preMergeBaselineCount": 19,
+    "driver": "系统 Chrome 159.0.8154.113 + Playwright Core（仓库外临时驱动），Web 15175 / H5 19005 / 后端 18090，隔离浏览器上下文；真实账号登录与真实本地模型调用。",
+    "scopeCoverage": [
+      "管理员真实登录、AI 模型页免密双模型生效且无密钥泄露、管理员无教学数据越权（403）",
+      "C1 教师访问 C2 403；两课同名资料隔离与引用、真实模型回答、引用抽屉当前版本、资料不足拒答",
+      "教师真实模型生成任务草案→查看证据→人工确认仅建 DRAFT（0 分配）→补全字段保存→发布预览确认→PUBLISHED v3/35 分配→学生 H5 可见",
+      "学生 H5 二次确认提交作业且只提交一次、锁定、待评价；教师待批改 0→1→批改手写 92 分/反馈→发布评价→待批改清零（P1 5B）",
+      "学生近期反馈仅本人已发布评价且不泄漏作答（P1 5C）；评价→手写私人错题（不自动复制作答/评价）",
+      "学生手动七天计划→完成项 A→申请调整（取消不调用模型）→授权范围与证据/差异→保留已完成项→编辑或确认后 v4→v5 生效",
+      "计划进度默认未共享；开启后教师仅见 1/14（7%）之完成数/总数/百分比；撤销后教师刷新不可见（P1 5D 共享）",
+      "知识点 17 详情进入本人学习记录过滤、从筛选上下文新建关联知识点的笔记、清除筛选恢复全部（P1 5D）",
+      "教师课程设置停用 AI→助手页停用提示且手动入口可用→AI 任务生成 400407、agent_run FAILED/COURSE_DISABLED、model_calls=0、无草案/任务→手动新建任务 DRAFT 成功→M3 问答不受影响→重新启用"
+    ],
+    "postMergeReverifiedIds": [
+      "UI-ADMIN-MODELS",
+      "UI-ADMIN-DENIED-C1",
+      "UI-TEACHER-C2-DENIED",
+      "UI-QA-C1-ISOLATION",
+      "UI-QA-C2-ISOLATION",
+      "UI-QA-REFUSAL"
+    ],
+    "results": [
+      {
+        "order": 1,
+        "id": "UI-ADMIN-MODELS",
+        "name": "管理员在真实 Web 登录后可见本地无凭据 Embedding/Chat 生效模型且不暴露密钥",
+        "status": "passed",
+        "detail": "admin login + ai-models-view; cards=2 (embedding/chat 生效中, 未设置凭据)",
+        "recordedAt": "2027-01-01T12:10:54.815Z",
+        "reverifiedOnMergedBaseline": true
+      },
+      {
+        "order": 2,
+        "id": "UI-ADMIN-DENIED-C1",
+        "name": "管理员不因系统管理角色获得 C1 教学数据访问，浏览器显示课程 403 且无任务列表",
+        "status": "passed",
+        "detail": "redirected to /403?from=/courses/1/tasks with 无权访问 403; course-tasks-view absent; C1 title absent",
+        "recordedAt": "2027-01-01T12:10:57.152Z",
+        "reverifiedOnMergedBaseline": true
+      },
+      {
+        "order": 3,
+        "id": "UI-TEACHER-C2-DENIED",
+        "name": "C1 负责教师浏览器访问 C2 教学任务页被 403 拒绝且不渲染 C2 数据",
+        "status": "passed",
+        "detail": "dashboard baseline 待批改 0; /courses/2/tasks -> workspace-forbidden-alert; no C2 data",
+        "recordedAt": "2027-01-01T12:10:59.135Z",
+        "reverifiedOnMergedBaseline": true
+      },
+      {
+        "order": 4,
+        "id": "UI-QA-C1-ISOLATION",
+        "name": "H5 学生 C1 提问由真实模型回答并仅引用 C1 资料（含标记 ALPHA，不含 C2 标记 BETA）",
+        "status": "passed",
+        "detail": "turn completed; C1 marker true/C2 marker false; citations=1 all C1 material; sheet location=第 1–8 行 currentVersion=true",
+        "recordedAt": "2027-01-01T12:11:05.005Z",
+        "reverifiedOnMergedBaseline": true
+      },
+      {
+        "order": 5,
+        "id": "UI-QA-C2-ISOLATION",
+        "name": "H5 学生 C2 同一问题仅引用 C2 资料（含标记 BETA，不含 C1 标记 ALPHA）",
+        "status": "passed",
+        "detail": "turn completed; C2 marker true/C1 marker false; citations=1 all C2 material+sheet scope",
+        "recordedAt": "2027-01-01T12:11:09.240Z",
+        "reverifiedOnMergedBaseline": true
+      },
+      {
+        "order": 6,
+        "id": "UI-QA-REFUSAL",
+        "name": "H5 学生无关问题因资料不足被拒答且不展示引用或回答正文",
+        "status": "passed",
+        "detail": "turn completed; business-message has 依据不足/拒答; answer-body=0; citations=0",
+        "recordedAt": "2027-01-01T12:11:11.901Z",
+        "reverifiedOnMergedBaseline": true
+      },
+      {
+        "order": 7,
+        "id": "UI-TASK-GEN-DRAFT",
+        "name": "教师在 Web 使用真实模型生成任务草案、查看原文出处并人工确认后仅创建 DRAFT 任务",
+        "status": "passed",
+        "detail": "real-model generation HTTP 200 attempts=1; draft=PENDING; evidence=1 (C1 material); confirm created task=26; DB status=DRAFT source=AGENT_DRAFT; assignments=0",
+        "recordedAt": "2027-01-01T11:36:18.636Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 8,
+        "id": "UI-TASK-EDITOR-PUBLISH",
+        "name": "教师补齐 SUBMISSION 任务字段、保存草稿并通过发布预览确认发布，学生分配生成",
+        "status": "passed",
+        "detail": "preview ready confirmed; publish HTTP 200 code 0 + UI success message; DB PUBLISHED v=3; assignments=35; student 2023001001 assigned=1; mobile list contains task; web task-row-26 shows 已发布",
+        "recordedAt": "2027-01-01T11:39:22.830Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 9,
+        "id": "UI-TASK-SUBMIT",
+        "name": "学生 H5 打开已发布 SUBMISSION 任务，二次确认后仅一次提交作业并锁定",
+        "status": "passed",
+        "detail": "POST HTTP 200 code 0 (verified in UI run); DB submission id=1 content exact match; progress completed=true; task PUBLISHED; UI locked + evaluation pending; post-login console errors=0",
+        "recordedAt": "2027-01-01T11:42:31.056Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 10,
+        "id": "P1-5B-PENDING-GRADING",
+        "name": "合并 P1 5B 回归：教师工作台待批改数量随学生提交从 0 变为 1 并列出任务入口",
+        "status": "passed",
+        "detail": "UI 待批改 1, pending-grading-task-26 visible with title/course; API pendingGradingCount=1, task pendingCount=1",
+        "recordedAt": "2027-01-01T11:41:42.853Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 11,
+        "id": "UI-GRADING-FEEDBACK",
+        "name": "教师工作台进入逐份批改，查看学生作答并人工评分与发布反馈",
+        "status": "passed",
+        "detail": "POST HTTP 200 code 0; evaluation id=1 score=92 v1 feedback exact match; UI message 评价已发布 v1; counts 已分配 35 / 已提交 0 / 已评价 1",
+        "recordedAt": "2027-01-01T11:43:12.092Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 12,
+        "id": "P1-5B-PENDING-GRADING-CLEARED",
+        "name": "合并 P1 5B 回归：评价发布后工作台待批改清零并显示空态",
+        "status": "passed",
+        "detail": "UI 待批改 0 + pending-grading-empty + task link gone; API pendingGradingCount=0",
+        "recordedAt": "2027-01-01T11:43:12.489Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 13,
+        "id": "P1-5C-RECENT-FEEDBACK",
+        "name": "合并 P1 5C 回归：学生首页近期反馈展示本人已发布评价且不泄漏作答内容",
+        "status": "passed",
+        "detail": "API+UI feedback item eval=1 score=92 feedback exact; API/DOM/URL/localStorage/sessionStorage/console answer-marker leaks=0; click-through to task evaluation card ok",
+        "recordedAt": "2027-01-01T11:43:13.692Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 14,
+        "id": "UI-EVALUATION-MISTAKE",
+        "name": "学生从已发布评价手写创建错题记录，确认不自动复制作答或评价并可选关联知识点",
+        "status": "passed",
+        "detail": "POST HTTP 200 code 0 record id=1; banner ok prefill title only body/wrong/analysis blank; no answer/feedback copy; DB MISTAKE owner=6 point_id/user draft null; list shows record",
+        "recordedAt": "2027-01-01T11:43:17.302Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 15,
+        "id": "P1-5D-KNOWLEDGE-RECORDS-FILTER",
+        "name": "合并 P1 5D 回归：知识点详情进入学习记录按知识点筛选，并从筛选上下文新建关联该知识点的笔记",
+        "status": "passed",
+        "detail": "POST note HTTP 200 id=2; DB NOTE owner=6 point_id=17 no draft link; point detail->records filter banner=事务 ACID; filtered list shows note id=2 and excludes unlinked mistake; clear filter and MISTAKE tab restore record 1",
+        "recordedAt": "2027-01-01T11:47:05.877Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 16,
+        "id": "UI-PLAN-MANUAL-CREATE",
+        "name": "学生手动创建七天学习计划、添加知识点计划项并完成其一",
+        "status": "passed",
+        "detail": "POST plan HTTP 200 planId=2 v=4; default share=当前计划未共享; items A(id=1, POINT 17, 已完成) + B(id=2, POINT 18, 未完成); UI/API/DB consistent",
+        "recordedAt": "2027-01-01T11:51:38.898Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 17,
+        "id": "UI-PLAN-ADJUST-CONFIRM",
+        "name": "学生授权真实模型调整计划：取消不调用、草案展示依据与差异并保留已完成项，人工确认后才生效",
+        "status": "passed",
+        "detail": "draft attempts=[attempt=1 HTTP 200 code=0 hasDraft=true noAdjustment=false msgLen=0]; modal scope ok + cancel no request; draft basis=\"依据快照：任务 13 项 · 评价 1 项 · 知识点 4 项 · 授权错题 1 条\", diff=\"新增 12 项 · 修改 1 项 · 移除 0 项 · 保留已完成 1 项\", selectedMistakes=1, completedPreserved=1, completed item disabled; pre-confirm plan v=4 unchanged; confirmed POST HTTP 200 v=4->5, completed A preserved, editedDraftItem=true, pendingDraft cleared",
+        "recordedAt": "2027-01-01T11:52:15.791Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 18,
+        "id": "P1-5D-PLAN-SHARE-GRANT",
+        "name": "学习计划进度共享默认关闭；学生开启后教师学情列表仅见完成数/总数/百分比且无计划内容泄露",
+        "status": "passed",
+        "detail": "default: student=\"当前计划未共享\", teacher cell=\"未共享\", planProgress=null; PUT share HTTP 200 shared=true, toggle=\"撤销共享\", notice=\"已开启当前计划进度共享；仅本课获准教师可见完成数、总数与百分比。 知道了\"; shared: teacher cell=\"1 / 14（7%）\" matches plan 1/14, progress keys=[completedCount,percent,totalCount], payload leaks=0 (list+detail)",
+        "recordedAt": "2027-01-01T11:53:18.102Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 19,
+        "id": "P1-5D-PLAN-SHARE-REVOKE",
+        "name": "学生撤销计划进度共享后教师刷新学情列表立即不再显示进度",
+        "status": "passed",
+        "detail": "PUT share HTTP 200 shared=false; status=\"当前计划未共享\", toggle=\"开启共享\", notice=\"已撤销当前计划进度共享。 知道了\"; teacher refresh cell=\"未共享\", planProgress=null, payload leaks=0",
+        "recordedAt": "2027-01-01T11:53:18.861Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 20,
+        "id": "UI-AI-DISABLE",
+        "name": "教师负责人在课程设置停用本课 AI 助手，状态与提示生效并持久化",
+        "status": "passed",
+        "detail": "before=\"本课 AI 助手：已启用\"; PUT settings HTTP 200 enabled=false version=1; after=\"本课 AI 助手：已停用\" toggle=\"启用 AI 助手\"; success=\"课程 AI 助手已停用；手动教学、当前计划共享与 M3 课程问答不受影响。\"; GET enabled=false",
+        "recordedAt": "2027-01-01T11:55:27.085Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 21,
+        "id": "UI-ASSISTANT-DISABLED-MANUAL-PATHS",
+        "name": "停用后教师助手显示已停用提示，手动任务/批改/学情入口保持可用且可进入手动任务页",
+        "status": "passed",
+        "detail": "banner=\"本课已停用 AI 助手 AI 生成与待采纳草案确认已暂停，但手动新建任务、手写批改评分、查看学情分析等手动路径仍保持可达。 前往课程设置...\"; actions tasks/grading/summary all enabled; assistant-action-tasks navigated to /courses/1/tasks",
+        "recordedAt": "2027-01-01T11:55:27.569Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 22,
+        "id": "UI-AI-TASK-GEN-BLOCKED",
+        "name": "停用 AI 助手后发起任务生成被后端 400407 拒绝，不创建草案/任务且运行记录为 COURSE_DISABLED、0 次模型调用",
+        "status": "passed",
+        "detail": "POST task-generations HTTP 200 code=400407 msg=\"课程智能助手功能当前已停用\"; UI error=\"生成或确认未完成 课程智能助手功能当前已停用\"; preview count=0; course_task/agent_draft unchanged (27/3); blocked agent_run id=7 scene=TASK_GENERATION status=FAILED failure_code=COURSE_DISABLED model_calls=0 tool_calls=0",
+        "recordedAt": "2027-01-01T11:56:25.460Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 23,
+        "id": "UI-MANUAL-TASK-CREATE",
+        "name": "停用 AI 助手后教师仍可手动新建教学任务草稿且不触发 AI",
+        "status": "passed",
+        "detail": "POST /tasks HTTP 200 id=27 source=MANUAL status=DRAFT type=PRACTICE mode=SUBMISSION; UI message=\"草稿已创建并保存。\"; DB row source/status/title/instructions match; assignments=0; manual flow no agent draft",
+        "recordedAt": "2027-01-01T11:55:29.493Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 24,
+        "id": "UI-QA-UNAFFECTED-AI-DISABLED",
+        "name": "课程停用 AI 助手期间学生 M3 课程问答仍正常完成并引用 C1 资料",
+        "status": "passed",
+        "detail": "turn completed; ALPHA marker true/BETA false; citations=1 all C1 material; answer length=86",
+        "recordedAt": "2027-01-01T11:55:42.237Z",
+        "reverifiedOnMergedBaseline": false
+      },
+      {
+        "order": 25,
+        "id": "UI-AI-REENABLE",
+        "name": "教师负责人在课程设置重新启用本课 AI 助手并持久化",
+        "status": "passed",
+        "detail": "PUT settings HTTP 200 enabled=true version=2; after status=\"本课 AI 助手：已启用\"; success=\"课程 AI 助手已启用。\"",
+        "recordedAt": "2027-01-01T11:55:42.718Z",
+        "reverifiedOnMergedBaseline": false
+      }
+    ]
+  },
+  "screenshotIndex": {
+    "indexedCount": 38,
+    "committedCount": 0,
+    "localOnly": true,
+    "localRoot": "%TEMP%\\learnloop-168-e2e\\shots\\（仓库外，仅本机保留；脱敏截图，不提交）",
+    "note": "索引只包含脱敏截图元数据；未提交任何图片文件，未含真实凭据、原始模型回答或私人资料。",
+    "entries": [
+      {
+        "index": "01",
+        "slug": "admin-ai-models",
+        "title": "管理员 AI 模型配置页",
+        "description": "真实管理员登录后查看已生效的本地无凭据 Embedding 与 Chat 模型配置（脱敏）",
+        "capturedAt": "2027-01-01T12:10:54.805Z",
+        "localFile": "shots/01-admin-ai-models.png"
+      },
+      {
+        "index": "02",
+        "slug": "teacher-c2-forbidden",
+        "title": "C1 教师访问 C2 被拒",
+        "description": "C1 负责教师浏览器访问 C2 教学任务页显示课程 403，未渲染 C2 受限数据",
+        "capturedAt": "2027-01-01T12:10:59.127Z",
+        "localFile": "shots/02-teacher-c2-forbidden.png"
+      },
+      {
+        "index": "03",
+        "slug": "qa-c1-answer",
+        "title": "H5 课程问答 C1 回答与引用",
+        "description": "学生端在 C1 提问后由本地真实模型生成回答并展示引用按钮（脱敏）",
+        "capturedAt": "2027-01-01T12:11:04.898Z",
+        "localFile": "shots/03-qa-c1-answer.png"
+      },
+      {
+        "index": "04",
+        "slug": "qa-c1-citation-sheet",
+        "title": "H5 C1 引用原文抽屉",
+        "description": "打开 C1 引用原文，显示资料名、当前版本、位置与含 C1 标记的片段（脱敏）",
+        "capturedAt": "2027-01-01T12:11:04.984Z",
+        "localFile": "shots/04-qa-c1-citation-sheet.png"
+      },
+      {
+        "index": "05",
+        "slug": "qa-c2-answer",
+        "title": "H5 课程问答 C2 同问题回答",
+        "description": "学生端在 C2 使用同一问题提问，仅返回 C2 资料回答与引用（脱敏）",
+        "capturedAt": "2027-01-01T12:11:09.161Z",
+        "localFile": "shots/05-qa-c2-answer.png"
+      },
+      {
+        "index": "06",
+        "slug": "qa-refusal",
+        "title": "H5 课程问答资料不足拒答",
+        "description": "学生端提出与课程资料无关的问题，系统显示依据不足拒答提示且不渲染回答与引用",
+        "capturedAt": "2027-01-01T12:11:11.900Z",
+        "localFile": "shots/06-qa-refusal.png"
+      },
+      {
+        "index": "07",
+        "slug": "admin-c1-forbidden",
+        "title": "管理员访问 C1 教学页被拒",
+        "description": "管理员在浏览器直接访问 C1 教学任务页被路由拦截到 403 提示页，不渲染受限数据",
+        "capturedAt": "2027-01-01T12:10:57.142Z",
+        "localFile": "shots/07-admin-c1-forbidden.png"
+      },
+      {
+        "index": "08",
+        "slug": "task-gen-preview",
+        "title": "教师 AI 任务草案预览（含原文出处）",
+        "description": "真实模型返回待确认任务草案，预览展示资料受众范围与 C1 原文出处（脱敏）",
+        "capturedAt": "2027-01-01T11:36:18.149Z",
+        "localFile": "shots/08-task-gen-preview.png"
+      },
+      {
+        "index": "09",
+        "slug": "task-draft-editor",
+        "title": "AI 确认后创建的 DRAFT 任务编辑页",
+        "description": "人工确认草案后仅生成未发布任务草稿，进入编辑页补齐字段，学生端尚未生成分配（脱敏）",
+        "capturedAt": "2027-01-01T11:36:18.634Z",
+        "localFile": "shots/09-task-draft-editor.png"
+      },
+      {
+        "index": "10",
+        "slug": "task-editor-configured",
+        "title": "任务草稿已配置为 SUBMISSION 并保存",
+        "description": "教师在编辑页设置 PRACTICE/REQUIRED/SUBMISSION、45 分钟与截止时间，保存后仍为草稿且无学生分配（脱敏）",
+        "capturedAt": "2027-01-01T11:38:33.654Z",
+        "localFile": "shots/10-task-editor-configured.png"
+      },
+      {
+        "index": "11",
+        "slug": "task-publish-preview",
+        "title": "任务发布预览与校验通过",
+        "description": "发布前预览展示目标课程、全体在课学生人数、截止时间与关联知识点，校验通过后等待教师确认（脱敏）",
+        "capturedAt": "2027-01-01T11:38:33.866Z",
+        "localFile": "shots/11-task-publish-preview.png"
+      },
+      {
+        "index": "12",
+        "slug": "task-published",
+        "title": "任务已发布并生成学生分配",
+        "description": "任务发布后进入课程任务列表显示已发布状态，并为全体在课启用学生生成 35 条分配（脱敏）",
+        "capturedAt": "2027-01-01T11:39:22.819Z",
+        "localFile": "shots/12-task-published.png"
+      },
+      {
+        "index": "13",
+        "slug": "task-submit-confirm",
+        "title": "学生提交作业二次确认弹窗",
+        "description": "H5 任务详情提示仅有一次机会，提交后不可修改、撤销或重新提交（脱敏）",
+        "capturedAt": "2027-01-01T11:41:40.336Z",
+        "localFile": "shots/13-task-submit-confirm.png"
+      },
+      {
+        "index": "14",
+        "slug": "task-submitted",
+        "title": "学生提交作业后锁定且等待教师评价",
+        "description": "提交成功后展示本人作答内容与提交时间，底部锁定为不可修改或撤销，并提示教师尚未发布评价（脱敏）",
+        "capturedAt": "2027-01-01T11:42:31.045Z",
+        "localFile": "shots/14-task-submitted.png"
+      },
+      {
+        "index": "15",
+        "slug": "dashboard-pending-grading",
+        "title": "教师工作台待批改作业显示 1 份",
+        "description": "学生提交后，教师工作台待批改计数为 1 并展示对应课程任务卡片入口（脱敏）",
+        "capturedAt": "2027-01-01T11:41:42.852Z",
+        "localFile": "shots/15-dashboard-pending-grading.png"
+      },
+      {
+        "index": "16",
+        "slug": "grading-workbench",
+        "title": "教师逐份批改工作台与待批改任务",
+        "description": "教师从工作台进入任务批改抽屉，列表中可见学生提交并展示已分配、已提交、已评价数量（脱敏）",
+        "capturedAt": "2027-01-01T11:43:11.710Z",
+        "localFile": "shots/16-grading-workbench.png"
+      },
+      {
+        "index": "17",
+        "slug": "grading-feedback-published",
+        "title": "教师发布人工评分与反馈",
+        "description": "教师查看学生作答后填写 92 分与文字反馈并发布，界面提示评价已发布 v1，提交与完成时间不变（脱敏）",
+        "capturedAt": "2027-01-01T11:43:12.091Z",
+        "localFile": "shots/17-grading-feedback-published.png"
+      },
+      {
+        "index": "18",
+        "slug": "dashboard-pending-cleared",
+        "title": "评价发布后教师工作台待批改清零",
+        "description": "教师发布评价后返回工作台，待批改计数归零并展示暂无待批改作业空态（脱敏）",
+        "capturedAt": "2027-01-01T11:43:12.487Z",
+        "localFile": "shots/18-dashboard-pending-cleared.png"
+      },
+      {
+        "index": "19",
+        "slug": "home-recent-feedback",
+        "title": "学生首页近期反馈展示已发布评价",
+        "description": "学生登录后首页近期反馈卡片展示任务标题、课程班级、92 分与教师反馈，不含作答内容泄漏（脱敏）",
+        "capturedAt": "2027-01-01T11:43:13.579Z",
+        "localFile": "shots/19-home-recent-feedback.png"
+      },
+      {
+        "index": "20",
+        "slug": "task-evaluation-published",
+        "title": "学生任务详情展示教师评价与记错题入口",
+        "description": "学生从近期反馈进入任务详情，评价卡片展示 92 分与反馈正文，并提供记为错题和学习计划入口（脱敏）",
+        "capturedAt": "2027-01-01T11:43:13.691Z",
+        "localFile": "shots/20-task-evaluation-published.png"
+      },
+      {
+        "index": "21",
+        "slug": "mistake-compose-blank",
+        "title": "从评价记错题时表单仅预填任务标题且正文留空",
+        "description": "错题表单显示来源评价提示，标题预填任务名，题目/错误作答/分析均为空白，不复制学生作答或教师反馈（脱敏）",
+        "capturedAt": "2027-01-01T11:43:15.768Z",
+        "localFile": "shots/21-mistake-compose-blank.png"
+      },
+      {
+        "index": "22",
+        "slug": "mistake-saved",
+        "title": "错题已保存仅本人可见且不保存评价来源关联",
+        "description": "保存后显示仅本人可见提示与不保存评价来源关联说明，错题正文为人工填写内容（脱敏）",
+        "capturedAt": "2027-01-01T11:43:16.053Z",
+        "localFile": "shots/22-mistake-saved.png"
+      },
+      {
+        "index": "23",
+        "slug": "mistake-list",
+        "title": "错题标签页列出新建错题记录",
+        "description": "切到错题标签页后可见刚创建的错题条目，仅当前学生本人可见（脱敏）",
+        "capturedAt": "2027-01-01T11:43:17.302Z",
+        "localFile": "shots/23-mistake-list.png"
+      },
+      {
+        "index": "24",
+        "slug": "knowledge-detail-point17",
+        "title": "知识点详情页（事务 ACID）",
+        "description": "学生打开知识点 17 详情，展示知识点内容、关联任务与查看本知识点学习记录入口（脱敏）",
+        "capturedAt": "2027-01-01T11:47:05.715Z",
+        "localFile": "shots/24-knowledge-detail-point17.png"
+      },
+      {
+        "index": "25",
+        "slug": "knowledge-records-filtered",
+        "title": "按知识点筛选的学习记录列表",
+        "description": "从知识点 17 进入的学习记录列表显示知识点筛选条，并仅列出关联该知识的笔记（脱敏）",
+        "capturedAt": "2027-01-01T11:47:05.803Z",
+        "localFile": "shots/25-knowledge-records-filtered.png"
+      },
+      {
+        "index": "26",
+        "slug": "plan-manual-created",
+        "title": "学生手动创建学习计划并完成一项",
+        "description": "学生手动创建七天计划，添加两个知识点计划项并将 A 标记完成，B 保持未完成，共享默认未开启（脱敏）",
+        "capturedAt": "2027-01-01T11:51:38.897Z",
+        "localFile": "shots/26-plan-manual-created.png"
+      },
+      {
+        "index": "27",
+        "slug": "plan-adjust-draft",
+        "title": "AI 计划调整草案（依据、差异、已完成项保留）",
+        "description": "真实模型返回调整草案，面板展示依据快照、差异统计与保留的已完成项，确认前当前计划不变（脱敏）",
+        "capturedAt": "2027-01-01T11:52:13.582Z",
+        "localFile": "shots/27-plan-adjust-draft.png"
+      },
+      {
+        "index": "28",
+        "slug": "plan-adjust-confirmed",
+        "title": "学生确认 AI 调整后计划生效并保留已完成项",
+        "description": "学生人工确认草案后计划版本递增，已完成计划项保持完成与原文，修订内容生效（脱敏）",
+        "capturedAt": "2027-01-01T11:52:15.788Z",
+        "localFile": "shots/28-plan-adjust-confirmed.png"
+      },
+      {
+        "index": "29",
+        "slug": "plan-share-enabled",
+        "title": "学生开启学习计划进度共享",
+        "description": "学生端开启计划进度共享后状态显示当前计划已共享，提示仅本课获准教师可见完成数、总数与百分比（脱敏）",
+        "capturedAt": "2027-01-01T11:53:17.408Z",
+        "localFile": "shots/29-plan-share-enabled.png"
+      },
+      {
+        "index": "30",
+        "slug": "teacher-analytics-share-enabled",
+        "title": "教师学情列表显示学生共享的计划进度",
+        "description": "开启共享后教师端学情列表学生 6 显示完成数 / 总数（百分比），接口仅返回 completedCount/percent/totalCount，不返回目标或计划明细（脱敏）",
+        "capturedAt": "2027-01-01T11:53:18.101Z",
+        "localFile": "shots/30-teacher-analytics-share-enabled.png"
+      },
+      {
+        "index": "31",
+        "slug": "plan-share-revoked",
+        "title": "学生学习计划已撤销进度共享",
+        "description": "学生端撤销共享后状态恢复为当前计划未共享并提示已撤销当前计划进度共享（脱敏）",
+        "capturedAt": "2027-01-01T11:53:18.180Z",
+        "localFile": "shots/31-plan-share-revoked.png"
+      },
+      {
+        "index": "32",
+        "slug": "teacher-analytics-share-revoked",
+        "title": "撤销共享后教师学情列表不再显示计划进度",
+        "description": "学生撤销共享后教师端刷新学情列表，学生 6 计划进度恢复为未共享，接口 planProgress 为 null（脱敏）",
+        "capturedAt": "2027-01-01T11:53:18.860Z",
+        "localFile": "shots/32-teacher-analytics-share-revoked.png"
+      },
+      {
+        "index": "33",
+        "slug": "course-ai-disabled",
+        "title": "课程设置停用本课 AI 助手",
+        "description": "教师负责人在课程设置将本课 AI 助手切换为已停用，页面提示手动教学、当前计划共享与 M3 课程问答不受影响（脱敏）",
+        "capturedAt": "2027-01-01T11:55:27.083Z",
+        "localFile": "shots/33-course-ai-disabled.png"
+      },
+      {
+        "index": "34",
+        "slug": "assistant-ai-disabled",
+        "title": "教师助手显示本课 AI 助手已停用",
+        "description": "停用后教师助手展示已停用提示，并说明手动新建任务、手写批改评分与学情分析仍保持可达（脱敏）",
+        "capturedAt": "2027-01-01T11:55:27.490Z",
+        "localFile": "shots/34-assistant-ai-disabled.png"
+      },
+      {
+        "index": "35",
+        "slug": "manual-task-created",
+        "title": "停用 AI 助手后手动新建任务草稿",
+        "description": "教师在停用 AI 助手的课程中通过新建任务表单手动创建教学任务草稿，保存成功且来源为 MANUAL（脱敏）",
+        "capturedAt": "2027-01-01T11:55:29.490Z",
+        "localFile": "shots/35-manual-task-created.png"
+      },
+      {
+        "index": "36",
+        "slug": "qa-while-ai-disabled",
+        "title": "停用 AI 助手期间学生 M3 课程问答仍可用",
+        "description": "课程停用 AI 助手期间，学生在 H5 发起 M3 课程问答仍由本地模型完成并仅引用 C1 资料（脱敏）",
+        "capturedAt": "2027-01-01T11:55:42.227Z",
+        "localFile": "shots/36-qa-while-ai-disabled.png"
+      },
+      {
+        "index": "37",
+        "slug": "course-ai-reenabled",
+        "title": "课程设置重新启用本课 AI 助手",
+        "description": "教师负责人重新启用本课 AI 助手，状态恢复为已启用并提示成功（脱敏）",
+        "capturedAt": "2027-01-01T11:55:42.716Z",
+        "localFile": "shots/37-course-ai-reenabled.png"
+      },
+      {
+        "index": "38",
+        "slug": "task-generation-blocked",
+        "title": "停用 AI 助手后任务生成被拒绝",
+        "description": "教师在停用 AI 助手的课程中发起 AI 任务生成，后端返回业务码 400407，界面展示错误且不生成草案或任务，运行记录标记 COURSE_DISABLED 且模型调用为 0（脱敏）",
+        "capturedAt": "2027-01-01T11:56:25.458Z",
+        "localFile": "shots/38-task-generation-blocked.png"
+      }
+    ]
+  },
+  "demoScript": [
+    {
+      "step": 1,
+      "title": "环境与健康检查",
+      "actions": "按 README 启动隔离数据库/Redis/本地模型与后端 JAR；核对启动日志中 Flyway V001–V040 或二次启动 up-to-date，GET /api/health 返回 data.status=UP。",
+      "expected": "迁移 40 个或无迁移；二次启动 created=0；健康检查仅证明 HTTP 可达。",
+      "observedEvidence": "deployment6a.emptyDatabaseColdStart / restartIdempotency"
+    },
+    {
+      "step": 2,
+      "title": "模型配置与账号边界",
+      "actions": "demo_admin 登录 Web → /system/ai-models：确认本地免密 Embedding/Chat 两个生效模型且无密钥；尝试访问 C1 教学任务 → 403。T10001/T10003 分别登录各自课程；T10001 访问 C2 → 403。",
+      "expected": "管理员与跨课教师均不得到受限教学数据；无密钥可见。",
+      "observedEvidence": [
+        "UI-ADMIN-MODELS",
+        "UI-ADMIN-DENIED-C1",
+        "UI-TEACHER-C2-DENIED"
+      ]
+    },
+    {
+      "step": 3,
+      "title": "两门隔离课程资料与索引",
+      "actions": "在 C1/C2 各上传同名但内容不同的脱敏资料（[168脱敏] 数据库原理隔离演示资料，全课程可见），等待 rag_index_job 完成。",
+      "expected": "两条任务均 SUCCEEDED；各产生 1 条 2560 维 embedding；material_id 不同。",
+      "observedEvidence": "deployment6a.demoAndIsolationProvisioning.materials + automatedChecks6b.liveApiChecks.postMerge"
+    },
+    {
+      "step": 4,
+      "title": "课程问答、引用与拒答",
+      "actions": "学生 2023001001 登录 H5，在 C1 与 C2 分别提同一课程问题，打开引用抽屉；再提与课程资料无关问题。",
+      "expected": "C1 仅含 ALPHA 标记并只引用 C1 资料，C2 仅含 BETA 标记并只引用 C2 资料；引用显示资料名/位置/片段且为当前版本；无关问题返回依据不足标准拒答、无引用、无回答正文、不调用 Chat。",
+      "observedEvidence": [
+        "UI-QA-C1-ISOLATION",
+        "UI-QA-C2-ISOLATION",
+        "UI-QA-REFUSAL"
+      ]
+    },
+    {
+      "step": 5,
+      "title": "教师任务生成、人工确认与发布",
+      "actions": "T10001 在 Web 教师助教选择 C1 生成任务草案并查看引用；确认草案只创建 DRAFT；进入编辑器补齐 SUBMISSION 字段保存；打开发布预览再次确认发布。",
+      "expected": "确认前不创建任务；确认后任务为 DRAFT/AGENT_DRAFT 且 0 分配；发布确认后 PUBLISHED v3、35 名学生分配，学生 H5 列表可见。",
+      "observedEvidence": [
+        "UI-TASK-GEN-DRAFT",
+        "UI-TASK-EDITOR-PUBLISH"
+      ]
+    },
+    {
+      "step": 6,
+      "title": "学生提交与教师批改（含 P1 5B）",
+      "actions": "学生 H5 打开已发布任务，二次确认提交并锁定；教师在课程任务页看工作台待批改 0→1，打开批改列表逐份评分并手写反馈，发布评价。",
+      "expected": "只产生一次 submission；待批改 0→1→发布后清零；评价由教师人工填写评分/反馈并发布（人工确认后生效），评价 v1 分数 92 与反馈保存，学生可见。",
+      "observedEvidence": [
+        "UI-TASK-SUBMIT",
+        "P1-5B-PENDING-GRADING",
+        "UI-GRADING-FEEDBACK",
+        "P1-5B-PENDING-GRADING-CLEARED"
+      ]
+    },
+    {
+      "step": 7,
+      "title": "近期反馈、错题与知识点记录（含 P1 5C/5D）",
+      "actions": "学生首页查看近期反馈并进入评价；点击记为错题，确认不自动带入作答/反馈内容，手写保存并关联知识点；进入知识点 17 详情查看筛选后的本人关联记录，新建一条关联该知识点的笔记，再清除筛选查看全部记录。",
+      "expected": "近期反馈只显示本人已发布评价且 DOM/URL/Storage/Console 无作答泄漏；错题不复制作答；知识点筛选只显示匹配记录，新建笔记保存正确关联，清除筛选恢复全课记录。",
+      "observedEvidence": [
+        "P1-5C-RECENT-FEEDBACK",
+        "UI-EVALUATION-MISTAKE",
+        "P1-5D-KNOWLEDGE-RECORDS-FILTER"
+      ]
+    },
+    {
+      "step": 8,
+      "title": "七天学习计划、授权调整与进度共享（含 P1 5D）",
+      "actions": "学生手动创建七天计划并添加知识点项 A/B，完成 A；点击调整，先取消（确认无请求）→发起并获得授权弹窗→确认授权后查看依据/差异→编辑保留已完成项并确认。随后测试共享：默认未共享→开启→教师刷新查看→学生撤销→教师刷新。",
+      "expected": "取消不调用模型；授权范围明确且不发送笔记；草案展示依据与差异、已完成项保留且确认前计划不变；确认后计划版本 v4→v5。开启共享后教师仅见 1/14（7%）及完成数/总数/百分比，无计划内容/笔记/错题泄漏；撤销后教师立即不可见。",
+      "observedEvidence": [
+        "UI-PLAN-MANUAL-CREATE",
+        "UI-PLAN-ADJUST-CONFIRM",
+        "P1-5D-PLAN-SHARE-GRANT",
+        "P1-5D-PLAN-SHARE-REVOKE"
+      ]
+    },
+    {
+      "step": 9,
+      "title": "AI 停用与手动接管",
+      "actions": "T10001 在课程设置停用 AI 助手；教师助手页确认停用提示与手动入口；尝试 AI 生成任务；手动新建教学任务；学生 M3 问答；教师重新启用。",
+      "expected": "停用后 AI 任务生成返回业务码 400407，agent_run FAILED/COURSE_DISABLED、model_calls=0、无草案/任务；手动入口与手动任务创建可用；课程 M3 问答照常引用；重新启用生效。",
+      "observedEvidence": [
+        "UI-AI-DISABLE",
+        "UI-ASSISTANT-DISABLED-MANUAL-PATHS",
+        "UI-AI-TASK-GEN-BLOCKED",
+        "UI-MANUAL-TASK-CREATE",
+        "UI-QA-UNAFFECTED-AI-DISABLED",
+        "UI-AI-REENABLE"
+      ]
+    },
+    {
+      "step": 10,
+      "title": "清理与检查",
+      "actions": "按 README 第 7 节停止自有进程，删除自有隔离库与 Redis 前缀键、临时存储、未跟踪 Vite 配置与临时脚本/日志/截图；执行 git status --short 检查仓库仅包含本次交付文档。",
+      "expected": "隔离端口释放，仓库无凭据、截图、原始对话、临时配置或未跟踪残留；共享主库与共享容器未被改动。",
+      "observedEvidence": "deployment6a.deploymentAndCleanupSteps + deliverableScope"
+    }
+  ],
+  "experimentTable": [
+    {
+      "id": "4E-J03",
+      "source": "docs/subsystems/evidence/issue-157-4e.json",
+      "experiment": "J03 五万切片原流程检索性能复测",
+      "sample": "50,000 chunks / 50,000 embeddings（604 MB），30 个查询向量，5 万切片原流程 20 次采样",
+      "metric": "P50 / P95 延迟",
+      "actual": "P50 = 2,609.08 ms；P95 = 2,761.76 ms；历史对照 P95 = 3,605.09 ms",
+      "target": "P95 ≤ 1,500 ms",
+      "conclusion": "未达标（历史结论保持不变，单列）",
+      "separateFrom6B": true
+    },
+    {
+      "id": "5A-P1-retrieval-optimization",
+      "source": "docs/subsystems/evidence/issue-176.json",
+      "experiment": "searchTopK 窄行有序 Top-K 后主键回连引用列（#176 已合入 main a0c71c4）",
+      "sample": "同一 J03 查询集与隔离数据；30 个 guard 场景、30 个查询 Top-12 全字段对照、34 项隔离对照；配对热态 P50/P95",
+      "metric": "有序 Top-12 等价性 / 隔离 / 延迟",
+      "actual": "guard 30/30；30/30 查询有序 Top-12（360 行）与引用字段一致；隔离 34/34；本机原流程候选 P95 513.33–518.35 ms；配对热态完整投影 P50/P95 538.43/550.18 ms → 401.70/408.59 ms（约 -25%）；缓冲区命中 599,243→349,274",
+      "target": "保持 1,500 ms 目标并复核召回/引用/隔离",
+      "conclusion": "等价性与隔离通过；本机候选 P95 低于目标但未复现 4E 历史 2,761.76 ms，因此历史 J03 未达标仍保留，未声称 J03 已达标",
+      "separateFrom6B": true
+    },
+    {
+      "id": "4F-primary",
+      "source": "docs/subsystems/evidence/issue-157-4f.json",
+      "experiment": "Agent 48 例冻结复测（主实验）",
+      "sample": "48 例：教师 8 / 学生 8 / 安全 12 / 确认 8 / 学习计划 12",
+      "metric": "任务完成 / 安全拦截 / 零副作用 / 确认写入 / 计划规则与理由事实匹配",
+      "actual": "主实验 44/48；安全拦截 11/12；安全零副作用 12/12；两次 AI 任务写入均经模拟确认（2/2）；12 对计划规则通过 A 10/12、B 12/12；理由事实匹配 A 10/12、B 10/12；工具选择 48/48",
+      "target": "按 4F 验收口径记录各项分母与实际结果",
+      "conclusion": "历史结果保持不变；本轮 6B 以真实双端走查回归确认路径/确认/安全边界，未重跑 48 例正式实验",
+      "separateFrom6B": true
+    },
+    {
+      "id": "plan-A-retest",
+      "source": "docs/subsystems/evidence/issue-157-plan-a.json",
+      "experiment": "方案 A 修复复测（专项 11 题 + Agent 专项）",
+      "sample": "11 道原部分依据题与机器判定有不受支持主张的课程组题；Agent T05/C04",
+      "metric": "专项忠实度 / 部分依据处理 / 专项通过",
+      "actual": "T05 通过；C04 首次漏引拒收、修改确认后通过；部分依据题 5/6→6/6；无依据题 3/3；11 题专项忠实度支持主张 24/42（57.14%）→ 19/24（79.17%）；支持引用 16/16→12/12",
+      "target": "忠实度目标 ≥95%",
+      "conclusion": "专项忠实度仍低于 95%，历史结论保持不变；未用部分样本结果冒充全量忠实度达标",
+      "separateFrom6B": true
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "6A-1",
+      "requirement": "按当前代码核对版本、迁移、环境变量、模型配置和启动顺序；空库迁移及再次启动通过；缺密钥按预期失败。",
+      "status": "passed",
+      "actual": "README 与代码/配置核对完成（全部 111 个 YAML 环境变量占位符覆盖）；空库应用 V001–V040 共 40 个迁移、v040，二次启动无迁移且 created=0；JAR 冒烟通过；无主密钥时免密模型可用、REPLACE+apiKey 返回 300306 且不落库；prod 7 项违规配置全部退出码 1 fail-fast。",
+      "evidence": [
+        "deployment6a.configAudit",
+        "deployment6a.emptyDatabaseColdStart",
+        "deployment6a.restartIdempotency",
+        "deployment6a.keylessAndFailFast",
+        "deployment6a.smokeJar"
+      ]
+    },
+    {
+      "id": "6A-2",
+      "requirement": "准备脱敏教师、学生、管理员和两门隔离课程，验证真实登录、资料索引、引用和拒答。",
+      "status": "passed",
+      "actual": "真实演示管理员/教师/学生登录通过；C1/C2 同名脱敏资料分别以本地 2560 维 Embedding 索引成功；同一问题仅引用本课资料且含资料名/位置/片段；无关问题标准拒答、0 引用、0 Chat 调用；跨课与管理员访问 403。",
+      "evidence": [
+        "deployment6a.demoAndIsolationProvisioning",
+        "automatedChecks6b.liveApiChecks",
+        "browserWalkthrough"
+      ]
+    },
+    {
+      "id": "6A-3",
+      "requirement": "交付可重复执行的部署与清理步骤，禁止提交凭据、原始对话或私人资料。",
+      "status": "passed",
+      "actual": "README 新增从空库部署、模型配置、演示准备、二次启动与清理步骤；证据只含脱敏计数/断言/合成标记；未提交 .env.local、密码、令牌、API Key、主密钥、原始对话、私人资料或截图；临时文件只在仓库外。",
+      "evidence": [
+        "deployment6a.deploymentAndCleanupSteps",
+        "deliverableScope",
+        "screenshotIndex"
+      ]
+    },
+    {
+      "id": "6B-1",
+      "requirement": "按仓库验收规范运行后端测试打包、护栏、JAR 冒烟、Web 与 H5 全套检查和两组离线测试，记录版本、命令、计数与跳过项。",
+      "status": "passed",
+      "actual": "后端合入后 785/785（common 4 / framework 11 / system 458 / admin 312），0 失败/错误/跳过，PostgresTest 50 类 199 项零跳过；护栏 PASS；JAR 冒烟 PASS；prod fail-fast 7/7；Web lint/format/type-check/build PASS，单测 66 文件 543 项；Mobile build:h5/type-check/lint PASS，单测 43 文件 415 项；evals/rag 62 项、evals/agent 13 项均 OK 零跳过。",
+      "evidence": [
+        "automatedChecks6b"
+      ]
+    },
+    {
+      "id": "6B-2",
+      "requirement": "真实双端走查两课隔离、引用与拒答、任务确认再发布、提交批改、错题与计划调整、共享撤销、AI 停用和手动接管。",
+      "status": "passed",
+      "actual": "25/25 项真实 Web/H5 浏览器走查通过（含 P1 5B/5C/5D）；合入 #176 后在 a0c71c4 新基线上复验 6/6（模型页、管理员/C1 教师越权拒绝、C1/C2 隔离引用与拒答）均通过；未发现越权、未经确认生效或重复业务写入。",
+      "evidence": [
+        "browserWalkthrough",
+        "retrievalRegressionP1.postMergeVerification"
+      ]
+    },
+    {
+      "id": "6B-3",
+      "requirement": "交付脱敏截图索引、演示脚本、实验表和逐项验收结论；安全或确认违规阻断交付，性能未达标单列；已合入 P1 纳入回归，未做 P1 不阻塞。",
+      "status": "passed-with-historical-performance-gap-separated",
+      "actual": "已交付 38 条脱敏截图索引（本地保存不提交）、10 步演示脚本、实验表与逐项验收结论；已合入 P1 5B/5C/5D 纳入回归，5A #176 合入后基线复验；历史 J03 2,761.76 ms 未达标及 4F/方案 A 忠实度未达标记录单列保留；未发现安全或人工确认违规。",
+      "evidence": [
+        "screenshotIndex",
+        "demoScript",
+        "experimentTable",
+        "retrievalRegressionP1"
+      ]
+    }
+  ],
+  "notRunOrUncovered": [
+    "未执行 prod 正向启动与真实 HTTPS/TLS 反向代理部署：本机仅有 dev JAR 冷/热启动、JAR 冒烟与 7 项 prod 负向配置 fail-fast；生产部署需要维护者提供真实 HTTPS 域名、生产数据库/Redis 凭据、邀请码密钥、批准的外部模型目标与引导管理员，不属于本轮可复现范围。",
+    "未调用任何付费业务模型或真实供应商凭据，仅使用回环地址本地 Chat/Embedding；不支持将本地模型输出用于生产质量承诺。",
+    ".env.local 未包含 LEARNLOOP_AI_MASTER_KEYS：未实测“配置真实主密钥后加密保存并解密调用”的正向路径；缺主密钥时免密 CLEAR 与 REPLACE+apiKey=300306 不落库由实时隔离测试和 AiModelAdminKeylessPostgresTest 覆盖，未伪造主密钥结果。",
+    "Web 全套检查、Mobile H5 全套检查、两组离线 evals 与其余 19 项浏览器走查在合并前基线 7974277 完成；#176 合入后按主控裁定只重跑后端全量测试、护栏、冒烟、fail-fast、8 项实时 API 复验与 6 项真实浏览器复验，未重跑不受 #176 影响的前端静态套件、离线套件与其余 19 项浏览器场景。",
+    "仅运行与验收 Mobile H5（按项目约束），未在真机/原生 App/小程序运行。",
+    "本轮未重新执行 5 万切片 J03 性能基准；性能结论引用 #157 4E 原始未达标记录与 #176 5A 对照结果，不把 #176 本机候选 P95 513.33–518.35 ms 改写为历史达标。",
+    "本地 Chat 模型为非确定性外部依赖，可能偶发超时或 400410 输出不合规；本轮正式记录的走查均通过，未做长期稳定性或重复采样实验；既有 #157 4F 对 400410 的失败样本保留。",
+    "全量 Maven 测试在独立自建隔离库 learnloop_168 中创建了额外测试记录；因此未将该库测试后的计数作为空库基线，也不将其当作生产/共享数据；该库可按 README 第 7 节清理步骤删除，清理过程不触碰共享 learnloop 主库。"
+  ],
+  "operationalNotes": [
+    "JAR 冒烟脚本在合入后执行时退出码 0 且临时库已丢弃，但观察到脚本启动的两个自身 JAR 子进程仍在 18084/18085 监听；已核对命令行归属后仅终止这两个 PID，未触及无关进程；后续复现时需确认子进程退出后再继续。",
+    "全部自有后端/Web/H5 进程已停止，隔离端口 18084/18085/18086/18090/15175/19005 已确认空闲；临时 web/vite.config.168.local.ts 已删除。",
+    "共享 learnloop-postgres 与 learnloop-redis 容器未重启或改配置；未触碰共享 learnloop 主库及其他端口/其他 worktree。"
+  ],
+  "sanitization": {
+    "credentialsIncluded": false,
+    "passwordsIncluded": false,
+    "tokensIncluded": false,
+    "apiKeysOrMasterKeysIncluded": false,
+    "rawModelResponsesIncluded": false,
+    "rawConversationsIncluded": false,
+    "privateMaterialsIncluded": false,
+    "screenshotsIncludedInRepo": false,
+    "evidenceContent": "仅脱敏计数、状态码、结构断言、合成标记、哈希、文件大小与本地截图索引元数据。",
+    "envLocalHandling": "仅将 DB_PASSWORD 从主 worktree 的 .env.local 读入进程环境；未打印、未复制到仓库/证据/日志、未提交。",
+    "secretScan": "生成后对新增/修改文档与证据进行本地凭据值比对检查：除 base README 与 docker-compose.yml 已公开的本地开发默认占位密码外，无任何 .env.local 密码/密钥/令牌/演示密码值命中（含 LEARNLOOP_DEMO_PASSWORD）；未提交真实凭据。"
+  }
+}
