@@ -23,6 +23,7 @@ public class AgentOutputParser {
     public static final String ERROR_FIELD_INVALID = "FIELD_INVALID";
     public static final String ERROR_TITLE_INVALID = "TITLE_INVALID";
     public static final String ERROR_INSTRUCTIONS_INVALID = "INSTRUCTIONS_INVALID";
+    public static final String ERROR_CITATIONS_MISSING = "CITATIONS_MISSING";
     public static final String ERROR_CITATIONS_INVALID = "CITATIONS_INVALID";
     public static final String ERROR_TOOL_INVALID = "TOOL_ARGUMENTS_INVALID";
     public static final String ERROR_FEEDBACK_INVALID = "FEEDBACK_INVALID";
@@ -393,6 +394,9 @@ public class AgentOutputParser {
         }
         if (SCORE_SUGGESTION_PATTERN.matcher(feedback).find()) {
             return invalid(ERROR_FEEDBACK_INVALID);
+        }
+        if (!root.has("citations")) {
+            return invalid(ERROR_CITATIONS_MISSING);
         }
         List<Integer> citations = parseCitationNumbers(root.get("citations"), evidenceCount);
         if (citations == null) {

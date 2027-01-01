@@ -350,6 +350,7 @@ public class AgentFeedbackServiceImpl implements IAgentFeedbackService {
             int toolRounds = 0;
             int toolCalls = 0;
             int maxTurns = maxToolRounds + 1;
+            boolean repairingCitations = false;
             for (int turn = 0; turn < maxTurns; turn++) {
                 ensureNotTimedOut(state, control);
                 recheckRuntime(state, principal, control);
@@ -362,6 +363,9 @@ public class AgentFeedbackServiceImpl implements IAgentFeedbackService {
                         toPromptEvidence(evidence),
                         toolRounds,
                         maxToolRounds);
+                if (repairingCitations) {
+                    spec = promptBuilder.repairFeedbackCitations(spec);
+                }
                 AiCallResult<String> result = chatGateway.generate(
                         spec, AiCallPurpose.AGENT_GENERATION, String.valueOf(state.runId), control, TASK_REF);
                 state.modelCalls++;
@@ -375,8 +379,15 @@ public class AgentFeedbackServiceImpl implements IAgentFeedbackService {
                     handleChatFailure(state, result, control);
                 }
                 ParsedAction action = outputParser.parseFeedback(result.value(), evidence.size());
-                if (action.type() == ActionType.INVALID) {
-                    failRun(state, AgentRunStatus.FAILED, "OUTPUT_INVALID", action.errorCode(),
+                // Reuse the remaining turn budget. A repair cannot start a new tool round.
+                if (!repairingCitations && turn + 1 < maxTurns
+                        && AgentOutputParser.ERROR_CITATIONS_MISSING.equals(action.errorCode())) {
+                    repairingCitations = true;
+                    continue;
+                }
+                if (action.type() == ActionType.INVALID || (repairingCitations && action.type() == ActionType.TOOL)) {
+                    failRun(state, AgentRunStatus.FAILED, "OUTPUT_INVALID",
+                            action.type() == ActionType.TOOL ? "REPAIR_TOOL_FORBIDDEN" : action.errorCode(),
                             new ServiceException(AgentErrorCodeConstants.AGENT_OUTPUT_INVALID));
                 }
                 if (action.type() == ActionType.INSUFFICIENT_EVIDENCE) {

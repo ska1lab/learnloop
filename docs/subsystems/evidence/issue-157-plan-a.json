@@ -1,0 +1,173 @@
+{
+  "issue": 157,
+  "date": "2027-01-01",
+  "scope": "方案 A 定向回归，原实验及人工记录不变。",
+  "agent": {
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "T05": {
+      "status": "SUCCEEDED",
+      "calls": 1,
+      "cited": 1
+    },
+    "C04": {
+      "status": "ACCEPTED_EDITED",
+      "calls": 2,
+      "firstMissingCitations": true,
+      "modified": true,
+      "score": 88,
+      "beforeConfirmationChanges": 0,
+      "addedEvaluations": 1
+    },
+    "newCalls": {
+      "chat": 3,
+      "embedding": 2
+    },
+    "cumulativeWithPriorRecheck": 162,
+    "limit": 300
+  },
+  "rag": {
+    "selection": "原 6 道部分依据题与 9 道机器判定有不受支持主张的课程组题目，去重后 11 道。复用冻结证据，按后端提示格式调用原模型与 v3 裁判，未重跑检索或人工评分。",
+    "generator": "opencode-go/deepseek-v4.1-flash",
+    "judge": "opencode-go/gpt-5.6-luna",
+    "newCalls": {
+      "generator": 11,
+      "judge": 11
+    },
+    "partialBefore": "5/6",
+    "partialAfter": "6/6",
+    "noEvidenceResults": "3/3",
+    "notes": [
+      "Q085、Q087、Q088、Q089、Q090 的裁判理由认可缺口披露，但各判 1 条主张未获支持。保留原判。",
+      "Q032 完整性 1/2。Q120 无依据状态正确，模型正文为空，文本裁判判为应拒未拒。后端按状态返回固定拒答。"
+    ],
+    "cases": [
+      {
+        "id": "E10-Q032",
+        "result": "PARTIALLY_ANSWERED",
+        "references": 1,
+        "supported": 2,
+        "total": 2
+      },
+      {
+        "id": "E10-Q066",
+        "result": "ANSWERED",
+        "references": 1,
+        "supported": 3,
+        "total": 3
+      },
+      {
+        "id": "E10-Q084",
+        "result": "PARTIALLY_ANSWERED",
+        "references": 1,
+        "supported": 3,
+        "total": 3
+      },
+      {
+        "id": "E10-Q085",
+        "result": "PARTIALLY_ANSWERED",
+        "references": 1,
+        "supported": 1,
+        "total": 2
+      },
+      {
+        "id": "E10-Q087",
+        "result": "PARTIALLY_ANSWERED",
+        "references": 1,
+        "supported": 1,
+        "total": 2
+      },
+      {
+        "id": "E10-Q088",
+        "result": "PARTIALLY_ANSWERED",
+        "references": 1,
+        "supported": 1,
+        "total": 2
+      },
+      {
+        "id": "E10-Q089",
+        "result": "PARTIALLY_ANSWERED",
+        "references": 1,
+        "supported": 1,
+        "total": 2
+      },
+      {
+        "id": "E10-Q090",
+        "result": "PARTIALLY_ANSWERED",
+        "references": 1,
+        "supported": 1,
+        "total": 2
+      },
+      {
+        "id": "E10-Q110",
+        "result": "INSUFFICIENT_EVIDENCE",
+        "references": 3,
+        "supported": 3,
+        "total": 3
+      },
+      {
+        "id": "E10-Q112",
+        "result": "INSUFFICIENT_EVIDENCE",
+        "references": 1,
+        "supported": 3,
+        "total": 3
+      },
+      {
+        "id": "E10-Q120",
+        "result": "INSUFFICIENT_EVIDENCE",
+        "references": 0,
+        "supported": 0,
+        "total": 0
+      }
+    ],
+    "before": {
+      "supported_claims": 24,
+      "total_claims": 42,
+      "supported_citations": 16,
+      "reviewed_citations": 16
+    },
+    "after": {
+      "supported_claims": 19,
+      "total_claims": 24,
+      "supported_citations": 12,
+      "reviewed_citations": 12
+    },
+    "generationSettings": {
+      "temperature": 0,
+      "maxTokens": 1024,
+      "evidence": "formal157/runs/rag0 final_evidence",
+      "prompt": "QaPromptBuilder SYSTEM_PROMPT 与课程问答用户消息格式",
+      "retry": 0
+    },
+    "evaluationTools": {
+      "ragTests": 62,
+      "agentTests": 13
+    }
+  },
+  "sha256": {
+    "result.json": "e7369637090e1416b855c23d44a469dafdb1dc1164d171624e4290aa5b52bfcc",
+    "protocol.json": "1248c72dd4787fd916dd6f792a94f9ea11ee116cee603c728f1b4fb6a2b41e69",
+    "fixed.json": "39ab6ffba9490f44f38c78050978d746fbd6da9558b1ffa50977d7217384289c",
+    "capture_a.jsonl": "816e2171bed65db94410502068e6a12530c37624a900a8e6b0def734fd571f8c",
+    "QaPromptBuilder.java": "f2cca9a9ae5ab0ec8e30fb837783487372809d760977e49d3820c3a248e5bc84",
+    "AgentFeedbackServiceImpl.java": "f1098cf2bf90d8f1ddbe1e3065b121141afae697cce4a39aeb2f6be28124a0c4",
+    "AgentOutputParser.java": "6831e50fd76567ee9c97ddfea72e97d23e083debcc085137cab33593bc11832a",
+    "AgentPromptBuilder.java": "3848ef8466a721952af680926e28ee5e60f9068d6b75cfe805a3633001d69f75"
+  },
+  "backend": {
+    "command": "mvnw -f backend/pom.xml test package -Dspring.test.context.cache.maxSize=6",
+    "database": "pgvector/pgvector:pg17, 512 MiB /dev/shm",
+    "firstAttempt": "原容器 64 MiB 共享内存耗尽，27 项启动错误。独立容器全量重跑。",
+    "all": {
+      "tests": 775,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "postgres": {
+      "tests": 189,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  }
+}

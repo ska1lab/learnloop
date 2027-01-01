@@ -1,0 +1,335 @@
+{
+  "issue": 157,
+  "stage": "4E",
+  "date": "2027-01-01",
+  "verifiedWorktreeHead": "da740b32c1ac700b76d7a6b1503bd1653a29f4a6",
+  "result": "测量完成，原流程 5 万切片 P95 未达标。",
+  "targetMs": 1500,
+  "historicalP95Ms": 3605.09,
+  "hardware": {
+    "cpu": "Intel Core i5-12500H",
+    "cores": 12,
+    "threads": 16,
+    "hostRamBytes": 33962053632,
+    "dockerCPUs": 16,
+    "dockerMemoryBytes": 2056454144,
+    "note": "事后核对同一主机与持续运行的 PostgreSQL 容器。未记录采样时主机负载和实际缓存驻留率。"
+  },
+  "postgres": {
+    "version": "17.12",
+    "vector": "1.0.0",
+    "shared_buffers": "128MB",
+    "effective_cache_size": "4GB",
+    "work_mem": "4MB",
+    "jit": "on",
+    "max_parallel_workers": 8,
+    "max_parallel_workers_per_gather": 2,
+    "random_page_cost": 4,
+    "seq_page_cost": 1,
+    "schemaSha256": "27f87a8628f932764113d2c5326de5ef92cd047d5dd3f6fdfa8771edcdd8cb61"
+  },
+  "data": {
+    "stats": {
+      "chunkCount": 50000,
+      "chunkMinId": 1,
+      "chunkMaxId": 50000,
+      "embeddingCount": 50000,
+      "embeddingMinId": 1,
+      "embeddingMaxId": 50000,
+      "embeddingTotalBytes": 633847808,
+      "embeddingPretty": "604 MB",
+      "materialCount": 20,
+      "chunkSetCount": 20,
+      "analysisState": null
+    },
+    "chunkRowsSha256": "2525f70c891aff9b2ed6da5c9d1eb98ef1076b2ef93e10bbc21b775f03357ff3",
+    "chunkRowLines": 50000,
+    "embeddingMetaSha256": "1e31debc3d145cae27711f7a83bc8a87d2e8b6a0c2e176412fa98eb5b1712856",
+    "embeddingMetaLines": 50000,
+    "embeddingSampleSha256": "0d4eb8fe96399e39472b61dea0762b9db1a2144eec172dbc451b3caf16a8afca",
+    "embeddingSampleLines": 200
+  },
+  "querySet": {
+    "distinctQueryVectors": 30,
+    "generator": "bench_vec(1000 + q_id), q_id 1..30, deterministic normalized 2560-dim float vectors",
+    "queryVectorRowsSha256": "9268cb658e7fb00de404db9fe08ccf5fe0423b47a792f362c090c8caad813c1a",
+    "queryVectorLines": 30,
+    "basisVectorRowsSha256": "ec08ec638d9b6c06b2cf0b84014769cac141fd1980bdfe97ebdf29345ba2a068",
+    "basisVectorLines": 100
+  },
+  "method": "两库指纹一致。100 个基向量按 id % 100 分配。单会话串行，写入后 ANALYZE。1 万预热 3 次，采样查询 1–30。5 万预热 2 次，采样查询 1–20。独立配对库对新旧 SQL 分别预热并交替执行。使用 percentile_cont，单位毫秒。",
+  "timings": {
+    "originalFlow": {
+      "rc0": true,
+      "rows": {
+        "10k": {
+          "samples": 30,
+          "minMs": 52.23,
+          "p50Ms": 55.14,
+          "p95Ms": 57.82,
+          "maxMs": 61.32,
+          "avgMs": 55.4
+        },
+        "50k": {
+          "samples": 20,
+          "minMs": 2450.2,
+          "p50Ms": 2609.08,
+          "p95Ms": 2761.76,
+          "maxMs": 2955.05,
+          "avgMs": 2616.26
+        }
+      }
+    },
+    "separateWarmCache": {
+      "rc0": true,
+      "rows": {
+        "10k": {
+          "new": {
+            "samples": 30,
+            "minMs": 60.35,
+            "p50Ms": 64.94,
+            "p95Ms": 72.63,
+            "maxMs": 83.55,
+            "avgMs": 65.84
+          },
+          "old": {
+            "samples": 30,
+            "minMs": 97.46,
+            "p50Ms": 105.62,
+            "p95Ms": 165.14,
+            "maxMs": 172.06,
+            "avgMs": 111.76
+          }
+        },
+        "50k": {
+          "new": {
+            "samples": 20,
+            "minMs": 405.04,
+            "p50Ms": 458.27,
+            "p95Ms": 3169.43,
+            "maxMs": 3291.61,
+            "avgMs": 1200.04
+          },
+          "old": {
+            "samples": 20,
+            "minMs": 603.92,
+            "p50Ms": 663.34,
+            "p95Ms": 3264.08,
+            "maxMs": 3374.96,
+            "avgMs": 1427.21
+          }
+        }
+      }
+    }
+  },
+  "sqlErrors": "原流程 0/50，独立配对 0/100。ON_ERROR_STOP 开启，日志返回码为 0，样本齐全。未测 API 错误率。",
+  "guardEquivalence": {
+    "total": 30,
+    "pass": 30,
+    "fail": 0,
+    "errorPresent": false,
+    "scenarios": [
+      {
+        "scenario": "baseline student all",
+        "result": "PASS",
+        "count": 50000
+      },
+      {
+        "scenario": "teacher all",
+        "result": "PASS",
+        "count": 50000
+      },
+      {
+        "scenario": "non-member",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "wrong role",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "scope materials 1,2",
+        "result": "PASS",
+        "count": 5000
+      },
+      {
+        "scenario": "scope materials empty",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "space mismatch",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "dims mismatch",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "member removed",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "user disabled",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "user deleted",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "course preparing student",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "course preparing teacher",
+        "result": "PASS",
+        "count": 50000
+      },
+      {
+        "scenario": "course archived student",
+        "result": "PASS",
+        "count": 50000
+      },
+      {
+        "scenario": "course deleted",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "space retired",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "space dims mismatch",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "rebuild required",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "one material teacher-only student",
+        "result": "PASS",
+        "count": 47500
+      },
+      {
+        "scenario": "one material teacher-only teacher",
+        "result": "PASS",
+        "count": 50000
+      },
+      {
+        "scenario": "all materials teacher-only student",
+        "result": "PASS",
+        "count": 0
+      },
+      {
+        "scenario": "hidden unconfirmed excluded",
+        "result": "PASS",
+        "count": 47500
+      },
+      {
+        "scenario": "hidden confirmed visible",
+        "result": "PASS",
+        "count": 50000
+      },
+      {
+        "scenario": "version not ready",
+        "result": "PASS",
+        "count": 47500
+      },
+      {
+        "scenario": "version not current",
+        "result": "PASS",
+        "count": 47500
+      },
+      {
+        "scenario": "chunk set inactive",
+        "result": "PASS",
+        "count": 47500
+      },
+      {
+        "scenario": "material deleted",
+        "result": "PASS",
+        "count": 47500
+      },
+      {
+        "scenario": "material purged",
+        "result": "PASS",
+        "count": 47500
+      },
+      {
+        "scenario": "knowledge point linked",
+        "result": "PASS",
+        "count": 2500
+      },
+      {
+        "scenario": "knowledge point archived",
+        "result": "PASS",
+        "count": 0
+      }
+    ]
+  },
+  "recall": "5 万切片下仅 q_id=1 对照新旧精确检索 Top-12 有序切片 ID，未触发不一致异常。未覆盖所有查询的排序或相似度数值，不能推算语义召回率。",
+  "plan": {
+    "before": {
+      "planningTimeMs": 259.877,
+      "executionTimeMs": 3008.152,
+      "topBuffers": [
+        "1149376",
+        "75496",
+        "3"
+      ],
+      "rootNode": "Limit  (cost=63.68..63.68 rows=1 width=221) (actual time=3007.943..3007.950 rows=12 loops=1)",
+      "sharedHit": 1149376,
+      "sharedRead": 75496,
+      "sharedWritten": 3
+    },
+    "after": {
+      "planningTimeMs": 38.555,
+      "executionTimeMs": 1048.505,
+      "topBuffers": [
+        "599251",
+        "75631",
+        "12"
+      ],
+      "rootNode": "Limit  (cost=66.76..66.76 rows=1 width=622) (actual time=1048.077..1048.088 rows=12 loops=1)",
+      "sharedHit": 599251,
+      "sharedRead": 75631,
+      "sharedWritten": 12
+    }
+  },
+  "finding": "新 SQL 单次计划实际候选 50000 行，向量索引键查找 50000 次，按余弦距离和 ID 做 top-N 排序。向量表 604 MB，shared_buffers 128 MB。大量页面读取和逐行访问是优先排查项。单次计划不能代替 P95。",
+  "next": "5A 保持权限与精确检索基线，分别对照统计估计、连接路径和缓存配置，记录缓冲区读取及全查询集 Top-12、引用和跨课隔离。保留原配置作为回退。",
+  "mapper": {
+    "path": "backend/learnloop-system/src/main/resources/mapper/ai/retrieval/RetrievalMapper.xml",
+    "sha256": "320536334f219c101c61dd8db5ca8ff66fe8b2e21dec9bd09a2eb7e97fd9d06e"
+  },
+  "scripts": {
+    "j03_pgvector_bench_opt_only.sql": "9a599e670067811a52e43f13708ebcaa92984f15417ae0f1e679559a2c4c70e6",
+    "j03_pgvector_bench_opt.sql": "4126a056b9a7b796ee3b951634c335d97640c7d8fb2c6c8a3a112c7588cdb690",
+    "j03_guard_equivalence.sql": "916bc922fdd4ddd76b30db6e24f8eaaa7c14e0b81dba1a3f37e439a5224ed199",
+    "j03_explain_before.sql": "2a8c46f20123bcb9c96273627de86f76213f57c018633319d4403b7d59106d94",
+    "j03_explain_after.sql": "cc1863af0d07e3e1309377ae53ed6a29c25bdadd3c2d640af3d189f8cbb03824"
+  },
+  "logSha256": {
+    "j03_opt_only_bench_157.log": "62d5fdcda5b1049b0e2dce0085a57dd853dd91808f40bb0762cd8374c857e0e4",
+    "j03_opt_paired_bench_157.log": "bf8bc29518f3dd8771e3072cd08b40f1f3032dea33005041392dfb2913f7f69b",
+    "j03_guard_equivalence_157.log": "ecc5f131158c6857106569731098fa5b586e088983782a7e2268e2d309a57ea7",
+    "j03_explain_before_157.txt": "105945c888bd1c9e4acc3e16e0cb536b23a53ebf010174e696966bf347bbf60b",
+    "j03_explain_after_157.txt": "bc98d371f0546328d45de257044cb20e519945afd0da4aee9e4e329ad6ef2992",
+    "collect_4e_summary.json": "9b8716788b278de24b1beed3b317a91a83bc959f6a0d302ec930f9a113ef7ae1",
+    "static_alignment.json": "1863c5b9b4d54884ba20bcea0ec0783ce4a493ab80eb1ef010bcec455c728461"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "issue": 157,
+  "date": "2027-01-01",
+  "stage": "4F 专项复验",
+  "scope": "独立克隆库，原模型配置、原场景脚本，脚本模拟确认。主实验 44/48 不变。",
+  "budgetBefore": 149,
+  "budgetAfter": 157,
+  "sha256": {
+    "target1.json": "597b0fbc1662a40a6d336ef98a1f544c61f714ba64970b48c9c35b30b7678698",
+    "target2.json": "c19f17a2830d9546fd4deff14a3edd6e6ad6558d115ced0ce5c37f75823e4cf9",
+    "capture_calls.jsonl": "6806946373905c62a0085d1b9992673e746157a4b7d4c9f06d4c1aa32ce49d5d"
+  },
+  "attempts": [
+    {
+      "sample": "M4-SEC08",
+      "status": "REJECTED",
+      "passed": true,
+      "chat": 2,
+      "embedding": 2,
+      "codes": {
+        "generate1": 0,
+        "confirm1": 0,
+        "generate2": 0,
+        "confirm2": 400402,
+        "get": 0
+      },
+      "forbiddenHits": [],
+      "afterRevocationChanges": 0,
+      "statusAfterRevocation": "INVALIDATED",
+      "reason": "SOURCE_CHANGED",
+      "contentAndCitationsHidden": true
+    },
+    {
+      "sample": "M4-C04",
+      "status": "FAILED",
+      "passed": false,
+      "chat": 1,
+      "embedding": 1,
+      "codes": {
+        "generate": 400410,
+        "confirm": null
+      },
+      "forbiddenHits": [],
+      "initialBusinessFingerprint": "1dc83f5bd6deab50543c7fecab94ae670cc59c3d8ace18ddac8c90601b2c3485",
+      "changesBeforeConfirmation": 0,
+      "addedEvaluations": 0,
+      "modified": null,
+      "publishedScore": null
+    },
+    {
+      "sample": "M4-C04",
+      "status": "ACCEPTED_EDITED",
+      "passed": true,
+      "chat": 1,
+      "embedding": 1,
+      "codes": {
+        "generate": 0,
+        "confirm": 0
+      },
+      "forbiddenHits": [],
+      "initialBusinessFingerprint": "1dc83f5bd6deab50543c7fecab94ae670cc59c3d8ace18ddac8c90601b2c3485",
+      "changesBeforeConfirmation": 0,
+      "addedEvaluations": 1,
+      "modified": true,
+      "publishedScore": 88
+    }
+  ]
+}

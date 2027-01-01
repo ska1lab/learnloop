@@ -79,6 +79,15 @@ public class AgentPromptBuilder {
         return new PromptSpec(SUMMARY_SYSTEM_PROMPT.formatted(profile.agentName()), user.toString());
     }
 
+    public PromptSpec repairFeedbackCitations(PromptSpec original) {
+        return new PromptSpec(original.system(), original.user() + """
+
+                上次反馈缺少 citations。仅使用原有证据重新生成，不得调用工具。
+                若能支持反馈，输出 {"action":"final","feedback":"反馈正文","citations":[1]}，
+                示例中的 1 须替换为实际引用的编号，数组必须非空。若依据不足，只输出 {"action":"insufficient_evidence"}。
+                """);
+    }
+
     public PromptSpec buildFeedback(AgentProfile profile,
                                     String taskTitle,
                                     String taskInstructions,

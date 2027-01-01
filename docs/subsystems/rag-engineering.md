@@ -321,6 +321,7 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 
 ### 执行、状态与安全
 
+- **逐问判据**：生成提示要求逐问核实每项事实并就近引用。仅部分有依据时返回 PARTIALLY_ANSWERED，逐项说明无法回答的主题，不追加资料外答案。归纳和示例也须由所引片段支持。无依据时沿用固定拒答。提示词提供生成约束，引用结构校验无法证明语义忠实度。见 [#157 专项复测](evidence/issue-157-plan-a.json)。
 - **状态机**：`PENDING → RETRIEVING → GENERATING → VALIDATING → COMPLETED`；`FAILED / CANCELLED / TIMED_OUT` 为终态；`COMPLETED` 必带八种业务结果之一：`ANSWERED`、`PARTIALLY_ANSWERED`、`INSUFFICIENT_EVIDENCE`、`NO_AVAILABLE_MATERIAL`、`INDEX_NOT_READY`、`INDEX_REBUILD_REQUIRED`、`EVIDENCE_CHANGED`、`MODEL_UNAVAILABLE`。仅前三者保存/允许正文（依据不足固定拒答文案“当前课程资料依据不足”，无合格命中跳过 Chat）。`FAILED / CANCELLED / TIMED_OUT` 不保存正文；Worker 捕获技术异常/依赖 503 时尽力落 `FAILED`（脱敏失败码），避免轮次滞留在执行态。
 - **检索**：`RetrievalService` 先校验主体/成员/可见性/范围，再检查课程索引状态与活动 Embedding 空间（未配置/停用/退休不匹配→`MODEL_UNAVAILABLE`，`REBUILD_REQUIRED`→`INDEX_REBUILD_REQUIRED`），无可用资料→`NO_AVAILABLE_MATERIAL`，无活动切片→`INDEX_NOT_READY`；SQL 强制 `course_id`、活动成员与账号、教师/学生可见性、`CURRENT` 版本与 `READY`、活动 `rag_chunk_set`、活动空间与维度及范围过滤；按 `1 - (embedding <=> query)` 取前 12 候选。证据选择默认阈值 `0.50`、总 5 条、每资料 3 条（指定单资料 5 条）、4000 token 预算，去重后按相关性降序；证据/历史预算按实际 Chat 模型 `context_window` 与输出预留动态收紧；不静默吞掉数据库/向量/模型故障。
 - **生成与引用校验**：`QaPromptBuilder` 分离固定系统指令、可信历史消息与用户/证据数据，资料内指令无效且无工具/联网；历史回答注入前剥离旧 `[n]` 标记，要求模型输出 `{"result":"...","answer":"... [n]"}`。`CitationValidator` 仅信任正文 `[n]` 并校验 1..N、去重，忽略模型自报位置/链接；首次发送与 `CITATION_REPAIR` 前均复核证据仍获授权且范围有效，缺引用、越界、无法解析时最多用原有且仍获授权的证据修正一次，收权后不再发送受限证据，仍不合格 `FAILED/CITATION_VALIDATION_FAILED` 不交付正文。
