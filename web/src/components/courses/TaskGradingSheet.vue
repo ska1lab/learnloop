@@ -38,11 +38,17 @@ import type { AgentDraft, AgentFeedbackDecision } from '@/types/agent'
 import { formatUtcToBeijingMinute } from '@/utils/date'
 import { isApiError } from '@/utils/request'
 
-const props = defineProps<{
-  open: boolean
-  courseId: string
-  taskId: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    courseId: string
+    taskId: string
+    initialStatus?: '' | CourseTaskSubmissionStatus
+  }>(),
+  {
+    initialStatus: '',
+  },
+)
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
@@ -50,7 +56,7 @@ const emit = defineEmits<{
 
 const { hasPermission } = usePermission()
 
-const statusFilter = ref<'' | CourseTaskSubmissionStatus>('')
+const statusFilter = ref<'' | CourseTaskSubmissionStatus>(props.initialStatus)
 const pageNo = ref(1)
 const pageSize = 10
 const page = ref<CourseTaskSubmissionPage | null>(null)
@@ -102,7 +108,7 @@ const statusTabs: Array<{ value: '' | CourseTaskSubmissionStatus; label: string 
 function resetState() {
   listSeq += 1
   detailSeq += 1
-  statusFilter.value = ''
+  statusFilter.value = props.initialStatus
   pageNo.value = 1
   page.value = null
   loadingList.value = false

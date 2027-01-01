@@ -25,9 +25,15 @@ vi.mock('@/api/courseKnowledge', () => ({
 vi.mock('@/components/courses/TaskGradingSheet.vue', () => ({
   default: {
     name: 'TaskGradingSheet',
-    props: { open: Boolean, courseId: String, taskId: String },
+    props: {
+      open: Boolean,
+      courseId: String,
+      taskId: String,
+      initialStatus: { type: String, default: '' },
+    },
+    emits: ['update:open'],
     template:
-      '<div data-testid="grading-sheet-stub" :data-open="String(open)" :data-task-id="taskId" />',
+      '<div data-testid="grading-sheet-stub" :data-open="String(open)" :data-task-id="taskId" :data-initial-status="initialStatus"><button type="button" data-testid="grading-sheet-close-stub" @click="$emit(\'update:open\', false)">关闭</button></div>',
   },
 }))
 
@@ -349,7 +355,45 @@ describe('CourseTaskEditorView', () => {
     expect(stub).not.toBeNull()
     expect(stub?.getAttribute('data-open')).toBe('true')
     expect(stub?.getAttribute('data-task-id')).toBe('100')
+    expect(stub?.getAttribute('data-initial-status')).toBe('SUBMITTED')
     expect(router.currentRoute.value.query.grading).toBeUndefined()
+  })
+
+  it('opens manual grading with the all-status default and resets after closing the pending-grading entry', async () => {
+    const auth = useAuthStore()
+    auth.user = {
+      ...auth.user!,
+      permissions: [
+        'course:task:list',
+        'course:task:update',
+        'course:task:create',
+        'course:task:grade',
+      ],
+    }
+    vi.mocked(fetchCourseTaskDetailApi).mockResolvedValue({
+      ...publishedDetail,
+      completionMode: 'SUBMISSION',
+    })
+    await mountEditor({ grading: '1' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flushAsync()
+
+    let stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub?.getAttribute('data-open')).toBe('true')
+    expect(stub?.getAttribute('data-initial-status')).toBe('SUBMITTED')
+
+    ;(
+      container.querySelector('[data-testid="grading-sheet-close-stub"]') as HTMLButtonElement
+    ).click()
+    await flushAsync()
+    stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub?.getAttribute('data-open')).toBe('false')
+
+    ;(container.querySelector('[data-testid="editor-grading-btn"]') as HTMLButtonElement).click()
+    await flushAsync()
+    stub = container.querySelector('[data-testid="grading-sheet-stub"]')
+    expect(stub?.getAttribute('data-open')).toBe('true')
+    expect(stub?.getAttribute('data-initial-status')).toBe('')
   })
 
   it('ignores grading query when teacher lacks grade permission and keeps query', async () => {
@@ -362,6 +406,7 @@ describe('CourseTaskEditorView', () => {
     const stub = container.querySelector('[data-testid="grading-sheet-stub"]')
     expect(stub).not.toBeNull()
     expect(stub?.getAttribute('data-open')).toBe('false')
+    expect(stub?.getAttribute('data-initial-status')).toBe('')
     expect(router.currentRoute.value.query.grading).toBe('1')
   })
 

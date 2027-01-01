@@ -48,6 +48,7 @@ import {
   type CourseTaskDetail,
   type CourseTaskPriority,
   type CourseTaskRequirement,
+  type CourseTaskSubmissionStatus,
   type CourseTaskType,
 } from '@/types/courseTask'
 import { beijingMinuteToUtcIso, formatUtcToBeijingMinute, utcIsoToBeijingInput } from '@/utils/date'
@@ -85,6 +86,7 @@ const confirmDelete = ref(false)
 const previewOpen = ref(false)
 const historyOpen = ref(false)
 const gradingOpen = ref(false)
+const gradingInitialStatus = ref<'' | CourseTaskSubmissionStatus>('')
 const loadError = ref('')
 const saveError = ref('')
 const saveMessage = ref('')
@@ -199,8 +201,18 @@ function resetForCreate() {
   confirmDelete.value = false
 }
 
+function openAllGrading() {
+  gradingInitialStatus.value = ''
+  gradingOpen.value = true
+}
+
+watch(gradingOpen, (open) => {
+  if (!open) gradingInitialStatus.value = ''
+})
+
 async function maybeAutoOpenGrading() {
   if (route.query.grading !== '1' || !canGrade.value) return
+  gradingInitialStatus.value = 'SUBMITTED'
   gradingOpen.value = true
   const { grading: _grading, ...restQuery } = route.query
   await router.replace({
@@ -222,6 +234,7 @@ async function loadData() {
   versionConflict.value = false
   historyOpen.value = false
   gradingOpen.value = false
+  gradingInitialStatus.value = ''
 
   try {
     const treePromise = fetchKnowledgeTreeApi(cid, { includeArchived: true })
@@ -520,7 +533,7 @@ onBeforeUnmount(() => {
             variant="outline"
             size="sm"
             data-testid="editor-grading-btn"
-            @click="gradingOpen = true"
+            @click="openAllGrading"
           >
             <Send />
             <span>批改作业</span>
@@ -925,6 +938,7 @@ onBeforeUnmount(() => {
       v-model:open="gradingOpen"
       :course-id="courseId"
       :task-id="detail.id"
+      :initial-status="gradingInitialStatus"
     />
 
     <TaskHistoryDrawer
