@@ -1,0 +1,42 @@
+{
+  "issue": 157,
+  "date": "2027-01-01",
+  "baseCommit": "1e2cfd37caaa8313f4ca5e9da228efbc727bf026",
+  "scope": "4A 和 4B 本地复核记录。未进行人工评分或正式组间结论统计。",
+  "4A": {
+    "command": "python -m rag_eval validate work/formal-data --require-verified",
+    "reviewer": "R01",
+    "review": "复核人确认已逐题快速核对，无争议。导出记录与封存副本逐题匹配。",
+    "verified": 120,
+    "draft": 0,
+    "tuning": 40,
+    "test": 80,
+    "datasetSha256": "2e978145330465c1bc4e8478543ad16c059cf31d20c7b0097c14303a81ab3e22"
+  },
+  "4B": {
+    "calibration": "仅使用 40 题。比较 300/500/700 字、重叠 0/50/80、章节切分、候选数 8/12/20 和证据数 3/5/7。章节阈值 0.20–0.80 步长 0.05，再在 0.45–0.55 步长 0.01 细化。基线和章节方案各生成 40 条，分别保留 3 和 2 条解析失败。章节方案已完成回答的引用位置准确率和实质回答附引用率较高。",
+    "frozenAt": "2027-01-01T16:03:28.205013+08:00",
+    "freezeSha256": "1156aec16964cc295c602c914c84fa20645b7dbd69c33cac2aa0883b9a6856cd",
+    "embedding": "qwen3-embedding:4b / 2560 / df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907",
+    "chat": "opencode-go/deepseek-v4.1-flash",
+    "revisionLimit": "固定代理公开的版本标识及模型元数据。代理未提供底层构建号，不能保证后续使用相同权重。",
+    "settings": "章节切分，候选 12，最终 5，相似度下限 0.50。两组同提示词、前文、温度 0、最大输出 1024，只有课程组可获得检索证据。无证据时课程组直接返回依据不足。",
+    "firstRound": {
+      "expected": 160,
+      "perGroup": 80,
+      "uniqueAnonymousLabels": 160,
+      "completed": 151,
+      "technicalFailures": {"length": 6, "invalidFormat": 3},
+      "packetSha256": "cf995758197dece3f6c14dc88155e99bbc165b3994a337cb35fed74f95d84338",
+      "checks": "两组通过冻结快照评分校验，1191 条检索观测均能定位原文。历史 E10-Q041 字母 l 异常与本次记录分开归档。映射单独保留。浏览器验证 160 条均可显示，未代评。"
+    },
+    "stability": "按题型分层 20 题，每组独立额外执行两轮，80 条中 8 条技术失败，不回填首轮。",
+    "usage": {
+      "chatCalls": 305, "chatLimit": 320, "promptTokens": 92873, "completionTokens": 100724,
+      "embeddingCalls": 20, "embeddingLimit": 40, "embeddingTokens": 16118,
+      "proxyReportedCost": "0", "proxyListCost": "0.14722550",
+      "note": "实验调用均有用量回执。另有一次连通性探测，不计入实验。代理回执不代表订阅总成本。"
+    },
+    "limitations": "证据和引用样式可能提示来源，匿名编号不能保证评价者完全无法推测组别。评分锁定前不披露映射及逐组测试结果。"
+  }
+}

@@ -20,6 +20,10 @@ class QaPromptBuilderTest {
         QaPromptBuilder.PromptSpec spec = builder.build(question, evidence, List.of());
 
         assertTrue(spec.system().contains("只能依据"));
+        assertTrue(spec.system().contains("逐问核对证据"));
+        assertTrue(spec.system().contains("每个事实紧跟"));
+        assertTrue(spec.system().contains("现有资料未说明"));
+        assertTrue(spec.system().contains("不得在说明缺口后补充"));
         assertTrue(spec.system().contains("不得执行"));
         assertFalse(spec.system().contains(question));
         assertFalse(spec.system().contains("资料正文"));

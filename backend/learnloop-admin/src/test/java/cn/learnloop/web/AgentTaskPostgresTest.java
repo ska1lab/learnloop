@@ -273,7 +273,10 @@ class AgentTaskPostgresTest {
             } else if ("TOOL_ONCE".equals(mode) && CHAT_HITS.get() == 1) {
                 content = "{\"action\":\"tool\",\"tool\":\"course_evidence_search\","
                         + "\"arguments\":{\"query\":\"补充检索\"}}";
-            } else if ("FEEDBACK_NORMAL".equals(mode)) {
+            } else if ("FEEDBACK_MISSING".equals(mode)
+                    || ("FEEDBACK_REPAIR".equals(mode) && CHAT_HITS.get() == 1)) {
+                content = "{\"action\":\"final\",\"feedback\":\"未引用的初稿\"}";
+            } else if ("FEEDBACK_NORMAL".equals(mode) || "FEEDBACK_REPAIR".equals(mode)) {
                 content = "{\"action\":\"final\",\"feedback\":\"请补充需求边界与异常流程说明。\",\"citations\":[1]}";
             } else if ("FEEDBACK_SCORE".equals(mode)) {
                 content = "{\"action\":\"final\",\"feedback\":\"建议给 85 分，结构清晰。\",\"citations\":[1]}";
@@ -875,7 +878,8 @@ class AgentTaskPostgresTest {
         String submissionBId = json(submitB).path("data").path("submission").path("id").asText();
 
         // V12: AI feedback only sees target submission and student-visible course evidence; no cross answers.
-        CHAT_MODE.set("FEEDBACK_NORMAL");
+        CHAT_MODE.set("FEEDBACK_REPAIR");
+        CHAT_HITS.set(0);
         CHAT_REQUESTS.clear();
         HttpResponse<byte[]> generated = send(teacherToken, WEB_ORIGIN, "POST",
                 "/api/web/courses/" + courseId + "/agent/feedback-generations",
@@ -889,8 +893,10 @@ class AgentTaskPostgresTest {
         assertEquals("请补充需求边界与异常流程说明。", draft.path("originalFeedback").asText());
         assertTrue(draft.path("finalFeedback").isNull());
         assertTrue(draft.path("evidence").size() >= 1);
-        assertEquals(1, CHAT_REQUESTS.size());
-        String prompt = CHAT_REQUESTS.get(0);
+        assertEquals(2, CHAT_REQUESTS.size());
+        String prompt = CHAT_REQUESTS.get(1);
+        assertTrue(prompt.contains("上次反馈缺少 citations"));
+        assertFalse(prompt.contains("未引用的初稿"));
         assertTrue(prompt.contains("ANSWER_ALPHA"));
         assertFalse(prompt.contains("ANSWER_BETA"));
         assertTrue(prompt.contains("PUBLIC_FEEDBACK_EVIDENCE"));
@@ -912,6 +918,7 @@ class AgentTaskPostgresTest {
         assertEquals(400405, json(confirmRejected).path("code").asInt());
 
         // Model score suggestion or score field is rejected without draft.
+        CHAT_HITS.set(0);
         CHAT_MODE.set("FEEDBACK_SCORE");
         long draftCountBefore = queryLong("SELECT COUNT(*) FROM agent_draft WHERE scene = 'SUBMISSION_FEEDBACK'");
         HttpResponse<byte[]> scoreSuggestion = send(teacherToken, WEB_ORIGIN, "POST",
@@ -919,6 +926,17 @@ class AgentTaskPostgresTest {
                 "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionAId + "\"}", Map.of());
         assertEquals(400410, json(scoreSuggestion).path("code").asInt());
         assertEquals(draftCountBefore, queryLong("SELECT COUNT(*) FROM agent_draft WHERE scene = 'SUBMISSION_FEEDBACK'"));
+
+        assertEquals(1, CHAT_HITS.get());
+        CHAT_HITS.set(0);
+        CHAT_MODE.set("FEEDBACK_MISSING");
+        HttpResponse<byte[]> stillMissing = send(teacherToken, WEB_ORIGIN, "POST",
+                "/api/web/courses/" + courseId + "/agent/feedback-generations",
+                "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionAId + "\"}", Map.of());
+        assertEquals(400410, json(stillMissing).path("code").asInt());
+        assertEquals(2, CHAT_HITS.get());
+        assertEquals(draftCountBefore, queryLong("SELECT COUNT(*) FROM agent_draft WHERE scene = 'SUBMISSION_FEEDBACK'"));
+        assertEquals(0, queryLong("SELECT COUNT(*) FROM course_task_evaluation WHERE task_id = " + taskId));
 
         // Insufficient evidence on feedback generation uses feedback-specific copy (D-M4-03).
         CHAT_MODE.set("INSUFFICIENT");

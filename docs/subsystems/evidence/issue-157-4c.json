@@ -1,0 +1,37 @@
+{
+  "issue": 157,
+  "date": "2027-01-01",
+  "stage": "4C 机器评价已锁定，待人工盲抽评。4D 尚未解盲。",
+  "source": "issue-157-4ab.json",
+  "packetSha256": "cf995758197dece3f6c14dc88155e99bbc165b3994a337cb35fed74f95d84338",
+  "objective": "首轮 160 条，技术失败 9 条，首轮两组程序指标复算与原报告一致。稳定性复跑不进入抽样或裁判评分。",
+  "sampling": {
+    "seed": "157-J02-v2",
+    "algorithm": "evals/rag/rag_eval/paired.py",
+    "eligibleCompletePairs": 72,
+    "selectedPairsPerType": 2,
+    "types": 8,
+    "humanRecords": 32,
+    "sampleSha256": "7a9bdfb31b172d61c0c05495a35aa982ed1b47e07c141da724f29e89d7bb17fc",
+    "checks": "抽样早于首次调用。独立核对 16 个题号各含两组，人工页面与机器结果分离。"
+  },
+  "machine": {
+    "model": "opencode-go/gpt-5.6-luna",
+    "temperature": 0,
+    "maxTokens": 2048,
+    "reasoningEffort": "none",
+    "protocolSha256": "1248c72dd4787fd916dd6f792a94f9ea11ee116cee603c728f1b4fb6a2b41e69",
+    "runnerSha256": "863926c9a68819e18a7804cf97cf657a254667750f1e4a47104eb45a9f15a540",
+    "resultSha256": "359ba5c3d7d841725b034d418709e883da229738f9d3595feedacf965b1511f3",
+    "valid": 151,
+    "excludedTechnicalFailures": 9,
+    "callLimit": 180,
+    "calls": 151,
+    "promptTokens": 132040,
+    "completionTokens": 14146,
+    "cost": null,
+    "checks": "每条匿名独立请求，不含映射。按题型限定输出，无依据题三项置空，无证据时支持数为零，无引用时引用分母为零。重解析逐条匹配锁定结果，覆盖和排除集与首轮状态一致。",
+    "discarded": "在同一批匿名数据上先后尝试 Qwen3.8 Flash 和 GPT-5.6 Luna 通用输出模板，分别启动 12 和 43 次，收到 8 和 39 份回执。前者出现截断，后者出现不适用字段及计数错误。均整批弃用。正式轮以相同量表按题型限定字段，重新评分全部有效回答，未按得分挑选。",
+    "limitations": "模型代理未提供底层构建号或金额。输出格式经过同批数据试运行。证据展示可能提示组别。等额分层且仅抽完整配对，不能由抽样一致率推断全部回答质量。"
+  }
+}

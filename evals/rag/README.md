@@ -1,5 +1,40 @@
 # M3 独立 RAG 评测资产（E10 / #104）
 
+## 本地人工评测工作台（#157）
+
+在 `evals/rag` 运行 `python workbench.py`，浏览器打开 `work/trial.html`。此后可直接双击这个文件。固定选取 10 道候选题覆盖 8 类题型，方便体验操作，不能据此推断整体成绩。试评不会封存或迁移到正式审核。
+
+- 左右对照答案与原文。黄色仅表示按标点切分后未逐字匹配。展开资料全文可检查上下文、同义说法与历史版本。
+- A 确认试评或评分，S 存疑，D 跳过，← 上一题。输入备注后按 Esc 退出输入框。点击「查看待处理」集中复核。计时在页面隐藏或静置超过 90 秒时暂停。
+- 进度依赖当前浏览器的本地存储。使用同一浏览器、路径和普通窗口，避免多标签同时操作。导出 JSON 仅作记录，不支持导入恢复。请将含题目或评审信息的文件留在本机，公开时只提交脱敏汇总。
+
+### 4A 正式审核
+
+人工审核人使用自己的代号运行 `python workbench.py audit --reviewer R01`。首次复制到 `work/formal-data`，以后复用该目录。保持终端开启，完成后 Ctrl+C 停止本机服务。只有逐题点击并确认才会调用封存函数。改题前停止服务，按原有规则修订副本并重新校验。已封存题的内容变更会使封存失效。争议及决定写入备注并导出保存。
+
+完成后运行 `python -m rag_eval validate work/formal-data --require-verified`。4B 应继续使用同一份已核验的副本，冻结后不能修改。复制或更换机器时同时保留导出的复核记录。
+
+### 4C 匿名评分
+
+本轮按 [#157](https://github.com/ska1lab/learnloop/issues/157) 的新方案执行。打开 `work/J02-sample/4C.html`，页头应为「32 条人工抽评」。如需重新生成，使用原始 `work/J02-review/formal.jsonl` 与锁定的 `work/J02-sample/receipt.json`。
+
+```powershell
+python workbench.py sample --reviewer R01
+```
+
+抽样由 `rag_eval/paired.py` 执行。按相同问题组成两组回答，剔除任一端技术失败的配对。使用固定种子 `157-J02-v2`，对每类按 [种子, 题型, 题干] 的紧凑 UTF-8 JSON 做 SHA-256 升序排序，取前两题的两组回答。再按 [种子, "order", 匿名编号] 同法排序。样本指纹按递归键排序的紧凑 JSON 计算。抽评人员只接收页面，不接收映射或机器结果。
+
+按参考答案判断三项分数，按本轮证据判断主张与引用。没有提供证据时，有事实主张的回答仍需计数，支持数为零。纯拒答可点「没有事实主张」。快捷按钮可逐项改回。确认 32/32 后导出 `LearnLoop-sample32-*.json`，保留原始文件，人工记录核验锁定之前不解盲。
+
+冻结题库的 `rubric.json` 保留历史文件与指纹。新方案沿用量表，替换全量人工及第二人复评流程。下文的 `blind`、`primary/secondary` 与单组 CLI 示例仅用于旧协议。当前机器评分独立标记为 `source=machine`，不能作为人工评分传入旧工具。
+
+工作台的 4B 输入约定为 UTF-8 JSONL，每行只含以下字段，共 160 条。旧草稿包和单组 CLI 输出无法直接使用。
+
+- `label`（BLIND-001 至 BLIND-160）、`type`（原题型）、`question`、`prior_turns`（role 和 content）、`reference_answer`、`required_points`、`forbidden_content`、`grading_notes`。
+- `status`、`candidate_answer`（COMPLETED 为回答文本，技术失败为 null）、`evidence`（本轮可核查证据字符串数组）、`citations`（带对应原文和位置的引用字符串数组）。生成端必须脱敏，保留业务拒答文本，不得加入组别、模型或运行标识。
+
+导出的 `records[].score` 保存匿名评分，未完成项没有 score。4D 交接须验证 `complete=true`、包与样本指纹、32 个编号、计数范围、独立记录的文件哈希及锁定状态。对共同适用的分数统计一致率和线性加权 κ，另列拒答分类、主张与引用计数差异。完整导出不能直接传给 `review-ingest`。保留原始判断和争议决定，不按分歧挑选结果。
+
 本目录是 M3-E10 的**离线、独立评测包**：自编资料、候选题集、标准证据、人工评分模板和只用 Python 标准库的评测程序。它对应验收 J01–J02，不进入后端 JAR、Flyway 迁移、演示数据初始化、教师 Web、学生 H5 或线上问答路径。
 
 ## 边界
