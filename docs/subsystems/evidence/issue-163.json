@@ -1,0 +1,155 @@
+{
+  "issue": 163,
+  "parentIssue": 149,
+  "date": "2027-01-01",
+  "branch": "issue-163-slot-2",
+  "baseCommit": "1e2cfd37caaa8313f4ca5e9da228efbc727bf026",
+  "commits": {
+    "backend": "22d0320",
+    "web": "7c86efc",
+    "mobile": "665a4d7",
+    "docs": "9cce86b"
+  },
+  "scopeStatus": {
+    "5B": "delivered-verified",
+    "5C": "delivered-verified",
+    "5D": "delivered-verified",
+    "5A": "not-implemented-not-verified"
+  },
+  "environment": {
+    "note": "Temporary isolated PostgreSQL database learnloop_163, Redis logical DB 2 with test key prefix ll:163:test:, and synthetic demo/E2E identities, archived course, knowledge points, tasks, submissions, evaluations and learning records. Test answers, scores and feedback were synthetic markers and are not copied into this file; no credentials or raw response bodies are recorded.",
+    "backend": "Local Spring Boot on :18083 against isolated learnloop_163 (Flyway V001-V040; no new migrations); synthetic demo data only for E2E; no LLM or paid model calls",
+    "web": "Web Vite dev server on :15172 with temporary untracked local E2E proxy config (removed before commit)",
+    "mobile": "Mobile H5 Vite dev server on :19002",
+    "browser": "Headless system Chrome driven by Playwright with isolated browser contexts",
+    "constraints": "V001-V040 unchanged; no new permission codes or business error codes; no retrieval pipeline or index precision changes; #157 and parent #149 untouched"
+  },
+  "automatedChecks": {
+    "backend": [
+      {
+        "command": ".\\backend\\mvnw.cmd -f backend\\pom.xml test package",
+        "result": "PASS",
+        "detail": "Ran against isolated learnloop_163 with DB_URL/DB_PASSWORD injected through the shell environment (not recorded); modules: common 4, framework 11, system 458, admin 305 tests; 0 failures, 0 errors, 0 skipped; package jar built."
+      }
+    ],
+    "web": [
+      { "command": "pnpm lint", "result": "PASS", "detail": "eslint" },
+      { "command": "pnpm format:check", "result": "PASS", "detail": "prettier check" },
+      { "command": "pnpm type-check", "result": "PASS", "detail": "vue-tsc --noEmit" },
+      { "command": "pnpm test:unit", "result": "PASS", "detail": "66 test files, 541 tests passed" },
+      { "command": "pnpm build-only", "result": "PASS", "detail": "vite build" }
+    ],
+    "mobile": [
+      { "command": "pnpm build:h5", "result": "PASS", "detail": "uni build H5" },
+      { "command": "pnpm type-check", "result": "PASS", "detail": "vue-tsc --noEmit" },
+      { "command": "pnpm lint", "result": "PASS", "detail": "eslint" },
+      { "command": "pnpm test:run", "result": "PASS", "detail": "43 test files, 409 tests passed" }
+    ],
+    "apiContract": {
+      "command": "node <temp>/api_verify_163.js (isolated environment)",
+      "result": "PASS",
+      "detail": "15/15 API checks passed on fresh synthetic data: 5B-API-1..6, 5C-API-1..3, 5D-API-1..6.",
+      "passed": [
+        "5B-API-1 owner overview pending count/tasks match expectations, excludes non-pending/draft/self/withdrawn/archived",
+        "5B-API-2 workbench pendingCount equals grading submissions submittedCount and SUBMITTED list size",
+        "5B-API-3 collaborator teacher sees same pending scope and grading counts",
+        "5B-API-4 outsider teacher sees none of C1 pending and is denied C1 grading (403)",
+        "5B-API-5 unauthorized and unauthenticated accounts cannot read overview",
+        "5B-API-6 withdrawn/draft/archived tasks excluded from pending but accessible via existing read paths",
+        "5C-API-1 recent feedback returns own formal evaluations ordered by updated_at desc without answer/draft fields",
+        "5C-API-2 identity comes only from login session and no pagination params alter result",
+        "5C-API-3 unauthenticated feedback request rejected",
+        "5D-API-1 default list returns all own records; point filter returns only own matching point records",
+        "5D-API-2 same-name points across courses stay isolated to their own course",
+        "5D-API-3 nonexistent/cross-course points return 403 and create access-denied audit",
+        "5D-API-4 disabled/deleted/non-POINT/malformed pointId returns 400 message without data",
+        "5D-API-5 invalid point writes rejected without creating records",
+        "5D-API-6 archived course records are read-only and writes are rejected"
+      ]
+    },
+    "browserE2E": {
+      "command": "node <temp>/e2e_163.js (isolated environment)",
+      "result": "PASS",
+      "detail": "22/22 browser checks passed on fresh synthetic data: 5B-UI-1..8, 5C-UI-1..5, 5D-UI-1..8, POST-1.",
+      "passed": [
+        "5B-UI-1 workbench badge 3 and two pending tasks in due order; graded/withdrawn/draft/self/empty/archived excluded",
+        "5B-UI-2 task entry opens grading sheet with grading query stripped and submittedCount=2 matching workbench",
+        "5B-UI-3 collaborator teacher sees same 3 pending tasks and grading submittedCount=2",
+        "5B-UI-4 owner grades one submission in UI; sheet submittedCount 2->1; returning dashboard refresh shows pending 2 and API matches",
+        "5B-UI-5 outsider teacher sees zero-state card and no C1 pending task content",
+        "5B-UI-6 workbench 503 load failure shows error alert and retry restores; null-count response shows unavailable card (not zero)",
+        "5B-UI-7 without course:task:grade API returns gradingReady=false/pendingGradingCount=null/pendingGradingTasks=[] and UI shows no-permission hint",
+        "5B-UI-8 removed collaborator old token sees pending 0 and grading 403; fresh login shows zero-state; owner unaffected",
+        "5C-UI-1 home lists 3 recent feedback in updated_at order with same-name course labels, corrected and archived badges; no answer leak in DOM/URL/storage/console",
+        "5C-UI-2 archived feedback opens read-only task detail, back refresh restores; live correction updates same entry in place and reorders without duplicate",
+        "5C-UI-3 feedback load failure shows error and retry recovers; student with no feedback sees explicit empty state",
+        "5C-UI-4 student leaving course sees feedback cleared after refresh and API returns none",
+        "5C-UI-5 revoking course:task:query shows feedback error with list cleared; restoring permission restores feedback",
+        "5D-UI-1 knowledge detail entry opens filtered records; NOTE/MISTAKE tabs preserve point filter; clear restores all own records for current tab",
+        "5D-UI-2 same-name knowledge point in another course shows only its own records; back returns to knowledge detail",
+        "5D-UI-3 empty filtered state allows create with point preselected; POST pointId matches; new record appears in filtered list and API",
+        "5D-UI-4 archived course records and archived empty point are read-only; no create or save actions",
+        "5D-UI-5 deleted/malformed point shows existing 400 message; cross-course point shows access error; no records leaked; clear restores list",
+        "5D-UI-6 existing M5.2 source-mistake compose opens from task evaluation with source banner, blank answer fields, no point filter, and cancel creates nothing",
+        "5D-UI-7 course membership revocation clears records and shows error after refresh; API returns 403",
+        "5D-UI-8 knowledge record entry hidden without course:record:manage and restored after permission restored",
+        "POST-1 removing a pending student does not change pendingCount (submittedCount scope consistency); student feedback drops removed-course entry; removed-course records return 403"
+      ]
+    }
+  },
+  "acceptance": [
+    {
+      "id": "5B-1",
+      "requirement": "Teacher workbench shows pending grading count and tasks with scope consistent with grading list, refreshes after grading, and distinguishes zero/no-permission/load-failure.",
+      "expected": "Only ACTIVE collaborators in ONGOING courses' PUBLISHED SUBMISSION tasks count as pending when a submission exists and no evaluation exists; submittedCount matches; removed/unrelated users and archived/draft/withdrawn tasks excluded from pending; gradingReady=false/null/[] when lacking course:task:grade; UI distinguishes zero, no permission, unavailable and error.",
+      "actual": "API and browser verified owner count 3->2 after grading, task pending counts 2/1 matching grading submittedCount, collaborator same scope, outsider zero-state and grading 403, unauthorized 401/403, removed collaborator old token 0 and fresh login zero-state, permission removal shape gradingReady=false/pendingGradingCount=null/pendingGradingTasks=[] with no-permission UI, 503 error+retry, null-count unavailable card, and no membership-status over-filtering.",
+      "status": "passed",
+      "evidence": ["5B-API-1..6", "5B-UI-1..8", "POST-1", "backend: CourseTaskTrackingPostgresTest, TaskSubmissionEvaluationPostgresTest", "web tests: DashboardView.spec.ts, CourseTaskEditorView.spec.ts"]
+    },
+    {
+      "id": "5C-1",
+      "requirement": "Student home shows own recent published evaluations ordered by update time; corrections update the existing entry; drafts/others/revoked records hidden; archived courses supported read-only; no answer or draft exposure.",
+      "expected": "GET /api/mobile/feedback/recent takes no parameters, derives identity only from session, requires enabled student and course:task:query, returns no-store with ARCHIVED courses and courseStatus, all formal evaluations ordered updated_at DESC id DESC without pagination; response omits submission content/answers/agent_draft; home shows course labels, score, feedback, corrected/archived badges; empty/error/retry and revocation clear handled; clicking entry opens task detail with courseId/taskId only and matches detail; returning refreshes.",
+      "actual": "API 3 items ordered correctly (including corrected and archived entries) with exact field set and no answer marker/content fields; spoofed query/pagination ignored; other student sees only own; empty student gets empty list; anonymous 401. Browser verified home order, same-name task labels, corrected badge/version update in place after live correction with count unchanged, archived item opens read-only task detail and back refreshes, no answer marker in DOM/URL/storage/console, error+retry, empty state, leaving course clears after refresh, and removing course:task:query shows error and clears list then restores.",
+      "status": "passed",
+      "evidence": ["5C-API-1..3", "5C-UI-1..5", "backend: TaskSubmissionEvaluationPostgresTest", "mobile tests: feedback.spec.ts, index.spec.ts"]
+    },
+    {
+      "id": "5D-1",
+      "requirement": "Knowledge point detail enters own linked learning records for current course; tabs preserve filter; clearing restores all course records; empty can create with point preselected; archived read-only; invalid/deleted/cross-course points safe; same-name points isolated; back navigation; revocation.",
+      "expected": "GET /api/mobile/courses/{courseId}/learning-records accepts optional pointId with unchanged default; course access checked first; cross-course/nonexistent point returns existing 403 with COURSE_ACCESS_DENIED audit; disabled/deleted/non-POINT/invalid returns existing 400 message; knowledge detail entry shown only with course:record:manage; archived course read-only and hides create/preselect; filter banner persists across NOTE/MISTAKE; clear keeps tab; create preselects active point; M5.2 sourceTaskId/compose flow unchanged.",
+      "actual": "API verified default own records, point filter only matching own records, empty point 0, other student's record hidden, same-name points isolated by course, cross-course/nonexistent 403 with audit entries, disabled/deleted/chapter/malformed/zero/empty all 400 without data, invalid writes rejected with count unchanged, archived readOnly=true and writes rejected. Browser verified entry button, filter banner and NOTE/MISTAKE preservation, clear restores only current tab's own records, C2 same-name point isolation and back to detail, empty filtered state creates NOTE with preselected point and visible in list/API, archived record read-only and archived empty point no create, deleted/cross-course/malformed errors without leak and clear recovery, M5.2 compose banner/blank fields/no record on cancel, membership revocation clears list/error and API 403, and entry hidden without course:record:manage then restored.",
+      "status": "passed",
+      "evidence": ["5D-API-1..6", "5D-UI-1..8", "backend: AgentTaskPostgresTest, TaskSubmissionEvaluationPostgresTest", "mobile tests: learningRecords.spec.ts, learning-records.spec.ts, knowledge-detail.spec.ts"]
+    },
+    {
+      "id": "5A-1",
+      "requirement": "Optimize retrieval based on J03 bottlenecks and compare with identical measurement baseline (prerequisite 4E).",
+      "expected": "Not implemented or verified in this issue because prerequisite #157 (M5.4) is still open at ready-for-human and the 4E same-baseline measurement has not been produced.",
+      "actual": "Not implemented and not verified. No 4E data was cited, fabricated or claimed; 5A is not marked passed; retrieval pipeline and index precision were not changed (#157/#168 untouched).",
+      "status": "not-run",
+      "blockedBy": "#157 (M5.4) still open ready-for-human; 4E measurement absent"
+    }
+  ],
+  "browserScenarios": {
+    "5B": {
+      "passed": ["5B-UI-1", "5B-UI-2", "5B-UI-3", "5B-UI-4", "5B-UI-5", "5B-UI-6", "5B-UI-7", "5B-UI-8"],
+      "notes": "Web login at 1440x1000 desktop viewport; grading completed via UI; 503 and null-count responses stubbed at network layer for distinct error/unavailable states; permission toggle and collaborator removal performed through isolated DB/API and restored."
+    },
+    "5C": {
+      "passed": ["5C-UI-1", "5C-UI-2", "5C-UI-3", "5C-UI-4", "5C-UI-5"],
+      "notes": "Mobile H5 login at 390x844 viewport; live evaluation correction and course leave performed via real API with fresh mobile token; error/retry, revoked permission, empty student and answer-marker scans verified."
+    },
+    "5D": {
+      "passed": ["5D-UI-1", "5D-UI-2", "5D-UI-3", "5D-UI-4", "5D-UI-5", "5D-UI-6", "5D-UI-7", "5D-UI-8", "POST-1"],
+      "notes": "Knowledge detail entry, filtered records, tab switch, clear, same-name point, create form POST, archived course, invalid points, M5.2 compose, membership revocation and permission toggle verified. Record ids and point ids were synthetic; no answer content included."
+    }
+  },
+  "notRunOrUncovered": [
+    "5A (J03 retrieval optimization and same-baseline comparison) was not implemented or verified: prerequisite #157 (M5.4) is still open at ready-for-human and the 4E measurement is absent; no 4E data was cited or fabricated and 5A is not marked passed.",
+    "Paid business model calls and AI-generated grading feedback drafts were not invoked; 5B grading used manual score/feedback as allowed. Existing M4 AI draft paths were not rerun in this browser E2E.",
+    "Browser E2E used isolated synthetic data and fresh API sessions; it did not run load/performance benchmarks or real multi-class concurrency. Physical mobile device and non-H5 clients were not tested (H5-only scope).",
+    "No screenshots or raw response bodies were archived in the repository; evidence consists of sanitized API/browser assertions. Temporary test scripts and logs were kept outside the repository.",
+    "Existing shared parent spec #149 and issue #157/#168 were not modified; no Flyway migrations, permission codes, or business error codes were added."
+  ]
+}
