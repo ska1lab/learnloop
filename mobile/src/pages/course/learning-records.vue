@@ -3,6 +3,7 @@ import type { MobileKnowledgeTreeNode } from '@/api/courseKnowledge'
 import type { MobileTaskDetail } from '@/api/courseTasks'
 import type { LearningRecord, RecordDraft, RecordForm, RecordSummary } from '@/api/learningRecords'
 import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { fetchMobileKnowledgeTreeApi } from '@/api/courseKnowledge'
 import { fetchMobileTaskDetailApi } from '@/api/courseTasks'
 import { learningRecords } from '@/api/learningRecords'
@@ -24,6 +25,9 @@ const SOURCE_CHANGED_MESSAGE = '来源评价已失效或任务已更新，本次
 const SOURCE_SAVED_MESSAGE = '错题已保存，仅本人可见；不保存评价来源关联'
 
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+const routePath = route.path
 const courseId = ref('')
 const rows = ref<RecordSummary[]>([])
 const generating = ref(false)
@@ -38,6 +42,10 @@ const busy = ref(false)
 const navigating = ref(false)
 const loaded = ref(false)
 const readOnly = ref(true)
+const pointIdFilter = ref<string | undefined>(undefined)
+const validPointId = computed(() => /^[1-9]\d*$/.test(pointIdFilter.value ?? '') ? pointIdFilter.value! : null)
+const activePointName = computed(() => points.value.find(point => point.id === validPointId.value)?.fullPath ?? '')
+const canManage = computed(() => auth.user?.permissions?.includes('course:record:manage') ?? false)
 const error = ref('')
 const savedNotice = ref('')
 const source = ref<EvaluationSourceSnapshot>()
@@ -54,8 +62,25 @@ function parseRecordTab(value: unknown): RecordForm['type'] {
   return readId(value).toUpperCase() === 'MISTAKE' ? 'MISTAKE' : 'NOTE'
 }
 
+function parsePointFilter(query?: Record<string, unknown>): string | undefined {
+  if (!query || !Object.prototype.hasOwnProperty.call(query, 'pointId'))
+    return undefined
+  const raw = query.pointId
+  if (raw === undefined || raw === null)
+    return undefined
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return readId(value)
+}
+
 function empty(): RecordForm {
-  return { type: tab.value, title: '', body: '', pointId: null, wrongAnswer: '', analysis: '' }
+  return {
+    type: tab.value,
+    title: '',
+    body: '',
+    pointId: !readOnly.value ? validPointId.value : null,
+    wrongAnswer: '',
+    analysis: '',
+  }
 }
 
 function close() {
@@ -83,6 +108,7 @@ function clear() {
 const visible = useCoursePage(null, (id, _resource, query) => {
   clear()
   courseId.value = id
+  pointIdFilter.value = parsePointFilter(query)
   tab.value = parseRecordTab(query?.tab)
   form.value = empty()
   if (readId(query?.compose) === '1') {
@@ -90,7 +116,7 @@ const visible = useCoursePage(null, (id, _resource, query) => {
     tab.value = 'MISTAKE'
     form.value = empty()
   }
-}, refresh, clear, { queryKeys: ['tab', 'sourceTaskId', 'compose'] })
+}, refresh, clear, { queryKeys: ['tab', 'sourceTaskId', 'compose', 'pointId'] })
 watch([() => auth.sessionId, () => auth.user?.id, () => auth.isAuthenticated], clear, { flush: 'sync' })
 
 function flatten(nodes: MobileKnowledgeTreeNode[]): MobileKnowledgeTreeNode[] {
@@ -194,7 +220,7 @@ async function refresh() {
   pendingSourceTaskId = null
   clear()
   const token = epoch
-  await run(() => api.value.list(), (records) => {
+  await run(() => api.value.list(pointIdFilter.value), (records) => {
     rows.value = records.items
     readOnly.value = records.readOnly
     loaded.value = true
@@ -216,7 +242,7 @@ async function openRecord(row?: RecordSummary) {
     return
   savedNotice.value = ''
   if (!row) {
-    if (!readOnly.value)
+    if (!readOnly.value && canManage.value)
       populate()
     return
   }
@@ -313,6 +339,17 @@ async function save() {
   })
 }
 
+async function clearPointFilter() {
+  if (pointIdFilter.value === undefined || busy.value)
+    return
+  const nextQuery = { ...route.query }
+  delete nextQuery.pointId
+  nextQuery.tab = tab.value
+  pointIdFilter.value = undefined
+  void router.replace({ path: routePath, query: nextQuery })
+  await refresh()
+}
+
 async function remove() {
   const row = current.value
   const token = epoch
@@ -392,6 +429,14 @@ function choosePoint(event: { detail: { value: string | number } }) {
       当前课程已归档或不可编辑，学习记录仅可查看。
     </view>
     <template v-if="!editing">
+      <view v-if="pointIdFilter !== undefined" class="mb-3 flex items-center justify-between gap-2 rounded-10px bg-[#e4eeeb] px-3 py-2 text-12px text-[#1f5e5b]" data-testid="records-point-filter">
+        <text class="min-w-0 flex-1 truncate">
+          知识点筛选：{{ activePointName || '指定知识点' }}
+        </text>
+        <button size="mini" data-testid="records-clear-point-filter" @click="clearPointFilter">
+          清除筛选
+        </button>
+      </view>
       <view class="mb-4 flex gap-2">
         <button v-for="item in tabs" :key="item.type" :data-testid="`records-${item.type}`" class="flex-1" :class="{ selected: tab === item.type }" @click="tab = item.type">
           {{ item.label }}
@@ -402,12 +447,12 @@ function choosePoint(event: { detail: { value: string | number } }) {
         <button v-if="error" size="mini" data-testid="records-refresh" @click="refresh">
           刷新
         </button>
-        <button v-if="!readOnly" size="mini" class="selected" data-testid="record-new" @click="openRecord()">
+        <button v-if="!readOnly && canManage" size="mini" class="selected" data-testid="record-new" @click="openRecord()">
           ＋ 新建{{ mistake ? '错题' : '笔记' }}
         </button>
       </view>
       <view v-if="!visibleRows.length && !error" class="ll-card p-6 text-center text-[#5a6663]" data-testid="records-empty">
-        {{ busy ? '加载中…' : '暂无记录' }}
+        {{ busy ? '加载中…' : pointIdFilter !== undefined ? '当前知识点下暂无记录' : '暂无记录' }}
       </view>
       <button v-for="row in visibleRows" :key="row.id" class="ll-card mb-3 w-full p-4 text-left" :data-testid="`record-${row.id}`" @click="openRecord(row)">
         <view class="truncate font-600">

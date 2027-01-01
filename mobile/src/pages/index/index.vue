@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { MobileCourseCard } from '@/api/courses'
 import type { MobileTaskSummary } from '@/api/courseTasks'
+import type { MobileRecentFeedback } from '@/api/feedback'
 import { onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
 import {
@@ -14,12 +15,14 @@ import {
   formatMobileCourseSemester,
   resolveMobileCoverGradient,
 } from '@/api/courses'
+import { fetchRecentFeedbackApi } from '@/api/feedback'
 import MobileTaskUpdateBadge from '@/components/MobileTaskUpdateBadge.vue'
 import { isMobileApiError } from '@/http/tools/enum'
 import { useAuthStore } from '@/store/auth'
 import { useMobileCourseStore } from '@/store/mobileCourse'
 import { useMobileTasksStore } from '@/store/mobileTasks'
 import { formatBeijingDateTime } from '@/utils/beijingTime'
+import { errorMessage } from '@/utils/errorMessage'
 
 definePage({
   type: 'home',
@@ -37,10 +40,14 @@ const tasksStore = useMobileTasksStore()
 const loadingCourses = ref(false)
 const courseError = ref('')
 const recentCourses = ref<MobileCourseCard[]>([])
+const loadingFeedback = ref(false)
+const feedbackError = ref('')
+const recentFeedback = ref<MobileRecentFeedback[]>([])
 let homeSeq = 0
+let feedbackSeq = 0
 
 const todo = computed(() => tasksStore.todo)
-const loading = computed(() => tasksStore.loadingTodo || loadingCourses.value)
+const loading = computed(() => tasksStore.loadingTodo || loadingCourses.value || loadingFeedback.value)
 const requiredTasks = computed(() => todo.value?.requiredTasks ?? [])
 const optionalTasks = computed(() => todo.value?.optionalTasks ?? [])
 const hasTodoData = computed(() => Boolean(todo.value))
@@ -82,8 +89,41 @@ async function loadRecentCourses() {
   }
 }
 
+async function loadRecentFeedback() {
+  const seq = ++feedbackSeq
+  loadingFeedback.value = true
+  feedbackError.value = ''
+  try {
+    const res = await fetchRecentFeedbackApi()
+    if (seq !== feedbackSeq)
+      return
+    recentFeedback.value = res.items ?? []
+  }
+  catch (err) {
+    if (seq !== feedbackSeq)
+      return
+    recentFeedback.value = []
+    const code = (err as { code?: number } | null)?.code
+    const statusCode = (err as { statusCode?: number } | null)?.statusCode
+    if (code === 401 || code === 403 || statusCode === 401 || statusCode === 403) {
+      feedbackError.value = isMobileApiError(err) && err.message
+        ? err.message
+        : '无权查看近期反馈或您已离开课程'
+    }
+    else {
+      feedbackError.value = isMobileApiError(err) && err.message
+        ? err.message
+        : errorMessage(err, '加载近期反馈失败，请稍后重试')
+    }
+  }
+  finally {
+    if (seq === feedbackSeq)
+      loadingFeedback.value = false
+  }
+}
+
 async function loadHome() {
-  await Promise.all([loadTodo(), loadRecentCourses()])
+  await Promise.all([loadTodo(), loadRecentCourses(), loadRecentFeedback()])
 }
 
 function goCourseList() {
@@ -102,6 +142,12 @@ function openCourseDetail(course: MobileCourseCard) {
 function openTaskDetail(task: MobileTaskSummary) {
   uni.navigateTo({
     url: `/pages/course/task-detail?courseId=${encodeURIComponent(task.courseId)}&taskId=${encodeURIComponent(task.id)}`,
+  })
+}
+
+function openFeedback(item: MobileRecentFeedback) {
+  uni.navigateTo({
+    url: `/pages/course/task-detail?courseId=${encodeURIComponent(item.courseId)}&taskId=${encodeURIComponent(item.taskId)}`,
   })
 }
 
@@ -344,6 +390,85 @@ onPullDownRefresh(async () => {
           </view>
         </view>
       </template>
+    </view>
+
+    <!-- 近期反馈 -->
+    <view class="ll-card mb-4 p-4" data-testid="home-feedback-section">
+      <view class="flex items-center justify-between gap-2">
+        <view class="text-15px text-[#17211f] font-600">
+          近期反馈
+        </view>
+        <view v-if="!feedbackError && recentFeedback.length > 0" class="ll-badge">
+          {{ recentFeedback.length }} 条
+        </view>
+      </view>
+      <view class="mt-1 text-11px text-[#5a6663]">
+        展示本人已发布的作业评价，修正后会在原记录更新，点击查看任务详情。
+      </view>
+
+      <view v-if="loadingFeedback && recentFeedback.length === 0 && !feedbackError" class="mt-3 flex flex-col gap-2">
+        <view v-for="n in 2" :key="n" class="h-52px rounded-10px bg-[#eef2f0]" />
+      </view>
+
+      <view v-else-if="feedbackError" class="mt-3 border border-[#f0d3cf] rounded-12px bg-[#fdf2f0] p-3" role="alert" data-testid="home-feedback-error">
+        <view class="text-13px text-[#b43e32] leading-relaxed">
+          {{ feedbackError }}
+        </view>
+        <button
+          class="mt-2.5 h-34px w-full border border-[#cfd8d4] rounded-9px bg-white text-12px text-[#17211f]"
+          data-testid="home-feedback-retry"
+          @click="loadRecentFeedback"
+        >
+          重试加载反馈
+        </button>
+      </view>
+
+      <view v-else-if="recentFeedback.length === 0 && !loadingFeedback" class="mt-3 rounded-12px bg-[#f7f8f6] px-4 py-5 text-center" data-testid="home-feedback-empty">
+        <view class="text-13px text-[#17211f] font-500">
+          暂无近期反馈
+        </view>
+        <view class="mt-1 text-11px text-[#5a6663] leading-relaxed">
+          教师发布作业评价后会显示在这里。
+        </view>
+      </view>
+
+      <view v-else-if="recentFeedback.length > 0" class="mt-3 flex flex-col gap-2.5" data-testid="home-feedback-list">
+        <view
+          v-for="item in recentFeedback"
+          :key="item.evaluationId"
+          class="border border-[#e4ebe8] rounded-12px bg-[#fbfcfb] p-3 active:bg-[#f7f8f6]"
+          :data-testid="`home-feedback-item-${item.evaluationId}`"
+          @click="openFeedback(item)"
+        >
+          <view class="flex items-start justify-between gap-2">
+            <view class="min-w-0 flex-1">
+              <view class="truncate text-13px text-[#17211f] font-600">
+                {{ item.taskTitle }}
+              </view>
+              <view class="mt-0.5 truncate text-11px text-[#5a6663]">
+                {{ item.courseName }} · {{ item.className }}
+              </view>
+            </view>
+            <view class="shrink-0 text-15px text-[#1f5e5b] font-600">
+              {{ item.score }} 分
+            </view>
+          </view>
+          <view class="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <view v-if="item.version > 1" class="rounded-full bg-[#e4eeeb] px-2 py-0.5 text-10px text-[#1f5e5b]">
+              已修正
+            </view>
+            <view v-if="item.courseStatus === 'ARCHIVED'" class="rounded-full bg-[#eef2f0] px-2 py-0.5 text-10px text-[#5a6663]">
+              已归档
+            </view>
+            <text class="text-10px text-[#5a6663]">
+              {{ formatBeijingDateTime(item.updatedAt || item.publishedAt) }}
+            </text>
+          </view>
+          <view class="mt-1.5 text-12px text-[#465851] leading-relaxed">
+            {{ item.feedback }}
+          </view>
+        </view>
+      </view>
     </view>
 
     <!-- 我的进行中课程 -->
