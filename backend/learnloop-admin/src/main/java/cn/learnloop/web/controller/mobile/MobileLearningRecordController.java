@@ -29,8 +29,10 @@ public class MobileLearningRecordController {
     }
 
     @GetMapping
-    public CommonResult<ILearningRecordService.ListVO> list(@PathVariable("courseId") Long courseId) {
-        return CommonResult.success(records.list(context(courseId)));
+    public CommonResult<ILearningRecordService.ListVO> list(
+            @PathVariable("courseId") Long courseId,
+            @RequestParam(value = "pointId", required = false) String pointId) {
+        return CommonResult.success(records.list(context(courseId), pointId));
     }
 
     @GetMapping("/{id}")

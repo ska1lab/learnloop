@@ -21,7 +21,30 @@ public class LearningRecordServiceImpl implements ILearningRecordService {
     private final RecordEvidence evidence;
 
     public ListVO list(RecordRequest r) {
-        return access.inCourse(r, false, false, ctx -> new ListVO(!"ONGOING".equals(ctx.course().getStatus()), records.list(r)));
+        return list(r, null);
+    }
+
+    public ListVO list(RecordRequest r, String pointId) {
+        return access.inCourse(r, false, false, ctx -> {
+            Long pointFilter = parsePointFilter(pointId);
+            access.pointVersion(r, pointFilter);
+            return new ListVO(!"ONGOING".equals(ctx.course().getStatus()), records.list(r, pointFilter));
+        });
+    }
+
+    private Long parsePointFilter(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || !trimmed.matches("[1-9][0-9]*")) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请选择有效的本课知识点");
+        }
+        try {
+            return Long.valueOf(trimmed);
+        } catch (NumberFormatException ex) {
+            throw new ServiceException(GlobalErrorCodeConstants.BAD_REQUEST, "请选择有效的本课知识点");
+        }
     }
 
     public LearningRecordVO get(RecordRequest r, Long id) {

@@ -260,6 +260,39 @@
         LIMIT #{limit}
     </select>
 
+    <select id="selectPendingGradingTasks"
+            resultType="cn.learnloop.system.course.domain.vo.TeachingOverviewVO$PendingGradingTask"
+            flushCache="true">
+        SELECT CAST(c.id AS VARCHAR) AS course_id,
+               c.name AS course_name,
+               c.class_name,
+               CAST(t.id AS VARCHAR) AS task_id,
+               t.title,
+               t.task_type,
+               t.priority,
+               to_char(t.due_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS due_at,
+               CAST(SUM(CASE WHEN s.id IS NOT NULL AND e.id IS NULL THEN 1 ELSE 0 END) AS INTEGER) AS pending_count
+        FROM course_task t
+        INNER JOIN course c ON c.id = t.course_id AND c.deleted = FALSE
+        INNER JOIN course_member cm ON cm.course_id = t.course_id
+            AND cm.user_id = #{teacherId}
+            AND cm.member_role = 'TEACHER'
+            AND cm.member_status = 'ACTIVE'
+        INNER JOIN course_task_assignment a ON a.course_id = t.course_id AND a.task_id = t.id
+        INNER JOIN sys_user u ON u.id = a.student_id AND u.deleted = FALSE
+        LEFT JOIN course_task_submission s ON s.course_id = a.course_id
+            AND s.task_id = a.task_id AND s.student_id = a.student_id
+        LEFT JOIN course_task_evaluation e ON e.course_id = a.course_id
+            AND e.task_id = a.task_id AND e.student_id = a.student_id
+        WHERE t.deleted = FALSE
+          AND c.status = 'ONGOING'
+          AND t.status = 'PUBLISHED'
+          AND t.completion_mode = 'SUBMISSION'
+        GROUP BY c.id, c.name, c.class_name, t.id, t.title, t.task_type, t.priority, t.due_at
+        HAVING SUM(CASE WHEN s.id IS NOT NULL AND e.id IS NULL THEN 1 ELSE 0 END) &gt; 0
+        ORDER BY t.due_at ASC NULLS LAST, t.id ASC
+    </select>
+
     <update id="softDeleteDraft">
         UPDATE course_task
         SET deleted = TRUE,

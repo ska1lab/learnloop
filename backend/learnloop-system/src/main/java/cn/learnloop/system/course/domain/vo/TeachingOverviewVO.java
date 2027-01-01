@@ -22,6 +22,12 @@ public class TeachingOverviewVO {
 
     private Integer upcomingDueTaskCount;
 
+    /** 待批改作业份数（仅 SUBMISSION 已发布且已提交未评价）；无批改权限时为 null */
+    private Integer pendingGradingCount;
+
+    /** 有待批改作业的任务摘要；无批改权限时为空数组 */
+    private List<PendingGradingTask> pendingGradingTasks;
+
     private List<CourseCardVO> recentCourses;
 
     private List<UpcomingArrangement> upcomingArrangements;
@@ -53,9 +59,25 @@ public class TeachingOverviewVO {
 
     @Data
     @NoArgsConstructor
+    public static class PendingGradingTask {
+        private String courseId;
+        private String courseName;
+        private String className;
+        private String taskId;
+        private String title;
+        private String taskType;
+        private String priority;
+        /** 任务截止时间（UTC ISO-8601），可为空 */
+        private String dueAt;
+        private Integer pendingCount;
+    }
+
+    @Data
+    @NoArgsConstructor
     @AllArgsConstructor
     public static class Capabilities {
         private boolean tasksReady;
         private boolean analyticsReady;
+        private boolean gradingReady;
     }
 }

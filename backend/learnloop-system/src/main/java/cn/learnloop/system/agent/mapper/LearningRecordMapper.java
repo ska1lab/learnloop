@@ -12,8 +12,10 @@ public interface LearningRecordMapper extends BaseMapper<LearningRecordEntity> {
     String OWN = " course_id=#{r.courseId} AND owner_id=#{r.actor.userId} AND NOT deleted ";
     String READ = "SELECT id,type,title,body,wrong_answer,analysis,point_id,version,create_time,update_time,accepted_draft_id FROM learning_record WHERE " + OWN;
 
-    @Select("SELECT id::text AS id,type,title,left(body,80) AS body FROM learning_record WHERE " + OWN + " ORDER BY update_time DESC,id DESC")
-    List<ILearningRecordService.SummaryVO> list(@Param("r") RecordRequest request);
+    @Select("<script>SELECT id::text AS id,type,title,left(body,80) AS body FROM learning_record WHERE " + OWN
+            + "<if test='pointId != null'> AND point_id=#{pointId}</if>"
+            + " ORDER BY update_time DESC,id DESC</script>")
+    List<ILearningRecordService.SummaryVO> list(@Param("r") RecordRequest request, @Param("pointId") Long pointId);
 
     @Select(READ + " AND id=#{id}")
     LearningRecord find(@Param("r") RecordRequest request, @Param("id") Long id);

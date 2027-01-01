@@ -39,6 +39,7 @@ import cn.learnloop.system.course.service.access.CourseAccessRequirement;
 import cn.learnloop.system.course.service.access.CourseAccessService;
 import cn.learnloop.system.course.service.task.CourseTaskRules;
 import cn.learnloop.system.system.domain.enums.AuditEventType;
+import cn.learnloop.system.system.mapper.SysPermissionMapper;
 import cn.learnloop.system.system.service.UtcTimeUtils;
 import cn.learnloop.system.system.service.auth.AuditLogService;
 import cn.learnloop.system.system.service.auth.HttpRequestMeta;
@@ -83,6 +84,7 @@ public class CourseServiceImpl implements ICourseService {
     private final CourseMemberMapper courseMemberMapper;
     private final CourseMemberEventMapper courseMemberEventMapper;
     private final CourseTaskMapper courseTaskMapper;
+    private final SysPermissionMapper permissionMapper;
     private final CourseAccessService courseAccessService;
     private final AuditLogService auditLogService;
     private final PlatformTransactionManager transactionManager;
@@ -125,6 +127,9 @@ public class CourseServiceImpl implements ICourseService {
 
         long pendingDraftTaskCount = 0L;
         long upcomingDueTaskCount = 0L;
+        boolean gradingReady = false;
+        Integer pendingGradingCount = null;
+        List<TeachingOverviewVO.PendingGradingTask> pendingGradingTasks = List.of();
         List<TeachingOverviewVO.UpcomingArrangement> arrangements = new ArrayList<>();
         try {
             LocalDateTime nowUtc = nowUtcMicros();
@@ -132,6 +137,20 @@ public class CourseServiceImpl implements ICourseService {
             LocalDateTime windowEnd = nowUtc.plusDays(CourseTaskRules.UPCOMING_WINDOW_DAYS);
             pendingDraftTaskCount = courseTaskMapper.countPendingDraftTasks(actorId);
             upcomingDueTaskCount = courseTaskMapper.countUpcomingDueTasks(actorId, dueAfterExclusive, windowEnd);
+            List<String> grantedPermissions = permissionMapper.selectPermissionCodesByUserId(actorId);
+            gradingReady = grantedPermissions != null && grantedPermissions.contains("course:task:grade");
+            if (gradingReady) {
+                List<TeachingOverviewVO.PendingGradingTask> rows =
+                        courseTaskMapper.selectPendingGradingTasks(actorId);
+                if (rows != null) {
+                    pendingGradingTasks = rows;
+                }
+                int total = 0;
+                for (TeachingOverviewVO.PendingGradingTask row : pendingGradingTasks) {
+                    total += row.getPendingCount() == null ? 0 : row.getPendingCount();
+                }
+                pendingGradingCount = total;
+            }
             List<TeachingOverviewVO.UpcomingArrangement> dueArrangements =
                     courseTaskMapper.selectUpcomingDueArrangements(
                             actorId, dueAfterExclusive, windowEnd, CourseTaskRules.MAX_OVERVIEW_ARRANGEMENTS);
@@ -164,9 +183,11 @@ public class CourseServiceImpl implements ICourseService {
         vo.setArchivedCourseCount(archived);
         vo.setPendingDraftTaskCount(Math.toIntExact(pendingDraftTaskCount));
         vo.setUpcomingDueTaskCount(Math.toIntExact(upcomingDueTaskCount));
+        vo.setPendingGradingCount(pendingGradingCount);
+        vo.setPendingGradingTasks(pendingGradingTasks);
         vo.setRecentCourses(recentCards);
         vo.setUpcomingArrangements(arrangements);
-        vo.setCapabilities(new TeachingOverviewVO.Capabilities(true, true));
+        vo.setCapabilities(new TeachingOverviewVO.Capabilities(true, true, gradingReady));
         return vo;
     }
 
