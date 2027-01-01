@@ -174,23 +174,37 @@
 
     <select id="searchTopK" resultType="cn.learnloop.system.ai.retrieval.domain.vo.RetrievedChunk" flushCache="true">
         <include refid="retrievalGuardCtes"/>
-        SELECT c.id AS chunk_id,
-               e.course_id,
-               e.material_id,
-               e.version_id,
-               e.chunk_set_id,
-               e.space_id,
-               acs.material_name,
-               acs.version_no,
+        SELECT q.chunk_id,
+               q.course_id,
+               q.material_id,
+               q.version_id,
+               q.chunk_set_id,
+               q.space_id,
+               q.material_name,
+               q.version_no,
                c.chunk_index,
                c.unit_index,
                c.display_location,
                c.location::text AS location,
                c.content,
-               1 - (e.embedding &lt;=&gt; CAST(#{vectorLiteral} AS vector)) AS similarity
-        <include refid="authorizedChunkSource"/>
-        ORDER BY e.embedding &lt;=&gt; CAST(#{vectorLiteral} AS vector) ASC, e.id ASC
-        LIMIT #{limit}
+               1 - q.distance AS similarity
+        FROM (
+            SELECT c.id AS chunk_id,
+                   e.id AS embedding_id,
+                   e.course_id,
+                   e.material_id,
+                   e.version_id,
+                   e.chunk_set_id,
+                   e.space_id,
+                   acs.material_name,
+                   acs.version_no,
+                   e.embedding &lt;=&gt; CAST(#{vectorLiteral} AS vector) AS distance
+            <include refid="authorizedChunkSource"/>
+            ORDER BY distance ASC, e.id ASC
+            LIMIT #{limit}
+        ) q
+        JOIN rag_document_chunk c ON c.id = q.chunk_id
+        ORDER BY q.distance ASC, q.embedding_id ASC
     </select>
 
     <select id="selectAuthorizedChunkIds" resultType="long" flushCache="true">

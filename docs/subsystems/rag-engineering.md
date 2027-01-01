@@ -374,3 +374,9 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 - 自动化：`RagQaPostgresTest` 新增 `leaveRejoinRestoresOwnHistoryRechecksMaterialsAndQaWorksWhileAgentDisabled`（同名双课检索隔离、主动退课/邀请重入历史与权限、间接历史依赖收权遮罩、停用课程 AI 后 M3 问答/无命中拒答）与 `injectionMarkersStayInsideUntrustedEvidenceAndOutOfSystemPrompt`（系统提示与证据分区、资料注入无执行权、无工具/外呼、跨课/教师专用资料不入证据）；`CourseMaterialPostgresTest` 新增 `materialAuditFailuresRollBackMetadataAndKeepRevocationOutboxCompensation`（H29 审计/outbox 故障 503 回滚、收权/删除补偿重放、403 与可见性）。
 - 真实模型与故障边界：真实 Embedding/Chat 双课隔离、注入防护（`modelIncidents=0`）与停用课程问答；本地 TCP/HTTP 边界代理验证 Redis/PG 不可用时鉴权 fail-closed 与恢复、Chat 超时/限流/并发/模型停用及课程开关；Web/H5 浏览器验证纯文本渲染与引用定位。脱敏断言、计数与未运行项见 [evidence/issue-154.json](evidence/issue-154.json)。
 - 未改生产源码、配置、Flyway 迁移或前端；全量后端 `.\backend\mvnw.cmd -f backend/pom.xml test package` 在隔离环境通过（总 779 项、0 失败/错误/跳过；49 个 `*PostgresTest` 类 193 项）。
+
+### M5.5A J03 检索投影优化与回归（#176）
+
+- `RetrievalMapper.xml` 的 `searchTopK` 改为内层窄行有序 Top-K（`distance = e.embedding <=> query`，保留 `ORDER BY distance ASC, e.id ASC LIMIT #{limit}` 与全部课程/成员/角色/可见性/当前就绪版本/活跃切片集/空间维度过滤），外层按 `rag_document_chunk.id` 主键回连补齐引用列，以 `1 - q.distance AS similarity` 输出并按 `q.distance, q.embedding_id` 排序；`countReadyChunks`/`selectAuthorizedChunkIds`、Flyway 迁移、索引/近似/精度策略与配置均未变。
+- 新增 `RetrievalOrderingPostgresTest`（3 项）：精确余弦距离排序与 embedding id 并列稳定序、完整引用字段投影、`searchTopK` SQL 只出现一次 `<=>` 距离表达式的红绿结构断言，以及成员资格/角色/停用账号/撤权/教师专用/隐藏内容确认/资料范围/空间维度/跨课隔离。红测 3 项 1 失败（出现 2 次），改后绿测 3/3 通过；隔离空临时库全量后端 `test package` 785 项、50 个 `*PostgresTest` 类 199 项全部通过、0 跳过，详见 [evidence/issue-176.json](evidence/issue-176.json)。
+- 测量与限制见 [evidence/issue-176.json](evidence/issue-176.json)：30/30 guard 等价、全部 30 查询有序 Top-12 与引用字段一致、34/34 隔离对照一致；完整投影配对热态 P50/P95 约 -25%，本机原流程候选 P95 513.33–518.35 ms 但同环境基线也低于 1,500 ms 且未复现 #157 4E 的 2,761.76 ms，故保留 J03 历史未达标记录，不改写为达标。
