@@ -199,6 +199,17 @@ function resetForCreate() {
   confirmDelete.value = false
 }
 
+async function maybeAutoOpenGrading() {
+  if (route.query.grading !== '1' || !canGrade.value) return
+  gradingOpen.value = true
+  const { grading: _grading, ...restQuery } = route.query
+  await router.replace({
+    name: ROUTE_NAMES.courseTaskEdit,
+    params: { courseId: courseId.value, taskId: detail.value?.id ?? taskId.value },
+    query: restQuery,
+  })
+}
+
 async function loadData() {
   const cid = courseId.value
   const tid = taskId.value
@@ -222,6 +233,7 @@ async function loadData() {
       if (seq !== loadSeq || courseId.value !== cid || taskId.value !== tid) return
       allNodesFlat.value = flattenKnowledgeTree(tree.nodes)
       applyDetail(taskDetail)
+      await maybeAutoOpenGrading()
     } else {
       const tree = await treePromise
       if (seq !== loadSeq || courseId.value !== cid) return
