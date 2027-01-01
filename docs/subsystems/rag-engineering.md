@@ -367,3 +367,9 @@ E03 实际使用 [V025__create_course_material_tables.sql](../../sql/migrations/
 ### M4 检索受众扩展（#114）
 
 - `RetrievalRequest` 新增可选 `audienceRole`（默认等于 `principal.memberRole()`），`RetrievalMapper.xml` 的资料可见性过滤改为按受众角色判断，成员/账号/课程索引校验仍用真实成员角色。M4 教师任务生成以教师身份校验、以 `STUDENT` 受众过滤为全课可见且隐藏内容已确认的资料；M3 课程问答不传该参数，行为不变。
+
+### M5.3 权限隔离、内容安全与故障降级复测（#154）
+
+- 自动化：`RagQaPostgresTest` 新增 `leaveRejoinRestoresOwnHistoryRechecksMaterialsAndQaWorksWhileAgentDisabled`（同名双课检索隔离、主动退课/邀请重入历史与权限、间接历史依赖收权遮罩、停用课程 AI 后 M3 问答/无命中拒答）与 `injectionMarkersStayInsideUntrustedEvidenceAndOutOfSystemPrompt`（系统提示与证据分区、资料注入无执行权、无工具/外呼、跨课/教师专用资料不入证据）；`CourseMaterialPostgresTest` 新增 `materialAuditFailuresRollBackMetadataAndKeepRevocationOutboxCompensation`（H29 审计/outbox 故障 503 回滚、收权/删除补偿重放、403 与可见性）。
+- 真实模型与故障边界：真实 Embedding/Chat 双课隔离、注入防护（`modelIncidents=0`）与停用课程问答；本地 TCP/HTTP 边界代理验证 Redis/PG 不可用时鉴权 fail-closed 与恢复、Chat 超时/限流/并发/模型停用及课程开关；Web/H5 浏览器验证纯文本渲染与引用定位。脱敏断言、计数与未运行项见 [evidence/issue-154.json](evidence/issue-154.json)。
+- 未改生产源码、配置、Flyway 迁移或前端；全量后端 `.\backend\mvnw.cmd -f backend/pom.xml test package` 在隔离环境通过（总 779 项、0 失败/错误/跳过；49 个 `*PostgresTest` 类 193 项）。
