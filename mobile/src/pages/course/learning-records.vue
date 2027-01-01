@@ -330,7 +330,11 @@ async function save() {
     return
   await run(() => api.value.save(form.value, current.value), (row) => {
     const { id, type, title, body } = row
-    rows.value = [{ id, type, title, body: body.slice(0, 80) }, ...rows.value.filter(item => item.id !== id)]
+    const summary = { id, type, title, body: body.slice(0, 80) }
+    const matchesFilter = pointIdFilter.value === undefined || row.pointId === pointIdFilter.value
+    rows.value = matchesFilter
+      ? [summary, ...rows.value.filter(item => item.id !== id)]
+      : rows.value.filter(item => item.id !== id)
     populate(row)
     if (activeSource) {
       source.value = undefined

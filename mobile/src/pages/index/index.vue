@@ -3,7 +3,7 @@ import type { MobileCourseCard } from '@/api/courses'
 import type { MobileTaskSummary } from '@/api/courseTasks'
 import type { MobileRecentFeedback } from '@/api/feedback'
 import { onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import {
   formatTaskPriority,
   formatTaskProgressState,
@@ -45,6 +45,8 @@ const feedbackError = ref('')
 const recentFeedback = ref<MobileRecentFeedback[]>([])
 let homeSeq = 0
 let feedbackSeq = 0
+let sessionReloadQueued = false
+let homeDisposed = false
 
 const todo = computed(() => tasksStore.todo)
 const loading = computed(() => tasksStore.loadingTodo || loadingCourses.value || loadingFeedback.value)
@@ -126,6 +128,40 @@ async function loadHome() {
   await Promise.all([loadTodo(), loadRecentCourses(), loadRecentFeedback()])
 }
 
+function resetSessionScopedHome() {
+  homeSeq++
+  feedbackSeq++
+  loadingCourses.value = false
+  courseError.value = ''
+  recentCourses.value = []
+  loadingFeedback.value = false
+  feedbackError.value = ''
+  recentFeedback.value = []
+  tasksStore.reset()
+  courseStore.reset()
+}
+
+watch(
+  [() => authStore.sessionId, () => authStore.user?.id, () => authStore.isAuthenticated, () => authStore.loginEpoch],
+  () => {
+    resetSessionScopedHome()
+    if (!authStore.isAuthenticated || sessionReloadQueued || homeDisposed)
+      return
+    sessionReloadQueued = true
+    void Promise.resolve().then(() => {
+      sessionReloadQueued = false
+      if (!authStore.isAuthenticated || homeDisposed)
+        return
+      void loadHome()
+    })
+  },
+  { flush: 'sync' },
+)
+
+onScopeDispose(() => {
+  homeDisposed = true
+})
+
 function goCourseList() {
   uni.switchTab({
     url: '/pages/course/index',
@@ -168,6 +204,7 @@ onShow(() => {
 })
 
 onUnload(() => {
+  homeDisposed = true
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', handleVisibilityChange)
   }

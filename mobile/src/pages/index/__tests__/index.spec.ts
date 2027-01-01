@@ -33,6 +33,37 @@ const mockedCourses = vi.mocked(coursesApi.fetchMobileCoursesApi)
 const mockedTodo = vi.mocked(courseTasksApi.fetchMobileTaskTodoApi)
 const mockedFeedback = vi.mocked(feedbackApi.fetchRecentFeedbackApi)
 
+class FakeBroadcastChannel {
+  static instances: FakeBroadcastChannel[] = []
+  name: string
+  listeners: Array<(event: MessageEvent) => void> = []
+  posted: unknown[] = []
+
+  constructor(name: string) {
+    this.name = name
+    FakeBroadcastChannel.instances.push(this)
+  }
+
+  addEventListener(type: string, listener: (event: MessageEvent) => void) {
+    if (type === 'message') {
+      this.listeners.push(listener)
+    }
+  }
+
+  postMessage(data: unknown) {
+    this.posted.push(data)
+    for (const inst of FakeBroadcastChannel.instances) {
+      if (inst !== this && inst.name === this.name) {
+        for (const listener of inst.listeners) {
+          listener({ data } as MessageEvent)
+        }
+      }
+    }
+  }
+
+  close() {}
+}
+
 async function flushAsync() {
   for (let i = 0; i < 8; i += 1) {
     await Promise.resolve()
@@ -314,5 +345,104 @@ describe('mobile home recent feedback (5C)', () => {
     expect(mockedFeedback).toHaveBeenCalledTimes(2)
     expect(stopPullDownRefresh).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-testid="home-feedback-empty"]')).not.toBeNull()
+  })
+
+  it('clears account A feedback immediately on cross-tab login B and renders only B feedback', async () => {
+    FakeBroadcastChannel.instances = []
+    vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel)
+    setActivePinia(createPinia())
+    const auth = useAuthStore()
+    auth.setSession('token-a', {
+      id: '2',
+      username: 'S2024001',
+      realName: '王同学',
+      displayName: '王同学',
+      role: 'student',
+      userType: 'student',
+      permissions: ['course:task:query', 'course:course:list'],
+    }, null, 'sess-a')
+    mockedFeedback
+      .mockResolvedValueOnce({ items: [feedback({ evaluationId: 'ea', feedback: 'A账号反馈' })] })
+    let resolveB!: (value: { items: MobileRecentFeedback[] }) => void
+    mockedFeedback.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveB = resolve
+    }))
+    await mountAndShow()
+    expect(container.textContent).toContain('A账号反馈')
+
+    const peer = new FakeBroadcastChannel('learnloop_mobile_auth')
+    peer.postMessage({
+      type: 'SESSION_LOGGED_IN',
+      accessToken: 'token-b',
+      expiresIn: 1800,
+      sessionExpiresAt: '2027-01-05T08:00:00Z',
+      sessionId: 'sess-b',
+      user: {
+        id: '3',
+        username: 'S2024002',
+        realName: '李同学',
+        displayName: '李同学',
+        role: 'student',
+        permissions: ['course:task:query', 'course:course:list'],
+      },
+    })
+    await nextTick()
+
+    expect(auth.user?.id).toBe('3')
+    expect(container.textContent).not.toContain('A账号反馈')
+    expect(container.querySelector('[data-testid="home-feedback-item-ea"]')).toBeNull()
+    expect(container.querySelector('[data-testid="home-feedback-list"]')).toBeNull()
+
+    resolveB({ items: [feedback({ evaluationId: 'eb', feedback: 'B账号反馈', taskTitle: 'B的作业' })] })
+    await flushAsync()
+
+    expect(mockedFeedback).toHaveBeenCalledTimes(2)
+    expect(container.querySelectorAll('[data-testid^="home-feedback-item-"]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="home-feedback-item-eb"]')?.textContent).toContain('B账号反馈')
+    expect(container.textContent).not.toContain('A账号反馈')
+  })
+
+  it('clears feedback on logout, ignores a late account A response after login B, and renders B only', async () => {
+    const auth = useAuthStore()
+    mockedFeedback.mockResolvedValueOnce({ items: [feedback({ evaluationId: 'ea', feedback: 'A账号反馈' })] })
+    await mountAndShow()
+    expect(container.textContent).toContain('A账号反馈')
+
+    let resolveLateA!: (value: { items: MobileRecentFeedback[] }) => void
+    mockedFeedback.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveLateA = resolve
+    }))
+    await showAgain()
+    expect(mockedFeedback).toHaveBeenCalledTimes(2)
+
+    auth.clearSession()
+    await nextTick()
+    expect(container.textContent).not.toContain('A账号反馈')
+    expect(container.querySelector('[data-testid="home-feedback-item-ea"]')).toBeNull()
+    expect(container.querySelector('[data-testid="home-feedback-empty"]')).not.toBeNull()
+
+    mockedFeedback.mockResolvedValueOnce({ items: [feedback({ evaluationId: 'eb', feedback: 'B账号反馈', taskTitle: 'B的作业' })] })
+    auth.setSession('token-b', {
+      id: '3',
+      username: 'S2024002',
+      realName: '李同学',
+      displayName: '李同学',
+      role: 'student',
+      userType: 'student',
+      permissions: ['course:task:query', 'course:course:list'],
+    }, null, 'sess-b')
+    await flushAsync()
+
+    expect(mockedFeedback).toHaveBeenCalledTimes(3)
+    expect(container.querySelector('[data-testid="home-feedback-item-eb"]')?.textContent).toContain('B账号反馈')
+    expect(container.textContent).not.toContain('A账号反馈')
+
+    resolveLateA({ items: [feedback({ evaluationId: 'ea-late', feedback: 'A迟到反馈', taskTitle: 'A的作业' })] })
+    await flushAsync()
+
+    expect(container.textContent).toContain('B账号反馈')
+    expect(container.textContent).not.toContain('A迟到反馈')
+    expect(container.querySelector('[data-testid="home-feedback-item-ea-late"]')).toBeNull()
+    expect(container.querySelectorAll('[data-testid^="home-feedback-item-"]')).toHaveLength(1)
   })
 })
