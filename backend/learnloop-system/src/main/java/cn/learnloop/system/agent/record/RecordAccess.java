@@ -3,6 +3,7 @@ package cn.learnloop.system.agent.record;
 import cn.learnloop.common.exception.ServiceException;
 import cn.learnloop.system.agent.mapper.LearningRecordMapper;
 import cn.learnloop.system.agent.service.AgentAccessGuard;
+import cn.learnloop.system.course.domain.entity.KnowledgePoint;
 import cn.learnloop.system.course.domain.enums.CourseMemberRole;
 import cn.learnloop.system.course.domain.enums.CourseStatus;
 import cn.learnloop.system.course.mapper.KnowledgePointMapper;
@@ -64,8 +65,22 @@ public class RecordAccess {
     }
 
     Integer activePointVersion(RecordRequest r, Long id) {
+        return validatePointVersion(r, id, true);
+    }
+
+    Integer readablePointVersion(RecordRequest r, Long id) {
+        return validatePointVersion(r, id, false);
+    }
+
+    void requireReadablePoint(RecordRequest r, Long id) {
+        if (id != null && readablePointVersion(r, id) == null) {
+            throw new ServiceException(BAD_REQUEST, "请选择有效的本课知识点");
+        }
+    }
+
+    private Integer validatePointVersion(RecordRequest r, Long id, boolean lock) {
         if (id == null) return null;
-        var point = points.selectAnyByIdForUpdate(id);
+        KnowledgePoint point = lock ? points.selectAnyByIdForUpdate(id) : points.selectAnyById(id);
         if (point == null || !r.courseId().equals(point.getCourseId())) throw denied(r, CourseAccessService.REASON_RESOURCE_MISMATCH);
         if (Boolean.TRUE.equals(point.getDeleted()) || !"POINT".equals(point.getNodeType()) || !"ACTIVE".equals(point.getStatus())) {
             return null;

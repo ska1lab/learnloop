@@ -27,7 +27,7 @@ public class LearningRecordServiceImpl implements ILearningRecordService {
     public ListVO list(RecordRequest r, String pointId) {
         return access.inCourse(r, false, false, ctx -> {
             Long pointFilter = parsePointFilter(pointId);
-            access.pointVersion(r, pointFilter);
+            access.requireReadablePoint(r, pointFilter);
             return new ListVO(!"ONGOING".equals(ctx.course().getStatus()), records.list(r, pointFilter));
         });
     }

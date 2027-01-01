@@ -528,6 +528,28 @@ class AgentTaskPostgresTest {
         assertEquals(1, otherFiltered.path("items").size());
         assertEquals("他课笔记", otherFiltered.path("items").get(0).path("title").asString());
 
+        // 列表筛选只读校验不得对知识点行加锁：持有点行 FOR UPDATE 时 GET 仍应立即返回
+        try (Connection rowLock = jdbc()) {
+            rowLock.setAutoCommit(false);
+            try (PreparedStatement lockPoint = rowLock.prepareStatement(
+                    "SELECT id FROM knowledge_point WHERE id = ? FOR UPDATE")) {
+                lockPoint.setLong(1, point1);
+                try (ResultSet rs = lockPoint.executeQuery()) {
+                    assertTrue(rs.next());
+                }
+            }
+            ExecutorService probe = Executors.newSingleThreadExecutor();
+            try {
+                Future<HttpResponse<byte[]>> pending = probe.submit(
+                        () -> send(student, MOBILE_ORIGIN, "GET", path + "?pointId=" + point1, null, Map.of()));
+                JsonNode nonBlocking = okData(pending.get(5, TimeUnit.SECONDS));
+                assertEquals(2, nonBlocking.path("items").size(), nonBlocking.toString());
+            } finally {
+                rowLock.rollback();
+                probe.shutdownNow();
+            }
+        }
+
         // 跨课知识点/不存在知识点 -> 403 + COURSE_ACCESS_DENIED 审计；无课权限账号先被课程授权拦截
         int auditBefore = queryInt("SELECT COUNT(*) FROM sys_audit_log WHERE event_type='COURSE_ACCESS_DENIED'");
         HttpResponse<byte[]> cross = send(student, MOBILE_ORIGIN, "GET", path + "?pointId=" + pointOther, null, Map.of());
