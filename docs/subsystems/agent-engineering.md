@@ -161,3 +161,8 @@
 ## 验证入口
 
 从真实身份的页面和 API 判断能否完成业务及拒绝后的可见状态。沿用 CourseTaskDraftPostgresTest、CourseTaskPublishPostgresTest、MobileCourseTaskPostgresTest、CourseAnalyticsPostgresTest 同类测试的真实数据库边界，验证跨角色访问、唯一性、事务失败及重试。对真实模型验证授权工具和来源，对故障采用可控输入验证超时及畸形输出。测试允许等价路径，不断言内部方法调用顺序。按[验收矩阵](agent-acceptance.md)归档。
+
+### M5.3 权限隔离、内容安全与故障降级复测（#154）
+
+- `AgentTaskPostgresTest` 新增 `learningRecordsSurviveLeaveRejoinAndKeepOwnershipAndRevocationProtection`：退课拒绝全部学习记录路径且保留数据；邀请重入恢复本人记录、生成分析与引用；他人/教师不可读；资料收权使旧草案确认 `400402` 并隐藏生成内容/引用，保留手写字段。
+- 验证入口：后端全量 `.\backend\mvnw.cmd -f backend/pom.xml test package`（隔离临时库，49 个 `*PostgresTest` 类 193 项、全量 779 项，零失败/零跳过）；V08/V28/3C 故障与浏览器场景通过本地边界代理、受控 Chat 替身与真实浏览器验证；证据与未运行项见 [evidence/issue-154.json](evidence/issue-154.json)。未改生产源码或迁移，未运行前端全量检查（仅真实浏览器走查）。
