@@ -21,6 +21,7 @@ import CourseStatusBadge from '@/components/courses/CourseStatusBadge.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { canAccessEntry, getPageAccessRule } from '@/config/navigation'
 import { ROUTE_NAMES, type AppRouteName } from '@/config/pages'
 import { useAuthStore } from '@/stores/auth'
@@ -124,9 +125,9 @@ onBeforeUnmount(() => {
       class="flex flex-col gap-4"
       data-testid="workspace-loading"
     >
-      <div class="h-32 animate-pulse rounded-xl border border-border bg-muted/50" />
-      <div class="h-10 animate-pulse rounded-lg bg-muted/40" />
-      <div class="h-56 animate-pulse rounded-xl border border-border bg-muted/40" />
+      <Skeleton class="h-32 rounded-[10px]" />
+      <Skeleton class="h-10 rounded-[8px]" />
+      <Skeleton class="h-56 rounded-[10px]" />
     </div>
 
     <!-- Forbidden (403) state — session preserved -->
@@ -181,24 +182,16 @@ onBeforeUnmount(() => {
     <!-- Workspace loaded -->
     <template v-else-if="course">
       <section
-        class="overflow-hidden rounded-xl border border-border bg-card"
+        class="overflow-hidden rounded-[10px] border border-border bg-card"
         data-testid="workspace-header"
       >
         <CourseCoverBanner :cover-key="course.coverKey" :course-no="course.courseNo" compact>
           <template #badge>
             <div class="flex items-center gap-1.5">
-              <Badge
-                variant="outline"
-                class="border-white/25 bg-black/25 text-[11px] text-white backdrop-blur-[2px]"
-              >
+              <Badge variant="secondary">
                 {{ formatCourseRole(course.myCourseRole) }}
               </Badge>
-              <Badge
-                variant="outline"
-                class="border-white/20 bg-black/25 font-mono text-[11px] text-white/90 backdrop-blur-[2px]"
-              >
-                v{{ course.version }}
-              </Badge>
+              <Badge variant="outline" class="font-mono">v{{ course.version }}</Badge>
             </div>
           </template>
         </CourseCoverBanner>
@@ -207,12 +200,14 @@ onBeforeUnmount(() => {
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="flex min-w-0 flex-col gap-1">
               <div class="flex flex-wrap items-center gap-2">
-                <h1 class="text-xl font-semibold tracking-tight text-foreground">
+                <h1
+                  class="text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground"
+                >
                   {{ course.name }}
                 </h1>
                 <CourseStatusBadge :status="course.status" />
               </div>
-              <p class="text-sm text-muted-foreground">
+              <p class="text-[13.5px] text-[var(--ink-2)]">
                 {{ course.className }} ·
                 {{ formatCourseSemester(course.academicYear, course.term) }} · 编号
                 <span class="font-mono text-xs text-foreground">{{ course.courseNo }}</span>
@@ -227,14 +222,14 @@ onBeforeUnmount(() => {
           <Alert
             v-if="course.dateReminder"
             variant="accent"
-            class="border-amber-500/30 bg-amber-500/10 text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/12 dark:text-amber-200 [&>svg]:text-amber-700 dark:[&>svg]:text-amber-300"
+            class="border-status-wait/25 bg-status-wait-bg text-status-wait [&>svg]:text-status-wait"
             data-testid="workspace-date-reminder"
           >
             <CalendarClock />
             <AlertTitle>
               {{ course.dateReminder === 'READY_TO_OPEN' ? '开课提醒' : '结课归档提醒' }}
             </AlertTitle>
-            <AlertDescription>
+            <AlertDescription class="text-status-wait/90">
               {{
                 formatCourseDateReminder(course.dateReminder)
               }}。日期仅作提醒，不会自动变更课程状态。
@@ -242,10 +237,10 @@ onBeforeUnmount(() => {
           </Alert>
         </div>
 
-        <!-- 7 Workspace navigation tabs -->
+        <!-- Fintrack Workspace navigation tabs -->
         <nav
           aria-label="课程工作空间导航"
-          class="flex items-center gap-1 overflow-x-auto border-t border-border bg-muted/30 px-3 py-1.5"
+          class="flex items-center gap-1 overflow-x-auto border-t border-border px-4 py-2"
         >
           <RouterLink
             v-for="tab in visibleTabs"
@@ -254,13 +249,21 @@ onBeforeUnmount(() => {
             :aria-current="isTabActive(tab.name) ? 'page' : undefined"
             :data-testid="`workspace-tab-${tab.name}`"
             :class="[
-              'inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              'inline-flex h-[36px] shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[13.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
               isTabActive(tab.name)
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:bg-background/60 hover:text-foreground',
+                ? 'bg-surface-active font-medium text-foreground'
+                : 'text-[var(--ink-2)] hover:text-foreground',
             ]"
           >
-            <component :is="tab.icon" class="size-3.5" aria-hidden="true" />
+            <component
+              :is="tab.icon"
+              :class="[
+                'size-4',
+                isTabActive(tab.name) ? 'text-foreground' : 'text-muted-foreground',
+              ]"
+              :stroke-width="1.5"
+              aria-hidden="true"
+            />
             <span>{{ tab.label }}</span>
           </RouterLink>
         </nav>

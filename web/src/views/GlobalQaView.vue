@@ -110,18 +110,20 @@ onMounted(() => {
 
 <template>
   <div class="flex flex-col gap-5" data-testid="global-qa-view">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="flex items-center gap-2 text-2xl font-semibold tracking-tight text-foreground">
-          <MessageCircleQuestion class="size-6 text-primary" />
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="flex flex-col gap-1">
+        <h1
+          class="flex items-center gap-2 text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground"
+        >
+          <MessageCircleQuestion class="size-[18px] text-muted-foreground" :stroke-width="1.5" />
           <span>课程问答</span>
         </h1>
-        <p class="mt-1 text-sm text-muted-foreground">
+        <p class="text-[14px] text-[var(--ink-2)]">
           先选择授权课程，再进入课程问答查看历史、追问、引用原文与检索诊断。
         </p>
       </div>
-      <Button type="button" variant="outline" size="sm" :disabled="loading" @click="loadCourses()">
-        <RefreshCw :class="loading ? 'animate-spin' : ''" />
+      <Button type="button" variant="ghost" size="sm" :disabled="loading" @click="loadCourses()">
+        <RefreshCw :class="loading ? 'animate-spin' : ''" :stroke-width="1.5" />
         <span>刷新课程</span>
       </Button>
     </div>

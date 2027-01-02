@@ -1,4 +1,8 @@
 spring:
+  profiles:
+    group:
+      local:
+        - dev
   servlet:
     multipart:
       # M3-E03 课程资料单文件上限 50 MiB（业务层仍按格式保留更严格限额：PDF/PPTX 50 MiB、DOCX 30 MiB、TXT/MD 5 MiB）
@@ -236,3 +240,13 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
     enabled: ${LEARNLOOP_SWAGGER_ENABLED:true}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+    import:
+      - optional:file:./config/application-local.yaml
+      - optional:file:./backend/config/application-local.yaml
+      - optional:file:../config/application-local.yaml

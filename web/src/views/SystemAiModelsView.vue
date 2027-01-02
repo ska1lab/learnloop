@@ -753,19 +753,23 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex flex-col gap-5" data-testid="ai-models-view">
-    <section
-      class="flex flex-col justify-between gap-3 border-b border-border pb-4 sm:flex-row sm:items-end"
-    >
+    <section class="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
       <div class="flex flex-col gap-1">
         <div class="flex items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">模型配置</h1>
-          <Badge variant="outline">仅限独立管理员</Badge>
+          <h1 class="text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground">
+            模型配置
+          </h1>
+          <Badge variant="secondary">仅限独立管理员</Badge>
         </div>
-        <p class="max-w-2xl text-sm text-muted-foreground">
+        <p class="max-w-2xl text-[14px] text-[var(--ink-2)]">
           管理对话模型与向量化模型的调用参数版本，凭据仅显示后端返回的掩码。草稿版本须先通过连通性测试后才能启用；所有变更均经二次确认并记录审计。
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="ghost" :disabled="loading" @click="loadList()">
+          <RefreshCw :class="loading ? 'animate-spin' : ''" :stroke-width="1.5" />
+          <span>刷新</span>
+        </Button>
         <Button
           v-if="canCreate && !forbiddenError"
           size="sm"
@@ -774,10 +778,6 @@ onBeforeUnmount(() => {
         >
           <Plus />
           <span>新增模型配置</span>
-        </Button>
-        <Button size="sm" variant="outline" :disabled="loading" @click="loadList()">
-          <RefreshCw :class="loading ? 'animate-spin' : ''" />
-          <span>刷新</span>
         </Button>
       </div>
     </section>
@@ -838,7 +838,7 @@ onBeforeUnmount(() => {
         <select
           id="ai-type-filter"
           v-model="typeFilter"
-          class="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+          class="h-[38px] rounded-[8px] border border-border bg-card px-3 text-sm text-foreground outline-none transition-colors hover:bg-surface-column focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
           data-testid="ai-type-filter"
         >
           <option value="ALL">全部（{{ configs.length }}）</option>

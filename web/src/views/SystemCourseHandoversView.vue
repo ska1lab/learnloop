@@ -262,20 +262,20 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex flex-col gap-5" data-testid="handovers-view">
-    <section
-      class="flex flex-col justify-between gap-3 border-b border-border pb-4 sm:flex-row sm:items-end"
-    >
+    <section class="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
       <div class="flex flex-col gap-1">
         <div class="flex items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">课程异常交接</h1>
-          <Badge variant="outline">仅限独立管理员</Badge>
+          <h1 class="text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground">
+            课程异常交接
+          </h1>
+          <Badge variant="secondary">仅限独立管理员</Badge>
         </div>
-        <p class="max-w-2xl text-sm text-muted-foreground">
+        <p class="max-w-2xl text-[14px] text-[var(--ink-2)]">
           仅展示原负责人账号已被禁用的待交接课程最少标识信息。执行异常交接不授予管理员教学数据访问权，且保持已归档课程的归档状态不变。
         </p>
       </div>
-      <Button size="sm" variant="outline" :disabled="loading" @click="loadList">
-        <RefreshCw :class="loading ? 'animate-spin' : ''" />
+      <Button size="sm" variant="ghost" :disabled="loading" @click="loadList">
+        <RefreshCw :class="loading ? 'animate-spin' : ''" :stroke-width="1.5" />
         <span>刷新</span>
       </Button>
     </section>

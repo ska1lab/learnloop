@@ -15,21 +15,21 @@ const props = withDefaults(
 </script>
 
 <template>
-  <div :class="cn('flex items-center gap-2.5 select-none', props.class)">
+  <div :class="cn('flex items-center gap-2 select-none', props.class)">
     <div
       :class="
         cn(
-          'flex size-8 shrink-0 items-center justify-center rounded-lg border',
+          'flex size-7 shrink-0 items-center justify-center rounded-[7px] border',
           inverted
             ? 'border-white/20 bg-white/10 text-white'
-            : 'border-primary/20 bg-primary text-primary-foreground',
+            : 'unslop-tile-blue border-[#1939a3] text-white',
         )
       "
     >
       <svg
         viewBox="0 0 24 24"
         fill="none"
-        class="size-4.5"
+        class="size-4"
         stroke="currentColor"
         stroke-width="2"
         stroke-linecap="round"
@@ -45,22 +45,12 @@ const props = withDefaults(
       <span
         :class="
           cn(
-            'truncate text-[15px] leading-tight font-semibold tracking-tight',
+            'truncate text-[16px] leading-tight font-semibold tracking-[-0.02em]',
             inverted ? 'text-white' : 'text-foreground',
           )
         "
       >
         LearnLoop
-      </span>
-      <span
-        :class="
-          cn(
-            'truncate text-[11px] leading-tight',
-            inverted ? 'text-white/70' : 'text-muted-foreground',
-          )
-        "
-      >
-        课程智能教学平台
       </span>
     </div>
   </div>

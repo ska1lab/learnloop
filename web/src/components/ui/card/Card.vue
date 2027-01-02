@@ -10,7 +10,7 @@ const props = defineProps<{ class?: HTMLAttributes['class'] }>()
     data-slot="card"
     :class="
       cn(
-        'flex flex-col gap-5 rounded-xl border bg-card py-5 text-card-foreground shadow-xs',
+        'flex flex-col gap-5 rounded-[10px] border border-border bg-card py-5 text-card-foreground',
         props.class,
       )
     "

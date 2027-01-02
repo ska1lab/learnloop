@@ -12,7 +12,7 @@ const props = defineProps<AvatarFallbackProps & { class?: HTMLAttributes['class'
     v-bind="props"
     :class="
       cn(
-        'flex size-full items-center justify-center rounded-full bg-accent text-xs font-medium text-accent-foreground',
+        'flex size-full items-center justify-center rounded-[inherit] bg-foreground font-[var(--font-ui)] text-xs font-semibold text-background',
         props.class,
       )
     "

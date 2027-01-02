@@ -196,28 +196,28 @@ onMounted(() => {
 <template>
   <div class="flex flex-col gap-6">
     <!-- Header -->
-    <section
-      class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end"
-    >
-      <div class="flex flex-col gap-1.5">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">在线会话</h1>
-          <Badge variant="accent" data-testid="session-scope-badge">{{
+    <section class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+      <div class="flex flex-col gap-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground">
+            在线会话
+          </h1>
+          <Badge variant="secondary" data-testid="session-scope-badge">{{
             managementScopeText
           }}</Badge>
         </div>
-        <p class="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+        <p class="max-w-2xl text-[14px] text-[var(--ink-2)]">
           按用户、终端和登录时间筛选管理范围内的有效会话，并支持单会话或整用户强制下线。
         </p>
       </div>
       <Button
-        variant="outline"
+        variant="ghost"
         size="sm"
         data-testid="sessions-refresh-btn"
         :disabled="viewState === 'loading'"
         @click="loadSessions"
       >
-        <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" />
+        <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" :stroke-width="1.5" />
         <span>刷新</span>
       </Button>
     </section>
@@ -265,7 +265,7 @@ onMounted(() => {
                 id="session-client-type"
                 v-model="filters.clientType"
                 data-testid="session-filter-client"
-                class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="flex h-[38px] w-full rounded-[8px] border border-border bg-card px-3 py-1 text-sm text-foreground outline-none transition-colors hover:bg-surface-column focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
               >
                 <option value="">全部终端</option>
                 <option value="Web">Web</option>
@@ -421,9 +421,7 @@ onMounted(() => {
                       >
                         {{ formatRoleLabel(role) }}
                       </Badge>
-                      <Badge v-if="item.current" variant="accent" class="px-1.5 py-0 text-[11px]">
-                        当前会话
-                      </Badge>
+                      <Badge v-if="item.current" variant="ok"> 当前会话 </Badge>
                     </div>
                     <div class="mt-0.5 font-mono text-xs text-muted-foreground">
                       {{ item.username }} · ID {{ item.userId }}
