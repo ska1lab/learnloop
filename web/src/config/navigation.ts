@@ -27,6 +27,8 @@ export interface AccessRule {
   anyPermission?: readonly string[]
 }
 
+export type NavTileTone = 'dark' | 'blue' | 'orange' | 'green'
+
 export interface NavItem extends AccessRule {
   /** 目标命名路由标识 */
   routeName: AppRouteName
@@ -34,6 +36,10 @@ export interface NavItem extends AccessRule {
   label: string
   icon: Component
   badge?: string
+  /** 侧边栏核心分区 22px 彩色图标块（按身份严格 <= 4 个） */
+  tile?: NavTileTone
+  /** 仅独立管理员视角使用的彩色图标块，避免兼任管理员的教师超过 4 个 */
+  adminTile?: NavTileTone
 }
 
 export interface NavGroup {
@@ -66,7 +72,7 @@ export function getPageAccessRule(routeName: AppRouteName): AccessRule {
 function createNavItem(
   routeName: AppRouteName,
   icon: Component,
-  overrides?: Partial<Pick<NavItem, 'label' | 'badge'>>,
+  overrides?: Partial<Pick<NavItem, 'label' | 'badge' | 'tile' | 'adminTile'>>,
 ): NavItem {
   const pageAccess = getPageAccessRule(routeName)
   return {
@@ -74,6 +80,8 @@ function createNavItem(
     label: overrides?.label ?? APP_PAGES[routeName].title,
     icon,
     ...(overrides?.badge ? { badge: overrides.badge } : {}),
+    ...(overrides?.tile ? { tile: overrides.tile } : {}),
+    ...(overrides?.adminTile ? { adminTile: overrides.adminTile } : {}),
     ...pageAccess,
   }
 }
@@ -103,9 +111,9 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: '课程管理',
     items: [
-      createNavItem(ROUTE_NAMES.courses, BookOpen),
-      createNavItem(ROUTE_NAMES.tasks, ListChecks),
-      createNavItem(ROUTE_NAMES.analytics, Activity),
+      createNavItem(ROUTE_NAMES.courses, BookOpen, { tile: 'blue' }),
+      createNavItem(ROUTE_NAMES.tasks, ListChecks, { tile: 'orange' }),
+      createNavItem(ROUTE_NAMES.analytics, Activity, { tile: 'green' }),
     ],
   },
   {
@@ -117,17 +125,17 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: '智能体工作流',
-    items: [createNavItem(ROUTE_NAMES.agentTeacher, Bot)],
+    items: [createNavItem(ROUTE_NAMES.agentTeacher, Bot, { tile: 'dark' })],
   },
   {
     label: '系统管理',
     items: [
-      createNavItem(ROUTE_NAMES.systemUsers, Users),
+      createNavItem(ROUTE_NAMES.systemUsers, Users, { adminTile: 'blue' }),
       createNavItem(ROUTE_NAMES.systemSessions, MonitorSmartphone),
       createNavItem(ROUTE_NAMES.systemAudit, ShieldCheck),
-      createNavItem(ROUTE_NAMES.systemCourseHandovers, ArrowLeftRight),
-      createNavItem(ROUTE_NAMES.systemAiModels, Cpu),
-      createNavItem(ROUTE_NAMES.systemAiMonitoring, Activity),
+      createNavItem(ROUTE_NAMES.systemCourseHandovers, ArrowLeftRight, { adminTile: 'orange' }),
+      createNavItem(ROUTE_NAMES.systemAiModels, Cpu, { adminTile: 'dark' }),
+      createNavItem(ROUTE_NAMES.systemAiMonitoring, Activity, { adminTile: 'green' }),
     ],
   },
 ]

@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertCircle,
+  Archive,
   ArrowRight,
   BookOpen,
   CalendarClock,
   ClipboardList,
+  Clock3,
+  FileEdit,
+  PlayCircle,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -20,7 +24,8 @@ import CourseStatusBadge from '@/components/courses/CourseStatusBadge.vue'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import { usePermission } from '@/composables/usePermission'
 import { formatIdentityLabel, getVisibleWorkbenchShortcuts } from '@/config/navigation'
 import { ROUTE_NAMES } from '@/config/pages'
@@ -86,10 +91,26 @@ const adminShortcuts = computed(() =>
   ),
 )
 
-const statCards = computed(() => {
+interface DashboardStatCard {
+  key: string
+  label: string
+  value: string
+  hint: string
+  pending: boolean
+  icon: Component
+  iconColor: string
+  sharePercent?: number
+  barColor?: string
+}
+
+const statCards = computed<DashboardStatCard[]>(() => {
   if (!overview.value) return []
   const data = overview.value
   const tasksReady = data.capabilities.tasksReady
+  const totalCourses =
+    data.ongoingCourseCount + data.preparingCourseCount + data.archivedCourseCount
+  const shareOf = (n: number) => (totalCourses > 0 ? Math.round((n / totalCourses) * 100) : 0)
+
   return [
     {
       key: 'ongoing',
@@ -97,6 +118,10 @@ const statCards = computed(() => {
       value: String(data.ongoingCourseCount),
       hint: '当前正在授课的课程',
       pending: false,
+      icon: PlayCircle,
+      iconColor: 'var(--accent-green)',
+      sharePercent: shareOf(data.ongoingCourseCount),
+      barColor: 'var(--accent-green)',
     },
     {
       key: 'preparing',
@@ -104,6 +129,10 @@ const statCards = computed(() => {
       value: String(data.preparingCourseCount),
       hint: '可继续完善信息后开启',
       pending: false,
+      icon: Clock3,
+      iconColor: 'var(--accent-purple)',
+      sharePercent: shareOf(data.preparingCourseCount),
+      barColor: 'var(--accent-purple)',
     },
     {
       key: 'archived',
@@ -111,6 +140,10 @@ const statCards = computed(() => {
       value: String(data.archivedCourseCount),
       hint: '支持只读查阅或恢复',
       pending: false,
+      icon: Archive,
+      iconColor: 'var(--muted-foreground)',
+      sharePercent: shareOf(data.archivedCourseCount),
+      barColor: 'var(--muted-foreground)',
     },
     {
       key: 'draft-tasks',
@@ -121,6 +154,8 @@ const statCards = computed(() => {
           : '待接入',
       hint: tasksReady ? '可写课程中尚未发布的草稿任务' : '教学任务统计接入后汇总',
       pending: !tasksReady || data.pendingDraftTaskCount === null,
+      icon: FileEdit,
+      iconColor: 'var(--accent-orange)',
     },
     {
       key: 'upcoming-tasks',
@@ -131,6 +166,8 @@ const statCards = computed(() => {
           : '待接入',
       hint: tasksReady ? '进行中课程未来 7 天内到期的已发布任务' : '教学任务统计接入后汇总',
       pending: !tasksReady || data.upcomingDueTaskCount === null,
+      icon: CalendarClock,
+      iconColor: 'var(--chart-blue)',
     },
   ]
 })
@@ -241,36 +278,35 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex flex-col gap-6">
-    <!-- Greeting Header -->
-    <section
-      class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end"
-    >
-      <div class="flex flex-col gap-1.5">
+    <!-- Fintrack Page Head: compact 18/600 title so stat numbers lead -->
+    <section class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+      <div class="flex flex-col gap-1">
         <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">
+          <h1 class="text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground">
             {{ greeting }}，{{ displayName }}
           </h1>
-          <Badge variant="accent">{{ roleText }}</Badge>
+          <Badge variant="secondary">{{ roleText }}</Badge>
         </div>
-        <p class="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+        <p class="text-[14px] text-[var(--ink-2)]">
           {{
             isIndependentAdmin
               ? '在此进入授权范围内的平台管理功能与系统安全审计入口。'
-              : '查看本人授课课程状态、快速创建新课程并进入课程工作空间。'
+              : '查看本人授课课程状态、待批改作业与近期教学安排。'
           }}
         </p>
       </div>
 
+      <!-- One primary blue button; secondary action is plain ghost icon + text -->
       <div class="flex items-center gap-2">
         <Button
           v-if="isTeacherView"
-          variant="outline"
+          variant="ghost"
           size="sm"
           :disabled="loading"
           data-testid="dashboard-refresh-btn"
           @click="loadOverview"
         >
-          <RefreshCw :class="loading ? 'animate-spin' : ''" />
+          <RefreshCw :class="loading ? 'animate-spin' : ''" :stroke-width="1.5" />
           <span>刷新</span>
         </Button>
         <Button
@@ -279,7 +315,7 @@ onBeforeUnmount(() => {
           data-testid="dashboard-create-course-btn"
           @click="createSheetOpen = true"
         >
-          <Plus />
+          <Plus :stroke-width="1.75" />
           <span>创建课程</span>
         </Button>
       </div>
@@ -287,9 +323,63 @@ onBeforeUnmount(() => {
 
     <!-- Independent Admin Dashboard -->
     <template v-if="isIndependentAdmin">
+      <!-- Handover stat highlight card -->
+      <section
+        v-if="canViewHandovers"
+        class="rounded-[16px] border border-border bg-card p-5"
+        data-testid="admin-handover-card"
+      >
+        <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center gap-2 text-[14px] text-[var(--ink-2)]">
+              <ShieldCheck
+                class="size-4 shrink-0"
+                style="color: var(--accent-orange)"
+                :stroke-width="1.5"
+                aria-hidden="true"
+              />
+              <span>课程异常交接</span>
+              <Badge
+                :variant="
+                  handoverCountFailed
+                    ? 'bad'
+                    : pendingHandoverCount !== null && pendingHandoverCount > 0
+                      ? 'wait'
+                      : 'secondary'
+                "
+              >
+                {{
+                  handoverCountFailed
+                    ? '待交接数加载失败'
+                    : pendingHandoverCount !== null
+                      ? `待交接 ${pendingHandoverCount} 门`
+                      : '仅独立管理员'
+                }}
+              </Badge>
+            </div>
+            <div v-if="pendingHandoverCount !== null" class="unslop-stat-num text-foreground">
+              {{ pendingHandoverCount }}
+            </div>
+            <p class="max-w-2xl text-[13px] text-muted-foreground">
+              仅展示原负责人账号已被禁用的待交接课程最少标识信息，不影响教师日常教学权限隔离。
+            </p>
+          </div>
+          <Button size="sm" as-child>
+            <RouterLink :to="{ name: ROUTE_NAMES.systemCourseHandovers }">
+              <span>前往处理</span>
+              <ArrowRight />
+            </RouterLink>
+          </Button>
+        </div>
+      </section>
+
+      <!-- Platform Management Shortcuts -->
       <section class="flex flex-col gap-3" data-testid="admin-dashboard-section">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-semibold tracking-tight text-foreground">平台管理入口</h2>
+        <div class="flex items-center justify-between border-y border-border py-3.5">
+          <div class="flex items-center gap-2">
+            <h2 class="text-[17px] font-medium tracking-[-0.01em] text-foreground">平台管理入口</h2>
+            <span class="unslop-count-chip">{{ adminShortcuts.length }}</span>
+          </div>
           <Badge variant="outline">独立管理员</Badge>
         </div>
 
@@ -302,19 +392,22 @@ onBeforeUnmount(() => {
             v-for="mod in adminShortcuts"
             :key="mod.routeName"
             :to="{ name: mod.routeName }"
-            class="group flex items-start gap-3.5 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
+            class="group flex items-start gap-3 rounded-[10px] border border-border bg-card p-4 transition-colors outline-none hover:border-[var(--line-deep)] hover:bg-surface-column focus-visible:ring-2 focus-visible:ring-ring"
           >
             <div
-              class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-primary"
+              class="flex size-8 shrink-0 items-center justify-center rounded-[6px] border border-border bg-surface-column text-foreground"
             >
-              <component :is="mod.icon" class="size-4" />
+              <component :is="mod.icon" class="size-4" :stroke-width="1.5" />
             </div>
-            <div class="flex min-w-0 flex-col gap-1">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-medium text-foreground">{{ mod.title }}</span>
-                <Badge variant="accent" class="px-1.5 py-0 text-[11px]">已上线</Badge>
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[15px] font-medium text-foreground">{{ mod.title }}</span>
+                <ArrowRight
+                  class="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+                  :stroke-width="1.5"
+                />
               </div>
-              <p class="text-xs leading-relaxed text-muted-foreground">{{ mod.description }}</p>
+              <p class="text-[13px] leading-relaxed text-muted-foreground">{{ mod.description }}</p>
             </div>
           </RouterLink>
         </div>
@@ -325,38 +418,6 @@ onBeforeUnmount(() => {
           <AlertDescription>请联系平台超级管理员确认您的角色权限分配。</AlertDescription>
         </Alert>
       </section>
-
-      <Card v-if="canViewHandovers" data-testid="admin-handover-card">
-        <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div class="flex flex-col gap-1">
-            <div class="flex items-center gap-2">
-              <ShieldCheck class="size-4 text-primary" aria-hidden="true" />
-              <CardTitle class="text-sm">课程异常交接</CardTitle>
-              <Badge
-                :variant="handoverCountFailed ? 'destructive' : 'accent'"
-                class="px-1.5 py-0 text-[11px]"
-              >
-                {{
-                  handoverCountFailed
-                    ? '待交接数加载失败'
-                    : pendingHandoverCount !== null
-                      ? `待交接 ${pendingHandoverCount} 门`
-                      : '仅独立管理员'
-                }}
-              </Badge>
-            </div>
-            <CardDescription>
-              仅展示原负责人账号已被禁用的待交接课程最少标识信息，不影响教师日常教学权限隔离。
-            </CardDescription>
-          </div>
-          <Button size="sm" variant="outline" as-child>
-            <RouterLink :to="{ name: ROUTE_NAMES.systemCourseHandovers }">
-              <span>前往处理</span>
-              <ArrowRight />
-            </RouterLink>
-          </Button>
-        </CardHeader>
-      </Card>
     </template>
 
     <!-- Teacher & Dual-Role Teacher Dashboard -->
@@ -394,59 +455,95 @@ onBeforeUnmount(() => {
         aria-label="加载统计中"
         data-testid="dashboard-loading-skeleton"
       >
-        <div
-          v-for="n in 5"
-          :key="n"
-          class="h-24 animate-pulse rounded-xl border border-border bg-muted/50"
-        />
+        <Skeleton v-for="n in 5" :key="n" class="h-[164px] rounded-[16px]" />
       </section>
 
-      <!-- Real Stats -->
+      <!-- Fintrack Stat Cards (16px radius, 38px/600 tabular-nums, real share bars) -->
       <section
         v-else-if="overview"
         class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
         data-testid="teacher-stats-grid"
       >
-        <Card
+        <section
           v-for="card in statCards"
           :key="card.key"
-          class="gap-1.5 py-4"
           :data-testid="`stat-${card.key}`"
+          class="flex min-h-[164px] flex-col rounded-[16px] border border-border bg-card px-5 pt-4 pb-4"
         >
-          <CardHeader class="px-4 pb-0">
-            <CardDescription class="text-xs font-medium">{{ card.label }}</CardDescription>
-          </CardHeader>
-          <CardContent class="flex flex-col gap-1 px-4 pt-0">
+          <div class="flex min-h-[24px] items-center gap-1.5 text-[14px] text-[var(--ink-2)]">
+            <component
+              :is="card.icon"
+              class="size-[15px] shrink-0"
+              :style="{ color: card.iconColor }"
+              :stroke-width="1.5"
+              aria-hidden="true"
+            />
+            <span class="truncate">{{ card.label }}</span>
             <span
-              :class="[
-                'text-2xl font-semibold tracking-tight',
-                card.pending ? 'text-base text-muted-foreground' : 'text-foreground',
-              ]"
+              v-if="card.sharePercent !== undefined"
+              class="ml-auto shrink-0 rounded-[5px] bg-surface-chip px-1.5 py-0.5 text-[11px] font-medium text-foreground tabular-nums"
             >
-              {{ card.value }}
+              {{ card.sharePercent }}%
             </span>
-            <span class="text-[11px] text-muted-foreground">{{ card.hint }}</span>
-          </CardContent>
-        </Card>
+          </div>
+
+          <div
+            :class="[
+              'mt-3.5',
+              card.pending
+                ? 'text-[20px] leading-snug font-medium text-muted-foreground'
+                : 'unslop-stat-num text-foreground',
+            ]"
+          >
+            {{ card.value }}
+          </div>
+
+          <p class="mt-1 text-[12.5px] leading-snug text-muted-foreground">{{ card.hint }}</p>
+
+          <div v-if="card.sharePercent !== undefined" class="mt-auto pt-3">
+            <div
+              class="unslop-bar"
+              role="progressbar"
+              :aria-valuenow="card.sharePercent"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-label="`${card.label}占比 ${card.sharePercent}%`"
+            >
+              <span
+                class="unslop-bar-fill"
+                :style="{
+                  width: `${card.sharePercent}%`,
+                  '--bar-color': card.barColor,
+                }"
+              />
+            </div>
+          </div>
+        </section>
       </section>
 
       <!-- Pending Grading -->
       <section v-if="overview" class="flex flex-col gap-3" data-testid="pending-grading-section">
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-3.5"
+        >
           <div class="flex items-center gap-2">
-            <ClipboardList class="size-4 text-primary" aria-hidden="true" />
-            <h2 class="text-base font-semibold tracking-tight text-foreground">待批改作业</h2>
+            <h2 class="text-[17px] font-medium tracking-[-0.01em] text-foreground">待批改作业</h2>
+            <span
+              v-if="overview.capabilities.gradingReady && overview.pendingGradingCount !== null"
+              class="unslop-count-chip"
+            >
+              {{ overview.pendingGradingTasks.length }}
+            </span>
             <Badge
               v-if="overview.capabilities.gradingReady && overview.pendingGradingCount !== null"
-              :variant="overview.pendingGradingCount > 0 ? 'destructive' : 'outline'"
-              class="px-1.5 py-0 text-[11px]"
+              :variant="overview.pendingGradingCount > 0 ? 'bad' : 'ok'"
             >
               待批改 {{ overview.pendingGradingCount }}
             </Badge>
           </div>
           <span
             v-if="overview.capabilities.gradingReady && overview.pendingGradingCount !== null"
-            class="text-xs text-muted-foreground"
+            class="text-xs text-muted-foreground tabular-nums"
           >
             共 {{ overview.pendingGradingTasks.length }} 项任务
           </span>
@@ -457,7 +554,8 @@ onBeforeUnmount(() => {
           data-testid="pending-grading-no-permission"
         >
           <CardContent class="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
-            <p class="text-sm font-medium text-muted-foreground">当前账号暂无批改权限</p>
+            <ClipboardList class="size-5 text-muted-foreground" :stroke-width="1.5" />
+            <p class="text-sm font-medium text-foreground">当前账号暂无批改权限</p>
             <p class="text-xs text-muted-foreground">
               缺少作业批改权限，无法查看待批改作业数量；如需批改请联系课程负责人或管理员授权。
             </p>
@@ -469,14 +567,16 @@ onBeforeUnmount(() => {
           data-testid="pending-grading-unavailable"
         >
           <CardContent class="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
-            <p class="text-sm font-medium text-muted-foreground">待批改数量暂不可用</p>
+            <ClipboardList class="size-5 text-muted-foreground" :stroke-width="1.5" />
+            <p class="text-sm font-medium text-foreground">待批改数量暂不可用</p>
             <p class="text-xs text-muted-foreground">请稍后点击刷新重新加载工作台概览。</p>
           </CardContent>
         </Card>
 
         <Card v-else-if="overview.pendingGradingCount === 0" data-testid="pending-grading-empty">
           <CardContent class="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
-            <p class="text-sm font-medium text-muted-foreground">暂无待批改作业</p>
+            <ClipboardList class="size-5 text-muted-foreground" :stroke-width="1.5" />
+            <p class="text-sm font-medium text-foreground">暂无待批改作业</p>
             <p class="text-xs text-muted-foreground">
               进行中课程已发布的作业任务中，没有待评价的学生提交。
             </p>
@@ -485,124 +585,122 @@ onBeforeUnmount(() => {
 
         <div
           v-else
-          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          class="rounded-[12px] bg-surface-column p-1.5"
           data-testid="pending-grading-list"
         >
-          <RouterLink
-            v-for="item in overview.pendingGradingTasks"
-            :key="`${item.courseId}-${item.taskId}`"
-            :to="{
-              name: ROUTE_NAMES.courseTaskEdit,
-              params: { courseId: item.courseId, taskId: item.taskId },
-              query: { grading: '1' },
-            }"
-            :data-testid="`pending-grading-task-${item.taskId}`"
-            class="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <Badge variant="destructive" class="px-1.5 py-0 text-[11px]">
-                {{ item.pendingCount }} 份待批改
-              </Badge>
-              <span class="line-clamp-1 text-[11px] text-muted-foreground">
-                {{ item.courseName }}
-              </span>
-            </div>
-            <h3 class="line-clamp-2 text-sm font-semibold text-foreground">
-              {{ item.title || '未命名任务' }}
-            </h3>
-            <p class="line-clamp-1 text-xs text-muted-foreground">
-              {{ item.className }}
-              <template v-if="item.taskType">
-                · {{ formatTaskType(item.taskType as CourseTaskType | null) }}
-              </template>
-            </p>
-            <div
-              class="mt-auto flex items-center justify-between gap-2 text-xs text-muted-foreground"
+          <div class="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+            <RouterLink
+              v-for="item in overview.pendingGradingTasks"
+              :key="`${item.courseId}-${item.taskId}`"
+              :to="{
+                name: ROUTE_NAMES.courseTaskEdit,
+                params: { courseId: item.courseId, taskId: item.taskId },
+                query: { grading: '1' },
+              }"
+              :data-testid="`pending-grading-task-${item.taskId}`"
+              class="group flex flex-col rounded-[10px] border border-border bg-card px-3.5 py-3 transition-colors outline-none hover:border-[var(--line-deep)] focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <span v-if="item.dueAt" class="inline-flex items-center gap-1.5">
-                <CalendarClock class="size-3.5 shrink-0" aria-hidden="true" />
-                截止 {{ formatUtcToBeijingMinute(item.dueAt) }}
-              </span>
-              <span v-else class="text-[11px]">未设置截止时间</span>
-              <span class="inline-flex items-center gap-1 text-primary">
-                进入批改
-                <ArrowRight class="size-3.5" aria-hidden="true" />
-              </span>
-            </div>
-          </RouterLink>
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate text-[12px] font-medium text-muted-foreground">
+                  {{ item.courseName }}
+                </span>
+                <Badge variant="bad">{{ item.pendingCount }} 份待批改</Badge>
+              </div>
+              <h3 class="mt-3 line-clamp-2 text-[15px] leading-snug font-medium text-foreground">
+                {{ item.title || '未命名任务' }}
+              </h3>
+              <p class="mt-1 line-clamp-1 text-[12.5px] text-muted-foreground">
+                {{ item.className }}
+                <template v-if="item.taskType">
+                  · {{ formatTaskType(item.taskType as CourseTaskType | null) }}
+                </template>
+              </p>
+              <div
+                class="mt-3.5 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11.5px]"
+              >
+                <span
+                  v-if="item.dueAt"
+                  class="inline-flex items-center gap-1 text-foreground tabular-nums"
+                >
+                  <CalendarClock class="size-3 shrink-0" :stroke-width="1.5" aria-hidden="true" />
+                  截止 {{ formatUtcToBeijingMinute(item.dueAt) }}
+                </span>
+                <span v-else class="text-muted-foreground">未设置截止时间</span>
+                <span class="inline-flex items-center gap-1 font-medium text-primary">
+                  进入批改
+                  <ArrowRight class="size-3" :stroke-width="1.75" aria-hidden="true" />
+                </span>
+              </div>
+            </RouterLink>
+          </div>
         </div>
       </section>
 
       <!-- Recent Courses -->
       <section class="flex flex-col gap-3" data-testid="recent-courses-section">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-2 border-y border-border py-3.5">
           <div class="flex items-center gap-2">
-            <BookOpen class="size-4 text-primary" aria-hidden="true" />
-            <h2 class="text-base font-semibold tracking-tight text-foreground">本人授课课程</h2>
+            <h2 class="text-[17px] font-medium tracking-[-0.01em] text-foreground">本人授课课程</h2>
+            <span v-if="overview" class="unslop-count-chip">
+              {{ overview.recentCourses.length }}
+            </span>
           </div>
           <Button variant="ghost" size="sm" as-child>
             <RouterLink :to="{ name: ROUTE_NAMES.courses }">
               <span>查看全部</span>
-              <ArrowRight />
+              <ArrowRight :stroke-width="1.5" />
             </RouterLink>
           </Button>
         </div>
 
         <div
           v-if="loading && !overview"
-          class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
           aria-hidden="true"
         >
-          <div
-            v-for="n in 3"
-            :key="n"
-            class="h-44 animate-pulse rounded-xl border border-border bg-muted/50"
-          />
+          <Skeleton v-for="n in 3" :key="n" class="h-40 rounded-[10px]" />
         </div>
 
         <div
           v-else-if="overview && overview.recentCourses.length > 0"
-          class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
         >
           <RouterLink
             v-for="course in overview.recentCourses"
             :key="course.id"
             :to="{ name: ROUTE_NAMES.courseOverview, params: { courseId: course.id } }"
-            class="group overflow-hidden rounded-xl border border-border bg-card transition-all outline-none hover:border-primary/40 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
+            class="group flex flex-col overflow-hidden rounded-[10px] border border-border bg-card transition-colors outline-none hover:border-[var(--line-deep)] focus-visible:ring-2 focus-visible:ring-ring"
           >
             <CourseCoverBanner :cover-key="course.coverKey" :course-no="course.courseNo" compact>
               <template #badge>
-                <Badge
-                  variant="outline"
-                  class="border-white/25 bg-black/25 text-[11px] text-white backdrop-blur-[2px]"
-                >
+                <Badge variant="secondary">
                   {{ formatCourseRole(course.myCourseRole) }}
                 </Badge>
               </template>
             </CourseCoverBanner>
-            <div class="flex flex-col gap-2 p-4">
+            <div class="flex flex-1 flex-col gap-2 p-3.5">
               <div class="flex items-start justify-between gap-2">
-                <h3 class="line-clamp-1 text-sm font-semibold text-foreground">
+                <h3 class="line-clamp-1 text-[15px] font-medium text-foreground">
                   {{ course.name }}
                 </h3>
                 <CourseStatusBadge :status="course.status" />
               </div>
-              <p class="line-clamp-1 text-xs text-muted-foreground">
+              <p class="line-clamp-1 text-[12.5px] text-muted-foreground">
                 {{ course.className }} ·
                 {{ formatCourseSemester(course.academicYear, course.term) }}
               </p>
               <div
-                class="flex items-center justify-between gap-2 pt-1 text-xs text-muted-foreground"
+                class="mt-auto flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11.5px]"
               >
-                <span class="inline-flex items-center gap-1">
-                  <Users class="size-3.5" aria-hidden="true" />
+                <span class="inline-flex items-center gap-1 text-foreground tabular-nums">
+                  <Users class="size-3 shrink-0" :stroke-width="1.5" aria-hidden="true" />
                   {{ course.studentCount }} 名学生
                 </span>
                 <span
                   v-if="course.dateReminder"
-                  class="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300"
+                  class="inline-flex items-center gap-1 font-medium text-status-wait"
                 >
-                  <CalendarClock class="size-3" aria-hidden="true" />
+                  <CalendarClock class="size-3" :stroke-width="1.5" aria-hidden="true" />
                   {{ formatCourseDateReminder(course.dateReminder) }}
                 </span>
               </div>
@@ -612,7 +710,7 @@ onBeforeUnmount(() => {
 
         <Card v-else-if="overview" data-testid="dashboard-courses-empty">
           <CardContent class="flex flex-col items-center justify-center gap-3 py-10 text-center">
-            <BookOpen class="size-8 text-muted-foreground/60" aria-hidden="true" />
+            <BookOpen class="size-6 text-muted-foreground" :stroke-width="1.5" aria-hidden="true" />
             <div class="flex flex-col gap-1">
               <p class="text-sm font-medium text-foreground">您还没有授课课程</p>
               <p class="text-xs text-muted-foreground">
@@ -633,13 +731,17 @@ onBeforeUnmount(() => {
         class="flex flex-col gap-3"
         data-testid="upcoming-arrangements-section"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-3.5"
+        >
           <div class="flex items-center gap-2">
-            <ClipboardList class="size-4 text-primary" aria-hidden="true" />
-            <h2 class="text-base font-semibold tracking-tight text-foreground">近期教学安排</h2>
-            <Badge variant="outline" class="px-1.5 py-0 text-[11px]">未来 7 天</Badge>
+            <h2 class="text-[17px] font-medium tracking-[-0.01em] text-foreground">近期教学安排</h2>
+            <span v-if="overview" class="unslop-count-chip">
+              {{ overview.upcomingArrangements.length }}
+            </span>
+            <Badge variant="secondary">未来 7 天</Badge>
           </div>
-          <span v-if="overview" class="text-xs text-muted-foreground">
+          <span v-if="overview" class="text-xs text-muted-foreground tabular-nums">
             共 {{ overview.upcomingArrangements.length }} 项
           </span>
         </div>
@@ -650,11 +752,7 @@ onBeforeUnmount(() => {
           aria-label="加载近期安排中"
           data-testid="upcoming-arrangements-loading"
         >
-          <div
-            v-for="n in 3"
-            :key="n"
-            class="h-28 animate-pulse rounded-xl border border-border bg-muted/50"
-          />
+          <Skeleton v-for="n in 3" :key="n" class="h-28 rounded-[10px]" />
         </div>
 
         <Card
@@ -662,7 +760,8 @@ onBeforeUnmount(() => {
           data-testid="upcoming-arrangements-empty"
         >
           <CardContent class="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
-            <p class="text-sm font-medium text-muted-foreground">未来 7 天内暂无教学安排</p>
+            <CalendarClock class="size-5 text-muted-foreground" :stroke-width="1.5" />
+            <p class="text-sm font-medium text-foreground">未来 7 天内暂无教学安排</p>
             <p class="text-xs text-muted-foreground">
               窗口内没有已发布任务到期，也没有筹备课程开课或进行中课程结课日期。
             </p>
@@ -671,70 +770,68 @@ onBeforeUnmount(() => {
 
         <div
           v-else-if="overview"
-          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          class="rounded-[12px] bg-surface-column p-1.5"
           data-testid="upcoming-arrangements-list"
         >
-          <RouterLink
-            v-for="(item, idx) in overview.upcomingArrangements"
-            :key="`${item.type}-${item.taskId ?? item.courseId}-${idx}`"
-            :to="
-              item.type === 'TASK_DUE'
-                ? { name: ROUTE_NAMES.courseTasks, params: { courseId: item.courseId } }
-                : { name: ROUTE_NAMES.courseOverview, params: { courseId: item.courseId } }
-            "
-            :data-testid="`upcoming-arrangement-${item.type}-${item.taskId ?? item.courseId}`"
-            class="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <Badge
-                :variant="item.type === 'TASK_DUE' ? 'destructive' : 'outline'"
-                class="px-1.5 py-0 text-[11px]"
-              >
-                {{ arrangementTypeLabel(item.type) }}
-              </Badge>
-              <span class="line-clamp-1 text-[11px] text-muted-foreground">
-                {{ item.courseName }}
-              </span>
-            </div>
-            <h3 class="line-clamp-2 text-sm font-semibold text-foreground">
-              {{ item.type === 'TASK_DUE' ? item.title || '未命名任务' : item.courseName }}
-            </h3>
-            <p class="line-clamp-1 text-xs text-muted-foreground">
-              {{
+          <div class="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+            <RouterLink
+              v-for="(item, idx) in overview.upcomingArrangements"
+              :key="`${item.type}-${item.taskId ?? item.courseId}-${idx}`"
+              :to="
                 item.type === 'TASK_DUE'
-                  ? `${item.className} · 任务截止`
-                  : `${item.className} · 课程${formatCourseStatus(item.courseStatus)}`
-              }}
-            </p>
-            <div class="mt-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-              <CalendarClock class="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{{ arrangementTime(item) }}</span>
-            </div>
-            <div v-if="item.type === 'TASK_DUE'" class="flex flex-wrap gap-1">
-              <Badge variant="outline" class="h-4 px-1.5 text-[10px]">
-                {{ arrangementTaskType(item) }}
-              </Badge>
-              <Badge variant="outline" class="h-4 px-1.5 text-[10px]">
-                {{ arrangementTaskRequirement(item) }}
-              </Badge>
-              <Badge variant="outline" class="h-4 px-1.5 text-[10px]">
-                {{ arrangementTaskPriority(item) }}
-              </Badge>
-            </div>
-          </RouterLink>
+                  ? { name: ROUTE_NAMES.courseTasks, params: { courseId: item.courseId } }
+                  : { name: ROUTE_NAMES.courseOverview, params: { courseId: item.courseId } }
+              "
+              :data-testid="`upcoming-arrangement-${item.type}-${item.taskId ?? item.courseId}`"
+              class="flex flex-col rounded-[10px] border border-border bg-card px-3.5 py-3 transition-colors outline-none hover:border-[var(--line-deep)] focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate text-[12px] font-medium text-muted-foreground">
+                  {{ item.courseName }}
+                </span>
+                <Badge :variant="item.type === 'TASK_DUE' ? 'wait' : 'track'">
+                  {{ arrangementTypeLabel(item.type) }}
+                </Badge>
+              </div>
+              <h3 class="mt-3 line-clamp-2 text-[15px] leading-snug font-medium text-foreground">
+                {{ item.type === 'TASK_DUE' ? item.title || '未命名任务' : item.courseName }}
+              </h3>
+              <p class="mt-1 line-clamp-1 text-[12.5px] text-muted-foreground">
+                {{
+                  item.type === 'TASK_DUE'
+                    ? `${item.className} · 任务截止`
+                    : `${item.className} · 课程${formatCourseStatus(item.courseStatus)}`
+                }}
+              </p>
+              <div v-if="item.type === 'TASK_DUE'" class="mt-2.5 flex flex-wrap gap-1">
+                <Badge variant="secondary">{{ arrangementTaskType(item) }}</Badge>
+                <Badge variant="secondary">{{ arrangementTaskRequirement(item) }}</Badge>
+                <Badge variant="secondary">{{ arrangementTaskPriority(item) }}</Badge>
+              </div>
+              <div
+                class="mt-auto flex items-center gap-1.5 border-t border-border pt-2.5 text-[11.5px] text-foreground tabular-nums"
+                :class="item.type === 'TASK_DUE' ? 'mt-3' : 'mt-3.5'"
+              >
+                <CalendarClock class="size-3 shrink-0" :stroke-width="1.5" aria-hidden="true" />
+                <span>{{ arrangementTime(item) }}</span>
+              </div>
+            </RouterLink>
+          </div>
         </div>
       </section>
 
       <!-- Dual-role teacher extra management shortcuts -->
       <section
         v-if="isDualRoleTeacher && adminShortcuts.length > 0"
-        class="flex flex-col gap-3 border-t border-border pt-6"
+        class="flex flex-col gap-3"
         data-testid="dual-role-admin-shortcuts"
       >
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-2 border-y border-border py-3.5">
           <div class="flex items-center gap-2">
-            <ShieldCheck class="size-4 text-primary" aria-hidden="true" />
-            <h2 class="text-base font-semibold tracking-tight text-foreground">系统管理快捷入口</h2>
+            <h2 class="text-[17px] font-medium tracking-[-0.01em] text-foreground">
+              系统管理快捷入口
+            </h2>
+            <span class="unslop-count-chip">{{ adminShortcuts.length }}</span>
           </div>
           <Badge variant="outline">兼任管理员</Badge>
         </div>
@@ -743,19 +840,22 @@ onBeforeUnmount(() => {
             v-for="mod in adminShortcuts"
             :key="mod.routeName"
             :to="{ name: mod.routeName }"
-            class="group flex items-start gap-3.5 rounded-xl border border-border bg-card p-4 transition-colors outline-none hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
+            class="group flex items-start gap-3 rounded-[10px] border border-border bg-card p-4 transition-colors outline-none hover:border-[var(--line-deep)] hover:bg-surface-column focus-visible:ring-2 focus-visible:ring-ring"
           >
             <div
-              class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-primary"
+              class="flex size-8 shrink-0 items-center justify-center rounded-[6px] border border-border bg-surface-column text-foreground"
             >
-              <component :is="mod.icon" class="size-4" />
+              <component :is="mod.icon" class="size-4" :stroke-width="1.5" />
             </div>
-            <div class="flex min-w-0 flex-col gap-1">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-medium text-foreground">{{ mod.title }}</span>
-                <Badge variant="accent" class="px-1.5 py-0 text-[11px]">已上线</Badge>
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[15px] font-medium text-foreground">{{ mod.title }}</span>
+                <ArrowRight
+                  class="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+                  :stroke-width="1.5"
+                />
               </div>
-              <p class="text-xs leading-relaxed text-muted-foreground">{{ mod.description }}</p>
+              <p class="text-[13px] leading-relaxed text-muted-foreground">{{ mod.description }}</p>
             </div>
           </RouterLink>
         </div>

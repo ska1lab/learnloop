@@ -140,7 +140,7 @@ async function handleSubmit() {
   <div class="grid min-h-screen w-full bg-background lg:grid-cols-[1.12fr_0.88fr]">
     <!-- Left Brand & Pedagogical Loop Panel -->
     <section
-      class="relative hidden flex-col justify-between overflow-hidden bg-[#173a38] p-10 text-[#eef5f3] lg:flex xl:p-14"
+      class="relative hidden flex-col justify-between overflow-hidden bg-[#111318] p-10 text-[#f4f5f7] lg:flex xl:p-14"
       aria-label="LearnLoop 平台简介"
     >
       <!-- Subtle architectural grid lines -->

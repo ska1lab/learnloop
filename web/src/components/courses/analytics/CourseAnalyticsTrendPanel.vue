@@ -43,23 +43,34 @@ let abortController: AbortController | null = null
 const chart = computed(() => {
   const items = trend.value?.items ?? []
   const width = 640
-  const height = 180
-  const padX = 28
-  const padY = 18
+  const height = 148
+  const padX = 16
+  const padY = 14
   const maxCount = Math.max(1, ...items.map((item) => item.completedCount))
-  const step = items.length > 1 ? (width - padX * 2) / (items.length - 1) : 0
-  const points = items.map((item, index) => ({
-    ...item,
-    x: items.length > 1 ? padX + index * step : width / 2,
-    y: height - padY - (item.completedCount / maxCount) * (height - padY * 2),
-  }))
+  const usableWidth = width - padX * 2
+  const usableHeight = height - padY * 2
+  const step = items.length > 1 ? usableWidth / (items.length - 1) : 0
+  const points = items.map((item, index) => {
+    const x = items.length > 1 ? padX + index * step : width / 2
+    const barHeight =
+      item.completedCount > 0 ? Math.max(6, (item.completedCount / maxCount) * usableHeight) : 2
+    const y = height - padY - barHeight
+    return {
+      ...item,
+      x,
+      y,
+      yBottom: height - padY,
+      isPeak: item.completedCount > 0 && item.completedCount === maxCount,
+      isActive: item.completedCount > 0,
+    }
+  })
   return {
     width,
     height,
     padX,
     padY,
+    maxCount,
     points,
-    polyline: points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' '),
   }
 })
 
@@ -211,31 +222,41 @@ onBeforeUnmount(() => {
             0。
           </CardDescription>
         </div>
-        <div class="flex flex-wrap items-center gap-1" role="group" aria-label="趋势日期范围">
-          <Button
+        <div
+          class="flex flex-wrap items-center gap-1 rounded-[8px] border border-border bg-surface-column p-0.5"
+          role="group"
+          aria-label="趋势日期范围"
+        >
+          <button
             v-for="option in rangeButtons"
             :key="option.key"
             type="button"
-            size="sm"
-            class="h-7 text-xs"
-            :variant="rangeSelection === option.key ? 'default' : 'outline'"
             :aria-pressed="rangeSelection === option.key"
             :data-testid="`analytics-trend-range-${option.key}`"
+            :class="[
+              'h-7 cursor-pointer rounded-[6px] px-2.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              rangeSelection === option.key
+                ? 'bg-card font-medium text-foreground shadow-[var(--raise)]'
+                : 'text-[var(--ink-2)] hover:text-foreground',
+            ]"
             @click="selectRange(option.key)"
           >
             {{ option.label }}
-          </Button>
-          <Button
+          </button>
+          <button
             type="button"
-            size="sm"
-            class="h-7 text-xs"
-            :variant="rangeSelection === 'custom' ? 'default' : 'outline'"
             :aria-pressed="rangeSelection === 'custom'"
             data-testid="analytics-trend-range-custom"
+            :class="[
+              'h-7 cursor-pointer rounded-[6px] px-2.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              rangeSelection === 'custom'
+                ? 'bg-card font-medium text-foreground shadow-[var(--raise)]'
+                : 'text-[var(--ink-2)] hover:text-foreground',
+            ]"
             @click="selectRange('custom')"
           >
             自定义
-          </Button>
+          </button>
         </div>
       </div>
       <div
@@ -314,8 +335,8 @@ onBeforeUnmount(() => {
         <svg
           :viewBox="`0 0 ${chart.width} ${chart.height}`"
           role="img"
-          :aria-label="`${trend.from} 至 ${trend.to} 完成趋势折线图`"
-          class="h-auto w-full"
+          :aria-label="`${trend.from} 至 ${trend.to} 完成趋势刻度柱图`"
+          class="h-36 w-full"
           data-testid="analytics-trend-chart"
         >
           <line
@@ -323,38 +344,31 @@ onBeforeUnmount(() => {
             :y1="chart.height - chart.padY"
             :x2="chart.width - chart.padX"
             :y2="chart.height - chart.padY"
-            stroke="currentColor"
-            class="text-border"
+            stroke="var(--border)"
             stroke-width="1"
           />
-          <line
-            :x1="chart.padX"
-            :y1="chart.padY"
-            :x2="chart.width - chart.padX"
-            :y2="chart.padY"
-            stroke="currentColor"
-            class="text-border/60"
-            stroke-width="1"
-            stroke-dasharray="4 4"
-          />
-          <polyline
-            :points="chart.polyline"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            class="text-primary"
-            data-testid="analytics-trend-line"
-          />
-          <circle
-            v-for="(point, index) in chart.points"
-            :key="point.date"
-            :cx="point.x"
-            :cy="point.y"
-            r="3"
-            fill="currentColor"
-            class="text-primary"
-            :data-testid="`analytics-trend-point-${index}`"
-          />
+          <g data-testid="analytics-trend-line">
+            <line
+              v-for="(point, index) in chart.points"
+              :key="point.date"
+              :x1="point.x"
+              :x2="point.x"
+              :y1="point.yBottom"
+              :y2="point.y"
+              :stroke="
+                point.isPeak
+                  ? 'var(--primary)'
+                  : point.isActive
+                    ? 'var(--chart-blue)'
+                    : 'var(--line-deep)'
+              "
+              :stroke-width="chart.points.length > 45 ? 2 : 4"
+              stroke-linecap="round"
+              :data-testid="`analytics-trend-point-${index}`"
+            >
+              <title>{{ point.date }}：{{ point.completedCount }} 人次</title>
+            </line>
+          </g>
         </svg>
         <div
           class="flex justify-between text-[11px] text-muted-foreground"

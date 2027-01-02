@@ -20,38 +20,23 @@ const preset = computed(() => resolveCourseCoverPreset(props.coverKey))
 
 <template>
   <div
-    :class="[
-      'relative overflow-hidden bg-gradient-to-br text-white select-none',
-      preset.gradientClass,
-      compact ? 'h-16 rounded-lg' : 'h-24 w-full',
-    ]"
+    class="flex flex-col border-b border-border bg-card select-none"
     :data-cover-key="preset.key"
   >
-    <!-- Subtle geometric overlay -->
-    <svg
-      class="pointer-events-none absolute inset-0 h-full w-full"
-      aria-hidden="true"
-      preserveAspectRatio="none"
-      viewBox="0 0 320 120"
-    >
-      <circle cx="280" cy="20" r="64" :fill="preset.patternColor" />
-      <circle cx="235" cy="110" r="46" :fill="preset.patternColor" />
-      <path d="M-20 110 L90 25 L160 125 Z" :fill="preset.patternColor" opacity="0.55" />
-    </svg>
-
+    <!-- Refined 4px Fintrack accent strip preserving course cover preset identity -->
+    <div :class="['h-1 w-full bg-gradient-to-r', preset.gradientClass]" aria-hidden="true" />
     <div
-      :class="[
-        'relative flex h-full items-end justify-between',
-        compact ? 'px-3 py-2' : 'px-4 py-3',
-      ]"
+      :class="['flex items-center justify-between gap-2', compact ? 'px-3.5 py-2' : 'px-4 py-2.5']"
     >
       <slot>
         <span
           v-if="courseNo"
-          class="inline-flex items-center rounded-md bg-black/25 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wide text-white/95 backdrop-blur-[2px]"
+          class="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium tracking-wide text-muted-foreground uppercase"
         >
-          {{ courseNo }}
+          <span :class="['size-2 shrink-0 rounded-[2px]', preset.swatchClass]" aria-hidden="true" />
+          <span>{{ courseNo }}</span>
         </span>
+        <span v-else />
       </slot>
       <slot name="badge" />
     </div>

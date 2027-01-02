@@ -12,6 +12,8 @@ import {
   setUnauthorizedHandler,
 } from './utils/request'
 import { sanitizeRedirectPath } from './utils/session'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/inter'
 import './assets/main.css'
 
 const app = createApp(App)

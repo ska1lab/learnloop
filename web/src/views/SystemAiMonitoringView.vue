@@ -16,6 +16,15 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { usePermission } from '@/composables/usePermission'
 import { useAuthStore } from '@/stores/auth'
 import type { AiRuntimeOverview } from '@/types/aiMonitoring'
@@ -198,27 +207,29 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex flex-col gap-5" data-testid="ai-monitoring-page">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold tracking-tight text-foreground">AI 运行概览</h1>
-        <p class="text-sm text-muted-foreground">
+    <section class="flex flex-wrap items-start justify-between gap-3">
+      <div class="flex flex-col gap-1">
+        <h1 class="text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground">
+          AI 运行概览
+        </h1>
+        <p class="text-[14px] text-[var(--ink-2)]">
           仅独立管理员可见；展示生效模型掩码、当日调用/耗时/重试/用量、索引队列与脱敏异常，不含任何教学正文或个人问答。
         </p>
       </div>
       <Button
         v-if="canQuery && !forbidden"
         type="button"
-        variant="outline"
+        variant="ghost"
         size="sm"
         :disabled="loading"
         data-testid="ai-monitoring-refresh-btn"
         @click="loadOverview"
       >
         <Loader2 v-if="loading" class="size-3.5 animate-spin" />
-        <RefreshCw v-else class="size-3.5" />
+        <RefreshCw v-else class="size-3.5" :stroke-width="1.5" />
         <span>刷新</span>
       </Button>
-    </div>
+    </section>
 
     <Alert v-if="forbidden" variant="destructive" data-testid="ai-monitoring-forbidden">
       <ShieldAlert class="size-4" />
@@ -245,12 +256,11 @@ onBeforeUnmount(() => {
         <AlertDescription>{{ notice }}</AlertDescription>
       </Alert>
 
-      <div
-        v-if="loading && !overview"
-        class="flex items-center gap-2 py-8 text-sm text-muted-foreground"
-      >
-        <Loader2 class="size-4 animate-spin" />
-        <span>正在加载 AI 运行概览…</span>
+      <div v-if="loading && !overview" class="flex flex-col gap-4">
+        <div class="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <Skeleton v-for="n in 4" :key="n" class="h-[164px] rounded-[16px]" />
+        </div>
+        <Skeleton class="h-44 rounded-[10px]" />
       </div>
 
       <template v-else-if="overview">
@@ -270,64 +280,101 @@ onBeforeUnmount(() => {
           </Alert>
         </div>
 
-        <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <CardHeader class="pb-2">
-              <CardDescription>全局运行状态</CardDescription>
-              <CardTitle class="text-lg" data-testid="ai-monitoring-global-state">
-                <Badge :variant="overview.globalDisabled ? 'destructive' : 'secondary'">
-                  {{ overview.globalDisabled ? '已全局停用' : '正常运行' }}
-                </Badge>
-              </CardTitle>
-            </CardHeader>
-            <CardContent class="text-xs text-muted-foreground">
+        <!-- 4 Fintrack Stat Cards -->
+        <div class="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <section
+            class="flex min-h-[164px] flex-col rounded-[16px] border border-border bg-card px-5 pt-4 pb-4"
+          >
+            <div class="flex items-center justify-between gap-2 text-[14px] text-[var(--ink-2)]">
+              <span>全局运行状态</span>
+            </div>
+            <div class="mt-4" data-testid="ai-monitoring-global-state">
+              <Badge
+                :variant="overview.globalDisabled ? 'bad' : 'ok'"
+                class="px-2 py-1 text-[13px]"
+              >
+                {{ overview.globalDisabled ? '已全局停用' : '正常运行' }}
+              </Badge>
+            </div>
+            <p class="mt-auto pt-3 text-[12px] text-muted-foreground tabular-nums">
               统计日期：{{ overview.date }}（{{ overview.timezone }}）
-            </CardContent>
-          </Card>
+            </p>
+          </section>
 
-          <Card>
-            <CardHeader class="pb-2">
-              <CardDescription>当日调用与重试</CardDescription>
-              <CardTitle class="text-2xl" data-testid="ai-monitoring-total-calls">
-                {{ overview.todayTotalCalls }}
-              </CardTitle>
-            </CardHeader>
-            <CardContent class="text-xs text-muted-foreground">
+          <section
+            class="flex min-h-[164px] flex-col rounded-[16px] border border-border bg-card px-5 pt-4 pb-4"
+          >
+            <div class="flex items-center justify-between gap-2 text-[14px] text-[var(--ink-2)]">
+              <span>当日调用与重试</span>
+              <span
+                v-if="overview.todayTotalCalls > 0"
+                class="rounded-[5px] bg-surface-chip px-1.5 py-0.5 text-[11px] font-medium text-foreground tabular-nums"
+              >
+                {{ Math.round((overview.todaySuccessCalls / overview.todayTotalCalls) * 100) }}%
+                成功
+              </span>
+            </div>
+            <div
+              class="unslop-stat-num mt-3.5 text-foreground"
+              data-testid="ai-monitoring-total-calls"
+            >
+              {{ overview.todayTotalCalls }}
+            </div>
+            <p class="mt-1 text-[12px] text-muted-foreground tabular-nums">
               成功 {{ overview.todaySuccessCalls }} · 失败 {{ overview.todayFailureCalls }} · 重试
               {{ overview.todayTotalRetries }}
-            </CardContent>
-          </Card>
+            </p>
+            <div v-if="overview.todayTotalCalls > 0" class="mt-auto pt-3">
+              <div class="unslop-bar">
+                <span
+                  class="unslop-bar-fill"
+                  :style="{
+                    width: `${Math.round((overview.todaySuccessCalls / overview.todayTotalCalls) * 100)}%`,
+                    '--bar-color':
+                      overview.todayFailureCalls > 0
+                        ? 'var(--accent-orange)'
+                        : 'var(--accent-green)',
+                  }"
+                />
+              </div>
+            </div>
+          </section>
 
-          <Card>
-            <CardHeader class="pb-2">
-              <CardDescription>当日耗时（平均 / P95）</CardDescription>
-              <CardTitle class="text-lg">
-                {{ formatMs(overview.todayAvgDurationMs) }} /
-                {{ formatMs(overview.todayP95DurationMs) }}
-              </CardTitle>
-            </CardHeader>
-            <CardContent class="text-xs text-muted-foreground">基于脱敏调用明细计算</CardContent>
-          </Card>
+          <section
+            class="flex min-h-[164px] flex-col rounded-[16px] border border-border bg-card px-5 pt-4 pb-4"
+          >
+            <div class="text-[14px] text-[var(--ink-2)]">当日耗时（平均 / P95）</div>
+            <div
+              class="mt-3.5 text-[24px] leading-snug font-semibold tracking-tight text-foreground tabular-nums"
+            >
+              {{ formatMs(overview.todayAvgDurationMs) }} /
+              {{ formatMs(overview.todayP95DurationMs) }}
+            </div>
+            <p class="mt-auto pt-3 text-[12px] text-muted-foreground">基于脱敏调用明细计算</p>
+          </section>
 
-          <Card>
-            <CardHeader class="pb-2">
-              <CardDescription>供应商 Token 用量</CardDescription>
-              <CardTitle class="text-lg" data-testid="ai-monitoring-token-usage">
-                <template v-if="overview.tokenUsage.usageProvided">
-                  {{ overview.tokenUsage.totalTokens ?? '未提供' }}
-                </template>
-                <template v-else>未提供</template>
-              </CardTitle>
-            </CardHeader>
-            <CardContent class="text-xs text-muted-foreground">
+          <section
+            class="flex min-h-[164px] flex-col rounded-[16px] border border-border bg-card px-5 pt-4 pb-4"
+          >
+            <div class="text-[14px] text-[var(--ink-2)]">供应商 Token 用量</div>
+            <div
+              class="mt-3.5 text-[26px] leading-snug font-semibold tracking-tight text-foreground tabular-nums"
+              data-testid="ai-monitoring-token-usage"
+            >
+              <template v-if="overview.tokenUsage.usageProvided">
+                {{ overview.tokenUsage.totalTokens ?? '未提供' }}
+              </template>
+              <template v-else>未提供</template>
+            </div>
+            <p class="mt-auto pt-3 text-[12px] text-muted-foreground tabular-nums">
               <template v-if="overview.tokenUsage.usageProvided">
                 输入 {{ overview.tokenUsage.inputTokens ?? '未提供' }} · 输出
                 {{ overview.tokenUsage.outputTokens ?? '未提供' }}（缺项
                 {{ overview.tokenUsage.missingCalls }}）
               </template>
               <template v-else>供应商未返回 token 用量</template>
-            </CardContent>
-          </Card>
+            </p>
+          </section>
         </div>
 
         <div class="grid gap-4 md:grid-cols-2">
@@ -395,76 +442,82 @@ onBeforeUnmount(() => {
         </div>
 
         <Card>
-          <CardHeader>
-            <CardTitle class="text-sm">按调用用途统计</CardTitle>
+          <CardHeader class="pb-2">
+            <CardTitle class="text-[15px] font-medium">按调用用途统计</CardTitle>
           </CardHeader>
-          <CardContent class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="border-b border-border text-muted-foreground">
-                <tr>
-                  <th class="py-2 pr-3 font-medium">用途</th>
-                  <th class="py-2 pr-3 font-medium">次数</th>
-                  <th class="py-2 pr-3 font-medium">成功/失败</th>
-                  <th class="py-2 pr-3 font-medium">重试</th>
-                  <th class="py-2 pr-3 font-medium">平均/P95</th>
-                  <th class="py-2 font-medium">总 Token</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="row in overview.purposeStats"
-                  :key="row.purpose"
-                  class="border-b border-border/60"
-                >
-                  <td class="py-2 pr-3 font-medium text-foreground">
+          <CardContent class="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead class="pl-5">用途</TableHead>
+                  <TableHead class="text-right">次数</TableHead>
+                  <TableHead class="text-right">成功/失败</TableHead>
+                  <TableHead class="text-right">重试</TableHead>
+                  <TableHead class="text-right">平均/P95</TableHead>
+                  <TableHead class="pr-5 text-right">总 Token</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="row in overview.purposeStats" :key="row.purpose">
+                  <TableCell class="pl-5 font-medium">
                     {{ PURPOSE_LABELS[row.purpose] || row.purpose }}
-                  </td>
-                  <td class="py-2 pr-3">{{ row.totalCalls }}</td>
-                  <td class="py-2 pr-3">{{ row.successCalls }} / {{ row.failureCalls }}</td>
-                  <td class="py-2 pr-3">{{ row.totalRetries }}</td>
-                  <td class="py-2 pr-3">
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums">{{ row.totalCalls }}</TableCell>
+                  <TableCell class="text-right tabular-nums">
+                    {{ row.successCalls }} / {{ row.failureCalls }}
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums">{{ row.totalRetries }}</TableCell>
+                  <TableCell class="text-right tabular-nums">
                     {{ formatMs(row.avgDurationMs) }} / {{ formatMs(row.p95DurationMs) }}
-                  </td>
-                  <td class="py-2">
+                  </TableCell>
+                  <TableCell class="pr-5 text-right tabular-nums">
                     {{ row.reportedTokenCalls > 0 ? (row.totalTokens ?? '未提供') : '未提供' }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
           </CardContent>
         </Card>
 
         <div class="grid gap-4 lg:grid-cols-2">
           <Card>
-            <CardHeader>
-              <CardTitle class="text-sm">索引任务队列</CardTitle>
+            <CardHeader class="pb-2">
+              <CardTitle class="text-[15px] font-medium">索引任务队列</CardTitle>
             </CardHeader>
             <CardContent class="grid grid-cols-3 gap-2 text-xs">
-              <div class="rounded-md bg-muted/40 p-2.5">
+              <div class="rounded-[10px] border border-border bg-surface-column p-3">
                 <p class="text-muted-foreground">待处理</p>
-                <p class="mt-0.5 text-lg font-semibold">{{ overview.indexQueue.pendingCount }}</p>
+                <p class="mt-1 text-[20px] font-semibold text-foreground tabular-nums">
+                  {{ overview.indexQueue.pendingCount }}
+                </p>
               </div>
-              <div class="rounded-md bg-muted/40 p-2.5">
+              <div class="rounded-[10px] border border-border bg-surface-column p-3">
                 <p class="text-muted-foreground">阻塞等待</p>
-                <p class="mt-0.5 text-lg font-semibold">{{ overview.indexQueue.blockedCount }}</p>
+                <p class="mt-1 text-[20px] font-semibold text-foreground tabular-nums">
+                  {{ overview.indexQueue.blockedCount }}
+                </p>
               </div>
-              <div class="rounded-md bg-muted/40 p-2.5">
+              <div class="rounded-[10px] border border-border bg-surface-column p-3">
                 <p class="text-muted-foreground">执行中</p>
-                <p class="mt-0.5 text-lg font-semibold">{{ overview.indexQueue.runningCount }}</p>
+                <p class="mt-1 text-[20px] font-semibold text-foreground tabular-nums">
+                  {{ overview.indexQueue.runningCount }}
+                </p>
               </div>
-              <div class="rounded-md bg-muted/40 p-2.5">
+              <div class="rounded-[10px] border border-border bg-surface-column p-3">
                 <p class="text-muted-foreground">等待重试</p>
-                <p class="mt-0.5 text-lg font-semibold">{{ overview.indexQueue.retryWaitCount }}</p>
+                <p class="mt-1 text-[20px] font-semibold text-status-wait tabular-nums">
+                  {{ overview.indexQueue.retryWaitCount }}
+                </p>
               </div>
-              <div class="rounded-md bg-muted/40 p-2.5">
+              <div class="rounded-[10px] border border-border bg-surface-column p-3">
                 <p class="text-muted-foreground">累计失败</p>
-                <p class="mt-0.5 text-lg font-semibold text-destructive">
+                <p class="mt-1 text-[20px] font-semibold text-status-bad tabular-nums">
                   {{ overview.indexQueue.failedCount }}
                 </p>
               </div>
-              <div class="rounded-md bg-muted/40 p-2.5">
+              <div class="rounded-[10px] border border-border bg-surface-column p-3">
                 <p class="text-muted-foreground">今日成功</p>
-                <p class="mt-0.5 text-lg font-semibold">
+                <p class="mt-1 text-[20px] font-semibold text-status-ok tabular-nums">
                   {{ overview.indexQueue.todaySucceededCount }}
                 </p>
               </div>

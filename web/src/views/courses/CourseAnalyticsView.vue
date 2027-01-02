@@ -29,6 +29,7 @@ import CourseAnalyticsTasksPanel from '@/components/courses/analytics/CourseAnal
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { COURSE_STATUS_NOT_ALLOWED_CODE } from '@/types/course'
 import {
   analyticsSourceLabel,
@@ -496,25 +497,30 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex flex-col gap-4" data-testid="course-analytics-view">
-    <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 class="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
-          <BarChart3 class="size-5 text-primary" />
+        <h2
+          class="flex items-center gap-2 text-[17px] font-semibold tracking-[-0.01em] text-foreground"
+        >
+          <BarChart3 class="size-[18px] text-muted-foreground" :stroke-width="1.5" />
           <span>学情分析</span>
           <Badge
             v-if="activeMeta"
-            variant="outline"
-            class="text-[10px]"
+            :variant="activeMeta.source === COURSE_ANALYTICS_SOURCE_LIVE ? 'ok' : 'secondary'"
             data-testid="analytics-header-source"
           >
             {{ headerSourceLabel }}
           </Badge>
         </h2>
-        <p class="mt-1 text-xs text-muted-foreground">
+        <p class="mt-1 text-[13px] text-[var(--ink-2)]">
           仅统计账号启用且成员有效的当前学生与已发布任务；退出、移除、禁用及历史补学单独展示，不计入当前比例。
         </p>
       </div>
       <div class="flex items-center gap-2">
+        <Button type="button" variant="ghost" size="sm" :disabled="loading" @click="refresh">
+          <RefreshCw :class="loading ? 'animate-spin' : ''" :stroke-width="1.5" />
+          <span>刷新</span>
+        </Button>
         <Button
           v-if="activeTab === 'overview' && overview && canExport"
           type="button"
@@ -522,19 +528,15 @@ onBeforeUnmount(() => {
           data-testid="analytics-export-open"
           @click="openExportDialog"
         >
-          <Download class="size-3.5" />
+          <Download :stroke-width="1.75" />
           <span>导出 Excel</span>
-        </Button>
-        <Button type="button" variant="outline" size="sm" :disabled="loading" @click="refresh">
-          <RefreshCw :class="loading ? 'animate-spin' : ''" />
-          <span>刷新</span>
         </Button>
       </div>
     </div>
 
     <nav
       aria-label="学情分析视图"
-      class="flex items-center gap-1 overflow-x-auto rounded-lg border border-border bg-muted/30 p-1"
+      class="flex items-center gap-1 overflow-x-auto border-y border-border py-2.5"
       role="tablist"
     >
       <button
@@ -544,11 +546,11 @@ onBeforeUnmount(() => {
         role="tab"
         :aria-selected="activeTab === tab.key"
         :data-testid="`analytics-tab-${tab.key}`"
-        class="shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors"
+        class="h-[36px] shrink-0 cursor-pointer rounded-[6px] px-3 text-[13.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring"
         :class="
           activeTab === tab.key
-            ? 'bg-background text-foreground shadow-sm'
-            : 'text-muted-foreground hover:text-foreground'
+            ? 'bg-surface-active font-medium text-foreground'
+            : 'text-[var(--ink-2)] hover:text-foreground'
         "
         @click="switchTab(tab.key)"
       >
@@ -628,9 +630,9 @@ onBeforeUnmount(() => {
       data-testid="analytics-loading"
     >
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div v-for="i in 4" :key="i" class="h-24 animate-pulse rounded-xl bg-muted/50" />
+        <Skeleton v-for="i in 4" :key="i" class="h-[168px] rounded-[16px]" />
       </div>
-      <div class="h-56 animate-pulse rounded-xl bg-muted/40" />
+      <Skeleton class="h-56 rounded-[10px]" />
     </div>
 
     <div

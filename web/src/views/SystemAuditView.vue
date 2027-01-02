@@ -223,26 +223,28 @@ onMounted(() => {
 <template>
   <div class="flex flex-col gap-6">
     <!-- Header -->
-    <section
-      class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end"
-    >
-      <div class="flex flex-col gap-1.5">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">审计日志</h1>
-          <Badge variant="accent" data-testid="audit-scope-badge">{{ managementScopeText }}</Badge>
+    <section class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+      <div class="flex flex-col gap-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground">
+            审计日志
+          </h1>
+          <Badge variant="secondary" data-testid="audit-scope-badge">{{
+            managementScopeText
+          }}</Badge>
         </div>
-        <p class="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+        <p class="max-w-2xl text-[14px] text-[var(--ink-2)]">
           只读追溯管理范围内的安全操作与异常事件，按操作者、目标用户和事件类型共同隔离，不提供编辑、删除和导出功能。
         </p>
       </div>
       <Button
-        variant="outline"
+        variant="ghost"
         size="sm"
         data-testid="audit-refresh-btn"
         :disabled="viewState === 'loading'"
         @click="loadAuditLogs"
       >
-        <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" />
+        <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" :stroke-width="1.5" />
         <span>刷新</span>
       </Button>
     </section>
@@ -310,7 +312,7 @@ onMounted(() => {
                 id="audit-event-type"
                 v-model="filters.eventType"
                 data-testid="audit-filter-event-type"
-                class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="flex h-[38px] w-full rounded-[8px] border border-border bg-card px-3 py-1 text-sm text-foreground outline-none transition-colors hover:bg-surface-column focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
               >
                 <option value="">全部可见事件</option>
                 <option v-for="opt in eventTypeOptions" :key="opt.value" :value="opt.value">
@@ -325,7 +327,7 @@ onMounted(() => {
                 id="audit-result"
                 v-model="filters.result"
                 data-testid="audit-filter-result"
-                class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="flex h-[38px] w-full rounded-[8px] border border-border bg-card px-3 py-1 text-sm text-foreground outline-none transition-colors hover:bg-surface-column focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
               >
                 <option value="">全部结果</option>
                 <option value="SUCCESS">成功</option>
@@ -462,10 +464,7 @@ onMounted(() => {
                     </div>
                   </td>
                   <td class="px-3 py-3">
-                    <Badge
-                      :variant="item.result === 'SUCCESS' ? 'accent' : 'destructive'"
-                      class="px-1.5 py-0 text-[11px]"
-                    >
+                    <Badge :variant="item.result === 'SUCCESS' ? 'ok' : 'bad'">
                       {{ formatAuditResultLabel(item.result) }}
                     </Badge>
                   </td>

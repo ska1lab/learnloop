@@ -407,19 +407,23 @@ onMounted(() => {
 <template>
   <div class="flex flex-col gap-6">
     <!-- Page Header -->
-    <section
-      class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end"
-    >
-      <div class="flex flex-col gap-1.5">
+    <section class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+      <div class="flex flex-col gap-1">
         <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">用户与角色</h1>
-          <Badge variant="accent">管理范围：{{ managementScopeText }}</Badge>
+          <h1 class="text-[18px] leading-[22px] font-semibold tracking-[-0.02em] text-foreground">
+            用户与角色
+          </h1>
+          <Badge variant="secondary">管理范围：{{ managementScopeText }}</Badge>
         </div>
-        <p class="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+        <p class="max-w-2xl text-[14px] text-[var(--ink-2)]">
           按登录名、姓名、身份、状态、角色与教学资料筛选平台账号并查看授权范围内的用户详情。
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="sm" :disabled="viewState === 'loading'" @click="loadUsers">
+          <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" :stroke-width="1.5" />
+          <span>刷新列表</span>
+        </Button>
         <Button
           v-if="hasPermission('system:user:import')"
           size="sm"
@@ -436,10 +440,6 @@ onMounted(() => {
         >
           <UserPlus />
           <span>创建用户</span>
-        </Button>
-        <Button variant="outline" size="sm" :disabled="viewState === 'loading'" @click="loadUsers">
-          <RefreshCw :class="viewState === 'loading' ? 'animate-spin' : ''" />
-          <span>刷新列表</span>
         </Button>
       </div>
     </section>
@@ -489,7 +489,7 @@ onMounted(() => {
                   id="filter-user-type"
                   v-model="filters.userType"
                   data-testid="filter-user-type"
-                  class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  class="flex h-[38px] w-full rounded-[8px] border border-border bg-card px-3 py-1 text-sm text-foreground outline-none transition-colors hover:bg-surface-column focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
                 >
                   <option value="">全部身份</option>
                   <option v-for="opt in userTypeOptions" :key="opt.value" :value="opt.value">
@@ -503,7 +503,7 @@ onMounted(() => {
                 <select
                   id="filter-status"
                   v-model="filters.status"
-                  class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  class="flex h-[38px] w-full rounded-[8px] border border-border bg-card px-3 py-1 text-sm text-foreground outline-none transition-colors hover:bg-surface-column focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
                 >
                   <option value="">全部状态</option>
                   <option value="ENABLED">启用</option>
@@ -517,7 +517,7 @@ onMounted(() => {
                   id="filter-role-code"
                   v-model="filters.roleCode"
                   data-testid="filter-role-code"
-                  class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  class="flex h-[38px] w-full rounded-[8px] border border-border bg-card px-3 py-1 text-sm text-foreground outline-none transition-colors hover:bg-surface-column focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
                 >
                   <option value="">全部角色</option>
                   <option v-for="opt in roleOptions" :key="opt.value" :value="opt.value">
@@ -559,7 +559,7 @@ onMounted(() => {
             <div class="flex flex-wrap items-center justify-end gap-2">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 :disabled="viewState === 'loading'"
                 @click="handleReset"
@@ -567,7 +567,7 @@ onMounted(() => {
                 <RotateCcw />
                 <span>重置</span>
               </Button>
-              <Button type="submit" size="sm" :disabled="viewState === 'loading'">
+              <Button type="submit" variant="outline" size="sm" :disabled="viewState === 'loading'">
                 <Search />
                 <span>查询</span>
               </Button>
@@ -677,15 +677,14 @@ onMounted(() => {
                       <Badge
                         v-for="role in user.roles"
                         :key="role"
-                        :variant="role === 'admin' ? 'accent' : 'outline'"
-                        class="px-1.5 py-0 text-[11px]"
+                        :variant="role === 'admin' ? 'track' : 'secondary'"
                       >
                         {{ formatRoleLabel(role) }}
                       </Badge>
                     </div>
                   </td>
                   <td class="px-4 py-3 whitespace-nowrap">
-                    <Badge :variant="user.status === 'ENABLED' ? 'accent' : 'destructive'">
+                    <Badge :variant="user.status === 'ENABLED' ? 'ok' : 'bad'">
                       {{ formatUserStatusLabel(user.status) }}
                     </Badge>
                   </td>
