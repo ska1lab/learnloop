@@ -1,0 +1,24 @@
+# 本地开发配置模板：复制为同目录 application-local.yaml（已被 .gitignore 忽略，切勿提交真实密码）
+# 在 backend/ 目录运行：.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
+
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5434/learnloop
+    username: learnloop
+    password: change_me_local_dev_only
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      database: 0
+
+learnloop:
+  demo:
+    enabled: true
+    password: change_me_demo_password_15_chars
+  ai:
+    security:
+      active-key-version: v1
+    outbound:
+      allow-local-targets: true
+      approved-targets: http://127.0.0.1:11434/v1,http://127.0.0.1:3425/v1

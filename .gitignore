@@ -4,6 +4,8 @@ paper/
 # Local environment secrets
 .env
 .env.local
+application-local.yaml
+application-local.yml
 .claude/settings.local.json
 .claude/worktrees/
 
